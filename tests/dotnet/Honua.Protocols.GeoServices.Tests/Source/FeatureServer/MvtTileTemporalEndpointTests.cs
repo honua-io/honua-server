@@ -97,8 +97,9 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time=not-a-timestamp");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]
@@ -127,8 +128,9 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time={start},{end}");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]
@@ -164,8 +166,9 @@ public sealed class MvtTileTemporalEndpointTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{TestLayerId}/1/0/0.mvt?time={start},{end}");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]

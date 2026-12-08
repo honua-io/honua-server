@@ -1503,6 +1503,10 @@ if (runtimeEnabledProtocols.Contains("geoservices"))
 }
 #endif
 
+// Keep retired two-segment /api/v1/studio/* POST routes returning 404 rather than
+// tripping HttpMethodMatcherPolicy's pre-constraint 405 node for DELETE /{kind}/{id:guid}.
+Honua.Server.Features.Studio.StudioPackageEndpoints.UseStudioArtifactDeleteRouteGuard(app);
+
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
 

@@ -28,17 +28,21 @@ public sealed class FeatureServerH3TileTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{WebAppFixture.TestLayerId}/h3/5/16/11.mvt");
 
-        // Accept OK/NoContent (h3-pg available), 501 (missing), or 503 (transient)
+        // Accept OK/NoContent (h3-pg available), 402 (edition gate), 501 (missing), or 503 (transient)
         response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.OK, HttpStatusCode.NoContent, HttpStatusCode.NotImplemented, HttpStatusCode.ServiceUnavailable);
+            HttpStatusCode.OK,
+            HttpStatusCode.NoContent,
+            HttpStatusCode.PaymentRequired,
+            HttpStatusCode.NotImplemented,
+            HttpStatusCode.ServiceUnavailable);
 
-        // a capability error is now signalled as HTTP 200 +
-        // a JSON {"error":{...}} body, so an OK response is a
-        // real tile only when it is not the JSON error envelope.
-        if (response.StatusCode == HttpStatusCode.OK &&
-            response.Content.Headers.ContentType?.MediaType != "application/json")
+        if (response.StatusCode == HttpStatusCode.OK)
         {
             response.Content.Headers.ContentType?.MediaType.Should().Be("application/vnd.mapbox-vector-tile");
+        }
+        else if (response.StatusCode != HttpStatusCode.NoContent)
+        {
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
         }
     }
 
@@ -51,7 +55,11 @@ public sealed class FeatureServerH3TileTests : IClassFixture<WebAppFixture>
             $"/tiles/{WebAppFixture.TestLayerId}/h3/5/16/11.mvt?resolution=5");
 
         response.StatusCode.Should().BeOneOf(
-            HttpStatusCode.OK, HttpStatusCode.NoContent, HttpStatusCode.NotImplemented, HttpStatusCode.ServiceUnavailable);
+            HttpStatusCode.OK,
+            HttpStatusCode.NoContent,
+            HttpStatusCode.PaymentRequired,
+            HttpStatusCode.NotImplemented,
+            HttpStatusCode.ServiceUnavailable);
     }
 
     [IntegrationTest]
@@ -62,8 +70,9 @@ public sealed class FeatureServerH3TileTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{WebAppFixture.TestLayerId}/h3/5/16/11.mvt?resolution=99");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]
@@ -74,8 +83,9 @@ public sealed class FeatureServerH3TileTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync(
             $"/tiles/{WebAppFixture.TestLayerId}/h3/5/999/999.mvt");
 
-        // GeoServices always returns HTTP 200; error code is in the JSON body.
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // Binary vector tile routes return real HTTP 400 + problem+json (never HTTP 200 JSON).
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
     }
 
     [IntegrationTest]

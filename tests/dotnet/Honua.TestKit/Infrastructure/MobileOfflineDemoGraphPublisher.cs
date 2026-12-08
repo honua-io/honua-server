@@ -217,6 +217,8 @@ public static class MobileOfflineDemoGraphPublisher
         // Options (ParseRelationalLocator rejects locators containing ':').
         var options = new Dictionary<string, JsonElement>
         {
+            ["schemaName"] = JsonSerializer.SerializeToElement("honua"),
+            ["tableName"] = JsonSerializer.SerializeToElement("features"),
             ["geometryColumn"] = JsonSerializer.SerializeToElement("geometry"),
             // The shared 'features' table holds rows for every layer keyed by 'layer_id'.
             // Declaring the discriminator column makes the storage-mapped reader constrain
@@ -239,7 +241,7 @@ public static class MobileOfflineDemoGraphPublisher
             ResourceId = ResourceId(layerId),
             Status = new MetadataV2Status { Lifecycle = MetadataV2LifecycleStatus.Active },
             StorageType = MetadataV2StorageType.RelationalTable,
-            Locator = "features",
+            Locator = "honua.features",
             StorageLayerId = layerId,
             Options = options,
             Capabilities =

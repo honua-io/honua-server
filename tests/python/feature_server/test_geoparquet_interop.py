@@ -194,10 +194,10 @@ class TestGeoParquetSdkInterop:
         """Decode a multi-row fixture against arithmetic, including a null final row."""
         row_count = 10000
         with postgis.get_connection(worker_schema) as connection:
-            connection.execute("TRUNCATE features RESTART IDENTITY")
+            connection.execute("TRUNCATE honua.features RESTART IDENTITY")
             connection.execute(
                 """
-                INSERT INTO features (layer_id, geometry, attributes)
+                INSERT INTO honua.features (layer_id, geometry, attributes)
                 SELECT %s,
                     CASE WHEN i = %s THEN NULL ELSE
                         ST_SetSRID(ST_MakePoint(-120.0 + i * 0.001, 35.0 + i * 0.0001), 4326) END,

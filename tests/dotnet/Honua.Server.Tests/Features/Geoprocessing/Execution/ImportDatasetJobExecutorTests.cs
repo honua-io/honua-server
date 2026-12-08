@@ -110,13 +110,15 @@ public sealed class ImportDatasetJobExecutorTests : IAsyncLifetime
         await AssertImportedTableHasRowsAsync();
         var layerId = await ReadPublishedLayerIdAsync();
         layerId.Should().BePositive("the flatten step must publish a typed catalog layer");
-        await using (var connection = await _fixture.Postgres.GetConnectionAsync(_operationalSchema))
+        var featureSchema = _fixture.CurrentSchema
+            ?? throw new InvalidOperationException("The fixture schema was not initialized.");
+        await using (var connection = await _fixture.Postgres.GetConnectionAsync(featureSchema))
         {
             await using var command = connection.CreateCommand();
             command.CommandText = "SELECT count(*) FROM features WHERE layer_id = @layerId";
             command.Parameters.AddWithValue("layerId", layerId);
             (await command.ExecuteScalarAsync()).Should().Be(3L,
-                "all three imported features must be materialized in the configured operational schema");
+                "all three imported features must be materialized in the server feature-store schema");
         }
 
         // Published fields are the key and the typed attributes; the properties document would

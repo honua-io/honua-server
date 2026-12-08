@@ -614,7 +614,7 @@ class PostGISFixture:
 
                 conn.execute(
                     """
-                    CREATE TABLE IF NOT EXISTS features (
+                    CREATE TABLE IF NOT EXISTS honua.features (
                         objectid BIGSERIAL PRIMARY KEY,
                         layer_id INT NOT NULL,
                         geometry GEOMETRY,
@@ -687,9 +687,9 @@ class PostGISFixture:
                         RETURN NEW;
                     END;
                     $$ LANGUAGE plpgsql;
-                    DROP TRIGGER IF EXISTS trigger_track_feature_changes ON features;
+                    DROP TRIGGER IF EXISTS trigger_track_feature_changes ON honua.features;
                     CREATE TRIGGER trigger_track_feature_changes
-                        AFTER INSERT OR UPDATE OR DELETE ON features
+                        AFTER INSERT OR UPDATE OR DELETE ON honua.features
                         FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
                     """
                 )
@@ -791,9 +791,9 @@ class PostGISFixture:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_layer_fields_layer_id ON honua.layer_fields(layer_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_relationships_layer_id ON honua.relationships(layer_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_relationships_related_layer_id ON honua.relationships(related_layer_id);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_features_layer_id ON features(layer_id);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_features_geometry ON features USING GIST(geometry);")
-                conn.execute("CREATE INDEX IF NOT EXISTS idx_features_attributes ON features USING GIN(attributes);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_features_layer_id ON honua.features(layer_id);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_features_geometry ON honua.features USING GIST(geometry);")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_features_attributes ON honua.features USING GIN(attributes);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id ON honua.raster_data(layer_id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_raster_data_layer_id_id ON honua.raster_data(layer_id, id);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_raster_data_acquisition_date ON honua.raster_data(acquisition_date);")
@@ -843,7 +843,7 @@ class PostGISFixture:
                         %s,
                         'Test Layer',
                         'Default layer for integration tests',
-                        current_schema(),
+                        'honua',
                         'features',
                         'Mixed',
                         4326,
@@ -1678,7 +1678,7 @@ class PostGISFixture:
                 if geom.is_null:
                     conn.execute(
                         """
-                        INSERT INTO features (layer_id, geometry, attributes)
+                        INSERT INTO honua.features (layer_id, geometry, attributes)
                         VALUES (%s, NULL, %s::jsonb)
                         """,
                         (layer_id, json.dumps(attrs)),
@@ -1686,7 +1686,7 @@ class PostGISFixture:
                 else:
                     conn.execute(
                         """
-                        INSERT INTO features (layer_id, geometry, attributes)
+                        INSERT INTO honua.features (layer_id, geometry, attributes)
                         VALUES (%s, ST_SetSRID(ST_GeomFromText(%s), 4326), %s::jsonb)
                         """,
                         (layer_id, geom.wkt, json.dumps(attrs)),
@@ -1697,7 +1697,7 @@ class PostGISFixture:
     def reset_worker_data(self, schema: str, layer_id: int = 0) -> None:
         """Reset feature and attachment data for a worker schema."""
         with self.get_connection(schema) as conn:
-            conn.execute("TRUNCATE TABLE features RESTART IDENTITY;")
+            conn.execute("DELETE FROM honua.features WHERE layer_id = %s;", (layer_id,))
             conn.commit()
 
         with self.get_connection() as conn:

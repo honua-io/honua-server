@@ -42,7 +42,8 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 UPDATE raster_data
-                SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255)
+                SET band_count = 2,
+                    band_nodata = ARRAY[NULL::double precision, 255::double precision]
                 WHERE id = @id
                 """;
             command.Parameters.AddWithValue("id", rasterId);
@@ -71,7 +72,7 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
 
             await using var connection = await fixture.GetConnectionAsync(schema);
             await using var command = connection.CreateCommand();
-            command.CommandText = "UPDATE raster_data SET raster = ST_AddBand(raster, '8BUI'::text, 7, 255) WHERE id = @id";
+            command.CommandText = "UPDATE raster_data SET band_nodata = ARRAY[NULL::double precision, 255::double precision] WHERE id = @id";
             command.Parameters.AddWithValue("id", id);
             await command.ExecuteNonQueryAsync();
             (await ReadRowsAsync()).Should().OnlyContain(row => !row.HasUniformNoDataValue);
@@ -113,7 +114,9 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 UPDATE raster_data SET acquisition_date = '2099-01-01',
-                    raster = ST_SetSkew(ST_SetBandNoDataValue(raster, 1, 255), 0.1, 0.2)
+                    band_nodata = ARRAY[255::double precision],
+                    skew_x = 0.1,
+                    skew_y = 0.2
                 WHERE id = @id
                 """;
             command.Parameters.AddWithValue("id", newer);
@@ -149,7 +152,7 @@ public sealed class PostgresRasterStoreCrudTests(PostgresFixture fixture)
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 UPDATE raster_data SET acquisition_date = '2099-01-01',
-                    raster = ST_SetBandNoDataValue(raster, 1, 255) WHERE id = @id
+                    band_nodata = ARRAY[255::double precision] WHERE id = @id
                 """;
             command.Parameters.AddWithValue("id", latest);
             await command.ExecuteNonQueryAsync();

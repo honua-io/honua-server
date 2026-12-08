@@ -13,6 +13,48 @@ internal static partial class StudioPackageEndpoints
 {
     private readonly record struct DeleteArtifactTarget(string KindSlug, Guid Id);
 
+    internal static IApplicationBuilder UseStudioArtifactDeleteRouteGuard(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        return app.Use(static (context, next) =>
+        {
+            if (IsUnmatchedStudioDeleteMethodRejection(context))
+            {
+                context.SetEndpoint(null);
+            }
+
+            return next(context);
+        });
+    }
+
+    private static bool IsUnmatchedStudioDeleteMethodRejection(HttpContext context)
+    {
+        // ASP.NET Core HttpMethodMatcherPolicy creates a synthetic 405 endpoint on
+        // /{kind}/{id:guid} before evaluating the :guid route constraint. Clear that
+        // rejection when a two-segment /api/v{version}/studio/{kind}/{id} request does
+        // not target a real route (maps/apps generate or a GUID id) so retired routes
+        // such as /map-packages/generate still return 404.
+        if (!string.Equals(context.GetEndpoint()?.DisplayName, "405 HTTP Method Not Supported", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var segments = context.Request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments is not ["api", _, "studio", var kind, var id])
+        {
+            return false;
+        }
+
+        if (string.Equals(id, "generate", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(kind, "maps", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(kind, "apps", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return !Guid.TryParse(id, out _);
+    }
+
     private static async Task<IResult> HandleDeleteStudioArtifact(string kind, Guid id, HttpContext context)
     {
         var kindSlug = ParseDeletableStudioKind(kind);

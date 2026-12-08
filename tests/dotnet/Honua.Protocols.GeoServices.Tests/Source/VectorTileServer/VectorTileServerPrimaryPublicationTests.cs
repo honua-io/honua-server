@@ -87,7 +87,6 @@ public sealed class VectorTileServerPrimaryPublicationTests :
     [Operation(Operations.GetTile)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
     [InlineData("/rest/services/vts-private/VectorTileServer?f=json")]
-    [InlineData("/rest/services/vts-private/VectorTileServer/tile/1/0/0.pbf")]
     [InlineData("/rest/services/vts-private/VectorTileServer/resources/styles/root.json")]
     public async Task VectorTileServer_AnonymousCallerOnPrivateService_AnswersAuthenticationRequired(string path)
     {
@@ -99,18 +98,52 @@ public sealed class VectorTileServerPrimaryPublicationTests :
         code.Should().Be(499);
     }
 
-    [IntegrationTheory]
+    [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
-    [InlineData("/rest/services/vts-empty/VectorTileServer/tile/1/0/0.pbf")]
-    [InlineData("/rest/services/vts-empty/VectorTileServer/resources/styles/root.json")]
-    public async Task VectorTileServer_SignedInCallerOnServiceWithoutLayers_AnswersNotFound(string path)
+    public async Task VectorTileServer_AnonymousCallerOnPrivateServiceTile_AnswersUnauthorizedProblem()
+    {
+        using var client = _fixture.App.CreateClient();
+
+        await AssertProblemErrorAsync(
+            client,
+            "/rest/services/vts-private/VectorTileServer/tile/1/0/0.pbf",
+            HttpStatusCode.Unauthorized);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    public async Task VectorTileServer_SignedInCallerOnServiceWithoutLayers_AnswersNotFound()
     {
         using var client = _fixture.App.CreateAdminClient();
 
-        var code = await GetErrorCodeAsync(client, path);
+        var code = await GetErrorCodeAsync(client, "/rest/services/vts-empty/VectorTileServer/resources/styles/root.json");
 
         code.Should().Be(404);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.GetTile)]
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
+    public async Task VectorTileServer_SignedInCallerOnServiceWithoutLayersTile_AnswersNotFoundProblem()
+    {
+        using var client = _fixture.App.CreateAdminClient();
+
+        await AssertProblemErrorAsync(
+            client,
+            "/rest/services/vts-empty/VectorTileServer/tile/1/0/0.pbf",
+            HttpStatusCode.NotFound);
+    }
+
+    private static async Task AssertProblemErrorAsync(HttpClient client, string path, HttpStatusCode expectedStatus)
+    {
+        using var response = await client.GetAsync(path);
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(expectedStatus, content);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("status").GetInt32().Should().Be((int)expectedStatus);
     }
 
     private static async Task<int> GetErrorCodeAsync(HttpClient client, string path)

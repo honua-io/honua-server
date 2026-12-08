@@ -89,14 +89,20 @@ internal sealed class RasterBlockCopies(PostgresFixture fixture)
 
     internal async Task<bool> WholeCopyEqualsSourceAsync(StoredCopies copies)
     {
+        var blocks = new RasterBlockSql(copies.SchemaName);
         await using var connection = await fixture.GetConnectionAsync(copies.SchemaName);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            SELECT bool_and(ST_AsBinary({new RasterBlockSql(copies.SchemaName).All("rd")}) = ST_AsBinary(rd.raster))
-            FROM raster_data rd
-            WHERE rd.id = ANY(@ids)
+            SELECT bool_and(
+                ST_AsBinary({blocks.All("tiled")}) = ST_AsBinary({blocks.All("whole")})
+                AND (SELECT count(*) FROM raster_blocks WHERE raster_data_id = whole.id) = 1
+                AND (SELECT count(*) FROM raster_blocks WHERE raster_data_id = tiled.id) > 1)
+            FROM unnest(@tiledIds, @wholeIds) AS pair(tiled_id, whole_id)
+            JOIN raster_data tiled ON tiled.id = pair.tiled_id
+            JOIN raster_data whole ON whole.id = pair.whole_id
             """;
-        command.Parameters.AddWithValue("ids", copies.Tiled.Concat(copies.Whole).ToArray());
+        command.Parameters.AddWithValue("tiledIds", copies.Tiled);
+        command.Parameters.AddWithValue("wholeIds", copies.Whole);
         return (bool)(await command.ExecuteScalarAsync())!;
     }
 
