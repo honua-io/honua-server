@@ -25,6 +25,7 @@ internal sealed partial class ImportTypedColumnInference
     private readonly Dictionary<string, Family> _decided = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _sampledSpellings = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _sampledCaseCollisions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _unreadableGeometryColumns = new(StringComparer.OrdinalIgnoreCase);
     private bool _sampleDecided;
 
     private enum Family
@@ -52,12 +53,27 @@ internal sealed partial class ImportTypedColumnInference
         }
     }
 
+    // Columns that hold only the raw values of geometry a reader could not read, such as CSV coordinate columns on
+    // rows without a point. They are text, and the geometry warning reports them, so they get no column warning.
+    public void KeepUnreadableGeometryAsText(IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            _unreadableGeometryColumns.Add(name);
+        }
+    }
+
     public void DecideSample()
     {
         // Names differing only by case are kept out of the typed columns later, so their values are not enforced.
         foreach (var (name, tally) in _sampled.Where(sampled => !_sampledCaseCollisions.Contains(sampled.Key)))
         {
             _decided[name] = tally.Decide();
+        }
+
+        foreach (var name in _unreadableGeometryColumns)
+        {
+            _decided[name] = Family.Text;
         }
 
         _sampleDecided = true;
@@ -159,6 +175,11 @@ internal sealed partial class ImportTypedColumnInference
 
     private string? KeptAsTextWarning(string name)
     {
+        if (_unreadableGeometryColumns.Contains(name))
+        {
+            return null;
+        }
+
         if (_decided.GetValueOrDefault(name) == Family.Text && _sampled.TryGetValue(name, out var sampled) && sampled.Best() is var (family, count) && count > 0 && sampled.Codes == 0)
         {
             var share = count == 1
