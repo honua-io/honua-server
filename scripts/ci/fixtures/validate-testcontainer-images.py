@@ -81,7 +81,7 @@ cases = [
     ("retry", ["geoserver"], 0, 2),
     ("fallback", ["postgis17", "mysql"], 0, 6),
     ("exhausted", ["mysql"], 1, 4),
-    ("exhausted", ["geoserver"], 1, 3),
+    ("exhausted", ["geoserver"], 1, 2),
     ("exhausted", ["ryuk"], 1, 2),
     ("tag_failure", ["mysql"], 1, 1),
     ("tag_failure", ["geoserver"], 1, 1),
@@ -114,7 +114,7 @@ with tempfile.TemporaryDirectory(prefix="ci-image-fixtures-") as directory:
         for line in calls:
             if not line.startswith("timeout "):
                 continue
-            expected_timeout = "180s" if "docker.osgeo.org/geoserver:" in line else "60s"
+            expected_timeout = "600s" if "docker.osgeo.org/geoserver:" in line else "60s"
             assert line.startswith(f"timeout {expected_timeout} docker pull "), (mode, args, line)
         if index == 0:
             assert [line.split()[-1] for line in calls if line.startswith("tag ")] == [
