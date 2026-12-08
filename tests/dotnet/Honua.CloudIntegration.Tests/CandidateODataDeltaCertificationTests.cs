@@ -286,9 +286,9 @@ public sealed class CandidateODataDeltaCertificationTests
                 //
                 // Boot the candidate first so its own migrations create the schema (including the
                 // metadata_v2_snapshots family the compat activation below writes into) exactly as
-                // a real deployment would; only then seed and activate the V1-to-V2 projection
-                // against the live database, which the running candidate resolves on its very next
-                // request with no restart or cache-invalidation race.
+                // a real deployment would; then seed and activate the V1-to-V2 projection directly
+                // in SQL and wait for the running candidate's configuration-generation poller to
+                // observe the activated catalog without restarting the container.
                 kms = await TestAwsKmsContainer.StartAsync(networkName);
                 var candidateHostPort = LoopbackTcpPort.GetFree();
                 await Docker.RunCheckedAsync(
@@ -312,6 +312,7 @@ public sealed class CandidateODataDeltaCertificationTests
 
                 await SeedV1CatalogAsync(postgresConnectionStringFromHost);
                 await ActivateCompatSnapshotAsync(postgresConnectionStringFromHost);
+                await env.WaitForActivatedCatalogAsync();
 
                 return env;
             }
@@ -412,14 +413,43 @@ public sealed class CandidateODataDeltaCertificationTests
             }
         }
 
-        private async Task WaitForCandidateReadyAsync()
+        private sealed record HttpReadinessProbe
         {
-            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromMinutes(3);
-            while (DateTimeOffset.UtcNow < deadline)
+            public required string PathAndQuery { get; init; }
+            public required TimeSpan Timeout { get; init; }
+            public required TimeSpan Interval { get; init; }
+            public required string TimeoutMessage { get; init; }
+        }
+
+        private Task WaitForCandidateReadyAsync()
+            => WaitForHttpOkAsync(new HttpReadinessProbe
+            {
+                PathAndQuery = "/healthz/ready",
+                Timeout = TimeSpan.FromMinutes(3),
+                Interval = TimeSpan.FromSeconds(2),
+                TimeoutMessage = $"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready."
+            });
+
+        private Task WaitForActivatedCatalogAsync()
+        {
+            var layerId = TestLayerId.ToString(CultureInfo.InvariantCulture);
+            return WaitForHttpOkAsync(new HttpReadinessProbe
+            {
+                PathAndQuery = $"/odata/Features({layerId})?$top=0",
+                Timeout = TimeSpan.FromSeconds(15),
+                Interval = TimeSpan.FromMilliseconds(250),
+                TimeoutMessage = $"Candidate container '{_resources.Containers.Candidate}' did not observe activated OData layer {layerId} within 15s."
+            });
+        }
+
+        private async Task WaitForHttpOkAsync(HttpReadinessProbe probe)
+        {
+            using var timeoutCts = new CancellationTokenSource(probe.Timeout);
+            while (!timeoutCts.IsCancellationRequested)
             {
                 try
                 {
-                    using var response = await HttpClient.GetAsync("/healthz/ready");
+                    using var response = await HttpClient.GetAsync(probe.PathAndQuery, timeoutCts.Token);
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
                         return;
@@ -427,13 +457,23 @@ public sealed class CandidateODataDeltaCertificationTests
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                 {
-                    // Candidate still starting.
+                    if (timeoutCts.IsCancellationRequested)
+                    {
+                        break;
+                    }
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(2));
+                try
+                {
+                    await Task.Delay(probe.Interval, timeoutCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
 
-            throw new TimeoutException($"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
+            throw new TimeoutException(probe.TimeoutMessage);
         }
 
         private static async Task WaitForPgReadyAsync(string containerName)
