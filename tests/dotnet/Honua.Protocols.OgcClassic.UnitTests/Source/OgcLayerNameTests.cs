@@ -11,7 +11,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic;
 public sealed class OgcLayerNameTests
 {
     [UnitTest]
-    public void ForDatasets_PublishedServiceAndLayer_JoinsServiceAndLayerNames()
+    public void ForPublications_PublishedServiceAndLayer_JoinsServiceAndLayerNames()
     {
         var name = NameOf(Service("r11h_svc"), Dataset("r11h_polys"));
 
@@ -21,7 +21,7 @@ public sealed class OgcLayerNameTests
     }
 
     [UnitTest]
-    public void ForDatasets_ServiceWithPublicName_UsesPublicName()
+    public void ForPublications_ServiceWithPublicName_UsesPublicName()
     {
         var service = Service("internal-name") with { PublicName = "roads" };
 
@@ -29,60 +29,91 @@ public sealed class OgcLayerNameTests
     }
 
     [UnitTest]
-    public void ForDatasets_NamesWithSpacesAndLeadingDigit_ReplaceCharactersXmlNamesCannotHold()
+    public void ForPublications_NamesWithSpacesAndLeadingDigit_ReplaceCharactersXmlNamesCannotHold()
     {
         NameOf(Service("2024 Roads"), Dataset("Street Centerlines")).Qualified
             .Should().Be("_2024_Roads:Street_Centerlines");
     }
 
     [UnitTest]
-    public void ForDatasets_NamespacedDatasetName_KeepsLocalPart()
+    public void ForPublications_NamespacedDatasetName_KeepsLocalPart()
     {
         NameOf(Service("roads"), Dataset("topp:states")).Qualified.Should().Be("roads:states");
     }
 
     [UnitTest]
-    public void ForDatasets_BlankDatasetName_UsesDatasetId()
+    public void ForPublications_BlankDatasetName_UsesDatasetId()
     {
         NameOf(Service("roads"), Dataset(" ")).LayerPart.Should().Be("res-1");
     }
 
     [UnitTest]
-    public void ForDatasets_ReservedServicePrefix_PrefixesUnderscore()
+    public void ForPublications_ReservedServicePrefix_PrefixesUnderscore()
     {
         NameOf(Service("gml"), Dataset("parcels")).Qualified.Should().Be("_gml:parcels");
         NameOf(Service("xmlData"), Dataset("parcels")).Qualified.Should().Be("_xmlData:parcels");
     }
 
     [UnitTest]
-    public void ForDatasets_NamesThatReduceToTheSameLayerName_AppendDatasetIds()
+    public void ForPublications_NamesThatReduceToTheSameLayerName_AppendDatasetIds()
     {
-        var names = OgcLayerName.ForDatasets(
+        var names = OgcLayerName.ForPublications(
             Service("roads"),
-            [Dataset("a b", "res-space"), Dataset("a_b", "res-underscore"), Dataset("bridges", "res-bridges")]);
+            [Published(Dataset("a b", "res-space")), Published(Dataset("a_b", "res-underscore")), Published(Dataset("bridges", "res-bridges"))]);
 
-        names["res-space"].Qualified.Should().Be("roads:a_b_res-space");
-        names["res-underscore"].Qualified.Should().Be("roads:a_b_res-underscore");
-        names["res-bridges"].Qualified.Should().Be("roads:bridges");
+        names["pub-res-space"].Qualified.Should().Be("roads:a_b_res-space");
+        names["pub-res-underscore"].Qualified.Should().Be("roads:a_b_res-underscore");
+        names["pub-res-bridges"].Qualified.Should().Be("roads:bridges");
     }
 
     [UnitTest]
-    public void ForDatasets_NamespacedNamesWithTheSameLocalPart_AppendDatasetIds()
+    public void ForPublications_NamespacedNamesWithTheSameLocalPart_AppendDatasetIds()
     {
-        var names = OgcLayerName.ForDatasets(
+        var names = OgcLayerName.ForPublications(
             Service("roads"),
-            [Dataset("a:roads", "res-a"), Dataset("b:roads", "res-b")]);
+            [Published(Dataset("a:roads", "res-a")), Published(Dataset("b:roads", "res-b"))]);
 
-        names["res-a"].LayerPart.Should().Be("roads_res-a");
-        names["res-b"].LayerPart.Should().Be("roads_res-b");
+        names["pub-res-a"].LayerPart.Should().Be("roads_res-a");
+        names["pub-res-b"].LayerPart.Should().Be("roads_res-b");
     }
 
     [UnitTest]
-    public void ForDatasets_DatasetListedTwice_KeepsItsReadableName()
+    public void ForPublications_PublicationsSharingAnIdentifier_ShareOneReadableName()
     {
         var dataset = Dataset("centerlines");
 
-        OgcLayerName.ForDatasets(Service("roads"), [dataset, dataset])["res-1"].LayerPart.Should().Be("centerlines");
+        var names = OgcLayerName.ForPublications(
+            Service("roads"),
+            [Published(dataset, "pub-feature"), Published(dataset, "pub-map", type: MetadataV2LayerType.EsriMapLayer)]);
+
+        names["pub-feature"].LayerPart.Should().Be("centerlines");
+        names["pub-map"].LayerPart.Should().Be("centerlines");
+    }
+
+    [UnitTest]
+    public void ForPublications_DatasetUnderTwoIdentifiers_NamesEachLayerWithItsIdentifier()
+    {
+        var dataset = Dataset("centerlines");
+
+        var names = OgcLayerName.ForPublications(
+            Service("roads"),
+            [Published(dataset, "pub-main", "0", isPrimary: true), Published(dataset, "pub-alternate", "7")]);
+
+        names["pub-main"].LayerPart.Should().Be("centerlines_0");
+        names["pub-alternate"].LayerPart.Should().Be("centerlines_7");
+    }
+
+    [UnitTest]
+    public void ForPublications_StacCollectionUnderItsOwnIdentifier_JoinsTheDatasetLayer()
+    {
+        var dataset = Dataset("centerlines");
+
+        var names = OgcLayerName.ForPublications(
+            Service("roads"),
+            [Published(dataset, "pub-feature", "0"), Published(dataset, "pub-stac", "1", MetadataV2LayerType.StacCollection)]);
+
+        names["pub-feature"].LayerPart.Should().Be("centerlines");
+        names["pub-stac"].LayerPart.Should().Be("centerlines");
     }
 
     [UnitTest]
@@ -97,7 +128,24 @@ public sealed class OgcLayerNameTests
     }
 
     private static OgcLayerName NameOf(MetadataV2Service service, MetadataV2Object dataset)
-        => OgcLayerName.ForDatasets(service, [dataset])[dataset.Metadata.Id];
+        => OgcLayerName.ForPublications(service, [Published(dataset)])[$"pub-{dataset.Metadata.Id}"];
+
+    private static OgcPublishedLayer Published(
+        MetadataV2Object dataset,
+        string? publicationId = null,
+        string identifier = "0",
+        MetadataV2LayerType type = MetadataV2LayerType.OgcCollection,
+        bool isPrimary = false)
+        => new(
+            new MetadataV2Layer
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = publicationId ?? $"pub-{dataset.Metadata.Id}" },
+                ObjectId = dataset.Metadata.Id,
+                Identifier = new MetadataV2LayerIdentifier { Value = identifier, IsNumeric = true },
+                LayerTypeValue = type,
+                IsPrimary = isPrimary,
+            },
+            dataset);
 
     private static MetadataV2Service Service(string name, string id = "svc-1")
         => new() { Metadata = new MetadataV2ObjectMetadata { Id = id, Name = name } };

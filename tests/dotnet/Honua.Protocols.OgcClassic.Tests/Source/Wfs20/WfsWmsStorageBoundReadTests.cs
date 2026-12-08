@@ -130,7 +130,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
         var id = (string?)control.Attribute(gml + "id");
         var name = (string?)control.Element(featureNamespace + "name");
-        id.Should().Be($"{TypeName}.1");
+        id.Should().Be($"{ServiceName}.{TypeName}.1");
         name.Should().Be(Marker);
         var point = control.Descendants(gml + "Point").Should().ContainSingle().Which;
         var position = point.Elements(gml + "pos").Should().ContainSingle().Which.Value

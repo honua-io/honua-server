@@ -19,10 +19,11 @@ internal sealed partial class Wfs20Handler
         string version)
     {
         var groups = featureTypes.GroupBy(descriptor => descriptor.NamespaceUri).ToArray();
-        var primary = groups.FirstOrDefault(group => group.Key == FeatureNamespaceUri) ?? groups.FirstOrDefault();
+        var primary = groups.FirstOrDefault(group => group.Key.StartsWith(ServiceNamespaceUriPrefix, StringComparison.Ordinal))
+            ?? groups.FirstOrDefault();
         var profile = ResolveFeatureSchemaProfile(version);
         var schema = CreateFeatureSchemaRoot(primary?.First(), profile);
-        foreach (var group in groups.Where(group => group.Key != (primary?.Key ?? FeatureNamespaceUri)))
+        foreach (var group in groups.Where(group => group != primary))
         {
             schema.Add(CreateFeatureSchemaImport(context, group, version));
         }

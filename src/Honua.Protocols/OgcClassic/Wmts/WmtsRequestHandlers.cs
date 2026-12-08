@@ -1050,7 +1050,7 @@ internal static partial class WmtsRequestHandlers
 
     private static WmtsLayer[] ResolveWmtsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)
     {
-        var byResource = new Dictionary<string, WmtsLayer>(StringComparer.Ordinal);
+        var byIdentifier = new Dictionary<string, WmtsLayer>(StringComparer.Ordinal);
         var layerNames = OgcLayerName.ForService(snapshot, service);
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
@@ -1068,19 +1068,19 @@ internal static partial class WmtsRequestHandlers
                 continue;
             }
 
-            var identifier = layerNames[routableResource.Metadata.Id].Qualified;
+            var identifier = layerNames[publication.Metadata.Id].Qualified;
             var candidate = new WmtsLayer(routableResource, publication, storageLayerId.Value, identifier)
             {
                 Snapshot = snapshot
             };
-            if (!byResource.TryGetValue(routableResource.Metadata.Id, out var existing) ||
+            if (!byIdentifier.TryGetValue(identifier, out var existing) ||
                 (publication.IsPrimary && !existing.Publication.IsPrimary))
             {
-                byResource[routableResource.Metadata.Id] = candidate;
+                byIdentifier[identifier] = candidate;
             }
         }
 
-        return byResource.Values
+        return byIdentifier.Values
             .OrderBy(static l => l.StorageLayerId)
             .ToArray();
     }

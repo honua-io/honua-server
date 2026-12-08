@@ -87,10 +87,10 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
         var after = await WmsNamesAsync();
         var secondAfter = await WmsNamesAsync("second-roads");
 
-        before.Should().Equal("0");
-        after.Should().Equal("0");
-        secondBefore.Should().Equal("0");
-        secondAfter.Should().Equal("0");
+        before.Should().Equal(PrimaryTypeName);
+        after.Should().Equal(PrimaryTypeName);
+        secondBefore.Should().Equal(SecondTypeName);
+        secondAfter.Should().Equal(SecondTypeName);
     }
 
     [IntegrationTest]
@@ -112,7 +112,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             }).ToArray(),
         });
 
-        (await WmsNamesAsync()).Should().Equal("0");
+        (await WmsNamesAsync()).Should().Equal(PrimaryTypeName);
     }
 
     [IntegrationTest]
@@ -135,7 +135,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             }],
         });
 
-        (await WmsNamesAsync()).Should().Equal("0");
+        (await WmsNamesAsync()).Should().Equal(PrimaryTypeName);
     }
 
     [IntegrationTest]
@@ -250,7 +250,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             }],
         });
 
-        (await WmsNamesAsync()).Should().Equal("0", "7");
+        (await WmsNamesAsync()).Should().Equal($"{PrimaryTypeName}_0", $"{PrimaryTypeName}_7");
     }
 
     [IntegrationTest]
@@ -258,7 +258,7 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetCapabilities")]
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
-    public async Task WmsCapabilities_DistinctResourcesShareIdentifier_OmitsAmbiguousName()
+    public async Task WmsCapabilities_DistinctResourcesShareIdentifier_AdvertisesEachDatasetName()
     {
         ConfigureDistinctStyleResources();
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
@@ -268,10 +268,8 @@ public sealed partial class PublicPublicationIdentityTests : IAsyncLifetime
             Revision = graph.Revision + 1,
             Publications = graph.Publications.Select(publication => publication with { ServiceId = primary.ServiceId }).ToArray(),
         });
-        var capabilities = await ReadXmlAsync(
-            $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0");
-        XNamespace wms = "http://www.opengis.net/wms";
-        capabilities.Descendants(wms + "Layer").Elements(wms + "Name").Should().BeEmpty();
+
+        (await WmsNamesAsync()).Should().Equal(PrimaryTypeName, $"{ServiceName}:second-style-resource");
 
         using var response = await _fixture.Client.GetAsync(
             $"/ogc/services/{ServiceName}/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=0");
