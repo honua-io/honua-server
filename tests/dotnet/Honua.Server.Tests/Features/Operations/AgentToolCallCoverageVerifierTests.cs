@@ -104,6 +104,8 @@ public sealed class AgentToolCallCoverageVerifierTests
 
         public string? SourceJobId(JsonElement arguments) => null;
 
+        public McpProposalDescription DescribeProposal(JsonElement arguments) => throw new NotSupportedException();
+
         public McpToolDescriptor Describe() => throw new NotSupportedException();
 
         public Task<McpToolsCallResult> InvokeAsync(HttpContext httpContext, JsonElement? arguments, CancellationToken cancellationToken)

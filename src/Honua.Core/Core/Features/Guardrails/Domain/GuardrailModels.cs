@@ -19,6 +19,8 @@ public enum OperationClass
     ServicePublish = 5,
 
     StudioDraftMutation = 6,
+
+    DataImport = 7,
 }
 
 public enum GuardrailTier

@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -28,6 +29,17 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
     public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport];
 
     public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "jobId");
+
+    public McpProposalDescription DescribeProposal(JsonElement arguments)
+    {
+        var table = McpApprovedToolCall.StringArgument(arguments, "table");
+        var srid = arguments.TryGetProperty("targetSrid", out var value) && value.TryGetInt32(out var targetSrid)
+            ? $", stored as EPSG:{targetSrid}"
+            : string.Empty;
+        return new(OperationClass.DataImport,
+            $"Create table {table} from artifact {McpApprovedToolCall.StringArgument(arguments, "artifactId")} "
+            + $"of job {SourceJobId(arguments)}{srid}.");
+    }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 

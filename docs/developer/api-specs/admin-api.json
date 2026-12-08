@@ -11722,7 +11722,10 @@
                 "Deploy",
                 "MetadataRelease",
                 "Seed",
-                "Geoprocess"
+                "Geoprocess",
+                "ServicePublish",
+                "StudioDraftMutation",
+                "DataImport"
               ]
             }
           },
@@ -43738,7 +43741,10 @@
               "Deploy",
               "MetadataRelease",
               "Seed",
-              "Geoprocess"
+              "Geoprocess",
+              "ServicePublish",
+              "StudioDraftMutation",
+              "DataImport"
             ]
           },
           "status": {
@@ -43765,6 +43771,16 @@
             "type": "string",
             "nullable": true,
             "description": "Requesting agent identifier when applicable."
+          },
+          "requestedByName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name of the requester: the API key name, or the person's email or name. Display only."
+          },
+          "requestedByAgentName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name of the requesting agent's API key. Display only."
           },
           "findingId": {
             "type": "string",
@@ -43854,7 +43870,10 @@
               "Deploy",
               "MetadataRelease",
               "Seed",
-              "Geoprocess"
+              "Geoprocess",
+              "ServicePublish",
+              "StudioDraftMutation",
+              "DataImport"
             ]
           },
           "status": {
@@ -43884,6 +43903,16 @@
             "type": "string",
             "nullable": true,
             "description": "Requesting agent identifier when applicable."
+          },
+          "requestedByName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name of the requester: the API key name, or the person's email or name. Display only."
+          },
+          "requestedByAgentName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name of the requesting agent's API key. Display only."
           },
           "findingId": {
             "type": "string",
@@ -43950,6 +43979,11 @@
             "type": "string",
             "nullable": true,
             "description": "Principal that resolved the proposal."
+          },
+          "resolvedByName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Display name of the person who resolved the proposal. Display only."
           },
           "resolutionReason": {
             "type": "string",

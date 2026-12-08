@@ -47,6 +47,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
     [Endpoint("POST /api/v1/admin/connections")]
     [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
     [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
     public async Task FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration()
     {
         var postgres = new PostgresFixture();
@@ -96,12 +97,14 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 GeneratedAt = DateTimeOffset.UtcNow
             }, expectedEtag: null);
 
-            await AssertAgentIngestFilesAProposalAsync(admin, new
+            var ingestProposal = await AssertAgentIngestFilesAProposalAsync(admin, new
             {
                 format = "geojson",
                 data = GeoJson,
                 datasetName = dataset
             });
+            await AssertApproverReadsAsync(person, ingestProposal, "DataImport",
+                $"Create table {dataset} from inline GeoJSON data: 1 row, 1 field, EPSG:4326.");
 
             var ingested = await CallHumanIngestToolAsync(factory.Services, new
             {
@@ -129,6 +132,8 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 layerName = "Honolulu",
                 serviceName,
             });
+            await AssertApproverReadsAsync(person, published.GetProperty("proposalId").GetString()!, "ServicePublish",
+                $"Publish table {schema}.{table} as layer 'Honolulu' in service '{serviceName}'.");
             using var human = await HumanApprovalHttpClient.AuthenticateAsync(() => factory.CreateClient(), identityProvider);
             var completed = await McpPublicationFixtureSetup.ApprovePublicationAsync(human, admin, published);
             completed.Result!.Details["storageLayerId"].Should().NotBeNullOrWhiteSpace();
@@ -301,7 +306,18 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         return result.GetProperty("structuredContent").Clone();
     }
 
-    private static async Task AssertAgentIngestFilesAProposalAsync(HttpClient client, object arguments)
+    private static async Task AssertApproverReadsAsync(HttpClient person, string proposalId, string kind, string summary)
+    {
+        using var response = await person.GetAsync($"/api/v1/admin/proposals/{proposalId}");
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var proposal = JsonDocument.Parse(payload);
+        proposal.RootElement.GetProperty("kind").GetString().Should().Be(kind);
+        proposal.RootElement.GetProperty("summary").GetString().Should().Be(summary);
+        proposal.RootElement.GetProperty("requestedByName").GetString().Should().Be("publication-fixture", payload);
+    }
+
+    private static async Task<string> AssertAgentIngestFilesAProposalAsync(HttpClient client, object arguments)
     {
         using var response = await client.PostAsJsonAsync("/mcp", new
         {
@@ -318,7 +334,9 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         var structured = result.GetProperty("structuredContent");
         structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", payload);
         structured.GetProperty("requiresApproval").GetBoolean().Should().BeTrue(payload);
-        structured.GetProperty("proposalId").GetString().Should().NotBeNullOrWhiteSpace(payload);
+        var proposalId = structured.GetProperty("proposalId").GetString();
+        proposalId.Should().NotBeNullOrWhiteSpace(payload);
+        return proposalId!;
     }
 
     private static async Task<JsonElement> CallHumanIngestToolAsync(IServiceProvider services, object arguments)

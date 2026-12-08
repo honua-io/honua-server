@@ -61,6 +61,9 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
 
     public string? SourceJobId(JsonElement arguments) => null;
 
+    public McpProposalDescription DescribeProposal(JsonElement arguments)
+        => IngestDatasetProposalDescription.Describe(arguments);
+
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
     public McpToolSideEffectClass SideEffectClass => McpToolSideEffectClass.MutatesState;

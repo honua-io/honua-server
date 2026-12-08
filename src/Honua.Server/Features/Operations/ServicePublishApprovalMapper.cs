@@ -46,7 +46,8 @@ internal sealed class ServicePublishApprovalRequestMapper : IOperationApprovalRe
             ExecutionPayload = serialized,
             Plan = new OperationProposalPlan
             {
-                Summary = $"Publish '{payload.Schema}.{payload.Table}' as layer '{payload.LayerName}'.",
+                Summary = $"Publish table {payload.Schema}.{payload.Table} as layer '{payload.LayerName}' "
+                    + $"in service '{payload.ServiceName ?? "default"}'.",
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,
             },
