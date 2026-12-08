@@ -413,31 +413,43 @@ public sealed class CandidateODataDeltaCertificationTests
             }
         }
 
+        private sealed record HttpReadinessProbe
+        {
+            public required string PathAndQuery { get; init; }
+            public required TimeSpan Timeout { get; init; }
+            public required TimeSpan Interval { get; init; }
+            public required string TimeoutMessage { get; init; }
+        }
+
         private Task WaitForCandidateReadyAsync()
-            => WaitForHttpOkAsync(
-                "/healthz/ready",
-                TimeSpan.FromMinutes(3),
-                TimeSpan.FromSeconds(2),
-                $"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready.");
+            => WaitForHttpOkAsync(new HttpReadinessProbe
+            {
+                PathAndQuery = "/healthz/ready",
+                Timeout = TimeSpan.FromMinutes(3),
+                Interval = TimeSpan.FromSeconds(2),
+                TimeoutMessage = $"Candidate container '{_resources.Containers.Candidate}' never reached /healthz/ready."
+            });
 
         private Task WaitForActivatedCatalogAsync()
         {
             var layerId = TestLayerId.ToString(CultureInfo.InvariantCulture);
-            return WaitForHttpOkAsync(
-                $"/odata/Features({layerId})?$top=0",
-                TimeSpan.FromSeconds(15),
-                TimeSpan.FromMilliseconds(250),
-                $"Candidate container '{_resources.Containers.Candidate}' did not observe activated OData layer {layerId} within 15s.");
+            return WaitForHttpOkAsync(new HttpReadinessProbe
+            {
+                PathAndQuery = $"/odata/Features({layerId})?$top=0",
+                Timeout = TimeSpan.FromSeconds(15),
+                Interval = TimeSpan.FromMilliseconds(250),
+                TimeoutMessage = $"Candidate container '{_resources.Containers.Candidate}' did not observe activated OData layer {layerId} within 15s."
+            });
         }
 
-        private async Task WaitForHttpOkAsync(string pathAndQuery, TimeSpan timeout, TimeSpan interval, string timeoutMessage)
+        private async Task WaitForHttpOkAsync(HttpReadinessProbe probe)
         {
-            var deadline = DateTimeOffset.UtcNow + timeout;
-            while (DateTimeOffset.UtcNow < deadline)
+            using var timeoutCts = new CancellationTokenSource(probe.Timeout);
+            while (!timeoutCts.IsCancellationRequested)
             {
                 try
                 {
-                    using var response = await HttpClient.GetAsync(pathAndQuery);
+                    using var response = await HttpClient.GetAsync(probe.PathAndQuery, timeoutCts.Token);
                     if (response.StatusCode == HttpStatusCode.OK)
                     {
                         return;
@@ -445,13 +457,23 @@ public sealed class CandidateODataDeltaCertificationTests
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
                 {
-                    // Candidate still starting or waiting for generation poll.
+                    if (timeoutCts.IsCancellationRequested)
+                    {
+                        break;
+                    }
                 }
 
-                await Task.Delay(interval);
+                try
+                {
+                    await Task.Delay(probe.Interval, timeoutCts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
 
-            throw new TimeoutException(timeoutMessage);
+            throw new TimeoutException(probe.TimeoutMessage);
         }
 
         private static async Task WaitForPgReadyAsync(string containerName)
