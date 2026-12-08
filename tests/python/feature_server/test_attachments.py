@@ -23,6 +23,20 @@ from shared.geometry import GeometryGenerator
 from shared.geoservices import assert_geoservices_error
 
 
+def _get_existing_object_id(
+    http_client: httpx.Client, test_service_id: str, test_layer_id: int
+) -> int:
+    """Resolve an existing seeded feature objectId without assuming a reset sequence."""
+    response = http_client.get(
+        f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
+        params={"where": "1=1", "returnIdsOnly": "true", "f": "json"},
+    )
+    assert response.status_code == 200, response.text
+    object_ids = response.json().get("objectIds") or []
+    assert object_ids, f"Expected seeded features in layer {test_layer_id}: {response.text}"
+    return int(object_ids[0])
+
+
 class TestQueryAttachments:
     """Tests for the queryAttachments endpoint."""
 
@@ -32,9 +46,10 @@ class TestQueryAttachments:
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """queryAttachments should return 200 OK."""
+        object_id = _get_existing_object_id(http_client, test_service_id, test_layer_id)
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/queryAttachments",
-            params={"objectId": 1, "f": "json"},
+            params={"objectId": object_id, "f": "json"},
         )
         # May return 200 or 400 if objectId doesn't exist
         assert response.status_code in [200, 400, 404]
@@ -45,9 +60,10 @@ class TestQueryAttachments:
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """queryAttachments via POST."""
+        object_id = _get_existing_object_id(http_client, test_service_id, test_layer_id)
         response = http_client.post(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/queryAttachments",
-            data={"objectId": 1, "f": "json"},
+            data={"objectId": object_id, "f": "json"},
         )
         assert response.status_code in [200, 400, 404]
 
@@ -57,9 +73,10 @@ class TestQueryAttachments:
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """queryAttachments response structure."""
+        object_id = _get_existing_object_id(http_client, test_service_id, test_layer_id)
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/queryAttachments",
-            params={"objectId": 1, "f": "json"},
+            params={"objectId": object_id, "f": "json"},
         )
 
         assert response.status_code == 200, response.text
@@ -133,9 +150,9 @@ class TestAddAttachment:
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """addAttachment without a file should error."""
-
+        object_id = _get_existing_object_id(http_client, test_service_id, test_layer_id)
         response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/1/addAttachment",
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/{object_id}/addAttachment",
             data={"f": "json"},
         )
         assert response.status_code == 200
@@ -218,8 +235,9 @@ class TestDeleteAttachments:
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """deleteAttachments without required parameters should error."""
+        object_id = _get_existing_object_id(http_client, test_service_id, test_layer_id)
         response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/1/deleteAttachments",
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/{object_id}/deleteAttachments",
             data={"f": "json"},
         )
         assert response.status_code == 200
