@@ -281,6 +281,7 @@ internal static partial class WmsRequestHandlers
     private static WmsLayer[] ResolveWmsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)
     {
         var layers = new List<WmsLayer>();
+        var layerNames = OgcLayerName.ForService(snapshot, service);
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
@@ -297,20 +298,13 @@ internal static partial class WmsRequestHandlers
                 continue;
             }
 
-            var identifier = GetServiceLayerIdentifier(publication);
-            if (string.IsNullOrWhiteSpace(identifier))
-            {
-                continue;
-            }
+            var identifier = layerNames[publication.Metadata.Id].Qualified;
             layers.Add(new WmsLayer(routableResource, publication, storageLayerId.Value, identifier, snapshot));
         }
 
-        return layers.GroupBy(static layer => (layer.Identifier, layer.Resource.Metadata.Id))
+        return layers.GroupBy(static layer => layer.Identifier, StringComparer.Ordinal)
             .Select(group => group.OrderByDescending(static layer => layer.Publication.IsPrimary)
                 .ThenBy(static layer => layer.Publication.Metadata.Id, StringComparer.Ordinal).First())
-            .GroupBy(static layer => layer.Identifier, StringComparer.Ordinal)
-            .Where(static group => group.Count() == 1)
-            .Select(static group => group.Single())
             .OrderBy(static layer => layer.Identifier, StringComparer.Ordinal).ToArray();
     }
 

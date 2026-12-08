@@ -77,7 +77,7 @@ public sealed partial class Wfs20CqlFilterTests
         var result = await handler.HandleStoredQueryGetFeatureAsync(
             context,
             "urn:ogc:def:query:OGC-WFS::GetFeatureById",
-            "cities.1",
+            "default.cities.1",
             null,
             null,
             null,

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Net;
 using System.Xml.Linq;
 using FluentAssertions;
@@ -29,20 +28,19 @@ public sealed class WmtsDeclaredDimensionTests : IAsyncLifetime
     private static string WmtsUrl(string query)
         => $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&VERSION=1.0.0&{query}";
 
-    private static string TileQuery(string request, string suffix = "")
-        => $"REQUEST={request}&LAYER={WebAppFixture.TestLayerId}&STYLE=default&FORMAT=image/png" +
+    private static string TileQuery(string request, string suffix = "", string layerName = WebAppFixture.TestOgcLayerName)
+        => $"REQUEST={request}&LAYER={layerName}&STYLE=default&FORMAT=image/png" +
            $"&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0{suffix}";
 
     private const string FeatureInfoSuffix = "&I=128&J=128&INFOFORMAT=text/plain";
     private static readonly XNamespace WmtsNs = "http://www.opengis.net/wmts/1.0";
     private static readonly XNamespace OwsNs = "http://www.opengis.net/ows/1.1";
 
-    private async Task<XElement> GetCapabilitiesLayerAsync()
+    private async Task<XElement> GetCapabilitiesLayerAsync(string identifier = WebAppFixture.TestOgcLayerName)
     {
         var response = await _fixture.Client.GetAsync(WmtsUrl("REQUEST=GetCapabilities"));
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
-        var identifier = WebAppFixture.TestLayerId.ToString(CultureInfo.InvariantCulture);
         return XDocument.Parse(content).Descendants(WmtsNs + "Layer")
             .Single(layer => layer.Element(OwsNs + "Identifier")?.Value == identifier);
     }
@@ -119,9 +117,10 @@ public sealed class WmtsDeclaredDimensionTests : IAsyncLifetime
         {
             _fixture.UpdateV2ResourceName(WebAppFixture.TestLayerId, fixtureName);
             _fixture.MutateV2ResourceObjectMetadata(WebAppFixture.TestLayerId, metadata => metadata with { Title = fixtureName });
+            var layerName = $"{WebAppFixture.TestServiceId}:{fixtureName["cite:".Length..]}";
 
-            var featureInfo = await _fixture.Client.GetAsync(WmtsUrl(TileQuery("GetFeatureInfo", FeatureInfoSuffix)));
-            var layer = await GetCapabilitiesLayerAsync();
+            var featureInfo = await _fixture.Client.GetAsync(WmtsUrl(TileQuery("GetFeatureInfo", FeatureInfoSuffix, layerName)));
+            var layer = await GetCapabilitiesLayerAsync(layerName);
 
             featureInfo.StatusCode.Should().Be(HttpStatusCode.OK, await featureInfo.Content.ReadAsStringAsync());
             layer.Elements(WmtsNs + "InfoFormat").Should().NotBeEmpty();

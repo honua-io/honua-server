@@ -69,8 +69,8 @@ public sealed class Wfs20MaskedFieldSchemaTests(Wfs20MaskedFieldSchemaTestsFixtu
     {
         const string request = """
             <wfs:GetFeature service="WFS" version="2.0.0" count="1" xmlns:wfs="http://www.opengis.net/wfs/2.0">
-              <wfs:Query typeNames="pub-layer-0"/>
-              <wfs:Query typeNames="pub-layer-0"/>
+              <wfs:Query typeNames="Test_Layer"/>
+              <wfs:Query typeNames="Test_Layer"/>
             </wfs:GetFeature>
             """;
         using var content = new StringContent(request, System.Text.Encoding.UTF8, "text/xml");
@@ -84,7 +84,7 @@ public sealed class Wfs20MaskedFieldSchemaTests(Wfs20MaskedFieldSchemaTestsFixtu
     private async Task<string> GetOkAsync(string operation, string extra)
     {
         using var response = await fixture.App.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST={operation}&TYPENAMES=pub-layer-0&COUNT=1{extra}");
+            $"/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST={operation}&TYPENAMES=Test_Layer&COUNT=1{extra}");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return body;

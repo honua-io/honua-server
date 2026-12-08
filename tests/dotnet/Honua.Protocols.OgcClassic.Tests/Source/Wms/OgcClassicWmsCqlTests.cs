@@ -18,7 +18,7 @@ public sealed class OgcClassicWmsCqlTests : IAsyncLifetime
     private const string ExcludedName = "WmsCqlExcludedRow";
     private const string BaseWmsUrl =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0" +
-        "&CRS=CRS:84&BBOX=-123,37,-122,38&WIDTH=64&HEIGHT=64&LAYERS=0";
+        "&CRS=CRS:84&BBOX=-123,37,-122,38&WIDTH=64&HEIGHT=64&LAYERS=" + WebAppFixture.TestOgcLayerName;
 
     private readonly WebAppFixture _fixture = new();
 
@@ -87,7 +87,7 @@ public sealed class OgcClassicWmsCqlTests : IAsyncLifetime
 
     private async Task<(HttpStatusCode Status, string? ContentType, string Body)> GetFeatureInfoHtmlAsync(string cqlFilter)
     {
-        var url = $"{BaseWmsUrl}&REQUEST=GetFeatureInfo&QUERY_LAYERS=0&INFO_FORMAT=text/html&I=32&J=32" +
+        var url = $"{BaseWmsUrl}&REQUEST=GetFeatureInfo&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}&INFO_FORMAT=text/html&I=32&J=32" +
             $"&CQL_FILTER={Uri.EscapeDataString(cqlFilter)}";
         using var response = await _fixture.Client.GetAsync(url);
         return (response.StatusCode, response.Content.Headers.ContentType?.MediaType, await response.Content.ReadAsStringAsync());

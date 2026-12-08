@@ -44,7 +44,7 @@ public sealed partial class LayerPublishingIntegrationTests
             ["odata"] = await copy.AddThroughODataAsync("""{"name":"odata"}""")
         };
         var typeName = await GetAdvertisedWfsTypeNameAsync(copy.LayerId);
-        (await PostWfsTransactionAsync($"<wfs:Insert><{typeName}><honua:name>wfs</honua:name></{typeName}></wfs:Insert>"))
+        (await PostWfsTransactionAsync(typeName, $"<wfs:Insert><{typeName}>{WfsProperty(typeName, "name", "wfs")}</{typeName}></wfs:Insert>"))
             .Should().Contain("<wfs:totalInserted>1</wfs:totalInserted>");
         created["wfs"] = await copy.ReadPublicIdByNameAsync("wfs");
 

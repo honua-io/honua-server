@@ -54,7 +54,7 @@ public sealed class WmtsRuntimeAttributeFeatureInfoTests : IAsyncLifetime
             .Returns(QueryResult<Feature>.Create(1, [Feature.Create(1, null, attributes.ToImmutableDictionary())]));
 
         var service = WebAppFixture.TestServiceId;
-        var layer = WebAppFixture.TestLayerId;
+        var layer = WebAppFixture.TestOgcLayerName;
         var url = route == "restful"
             ? $"/rest/services/{service}/MapServer/WMTS/{layer}/default/WebMercatorQuad/0/0/0/99/41.json"
             : (route == "ogc" ? $"/ogc/services/{service}/wmts" : $"/rest/services/{service}/MapServer/WMTS")

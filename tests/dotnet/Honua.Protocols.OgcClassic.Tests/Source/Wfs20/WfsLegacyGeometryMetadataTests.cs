@@ -27,7 +27,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 [Collection("Database")]
 public sealed class WfsLegacyGeometryMetadataTests
 {
-    private static readonly XNamespace Honua = "http://honua.io/wfs";
+    private static readonly XNamespace FeatureNs = "http://honua.io/wfs/legacy_geometry";
     private static readonly XNamespace Gml = "http://www.opengis.net/gml";
     private static readonly XNamespace Xsd = "http://www.w3.org/2001/XMLSchema";
 
@@ -66,14 +66,14 @@ public sealed class WfsLegacyGeometryMetadataTests
             await AssertGeometryAsync("legacy_explicit", 5004, "Point", [-122.5, 37.5], "shape");
 
             var nullGeometry = await GetFeatureAsync(fixture, version, usePost, "legacy_point", 3);
-            nullGeometry.Descendants(Honua + "legacy_point").Should().ContainSingle();
-            nullGeometry.Descendants(Honua + "geometry").Should().BeEmpty();
-            nullGeometry.Descendants(Honua + "name").Single().Value.Should().Be("Third Feature");
+            nullGeometry.Descendants(FeatureNs + "legacy_point").Should().ContainSingle();
+            nullGeometry.Descendants(FeatureNs + "geometry").Should().BeEmpty();
+            nullGeometry.Descendants(FeatureNs + "name").Single().Value.Should().Be("Third Feature");
 
             // Even when storage contains geometry, a nonspatial resource must not expose it.
             var nonspatial = await GetFeatureAsync(fixture, version, usePost, "legacy_table", 5005);
-            nonspatial.Descendants(Honua + "legacy_table").Should().ContainSingle();
-            nonspatial.Descendants(Honua + "geometry").Should().BeEmpty();
+            nonspatial.Descendants(FeatureNs + "legacy_table").Should().ContainSingle();
+            nonspatial.Descendants(FeatureNs + "geometry").Should().BeEmpty();
             nonspatial.Descendants(Gml + "Point").Should().BeEmpty();
             var tableSchema = await DescribeAsync(fixture, version, usePost, "legacy_table");
             tableSchema.Descendants(Xsd + "element")
@@ -82,9 +82,9 @@ public sealed class WfsLegacyGeometryMetadataTests
             // Adding the missing geometry must not change attribute projection semantics.
             var projected = await GetFeatureAsync(fixture, version, usePost, "legacy_point", 5001, "name");
             queries.Last().ExcludeAttributes.Should().BeFalse();
-            projected.Descendants(Honua + "geometry").Should().BeEmpty();
-            projected.Descendants(Honua + "name").Single().Value.Should().Be("Legacy Point");
-            projected.Descendants(Honua + "objectid").Should().BeEmpty();
+            projected.Descendants(FeatureNs + "geometry").Should().BeEmpty();
+            projected.Descendants(FeatureNs + "name").Single().Value.Should().Be("Legacy Point");
+            projected.Descendants(FeatureNs + "objectid").Should().BeEmpty();
 
             // A declared multi-geometry must keep its advertised homogeneous type.
             await AssertMultiGeometryAsync("legacy_multipoint", 5006, "Point", 2);
@@ -96,36 +96,36 @@ public sealed class WfsLegacyGeometryMetadataTests
             // reject it as unknown.
             var geometryOnly = await GetFeatureAsync(fixture, version, usePost, "legacy_point", 5001, "geometry");
             queries.Last().ExcludeAttributes.Should().BeTrue("geometry-only queries must not fetch attribute columns");
-            geometryOnly.Descendants(Honua + "geometry").Should().ContainSingle()
+            geometryOnly.Descendants(FeatureNs + "geometry").Should().ContainSingle()
                 .Which.Elements(Gml + "Point").Should().ContainSingle();
-            geometryOnly.Descendants(Honua + "name").Should().BeEmpty();
-            geometryOnly.Descendants(Honua + "objectid").Should().BeEmpty();
+            geometryOnly.Descendants(FeatureNs + "name").Should().BeEmpty();
+            geometryOnly.Descendants(FeatureNs + "objectid").Should().BeEmpty();
 
             var geometryAndName = await GetFeatureAsync(
-                fixture, version, usePost, "legacy_point", 5001, "honua:geometry,name");
+                fixture, version, usePost, "legacy_point", 5001, "legacy_geometry:geometry,name");
             queries.Last().ExcludeAttributes.Should().BeFalse("mixed projections still need their attributes");
-            geometryAndName.Descendants(Honua + "geometry").Should().ContainSingle()
+            geometryAndName.Descendants(FeatureNs + "geometry").Should().ContainSingle()
                 .Which.Elements(Gml + "Point").Should().ContainSingle();
-            geometryAndName.Descendants(Honua + "name").Single().Value.Should().Be("Legacy Point");
-            geometryAndName.Descendants(Honua + "objectid").Should().BeEmpty();
+            geometryAndName.Descendants(FeatureNs + "name").Single().Value.Should().Be("Legacy Point");
+            geometryAndName.Descendants(FeatureNs + "objectid").Should().BeEmpty();
 
             // An explicit geometry field keeps resolving through the existing alias path.
             var explicitProjection = await GetFeatureAsync(
                 fixture, version, usePost, "legacy_explicit", 5004, "shape");
             queries.Last().ExcludeAttributes.Should().BeTrue("explicit geometry-only projections also omit attributes");
-            explicitProjection.Descendants(Honua + "shape").Should().ContainSingle();
-            explicitProjection.Descendants(Honua + "objectid").Should().BeEmpty();
+            explicitProjection.Descendants(FeatureNs + "shape").Should().ContainSingle();
+            explicitProjection.Descendants(FeatureNs + "objectid").Should().BeEmpty();
 
             var aliasProjection = await GetFeatureAsync(
                 fixture, version, usePost, "legacy_point", 5001, "shape");
             queries.Last().ExcludeAttributes.Should().BeTrue();
-            aliasProjection.Descendants(Honua + "geometry").Should().ContainSingle();
-            aliasProjection.Descendants(Honua + "name").Should().BeEmpty();
+            aliasProjection.Descendants(FeatureNs + "geometry").Should().ContainSingle();
+            aliasProjection.Descendants(FeatureNs + "name").Should().BeEmpty();
 
             var wildcard = await GetFeatureAsync(fixture, version, usePost, "legacy_point", 5001, "*");
             queries.Last().ExcludeAttributes.Should().BeFalse("wildcards retain all attributes");
-            wildcard.Descendants(Honua + "geometry").Should().ContainSingle();
-            wildcard.Descendants(Honua + "name").Single().Value.Should().Be("Legacy Point");
+            wildcard.Descendants(FeatureNs + "geometry").Should().ContainSingle();
+            wildcard.Descendants(FeatureNs + "name").Single().Value.Should().Be("Legacy Point");
 
             // A nonspatial resource advertises no geometry property, so requesting one
             // must still fail as an unknown property.
@@ -142,17 +142,17 @@ public sealed class WfsLegacyGeometryMetadataTests
                     $"{typeName} must advertise its geometry property");
 
                 var document = await GetFeatureAsync(fixture, version, usePost, typeName, id);
-                var feature = document.Descendants(Honua + typeName).Single();
-                var geometry = feature.Element(Honua + propertyName)?.Element(Gml + geometryType);
+                var feature = document.Descendants(FeatureNs + typeName).Single();
+                var geometry = feature.Element(FeatureNs + propertyName)?.Element(Gml + geometryType);
                 if (geometry is null)
                 {
                     throw new InvalidOperationException($"{version} {typeName} must return the advertised geometry");
                 }
 
-                feature.Elements(Honua + propertyName).Should().ContainSingle();
+                feature.Elements(FeatureNs + propertyName).Should().ContainSingle();
                 if (propertyName != "geometry")
                 {
-                    feature.Elements(Honua + "geometry").Should().BeEmpty();
+                    feature.Elements(FeatureNs + "geometry").Should().BeEmpty();
                 }
 
                 var coordinateElement = version == "1.0.0"
@@ -185,8 +185,8 @@ public sealed class WfsLegacyGeometryMetadataTests
                 };
 
                 var document = await GetFeatureAsync(fixture, version, usePost, typeName, id);
-                var feature = document.Descendants(Honua + typeName).Single();
-                var aggregate = feature.Element(Honua + "geometry")?.Element(Gml + aggregateName);
+                var feature = document.Descendants(FeatureNs + typeName).Single();
+                var aggregate = feature.Element(FeatureNs + "geometry")?.Element(Gml + aggregateName);
                 if (aggregate is null)
                 {
                     throw new InvalidOperationException(
@@ -279,7 +279,7 @@ public sealed class WfsLegacyGeometryMetadataTests
         {
             return await fixture.Client.GetAsync(
                 $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION={version}&TYPENAME={typeName}" +
-                $"&FEATUREID={typeName}.{id}&SRSNAME=urn:ogc:def:crs:EPSG::4326" +
+                $"&FEATUREID=legacy_geometry.{typeName}.{id}&SRSNAME=urn:ogc:def:crs:EPSG::4326" +
                 (propertyName is null ? string.Empty : $"&PROPERTYNAME={propertyName}"));
         }
 
@@ -293,7 +293,7 @@ public sealed class WfsLegacyGeometryMetadataTests
                 xmlns:wfs="http://www.opengis.net/wfs" xmlns:ogc="http://www.opengis.net/ogc">
               <wfs:Query typeName="{typeName}" srsName="urn:ogc:def:crs:EPSG::4326">
                 {property}
-                <ogc:Filter><ogc:FeatureId fid="{typeName}.{id}" /></ogc:Filter>
+                <ogc:Filter><ogc:FeatureId fid="legacy_geometry.{typeName}.{id}" /></ogc:Filter>
               </wfs:Query>
             </wfs:GetFeature>
             """, Encoding.UTF8, "application/xml");

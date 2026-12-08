@@ -58,11 +58,15 @@ def wmts(lane_config: LaneConfig) -> WebMapTileService:
 
 @pytest.fixture(scope="session")
 def wmts_layer(wmts: WebMapTileService, lane_config: LaneConfig) -> str:
-    layer_id = lane_config.raster_layer_id
-    assert layer_id in wmts.contents, (
-        f"WMTS advertises {list(wmts.contents)}, not the configured raster layer {layer_id!r}"
+    title = Features(lane_config.oaf_url).collection(lane_config.raster_layer_id)["title"]
+    for name, layer in wmts.contents.items():
+        if layer.title == title:
+            return name
+    pytest.fail(
+        f"WMTS advertises {list(wmts.contents)}, none of which is the configured raster layer "
+        f"{lane_config.raster_layer_id!r} (OGC API title {title!r})."
     )
-    return layer_id
+    raise AssertionError("unreachable")
 
 
 def _metres_per_unit(crs: str) -> float:
@@ -141,8 +145,7 @@ def protected_wmts(lane_config: LaneConfig) -> WebMapTileService:
     service = os.getenv("HONUA_CERT_RASTER_SERVICE_ID", "cert_auth_raster")
     url = f"{lane_config.base_url}/rest/services/{service}/MapServer/WMTS"
     client = WebMapTileService(url, headers=AuthCredentials.from_environment().headers(AuthMode.API_KEY))
-    layer = os.getenv("HONUA_CERT_RASTER_LAYER_ID", "2010")
-    assert layer in client.contents, f"Protected WMTS did not advertise configured layer {layer}"
+    assert len(client.contents) == 1, f"Protected WMTS advertised {list(client.contents)}, not one layer"
     return client
 
 
@@ -171,7 +174,7 @@ def _protected_tile_request(prototype: WebMapTileService, headers: dict[str, str
     operation.methods = methods
     client.operations = [operation if item.name == "GetTile" else item for item in prototype.operations]
     assert client.restonly is (encoding == "rest")
-    layer = os.getenv("HONUA_CERT_RASTER_LAYER_ID", "2010")
+    layer = next(iter(prototype.contents))
     row, column = fixture_tile("WebMercatorQuad", 5)
     arguments = {"layer": layer, "style": "default", "format": "image/png",
                  "tilematrixset": "WebMercatorQuad", "tilematrix": "5", "row": row, "column": column}

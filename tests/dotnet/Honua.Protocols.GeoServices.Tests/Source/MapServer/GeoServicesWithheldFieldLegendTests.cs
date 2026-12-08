@@ -34,7 +34,7 @@ public sealed class GeoServicesWithheldFieldLegendTests(GeoServicesWithheldField
     {
         using var response = await _app.Client.GetAsync(
             "/rest/services/test/MapServer/WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0" +
-            $"&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png&WIDTH={SwatchSize}&HEIGHT={SwatchSize}");
+            $"&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png&WIDTH={SwatchSize}&HEIGHT={SwatchSize}");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
 

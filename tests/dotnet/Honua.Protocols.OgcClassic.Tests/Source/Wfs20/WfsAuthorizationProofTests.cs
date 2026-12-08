@@ -27,13 +27,13 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
 {
     private static readonly XNamespace Wfs = "http://www.opengis.net/wfs/2.0";
     private static readonly XNamespace Gml = "http://www.opengis.net/gml/3.2";
-    private static readonly XNamespace HonuaNs = "http://honua.io/wfs";
+    private static readonly XNamespace FeatureNs = WebAppFixture.TestWfsNamespaceUri;
     private static readonly XNamespace Ows = "http://www.opengis.net/ows/1.1";
 
-    private const string ReadProtectedType = "pub-layer-0";
+    private const string ReadProtectedType = "Test_Layer";
 
-    private const string WriteType = "pub-layer-1";
-    private const string TargetFeature = WriteType + ".101";
+    private const string WriteType = "Related_Test_Layer_1";
+    private const string TargetFeature = WebAppFixture.TestServiceId + "." + WriteType + ".101";
     private const int WriteLayerId = 1;
     private const int SeededWriteFeatureCount = 4;
     private const string MutatedName = "changed-by-wfs";
@@ -172,7 +172,7 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
         var after = await ReadFeaturesAsync(reader);
         after.Should().HaveCount(SeededWriteFeatureCount + 1);
         after.SelectMany(static member => member.Elements())
-            .Select(static feature => feature.Element(HonuaNs + "name")?.Value)
+            .Select(static feature => feature.Element(FeatureNs + "name")?.Value)
             .Should().Contain(MutatedName);
     }
 
@@ -234,12 +234,12 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
         // policy at work rather than a broken document.
         const string capabilitiesUrl = "/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0";
         var deniedCapabilities = XDocument.Parse(await denied.GetStringAsync(capabilitiesUrl));
-        FeatureTypeNames(deniedCapabilities).Should().NotContain($"honua:{ReadProtectedType}");
-        FeatureTypeNames(deniedCapabilities).Should().Contain($"honua:{WriteType}",
+        FeatureTypeNames(deniedCapabilities).Should().NotContain($"test:{ReadProtectedType}");
+        FeatureTypeNames(deniedCapabilities).Should().Contain($"test:{WriteType}",
             "only the read-protected type is withheld");
 
         var allowedCapabilities = XDocument.Parse(await reader.GetStringAsync(capabilitiesUrl));
-        FeatureTypeNames(allowedCapabilities).Should().Contain($"honua:{ReadProtectedType}");
+        FeatureTypeNames(allowedCapabilities).Should().Contain($"test:{ReadProtectedType}");
     }
 
     private static string FeatureUrl(string typeName) =>
@@ -273,7 +273,7 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
     private static string? NameOf(IEnumerable<XElement> members, string gmlId) => members
         .SelectMany(static member => member.Elements())
         .SingleOrDefault(feature => feature.Attribute(Gml + "id")?.Value == gmlId)
-        ?.Element(HonuaNs + "name")?.Value;
+        ?.Element(FeatureNs + "name")?.Value;
 
     private static string[] Untargeted(IEnumerable<XElement> members) => members
         .Where(static member => !member.ToString().Contains(TargetFeature, StringComparison.Ordinal))
@@ -286,13 +286,13 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
         var operation = action switch
         {
             "Insert" =>
-                $"<wfs:Insert><honua:{WriteType}><honua:name>{MutatedName}</honua:name></honua:{WriteType}></wfs:Insert>",
+                $"<wfs:Insert><test:{WriteType}><test:name>{MutatedName}</test:name></test:{WriteType}></wfs:Insert>",
             "Update" =>
                 $"<wfs:Update typeName=\"{WriteType}\"><wfs:Property><wfs:ValueReference>name</wfs:ValueReference>" +
                 $"<wfs:Value>{MutatedName}</wfs:Value></wfs:Property>{filter}</wfs:Update>",
             "Replace" =>
-                $"<wfs:Replace><honua:{WriteType} gml:id=\"{TargetFeature}\"><honua:name>{MutatedName}</honua:name>" +
-                $"</honua:{WriteType}>{filter}</wfs:Replace>",
+                $"<wfs:Replace><test:{WriteType} gml:id=\"{TargetFeature}\"><test:name>{MutatedName}</test:name>" +
+                $"</test:{WriteType}>{filter}</wfs:Replace>",
             "Delete" => $"<wfs:Delete typeName=\"{WriteType}\">{filter}</wfs:Delete>",
             _ => throw new ArgumentOutOfRangeException(nameof(action))
         };
@@ -300,7 +300,7 @@ public sealed class WfsAuthorizationProofTests : IAsyncLifetime
         return new StringContent(
             "<wfs:Transaction service=\"WFS\" version=\"2.0.0\" " +
             "xmlns:wfs=\"http://www.opengis.net/wfs/2.0\" xmlns:fes=\"http://www.opengis.net/fes/2.0\" " +
-            "xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:honua=\"http://honua.io/wfs\">" +
+            "xmlns:gml=\"http://www.opengis.net/gml/3.2\" xmlns:test=\"http://honua.io/wfs/test\">" +
             operation +
             "</wfs:Transaction>",
             Encoding.UTF8,

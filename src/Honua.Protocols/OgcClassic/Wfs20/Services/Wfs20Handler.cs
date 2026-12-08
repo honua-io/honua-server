@@ -45,6 +45,7 @@ internal sealed partial class Wfs20Handler
 {
     private const string FeatureNamespacePrefix = "honua";
     private const string FeatureNamespaceUri = "http://honua.io/wfs";
+    private const string ServiceNamespaceUriPrefix = FeatureNamespaceUri + "/";
     private const string GetFeatureByIdStoredQueryId = "urn:ogc:def:query:OGC-WFS::GetFeatureById";
     private const string GetFeatureByIdStoredQueryUri = "http://www.opengis.net/def/query/OGC-WFS/0/GetFeatureById";
     private const string WfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression";
@@ -246,7 +247,7 @@ internal sealed partial class Wfs20Handler
         await EnsureServableBboxCrsAsync(spatialFilter, resource, cancellationToken).ConfigureAwait(false);
         var resourceIds = ParseResourceIds(
             normalizedResourceId,
-            descriptor.LocalName,
+            descriptor,
             enforceResourceIdTypeMatch,
             requireResourceIdQualifier);
         sqlFilter = resourceIds.MatchesNothing
@@ -646,7 +647,7 @@ internal sealed partial class Wfs20Handler
 
     private static ResourceIdResolution ParseResourceIds(
         string? resourceId,
-        string localTypeName,
+        WfsFeatureTypeDescriptor queriedType,
         bool enforceTypeMatch,
         bool requireTypeQualifier)
     {
@@ -655,56 +656,16 @@ internal sealed partial class Wfs20Handler
             return new ResourceIdResolution(null, false);
         }
 
+        var rules = new ResourceIdRules(enforceTypeMatch, requireTypeQualifier);
         var ids = ImmutableArray.CreateBuilder<long>();
         var sawCandidate = false;
         foreach (var rawResourceId in resourceId.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             sawCandidate = true;
-            var candidate = rawResourceId;
-            var prefix = string.Empty;
-            var lastDot = candidate.LastIndexOf('.');
-            if (lastDot >= 0 && lastDot < candidate.Length - 1)
+            if (ParseFeatureId(rawResourceId, queriedType, rules) is { } parsed)
             {
-                prefix = candidate[..lastDot];
-                candidate = candidate[(lastDot + 1)..];
+                ids.Add(parsed);
             }
-
-            if (prefix.Length > 0 &&
-                !FilterExpressionHelpers.NormalizeIdentifier(prefix).Equals(localTypeName, StringComparison.Ordinal))
-            {
-                if (enforceTypeMatch)
-                {
-                    throw new WfsQueryException(
-                        "InvalidParameterValue",
-                        $"resourceId '{rawResourceId}' does not match queried feature type '{localTypeName}'.",
-                        Wfs20Utilities.ParameterNames.ResourceId);
-                }
-
-                continue;
-            }
-
-            if (prefix.Length == 0 && requireTypeQualifier)
-            {
-                throw new WfsQueryException(
-                    "InvalidParameterValue",
-                    $"resourceId '{rawResourceId}' must be qualified when multiple feature types are requested.",
-                    Wfs20Utilities.ParameterNames.ResourceId);
-            }
-
-            if (!long.TryParse(candidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-            {
-                if (prefix.Length == 0)
-                {
-                    continue;
-                }
-
-                throw new WfsQueryException(
-                    "InvalidParameterValue",
-                    $"resourceId '{rawResourceId}' is malformed.",
-                    Wfs20Utilities.ParameterNames.ResourceId);
-            }
-
-            ids.Add(parsed);
         }
 
         if (ids.Count > 0)
@@ -713,6 +674,48 @@ internal sealed partial class Wfs20Handler
         }
 
         return new ResourceIdResolution(null, sawCandidate);
+    }
+
+    // An id qualified for the queried type is "<service>.<layer>.<id>" under the longest matching type prefix;
+    // any other dotted id names another type.
+    private readonly record struct ResourceIdRules(bool EnforceTypeMatch, bool RequireTypeQualifier);
+
+    private static long? ParseFeatureId(
+        string rawFeatureId,
+        WfsFeatureTypeDescriptor queriedType,
+        ResourceIdRules rules)
+    {
+        var qualifiedForType = queriedType.OwnsFeatureId(rawFeatureId);
+        if (!qualifiedForType && rawFeatureId.Contains('.', StringComparison.Ordinal))
+        {
+            return rules.EnforceTypeMatch
+                ? throw new WfsQueryException(
+                    "InvalidParameterValue",
+                    $"resourceId '{rawFeatureId}' does not match queried feature type '{queriedType.QualifiedName}'.",
+                    Wfs20Utilities.ParameterNames.ResourceId)
+                : null;
+        }
+
+        if (!qualifiedForType && rules.RequireTypeQualifier)
+        {
+            throw new WfsQueryException(
+                "InvalidParameterValue",
+                $"resourceId '{rawFeatureId}' must be qualified when multiple feature types are requested.",
+                Wfs20Utilities.ParameterNames.ResourceId);
+        }
+
+        var candidate = qualifiedForType ? rawFeatureId[queriedType.FeatureIdPrefix.Length..] : rawFeatureId;
+        if (long.TryParse(candidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return parsed;
+        }
+
+        return qualifiedForType
+            ? throw new WfsQueryException(
+                "InvalidParameterValue",
+                $"resourceId '{rawFeatureId}' is malformed.",
+                Wfs20Utilities.ParameterNames.ResourceId)
+            : null;
     }
 
     private static int? ParseSrid(string? srsName)
@@ -944,7 +947,7 @@ internal sealed partial class Wfs20Handler
     {
         var typeNames = request.PagingTypeNames is { Count: > 0 }
             ? request.PagingTypeNames
-            : request.SelectedTypes.Select(descriptor => descriptor.LocalName).ToArray();
+            : request.SelectedTypes.Select(descriptor => descriptor.QualifiedName).ToArray();
         var queryParts = new List<string>
         {
             $"SERVICE={Uri.EscapeDataString(Wfs20Utilities.ServiceType)}",
@@ -1020,6 +1023,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteStartElement("wfs", "FeatureCollection", Wfs20Utilities.WfsNamespace);
             writer.WriteAttributeString("xmlns", "gml", null, Wfs20Utilities.GmlNamespace);
             writer.WriteAttributeString("xmlns", FeatureNamespacePrefix, null, FeatureNamespaceUri);
+            WriteFeatureTypeNamespaces(writer, planSet.Plans.Select(static plan => plan.Descriptor));
             writer.WriteAttributeString("xmlns", "xsi", null, Wfs20Utilities.XsiNamespace);
             writer.WriteAttributeString("timeStamp", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
             writer.WriteAttributeString("numberMatched", planSet.TotalMatched.ToString(CultureInfo.InvariantCulture));
@@ -1533,7 +1537,7 @@ internal sealed partial class Wfs20Handler
     }
 
     private static string BuildFeatureId(WfsFeatureTypeDescriptor descriptor, long featureId)
-        => $"{descriptor.LocalName}.{featureId.ToString(CultureInfo.InvariantCulture)}";
+        => descriptor.FeatureIdPrefix + featureId.ToString(CultureInfo.InvariantCulture);
 
     private GeoJsonFeature CreateGeoJsonFeature(
         EncodedGeoJsonFeature feature,
@@ -2052,6 +2056,17 @@ internal sealed partial class Wfs20Handler
         MetadataV2GraphSnapshot Snapshot)
     {
         public PublicationEditStore? EditStore { get; set; }
+
+        public string FeatureIdPrefix => $"{NamespacePrefix}.{LocalName}.";
+
+        // Feature id prefixes of other types that extend this one, such as "roads.a.b." for "roads.a.";
+        // an id under one of them belongs to that type.
+        public ImmutableArray<string> LongerFeatureIdPrefixes { get; init; } = [];
+
+        public bool OwnsFeatureId(string featureId)
+            => featureId.StartsWith(FeatureIdPrefix, StringComparison.Ordinal)
+                && !LongerFeatureIdPrefixes.Any(prefix => featureId.Length > prefix.Length
+                    && featureId.StartsWith(prefix, StringComparison.Ordinal));
 
         // The encoding the deployer declared for the resource under extensions.wfs.
         public WfsDeclaredEncoding Declared { get; init; } = WfsDeclaredEncoding.None;

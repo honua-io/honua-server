@@ -101,12 +101,12 @@ def test_core_analyst_read_authenticated_matches_anonymous_baseline(
             }
             protected_type = protected.pop()
             actual = pyogrio.read_dataframe(dsn, layer=protected_type, use_arrow=True)
-        # GML IDs include the distinct mirror layer name and allocated object ID.
+        # GML IDs hold the service, the distinct mirror layer name and the allocated object ID.
         # Validate both wire identities separately; parity uses canonical uid.
         for frame, type_name in ((baseline, wfs_typename), (actual, protected_type)):
             assert frame["gml_id"].is_unique
             assert frame["gml_id"].tolist() == [
-                f"{type_name.split(':')[-1]}.{object_id}"
+                f"{type_name.replace(':', '.')}.{object_id}"
                 for object_id in frame["objectid"]
             ]
 

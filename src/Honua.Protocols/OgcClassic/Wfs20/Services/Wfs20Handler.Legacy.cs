@@ -63,14 +63,12 @@ internal sealed partial class Wfs20Handler
         return DeclareFeatureNamespaces(capabilities, descriptors);
     }
 
-    // Adds the xmlns attributes for feature namespaces declared in resource metadata next to the
-    // server namespace on the root element, so the qualified feature type names resolve.
+    // Adds the xmlns attributes for the feature type namespaces next to the server namespace on
+    // the root element, so the qualified feature type names resolve.
     private static string DeclareFeatureNamespaces(string capabilities, IEnumerable<WfsFeatureTypeDescriptor> descriptors)
     {
         var attributes = new StringBuilder();
-        foreach (var descriptor in descriptors
-            .Where(static descriptor => descriptor.Declared.NamespacePrefix is not null)
-            .DistinctBy(static descriptor => descriptor.NamespacePrefix))
+        foreach (var descriptor in descriptors.DistinctBy(static descriptor => descriptor.NamespacePrefix))
         {
             attributes.Append(" xmlns:").Append(descriptor.NamespacePrefix)
                 .Append("=\"").Append(XmlEscape(descriptor.NamespaceUri)).Append('"');
@@ -576,7 +574,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteStartElement("wfs", "FeatureCollection", LegacyWfsNamespace);
             writer.WriteAttributeString("xmlns", "gml", null, GmlLegacyNamespace);
             writer.WriteAttributeString("xmlns", FeatureNamespacePrefix, null, FeatureNamespaceUri);
-            WriteDeclaredNamespaces(writer, queryResults.Select(entry => entry.Plan.Descriptor));
+            WriteFeatureTypeNamespaces(writer, queryResults.Select(entry => entry.Plan.Descriptor));
 
             writer.WriteAttributeString("xmlns", "xsi", null, Wfs20Utilities.XsiNamespace);
             writer.WriteAttributeString(

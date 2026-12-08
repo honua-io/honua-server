@@ -20,7 +20,7 @@ public sealed class WmsSharedCacheTests : OgcClassicAuthorizationProofTestBase
     private const string TileCacheControl =
         "public, max-age=60, s-maxage=300, stale-while-revalidate=60, stale-if-error=86400";
     private const string GetMapQuery =
-        "&REQUEST=GetMap&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&FORMAT=image/png&LAYERS=0";
+        "&REQUEST=GetMap&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&FORMAT=image/png&LAYERS=" + WebAppFixture.TestOgcLayerName;
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wms13)]
@@ -64,7 +64,7 @@ public sealed class WmsSharedCacheTests : OgcClassicAuthorizationProofTestBase
 
         using var response = await Fixture.Client.GetAsync(
             WmsEndpoint +
-            "&REQUEST=GetFeatureInfo&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&LAYERS=0&QUERY_LAYERS=0&INFO_FORMAT=text/plain&I=32&J=32");
+            $"&REQUEST=GetFeatureInfo&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&LAYERS={WebAppFixture.TestOgcLayerName}&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}&INFO_FORMAT=text/plain&I=32&J=32");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl!.ToString().Should().Be(
@@ -121,7 +121,7 @@ public sealed class WmsSharedCacheTests : OgcClassicAuthorizationProofTestBase
 
         using var response = await Fixture.Client.GetAsync(
             WmtsEndpoint +
-            "&REQUEST=GetTile&LAYER=0&STYLE=default&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&FORMAT=image/png");
+            $"&REQUEST=GetTile&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&FORMAT=image/png");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl!.ToString().Should().Be(TileCacheControl);
@@ -137,7 +137,7 @@ public sealed class WmsSharedCacheTests : OgcClassicAuthorizationProofTestBase
         ConfigurePublicService();
 
         using var response = await Fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS/{WebAppFixture.TestLayerId}/default/WebMercatorQuad/0/0/0.png");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS/{WebAppFixture.TestOgcLayerName}/default/WebMercatorQuad/0/0/0.png");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Headers.CacheControl!.ToString().Should().Be(TileCacheControl);

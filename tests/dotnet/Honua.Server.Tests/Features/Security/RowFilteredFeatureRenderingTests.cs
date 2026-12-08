@@ -20,7 +20,7 @@ public sealed class RowFilteredFeatureRenderingTests : IAsyncLifetime
     private const string Extent = "-123,37,-122,38";
     private const string WmsGetMap =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-        $"&CRS=CRS:84&BBOX={Extent}&WIDTH=64&HEIGHT=64&LAYERS=0&STYLES=&FORMAT=image/png";
+        $"&CRS=CRS:84&BBOX={Extent}&WIDTH=64&HEIGHT=64&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png";
     private const string MapServerExport =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox={Extent}&bboxSR=4326" +
         "&size=64,64&format=png&transparent=false&layers=show:0&f=image";
