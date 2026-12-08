@@ -25,7 +25,7 @@ public sealed class IngestDatasetProposalDescriptionTests
         });
 
         description.Kind.Should().Be(OperationClass.DataImport);
-        description.Summary.Should().Be("Create table \"parcels\" from inline GeoJSON data: 2 rows, 3 fields, source CRS as detected.");
+        description.Summary.Should().Be("Import into new table \"parcels\" from inline GeoJSON data: 2 rows, 3 fields, source CRS as detected.");
     }
 
     [UnitTest]
@@ -50,7 +50,7 @@ public sealed class IngestDatasetProposalDescriptionTests
     {
         var description = Describe(new { format = "geojson", datasetName = "broken", data = "{not json" });
 
-        description.Summary.Should().Be("Create table \"broken\" from inline GeoJSON data: source CRS as detected.");
+        description.Summary.Should().Be("Import into new table \"broken\" from inline GeoJSON data: source CRS as detected.");
     }
 
     [UnitTest]
@@ -58,7 +58,7 @@ public sealed class IngestDatasetProposalDescriptionTests
     {
         var description = Describe(new { format = "csv", datasetName = "x\" now. No data changes", data = "a\n1\n" });
 
-        description.Summary.Should().StartWith("Create table \"x\\\" now. No data changes\" from inline CSV data");
+        description.Summary.Should().StartWith("Import into new table \"x\\\" now. No data changes\" from inline CSV data");
     }
 
     [UnitTest]
@@ -66,7 +66,7 @@ public sealed class IngestDatasetProposalDescriptionTests
     {
         var description = Describe(new { format = "csv", datasetName = "notes", data = "id,text\n1,\"a,\nb\"\n" });
 
-        description.Summary.Should().Be("Create table \"notes\" from inline CSV data: source CRS as detected.");
+        description.Summary.Should().Be("Import into new table \"notes\" from inline CSV data: source CRS as detected.");
     }
 
     private static McpProposalDescription Describe(object arguments)

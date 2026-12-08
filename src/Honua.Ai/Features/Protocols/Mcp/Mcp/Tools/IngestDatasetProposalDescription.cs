@@ -8,7 +8,7 @@ using Honua.Core.Features.Guardrails.Domain;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-// "Create table parcels from inline GeoJSON data: 25 rows, 4 fields, EPSG:4326."
+// 'Import into new table "parcels" from inline GeoJSON data: 25 rows, 4 fields, EPSG:4326.'
 internal static class IngestDatasetProposalDescription
 {
     public static McpProposalDescription Describe(JsonElement arguments)
@@ -47,7 +47,7 @@ internal static class IngestDatasetProposalDescription
     {
         "append" => $"Append rows to table {ApprovalSummaryText.Quote(table)}",
         "replace" => $"Replace every row of table {ApprovalSummaryText.Quote(table)}",
-        _ => $"Create table {ApprovalSummaryText.Quote(table)}",
+        _ => $"Import into new table {ApprovalSummaryText.Quote(table)}",
     };
 
     private static string Count(int value, string noun)

@@ -35,7 +35,7 @@ public sealed class McpJobToolProposalDescriptionTests
             .DescribeProposal(Arguments(new { jobId = "job-7", artifactId = "result", table = "buffers", targetSrid = (int?)null }));
 
         description.Should().Be(new McpProposalDescription(
-            OperationClass.DataImport, "Create table \"buffers\" from artifact \"result\" of job \"job-7\"."));
+            OperationClass.DataImport, "Import into new table \"buffers\" from artifact \"result\" of job \"job-7\"."));
     }
 
     [UnitTest]

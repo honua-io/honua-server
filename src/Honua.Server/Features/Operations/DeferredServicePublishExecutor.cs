@@ -122,14 +122,13 @@ internal sealed class DeferredServicePublishExecutor(IServiceProvider services)
             : null;
         executor = new ServicePublishExecutor(
             publishingService!,
-            connectionResolver!,
+            new ServicePublishConnections(connectionResolver!, services.GetService<ISecureConnectionRegistry>()),
             graphProvider!,
             clock!,
             services.GetService<IMcpNotificationPublisher>(),
             services.GetService<ILayerPublishJobs>(),
             services.GetService<IPublishedServiceStore>(),
-            sourceProof,
-            services.GetService<ISecureConnectionRegistry>());
+            sourceProof);
         unavailable = null;
         return true;
     }

@@ -16,7 +16,7 @@ public sealed class AdminOperationReviewSummaryTests
     [UnitTest]
     public void Summary_NamesTheTargetsAsQuotedValues()
     {
-        var plan = Review(new Dictionary<string, string?>(StringComparer.Ordinal) { ["storageLayerId"] = "15" }, serviceName: "parcels");
+        var plan = Review(DeleteLayer(new Dictionary<string, string?>(StringComparer.Ordinal) { ["storageLayerId"] = "15" }) with { ServiceName = "parcels" });
 
         plan.Summary.Should().Be("Delete Layer: service \"parcels\", storageLayerId \"15\".");
     }
@@ -24,12 +24,12 @@ public sealed class AdminOperationReviewSummaryTests
     [UnitTest]
     public void Summary_LeavesOutSecretsUrlsAndReferences()
     {
-        var plan = Review(new Dictionary<string, string?>(StringComparer.Ordinal)
+        var plan = Review(DeleteLayer(new Dictionary<string, string?>(StringComparer.Ordinal)
         {
             ["apiToken"] = "tok-1",
             ["endpoint"] = "https://example.test/hook",
             ["secretReference"] = "vault/db",
-        });
+        }));
 
         plan.Summary.Should().Be("Delete Layer.");
     }
@@ -37,22 +37,21 @@ public sealed class AdminOperationReviewSummaryTests
     [UnitTest]
     public void Summary_DryRun_SaysItIsAPreview()
     {
-        var plan = Review(new Dictionary<string, string?>(StringComparer.Ordinal) { ["storageLayerId"] = "15" }, dryRun: true);
+        var plan = Review(DeleteLayer(new Dictionary<string, string?>(StringComparer.Ordinal) { ["storageLayerId"] = "15" }) with { DryRun = true });
 
         plan.Summary.Should().Be("Preview: Delete Layer: storageLayerId \"15\".");
     }
 
-    private static OperationProposalPlan Review(
-        IReadOnlyDictionary<string, string?> parameters, string? serviceName = null, bool dryRun = false)
+    private static OperationRequest DeleteLayer(IReadOnlyDictionary<string, string?> parameters) => new()
+    {
+        OperationId = "admin.layer.delete",
+        Parameters = new Dictionary<string, string?>(parameters, StringComparer.Ordinal),
+    };
+
+    private static OperationProposalPlan Review(OperationRequest request)
         => AdminOperationReview.Create(
-            Descriptor(parameters.Keys),
-            new OperationRequest
-            {
-                OperationId = "admin.layer.delete",
-                ServiceName = serviceName,
-                DryRun = dryRun,
-                Parameters = new Dictionary<string, string?>(parameters, StringComparer.Ordinal),
-            },
+            Descriptor(request.Parameters.Keys),
+            request,
             new OperationPolicyContext { OperationInstanceId = "opinst-1", CorrelationId = "corr-1", PrincipalId = "operator-1" },
             "DELETE",
             "/layers/15",

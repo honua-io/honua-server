@@ -39,7 +39,7 @@ public sealed class ServicePublishMetadataPinTests
                 MetadataRevision = 8,
             });
         _executor = new ServicePublishExecutor(
-            _publishing, Substitute.For<ISecureConnectionResolver>(), Substitute.For<IMetadataV2GraphProvider>(),
+            _publishing, new ServicePublishConnections(Substitute.For<ISecureConnectionResolver>()), Substitute.For<IMetadataV2GraphProvider>(),
             TimeProvider.System);
     }
 
@@ -119,7 +119,7 @@ public sealed class ServicePublishMetadataPinTests
                 Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromException<LayerPublishAdmission>(LayerPublicationBaseChanged.Create()));
         var executor = new ServicePublishExecutor(
-            _publishing, Substitute.For<ISecureConnectionResolver>(), Substitute.For<IMetadataV2GraphProvider>(),
+            _publishing, new ServicePublishConnections(Substitute.For<ISecureConnectionResolver>()), Substitute.For<IMetadataV2GraphProvider>(),
             TimeProvider.System, jobs: jobs);
 
         var handle = await executor.SubmitAsync(PinnedReplay(), Context() with { ApprovedProposalId = "proposal-1" },

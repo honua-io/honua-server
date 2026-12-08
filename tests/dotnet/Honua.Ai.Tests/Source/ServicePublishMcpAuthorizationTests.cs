@@ -78,7 +78,7 @@ public sealed class ServicePublishMcpAuthorizationTests
             .Returns("Host=localhost;Database=test");
         var invoker = new ExecutorInvoker(new ServicePublishExecutor(
             publishing,
-            resolver,
+            new ServicePublishConnections(resolver),
             graphProvider,
             TimeProvider.System));
         var httpContext = CreateContext(principal, authorization, gate, invoker);

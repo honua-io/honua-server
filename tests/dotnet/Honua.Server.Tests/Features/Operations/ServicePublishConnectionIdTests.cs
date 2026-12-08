@@ -3,6 +3,7 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Security.Abstractions;
@@ -19,6 +20,8 @@ public sealed class ServicePublishConnectionIdTests
     private static readonly Guid ImportedDataId = Guid.Parse("2a7c9e14-5b3d-4f60-8e21-9d4b6c0f3a85");
 
     private readonly ISecureConnectionRegistry _registry = Substitute.For<ISecureConnectionRegistry>();
+    private readonly ISecureConnectionResolver _resolver = Substitute.For<ISecureConnectionResolver>();
+    private readonly ILayerPublishingService _publishing = Substitute.For<ILayerPublishingService>();
     private readonly ServicePublishExecutor _executor;
 
     public ServicePublishConnectionIdTests()
@@ -26,11 +29,10 @@ public sealed class ServicePublishConnectionIdTests
         _registry.GetConnectionByNameAsync("Imported data", Arg.Any<CancellationToken>())
             .Returns(new DataConnection { Name = "Imported data", ConnectionId = ImportedDataId, IsActive = true });
         _executor = new ServicePublishExecutor(
-            Substitute.For<ILayerPublishingService>(),
-            Substitute.For<ISecureConnectionResolver>(),
+            _publishing,
+            new ServicePublishConnections(_resolver, _registry),
             Substitute.For<IMetadataV2GraphProvider>(),
-            TimeProvider.System,
-            connectionRegistry: _registry);
+            TimeProvider.System);
     }
 
     [UnitTest]
@@ -62,6 +64,18 @@ public sealed class ServicePublishConnectionIdTests
 
         validation.IsValid.Should().BeFalse();
         validation.Messages.Should().ContainSingle().Which.Should().Contain("'no such connection' is not a registered connection");
+    }
+
+    [UnitTest]
+    public async Task ValidateAsync_RegisteredConnectionName_ValidatesAgainstThatConnection()
+    {
+        _resolver.ResolveConnectionStringAsync(ImportedDataId, Arg.Any<CancellationToken>()).Returns("Host=imported");
+        _publishing.ValidateTableForPublishAsync("Host=imported", Arg.Any<TablePublishValidationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new TablePublishValidationResult { IsValid = true, Status = "valid", Schema = "public", Table = "parcels", ServiceName = "parcels" });
+
+        var validation = await _executor.ValidateAsync(Request("Imported data"), CancellationToken.None);
+
+        validation.IsValid.Should().BeTrue(string.Join("; ", validation.Messages));
     }
 
     private static OperationRequest Request(string connectionKey) => new()

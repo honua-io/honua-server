@@ -42,7 +42,7 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
                 ? $", stored as EPSG:{targetSrid.ToString(CultureInfo.InvariantCulture)}"
                 : string.Empty;
         return new(OperationClass.DataImport,
-            $"Create table {table} from artifact {artifact} of job {ApprovalSummaryText.Quote(SourceJobId(arguments))}{srid}.");
+            $"Import into new table {table} from artifact {artifact} of job {ApprovalSummaryText.Quote(SourceJobId(arguments))}{srid}.");
     }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
