@@ -13,7 +13,10 @@ pass rate for each protocol on `trunk`?" It exists so that number has one addres
 
 Every row is backed by a run of the CITE Evidence Report workflow. It runs on a
 weekly schedule, on `v*.*.*` release tags, for release candidates, and on manual
-dispatch, and it fails if any suite regresses or this page goes stale.
+dispatch, and it fails if any suite regresses. Each run uploads a `cite.json`
+receipt naming the server image digest, the source commit and every suite's
+counts. Whether this page is stale is reported in the receipt and as a warning,
+apart from the verdict; the nightly refresh pull request brings it up to date.
 
 ## Current Per-Protocol Status
 

@@ -59,6 +59,7 @@ jobs:
       id-token: write
     outputs:
       suites_green: ${{ steps.verdict.outcome == 'success' }}
+      status_page_fresh: ${{ steps.freshness.outputs.fresh }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -331,9 +332,47 @@ jobs:
           fi
           echo "All CITE suites passed: $totals."
 
-      - name: Assert CITE status freshness
+      # Freshness is its own signal: a stale docs/cite-status.md is the refresh pull request's
+      # job (nightly-outcome below), not a conformance failure, so it never fails the run.
+      - name: Check CITE status page freshness
+        id: freshness
         if: always()
-        run: scripts/ci/check-cite-status-freshness.sh docs/cite-status.md
+        run: |
+          if scripts/ci/check-cite-status-freshness.sh docs/cite-status.md; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::docs/cite-status.md is stale. The conformance verdict above is unaffected; the nightly status refresh pull request updates the page."
+          fi
+
+      - name: Write the CITE receipt
+        id: receipt
+        if: always()
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATUS_PAGE_FRESH: ${{ steps.freshness.outputs.fresh || 'false' }}
+          VERDICT_OUTCOME: ${{ steps.verdict.outcome }}
+        run: |
+          set -euo pipefail
+          image=(--image "${SERVER_IMAGE}")
+          if [[ -z "${SERVER_IMAGE}" ]]; then
+            image=(--image-id "$(docker image inspect honua-server:latest --format '{{.Id}}')")
+          fi
+          python3 scripts/ci/cite-receipt.py --summary artifacts/cite-evidence/conformance-summary.json \
+            --output artifacts/cite-receipt/cite.json --source-sha "${SOURCE_SHA}" --run-url "${RUN_URL}" \
+            "${image[@]}" --verdict-outcome "${VERDICT_OUTCOME}" --status-page-fresh "${STATUS_PAGE_FRESH}" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the CITE receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cite-receipt-${{ github.run_number }}
+          path: artifacts/cite-receipt/cite.json
+          retention-days: 90
+          if-no-files-found: warn
 
       - name: Upload reviewed CITE status snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
