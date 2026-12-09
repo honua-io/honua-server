@@ -218,6 +218,14 @@ class WorkflowTests(unittest.TestCase):
         track = steps["Open or update the failure tracking issue"]
         self.assertEqual(track["if"], "needs.evidence.outputs.suites_green != 'true'")
         self.assertIn("track-failure", track["run"])
+        self.assertIn("git push --quiet origin HEAD:refs/heads/ci/cite-status-refresh", refresh["run"])
+
+    def test_issue_steps_fail_when_the_outcome_script_fails(self):
+        steps = {step.get("name"): step for step in self.outcome["steps"]}
+        for name in ("Close the failure tracking issue", "Open or update the failure tracking issue"):
+            with self.subTest(step=name):
+                self.assertIn("| tee", steps[name]["run"])
+                self.assertTrue(steps[name]["run"].startswith("set -euo pipefail\n"))
 
 
 if __name__ == "__main__":

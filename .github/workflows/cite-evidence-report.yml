@@ -445,7 +445,7 @@ jobs:
             git add docs/cite-status.md
             git_as_owner commit --quiet -m "docs(cite): refresh CITE status from nightly evidence run ${GITHUB_RUN_ID}"
           fi
-          git push --quiet origin "HEAD:refs/heads/${branch}"
+          git push --quiet origin HEAD:refs/heads/ci/cite-status-refresh
           totals="$(jq -r '.totals | "\(.passed)/\(.totalTests) assertions across \(.suites) suites"' artifacts/cite-evidence/conformance-summary.json)"
           body="$(mktemp)"
           {
@@ -468,7 +468,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 scripts/ci/cite-nightly-outcome.py close-failure --run-url "${RUN_URL}" | tee -a "${GITHUB_STEP_SUMMARY}"
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/cite-nightly-outcome.py close-failure --run-url "${RUN_URL}" | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Open or update the failure tracking issue
         if: needs.evidence.outputs.suites_green != 'true'
@@ -476,5 +478,6 @@ jobs:
           GH_TOKEN: ${{ steps.bot.outputs.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          set -euo pipefail
           python3 scripts/ci/cite-nightly-outcome.py track-failure --evidence artifacts/cite-evidence --run-url "${RUN_URL}" \
             | tee -a "${GITHUB_STEP_SUMMARY}"
