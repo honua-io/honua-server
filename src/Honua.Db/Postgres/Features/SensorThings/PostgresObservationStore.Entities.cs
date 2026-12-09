@@ -116,8 +116,8 @@ internal sealed partial class PostgresObservationStore
 
     public async Task<JsonElement?> GetEntityAsync(string entitySet, long id, CancellationToken cancellationToken)
     {
-        await VerifySchemaFloorAsync(cancellationToken).ConfigureAwait(false);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         var tables = await ResolveSensingTablesAsync(lease.Connection, null, cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"SELECT {EntityJsonSql(tables, entitySet)} FROM {tables.EntityTable(entitySet)} d WHERE id=@id", lease);
         command.Parameters.AddWithValue("id", id);
@@ -127,8 +127,8 @@ internal sealed partial class PostgresObservationStore
 
     public async Task<SensorThingsEntityPage> QueryEntitiesAsync(string entitySet, SensorThingsEntityQuery query, CancellationToken cancellationToken)
     {
-        await VerifySchemaFloorAsync(cancellationToken).ConfigureAwait(false);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         var tables = await ResolveSensingTablesAsync(lease.Connection, null, cancellationToken).ConfigureAwait(false);
         var predicates = new List<string>();
         var whereSql = BindSensingSql(query.WhereSql, tables);
@@ -242,8 +242,8 @@ internal sealed partial class PostgresObservationStore
 
     public async Task<long> CountUnresolvedFeaturesAsync(CancellationToken cancellationToken)
     {
-        await VerifySchemaFloorAsync(cancellationToken).ConfigureAwait(false);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         var tables = await ResolveSensingTablesAsync(lease.Connection, null, cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand($"SELECT count(*) FROM {tables.EntityTable("Observations")} WHERE feature_of_interest_reference_id IS NULL OR datastream_reference_id IS NULL", lease);
         return (long)(await ExecuteCatalogScalarAsync(command, cancellationToken).ConfigureAwait(false) ?? 0L);
@@ -255,8 +255,8 @@ internal sealed partial class PostgresObservationStore
     public async Task<IReadOnlyList<long>> CreateEntityBatchAsync(string entitySet, IReadOnlyList<JsonElement> bodies, CancellationToken cancellationToken)
     {
         if (bodies.Count is 0 or > 1000) throw new SensorThingsValidationException("Entity batch must contain between 1 and 1000 entities.");
-        await VerifySchemaFloorAsync(cancellationToken).ConfigureAwait(false);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await lease.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveSensingTablesAsync(lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
         if (entitySet != "Observations" || bodies.Any(ContainsLocationMutation))
@@ -351,7 +351,7 @@ internal sealed partial class PostgresObservationStore
             if (value is null && column.Required) throw new SensorThingsValidationException($"{column.Name} is required for {set}.");
             if (value is null) continue;
             columns.Add(column.Column);
-            values.Add((column.Type, ConvertValue(column, value)));
+            values.Add((column.Type, ConvertValue(set, column, value)));
         }
         if (set == "Observations") AddObservationInterval(body, columns, values);
         if (set == "Observations" && body["result"] is JsonValue numeric && numeric.TryGetValue<double>(out var number))
@@ -384,7 +384,7 @@ internal sealed partial class PostgresObservationStore
         await using var command = new NpgsqlCommand($"INSERT INTO {tables.EntityTable(set)} ({string.Join(",", columns)}) VALUES ({string.Join(",", values.Select((_, i) => "@v" + i.ToString(CultureInfo.InvariantCulture)))}) RETURNING id", connection, transaction);
         for (var i = 0; i < values.Count; i++) command.Parameters.AddWithValue("v" + i.ToString(CultureInfo.InvariantCulture), values[i].Type, values[i].Value);
         var id = (long)(await ExecuteCatalogScalarAsync(command, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("Entity insert did not return an identifier."));
-        await ApplyCollectionsAsync(tables, connection, transaction, set, id, body, depth, ct).ConfigureAwait(false);
+        await ApplyInsertCollectionsAsync(new() { Tables = tables, Connection = connection, Transaction = transaction, Set = set, Id = id, Depth = depth }, body, ct).ConfigureAwait(false);
         if (set == "HistoricalLocations") await SynchronizeCurrentLocationAsync(tables, connection, transaction, id, ct).ConfigureAwait(false);
         return id;
     }
@@ -421,13 +421,13 @@ internal sealed partial class PostgresObservationStore
         return segments.Length == 1 ? body.ContainsKey(name) : body[segments[0]] is JsonObject nested && nested.ContainsKey(segments[1]);
     }
 
-    private static object ConvertValue(EntityColumn column, JsonNode value)
+    private static object ConvertValue(string entitySet, EntityColumn column, JsonNode value)
     {
         if (column.Type == NpgsqlDbType.Jsonb) return value.ToJsonString();
         if (value is not JsonValue scalar || !scalar.TryGetValue<string>(out var text)) throw new SensorThingsValidationException($"{column.Name} must be a string.");
         if (column.Type == NpgsqlDbType.TimestampTz)
         {
-            var start = text.Split('/')[0];
+            var start = entitySet == "Observations" && column.Name == "phenomenonTime" ? text.Split('/')[0] : text;
             if (!DateTimeOffset.TryParse(start, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant))
                 throw new SensorThingsValidationException($"{column.Name} must be an ISO 8601 time.");
             return instant;
@@ -583,75 +583,6 @@ internal sealed partial class PostgresObservationStore
         if (!valid) throw new SensorThingsValidationException("Observation result does not match the Datastream observationType.");
     }
 
-    private async Task ApplyCollectionsAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, string set, long id, JsonObject body, int depth, CancellationToken ct)
-    {
-        foreach (var relation in SensorThingsRelationships.For(set).Where(r => r.Value.Many))
-        {
-            if (!body.TryGetPropertyValue(relation.Key, out var value)) continue;
-            if (value is not JsonArray array) throw new SensorThingsValidationException($"{relation.Key} must be an array.");
-            if (array.Count > 1000) throw new SensorThingsValidationException("Deep insert collection exceeds 1000 entities.");
-            var isAssociation = (set, relation.Key) is ("Things", "Locations") or ("Locations", "Things") or ("HistoricalLocations", "Locations") or ("Locations", "HistoricalLocations");
-            if (isAssociation)
-            {
-                var history = set == "HistoricalLocations" || relation.Key == "HistoricalLocations";
-                var table = tables.AssociationTable(history ? "sta_historical_location_location" : "sta_thing_location");
-                var ownColumn = set == "Locations" ? "location_id" : history ? "historical_location_id" : "thing_id";
-                var otherColumn = set == "Locations" ? history ? "historical_location_id" : "thing_id" : "location_id";
-                var changed = false;
-                if (!history && set == "Things") await LockThingAsync(tables, connection, transaction, id, ct).ConfigureAwait(false);
-                foreach (var item in array)
-                {
-                    var related = await ResolveEntityAsync(tables, connection, transaction, relation.Value.Target, item, depth, ct).ConfigureAwait(false);
-                    if (!history && set == "Locations") await LockThingAsync(tables, connection, transaction, related, ct).ConfigureAwait(false);
-                    await using var link = new NpgsqlCommand($"INSERT INTO {table} ({ownColumn},{otherColumn}) VALUES (@id,@related) ON CONFLICT DO NOTHING", connection, transaction);
-                    link.Parameters.AddWithValue("id", id); link.Parameters.AddWithValue("related", related);
-                    var added = await ExecuteCatalogNonQueryAsync(link, ct).ConfigureAwait(false) > 0;
-                    changed |= added;
-                    if (!history && set == "Locations")
-                    {
-                        await ValidateCurrentLocationEncodingsAsync(tables, connection, transaction, related, ct).ConfigureAwait(false);
-                        if (added) await RecordHistoryAsync(tables, connection, transaction, related, ct).ConfigureAwait(false);
-                    }
-                    if (history && set == "Locations" && added) await SynchronizeCurrentLocationAsync(tables, connection, transaction, related, ct).ConfigureAwait(false);
-                }
-                if (!history && set == "Things")
-                {
-                    await ValidateCurrentLocationEncodingsAsync(tables, connection, transaction, id, ct).ConfigureAwait(false);
-                    if (changed) await RecordHistoryAsync(tables, connection, transaction, id, ct).ConfigureAwait(false);
-                }
-                continue;
-            }
-            var inverse = (set, relation.Key) switch { ("Things", "Datastreams") => "Thing", ("Sensors", "Datastreams") => "Sensor", ("ObservedProperties", "Datastreams") => "ObservedProperty", ("Things", "HistoricalLocations") => "Thing", ("Datastreams", "Observations") => "Datastream", ("FeaturesOfInterest", "Observations") => "FeatureOfInterest", _ => throw new SensorThingsValidationException("Unknown collection relationship.") };
-            foreach (var item in array)
-            {
-                if (item is not JsonObject child) throw new SensorThingsValidationException("Related entities must be objects.");
-                if (child.Count == 1 && child["@iot.id"] is not null)
-                {
-                    var related = await ResolveEntityAsync(tables, connection, transaction, relation.Value.Target, child, depth, ct).ConfigureAwait(false);
-                    var column = ForeignKeys(relation.Value.Target).Single(f => f.Navigation == inverse).Column;
-                    if (relation.Value.Target == "Observations" && inverse == "Datastream")
-                    {
-                        await using var resultCommand = new NpgsqlCommand($"SELECT result_json::text FROM {tables.EntityTable("Observations")} WHERE id=@related FOR UPDATE", connection, transaction);
-                        resultCommand.Parameters.AddWithValue("related", related);
-                        var result = (string?)await ExecuteCatalogScalarAsync(resultCommand, ct).ConfigureAwait(false);
-                        await ValidateObservationTypeAsync(tables, connection, transaction, new JsonObject { ["result"] = JsonNode.Parse(result ?? "null") }, id, ct).ConfigureAwait(false);
-                    }
-                    var referenceAssignment = relation.Value.Target == "Observations"
-                        ? "," + (inverse == "Datastream" ? "datastream_reference_id" : "feature_of_interest_reference_id") + "=@id"
-                        : string.Empty;
-                    await using var update = new NpgsqlCommand($"UPDATE {tables.EntityTable(relation.Value.Target)} SET {column}=@id{referenceAssignment} WHERE id=@related", connection, transaction);
-                    update.Parameters.AddWithValue("id", id); update.Parameters.AddWithValue("related", related);
-                    await ExecuteCatalogNonQueryAsync(update, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    var nested = child.DeepClone().AsObject(); nested[inverse] = new JsonObject { ["@iot.id"] = id };
-                    await InsertEntityAsync(tables, connection, transaction, relation.Value.Target, nested, depth + 1, ct).ConfigureAwait(false);
-                }
-            }
-        }
-    }
-
     private static async Task RecordHistoryAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, long thing, CancellationToken ct)
     {
         await using (var locations = new NpgsqlCommand($"SELECT EXISTS(SELECT 1 FROM {tables.AssociationTable("sta_thing_location")} WHERE thing_id=@thing)", connection, transaction))
@@ -697,7 +628,8 @@ internal sealed partial class PostgresObservationStore
 
     public async Task<bool> PatchEntityAsync(string entitySet, long id, JsonElement body, CancellationToken cancellationToken)
     {
-        await VerifySchemaFloorAsync(cancellationToken).ConfigureAwait(false);
+        await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         var patch = ParseBody(body); patch.Remove("@iot.id"); ValidateMembers(entitySet, patch);
         foreach (var relation in SensorThingsRelationships.For(entitySet))
         {
@@ -706,7 +638,6 @@ internal sealed partial class PostgresObservationStore
             foreach (var item in references) if (item is not JsonObject related || related.Count != 1 || !related.ContainsKey("@iot.id"))
                 throw new SensorThingsValidationException("PATCH navigation properties must contain existing @iot.id references; inline entities are not allowed.");
         }
-        await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await lease.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveSensingTablesAsync(lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
         await LockCatalogRelationshipsAsync(tables, lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
@@ -727,7 +658,7 @@ internal sealed partial class PostgresObservationStore
             BindObservationTime(current, observationPhenomenonTime);
             var json = (string?)await ExecuteCatalogScalarAsync(current, cancellationToken).ConfigureAwait(false);
             var existing = json is null ? null : JsonNode.Parse(NormalizeEntity(entitySet, json).GetRawText())?.AsObject();
-            foreach (var column in Columns(entitySet).Where(column => column.Type == NpgsqlDbType.Jsonb))
+            foreach (var column in Columns(entitySet).Where(column => column.Type == NpgsqlDbType.Jsonb && ShouldMergePatchMember(column.Name)))
             {
                 if (patch[column.Name] is JsonObject incoming && existing?[column.Name] is JsonObject previous)
                 {
@@ -739,7 +670,7 @@ internal sealed partial class PostgresObservationStore
             if (existing is not null)
             {
                 existing.Remove("@iot.id");
-                MergeComplexMembers(existing, patch);
+                ApplyPatchMembers(existing, patch);
                 ValidateMembers(entitySet, existing);
             }
         }
@@ -753,7 +684,7 @@ internal sealed partial class PostgresObservationStore
             if (value is null && column.Required && !column.AllowNull && !(entitySet == "Observations" && column.Name == "result")) throw new SensorThingsValidationException($"{column.Name} cannot be null.");
             var parameter = "v" + assignments.Count.ToString(CultureInfo.InvariantCulture);
             assignments.Add(column.Column + "=@" + parameter);
-            command.Parameters.AddWithValue(parameter, column.Type, value is null ? entitySet == "Observations" && column.Name == "result" ? "null" : DBNull.Value : ConvertValue(column, value));
+            command.Parameters.AddWithValue(parameter, column.Type, value is null ? entitySet == "Observations" && column.Name == "result" ? "null" : DBNull.Value : ConvertValue(entitySet, column, value));
         }
         if (entitySet == "Observations" && patch.TryGetPropertyValue("phenomenonTime", out var phenomenonTime))
         {
@@ -763,7 +694,7 @@ internal sealed partial class PostgresObservationStore
             {
                 var parts = text.Split('/');
                 if (parts.Length != 2 || !DateTimeOffset.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsedEnd)
-                    || parsedEnd < (DateTimeOffset)ConvertValue(new("phenomenonTime", "phenomenon_time", NpgsqlDbType.TimestampTz), phenomenonTime))
+                    || parsedEnd < (DateTimeOffset)ConvertValue(entitySet, new("phenomenonTime", "phenomenon_time", NpgsqlDbType.TimestampTz), phenomenonTime))
                     throw new SensorThingsValidationException("phenomenonTime must be an ordered time interval.");
                 end = parsedEnd;
             }
@@ -796,7 +727,7 @@ internal sealed partial class PostgresObservationStore
             // A timestamp PATCH moves the partition key. Validate the updated row,
             // while the UPDATE itself remains guarded by the original locked key.
             var updatedPhenomenonTime = patch["phenomenonTime"] is { } updatedTime
-                ? (DateTimeOffset)ConvertValue(new("phenomenonTime", "phenomenon_time", NpgsqlDbType.TimestampTz), updatedTime)
+                ? (DateTimeOffset)ConvertValue(entitySet, new("phenomenonTime", "phenomenon_time", NpgsqlDbType.TimestampTz), updatedTime)
                 : observationPhenomenonTime;
             await using var check = new NpgsqlCommand($"SELECT result_json::text,datastream_id FROM {tables.EntityTable("Observations")} WHERE id=@id{ObservationTimeClause(updatedPhenomenonTime)}", lease.Connection, transaction);
             check.Parameters.AddWithValue("id", id);
@@ -817,7 +748,7 @@ internal sealed partial class PostgresObservationStore
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 ValidateObservationResult(new JsonObject { ["result"] = JsonNode.Parse(reader.GetString(0)) }, observationType!.GetValue<string>());
         }
-        await ApplyCollectionsAsync(tables, lease.Connection, transaction, entitySet, id, patch, 0, cancellationToken).ConfigureAwait(false);
+        await ApplyPatchCollectionsAsync(new() { Tables = tables, Connection = lease.Connection, Transaction = transaction, Set = entitySet, Id = id, Depth = 0 }, patch, cancellationToken).ConfigureAwait(false);
         if (entitySet == "Locations")
         {
             var things = new List<long>();
@@ -834,6 +765,20 @@ internal sealed partial class PostgresObservationStore
         return true;
     }
 
+    private static bool ShouldMergePatchMember(string name) =>
+        name is "properties" or "parameters" or "unitOfMeasurement";
+
+    private static void ApplyPatchMembers(JsonObject target, JsonObject patch)
+    {
+        foreach (var (name, value) in patch)
+        {
+            if (ShouldMergePatchMember(name) && value is JsonObject incoming && target[name] is JsonObject previous)
+                MergeComplexMembers(previous, incoming);
+            else
+                target[name] = value?.DeepClone();
+        }
+    }
+
     private static void MergeComplexMembers(JsonObject target, JsonObject patch)
     {
         foreach (var (name, value) in patch)
@@ -845,8 +790,8 @@ internal sealed partial class PostgresObservationStore
 
     public async Task<bool> DeleteEntityAsync(string entitySet, long id, CancellationToken cancellationToken)
     {
-        await VerifySchemaFloorAsync(cancellationToken).ConfigureAwait(false);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await lease.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var tables = await ResolveSensingTablesAsync(lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
         try
@@ -865,17 +810,7 @@ internal sealed partial class PostgresObservationStore
                 if (times.Count != 1) throw new SensorThingsConflictException("Observation id matches more than one row.");
                 observationPhenomenonTime = times[0];
             }
-            // Migration 059 declares these foreign keys, but the migration-skipping test
-            // schema does not. Reject the reference before DELETE so both databases return
-            // 409 and leave the parent row in place. The PostgresException catch below
-            // still covers a reference inserted after this read.
-            if (ReferencedDatastreamColumn(entitySet) is { } referenceColumn)
-            {
-                await using var referenced = new NpgsqlCommand($"SELECT 1 FROM {tables.EntityTable("Datastreams")} WHERE {referenceColumn}=@id LIMIT 1", lease.Connection, transaction);
-                referenced.Parameters.AddWithValue("id", id);
-                if (await ExecuteCatalogScalarAsync(referenced, cancellationToken).ConfigureAwait(false) is not null)
-                    throw new SensorThingsConflictException("The entity is still referenced and cannot be deleted.");
-            }
+            await CascadeDeleteDependentsAsync(new() { Tables = tables, Connection = lease.Connection, Transaction = transaction, EntitySet = entitySet, Id = id }, cancellationToken).ConfigureAwait(false);
             await using var command = new NpgsqlCommand($"DELETE FROM {tables.EntityTable(entitySet)} WHERE id=@id{ObservationTimeClause(observationPhenomenonTime)}", lease.Connection, transaction);
             command.Parameters.AddWithValue("id", id);
             BindObservationTime(command, observationPhenomenonTime);
@@ -892,14 +827,6 @@ internal sealed partial class PostgresObservationStore
             throw new SensorThingsConflictException("The entity is still referenced and cannot be deleted.");
         }
     }
-
-    private static string? ReferencedDatastreamColumn(string entitySet) => entitySet switch
-    {
-        "Things" => "thing_id",
-        "Sensors" => "sensor_id",
-        "ObservedProperties" => "observed_property_id",
-        _ => null
-    };
 
     private static async Task<IReadOnlyList<DateTimeOffset>> LockObservationTimesAsync(
         SensingTables tables,

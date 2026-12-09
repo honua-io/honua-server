@@ -122,7 +122,6 @@ internal static class ProtocolProfile
         _ = ResolveEnabledModules(configuration);
 
         RejectExcludedExperimental(configuration, "sync.offline", IncludesGeoServices);
-        RejectExcludedExperimental(configuration, "serve.sensorthings", IncludesSensorThings);
         RejectExcludedExperimental(configuration, "scene.catalog", IncludesScene);
         RejectExcludedExperimental(configuration, "serve.3d-tiles-scene", IncludesScene);
         RejectExcludedExperimental(configuration, "serve.i3s-scene", IncludesScene);

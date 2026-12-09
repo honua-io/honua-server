@@ -53,6 +53,35 @@ public sealed class FilterExpressionService : IFilterExpressionService
         }
     }
 
+    public FilterParseResult ParseOrderExpression(FilterLanguage language, string? expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression))
+        {
+            return FilterParseResult.Failure("Order expression cannot be empty.");
+        }
+
+        try
+        {
+            FilterParserGuard.EnsureFilterTextLength(expression);
+            FilterExpression parsed = language switch
+            {
+                FilterLanguage.OData => new ODataFilterParser().ParseOrderExpression(expression),
+                _ => throw new NotSupportedException($"Unsupported order expression language '{language}'.")
+            };
+
+            FilterParserGuard.EnsureExpressionTree(parsed);
+            return FilterParseResult.Success(parsed);
+        }
+        catch (ArgumentException ex)
+        {
+            return FilterParseResult.Failure(ex.Message);
+        }
+        catch (NotSupportedException ex)
+        {
+            return FilterParseResult.Failure(ex.Message);
+        }
+    }
+
     public FilterParseResult ParseAndNormalize(FilterLanguage language, string? filter, MetadataV2Object resource)
     {
         ArgumentNullException.ThrowIfNull(resource);
