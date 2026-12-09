@@ -262,7 +262,7 @@ class ImmutableTagsTests(unittest.TestCase):
         workflow = (root / '.github/workflows/nightly-container-build.yml').read_text()
         self.assertIn("steps.route.outputs.publish == 'true' && steps.existing.outputs.imaged != '1'", workflow)
         self.assertLess(workflow.index('name: Check immutable candidate images'),
-                        workflow.index('name: Require the release GitHub App'))
+                        workflow.index('name: Require the bot GitHub App'))
         self.assertIn('nightly-container-build.yml/runs?head_sha=${CANDIDATE_SHA}&per_page=100', workflow)
         self.assertNotIn('select(.status == \"completed\" and .conclusion == \"success\"', workflow)
         for job in ('build-aot', 'build-lambda-aot', 'build-jit', 'manifest-aot',
