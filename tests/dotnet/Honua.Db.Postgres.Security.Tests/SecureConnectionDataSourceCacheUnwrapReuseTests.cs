@@ -15,14 +15,31 @@ public sealed partial class SecureConnectionDataSourceCacheTests
 
     [SecurityTest]
     [UnitTest]
-    public void UnwrapReuse_IsOnByDefault()
+    public void UnwrapReuse_LastsFiveSecondsByDefault()
     {
-        using var cache = new SecureConnectionDataSourceCache(IdleConfiguration());
+        var clock = new PoolClock();
+        using var cache = new SecureConnectionDataSourceCache(IdleConfiguration(), timeProvider: clock);
         using var unwrapped = cache.AcquireUnwrapped(BoundPool, SampleConnectionString, new UnwrapMark("stamp", cache.UnwrapClock()));
 
+        clock.Advance(TimeSpan.FromSeconds(4));
         using var reused = cache.TryAcquireUnwrapped(BoundPool, "stamp");
-
         Assert.NotNull(reused);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Null(cache.TryAcquireUnwrapped(BoundPool, "stamp"));
+    }
+
+    [SecurityTest]
+    [UnitTest]
+    public void UnwrapReuse_EndsOnTheWallClockWhenTheMonotonicClockIsFrozen()
+    {
+        var clock = new PoolClock();
+        using var cache = new SecureConnectionDataSourceCache(ReuseConfiguration(), timeProvider: clock);
+        using var unwrapped = cache.AcquireUnwrapped(BoundPool, SampleConnectionString, new UnwrapMark("stamp", cache.UnwrapClock()));
+
+        clock.WallAhead = TimeSpan.FromSeconds(5);
+
+        Assert.Null(cache.TryAcquireUnwrapped(BoundPool, "stamp"));
     }
 
     [SecurityTest]

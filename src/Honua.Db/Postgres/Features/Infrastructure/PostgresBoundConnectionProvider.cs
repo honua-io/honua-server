@@ -58,7 +58,7 @@ internal sealed class PostgresBoundConnectionProvider(
         }
     }
 
-    public long UnwrapClock() => dataSources.UnwrapClock();
+    public UnwrapInstant UnwrapClock() => dataSources.UnwrapClock();
 
     private static string PoolKey(string connectionId) => "bound-id:" + connectionId;
 

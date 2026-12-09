@@ -60,7 +60,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         return await _boundConnectionProvider!
-            .TryOpenUnwrappedAsync(new BoundUnwrap(_connection!.Id, new UnwrapMark(stamp, 0)), cancellationToken)
+            .TryOpenUnwrappedAsync(new BoundUnwrap(_connection!.Id, new UnwrapMark(stamp, default)), cancellationToken)
             .ConfigureAwait(false);
     }
 

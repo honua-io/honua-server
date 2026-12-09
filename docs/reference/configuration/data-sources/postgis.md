@@ -208,6 +208,7 @@ The mode covers the `DefaultConnection` data source only, whose role the startup
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
 | `Limits__Connections__ConnectionLifetimeSeconds` | `3600`; `45` on AWS Lambda | Maximum total lifetime of a pooled connection, checked when it is borrowed; `0` means unlimited. On Lambda it keeps pooled connections inside the RDS Proxy idle-client timeout. |
 | `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Max wait to acquire a pooled connection. |
+| `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential; `0` calls the key service for every read. |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Command timeout. |
 | `Limits__Connections__StatementTimeout` / `LockTimeout` | `00:00:30` | Server-side statement and lock timeouts. |
 | `Limits__Connections__IdleInTransactionTimeout` | `00:01:00` | Idle-in-transaction timeout. |
@@ -251,10 +252,12 @@ the key service.
 Only a digest of the stored ciphertext is compared, and no extra copy of the
 credential is cached. The window runs from the moment the key service was
 asked, and reuse does not extend it. Editing, rotating, deactivating or
-deleting the connection takes effect at once. Disabling the key in the key
-service can take up to the configured number of seconds, plus the time a read
-waits for a connection slot (`ConnectionAcquisitionTimeoutSeconds`), to stop
-reads against a warm pool. Set it to 0 where key revocation must be immediate.
+deleting the connection takes effect at once. After the key is disabled in the
+key service, a new read can still start against a warm pool for up to the
+configured number of seconds. A read that is already waiting for a connection,
+and a request or job that already unwrapped the credential, finishes with the
+credential it has. Set the value to 0 to make every new read call the key
+service.
 
 The full admission set (adaptive bounds, target lease duration, update interval) is in the [environment variable reference](../environment-variables.md#admission-and-pooling). Pool and admission behavior can be observed at `GET /monitoring/metrics/connection-pool` (requires admin authentication).
 

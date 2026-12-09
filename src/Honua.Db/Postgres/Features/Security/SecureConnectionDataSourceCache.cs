@@ -14,7 +14,11 @@ namespace Honua.Db.Postgres.Features.Security;
 // Identifies the stored ciphertext a credential was unwrapped from, and when the key service was
 // asked. The reuse window runs from the request, so waiting for the answer or for a connection
 // slot afterwards never lengthens it.
-internal readonly record struct UnwrapMark(string Stamp, long RequestedAt);
+internal readonly record struct UnwrapMark(string Stamp, UnwrapInstant RequestedAt);
+
+// One moment on both clocks. The monotonic one ignores wall-clock corrections; the wall clock
+// keeps counting while a suspended host (a frozen Lambda environment) stops the monotonic one.
+internal readonly record struct UnwrapInstant(long Timestamp, DateTimeOffset WallClock);
 
 internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDisposable
 {
@@ -129,14 +133,14 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
         {
             var entry = GetOrCreateEntry(connectionName, connectionString, preservePrimarySchema: false);
             entry.UnwrapStamp = unwrap.Stamp;
-            entry.UnwrappedTimestamp = unwrap.RequestedAt;
+            entry.UnwrappedAt = unwrap.RequestedAt;
             entry.Acquisitions++;
             return new Acquisition(entry.DataSource, () => Release(entry));
         }
     }
 
-    // The clock the reuse window is measured on.
-    public long UnwrapClock() => _timeProvider.GetTimestamp();
+    // The clocks the reuse window is measured on. Reuse ends when either says the window is over.
+    public UnwrapInstant UnwrapClock() => new(_timeProvider.GetTimestamp(), _timeProvider.GetUtcNow());
 
     // Returns the bound pool without its credential when the same stored ciphertext was
     // unwrapped within the reuse window. The stamp is a digest: no credential is compared or
@@ -150,7 +154,8 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
             if (_unwrapReuse <= TimeSpan.Zero
                 || !_dataSources.TryGetValue((connectionName, false), out var entry)
                 || !string.Equals(entry.UnwrapStamp, unwrapStamp, StringComparison.Ordinal)
-                || _timeProvider.GetElapsedTime(entry.UnwrappedTimestamp, now) >= _unwrapReuse)
+                || _timeProvider.GetElapsedTime(entry.UnwrappedAt.Timestamp, now) >= _unwrapReuse
+                || _timeProvider.GetUtcNow() - entry.UnwrappedAt.WallClock >= _unwrapReuse)
             {
                 return null;
             }
@@ -377,7 +382,7 @@ internal sealed class SecureConnectionDataSourceCache : IDisposable, IAsyncDispo
         public bool Retired { get; set; }
         public long LastUsedTimestamp { get; set; } = lastUsedTimestamp;
         public string? UnwrapStamp { get; set; }
-        public long UnwrappedTimestamp { get; set; }
+        public UnwrapInstant UnwrappedAt { get; set; }
     }
 
     internal sealed class Acquisition(NpgsqlDataSource dataSource, Action release) : IDisposable
