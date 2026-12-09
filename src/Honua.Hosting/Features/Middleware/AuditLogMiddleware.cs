@@ -71,6 +71,13 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             return;
         }
 
+        // The authorization result handler already recorded this request's authentication failure.
+        if (status == StatusCodes.Status401Unauthorized &&
+            AuditContextResolver.IsAuthenticationFailureAudited(context))
+        {
+            return;
+        }
+
         var descriptor = ResolveDescriptor(context, status);
 
         // Nothing to audit: route is not in the matrix and the request did not
@@ -80,7 +87,7 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
             return;
         }
 
-        if (descriptor is not null && IsSupersededByHandlerRecord(context, descriptor))
+        if (descriptor is not null && IsSupersededByHandlerRecord(context))
         {
             return;
         }
@@ -92,10 +99,14 @@ internal sealed class AuditLogMiddleware(RequestDelegate next, IAuditActionResol
         await TryRecordAsync(context, auditEvent, context.RequestAborted).ConfigureAwait(false);
     }
 
-    // The generic admin.{method} row only stands in for handlers that record nothing themselves.
-    private static bool IsSupersededByHandlerRecord(HttpContext context, AuditActionDescriptor descriptor)
-        => DefaultAuditActionResolver.IsGenericAdminAction(descriptor)
-            && context.RequestServices.GetService<RequestAuditRecords>() is { HasResourceEvent: true };
+    // The generic admin row, including one renamed after its catalog operation, only stands in for handlers that
+    // record nothing themselves.
+    private bool IsSupersededByHandlerRecord(HttpContext context)
+        => context.RequestServices.GetService<RequestAuditRecords>() is { HasResourceEvent: true }
+            && ResolveRoutePattern(context) is { } routePattern
+            && _actionResolver.Resolve(context.Request.Method, routePattern) is { } routeDescriptor
+            && AdminOperationAuditNames.StandsInForHandler(
+                routeDescriptor, context.GetEndpoint()?.Metadata.GetMetadata<IAdminHttpOperationDefinition>());
 
     // Only faults on a route the coverage matrix classifies are recorded: an unclassified
     // route's exception is already covered by logging/telemetry, and auditing every one of

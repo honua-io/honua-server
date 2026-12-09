@@ -46,6 +46,8 @@ public sealed class HonuaAuthorizationMiddlewareResultHandlerTests
         using var details = JsonDocument.Parse(evt.Details);
         details.RootElement.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status401Unauthorized);
         details.RootElement.GetProperty("method").GetString().Should().Be("DELETE");
+        AuditContextResolver.IsAuthenticationFailureAudited(context).Should().BeTrue(
+            "the audit middleware must not record the same 401 again");
     }
 
     [Fact]
@@ -64,6 +66,7 @@ public sealed class HonuaAuthorizationMiddlewareResultHandlerTests
 
         using var details = JsonDocument.Parse(evt.Details);
         details.RootElement.GetProperty("status").GetInt32().Should().Be(StatusCodes.Status403Forbidden);
+        AuditContextResolver.IsAuthenticationFailureAudited(context).Should().BeFalse();
     }
 
     [Theory]

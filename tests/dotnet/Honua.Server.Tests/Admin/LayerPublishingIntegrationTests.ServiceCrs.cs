@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FileImport.Services;
 using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -229,7 +230,8 @@ public sealed partial class LayerPublishingIntegrationTests
             : $"<http://www.opengis.net/def/crs/EPSG/0/{expectedSrid}>";
         response.Headers.GetValues("Content-Crs").Should().ContainSingle().Which.Should().Be(expectedContentCrs, path);
 
-        await using var stream = new MemoryStream(bytes);
+        await using var exported = new MemoryStream(bytes);
+        await using var stream = ParquetNetCompatibleFooter.WithoutGeospatialAnnotations(exported);
         using var parquet = await Parquet.ParquetReader.CreateAsync(stream);
         using var geo = JsonDocument.Parse(parquet.CustomMetadata["geo"]);
         var primaryColumn = geo.RootElement.GetProperty("primary_column").GetString()!;

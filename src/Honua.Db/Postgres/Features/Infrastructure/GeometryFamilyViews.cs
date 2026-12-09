@@ -15,7 +15,7 @@ internal static class GeometryFamilyViews
 {
     internal const int MaxIdentifierLength = 63;
 
-    private const string MarkerPrefix = "honua-geometry-family:";
+    internal const string MarkerPrefix = "honua-geometry-family:";
 
     private const string DependsOnTableSql = """
         EXISTS (

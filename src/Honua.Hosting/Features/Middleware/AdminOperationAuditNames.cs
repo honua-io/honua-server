@@ -23,6 +23,11 @@ internal static class AdminOperationAuditNames
         ["admin.import.jobs.cancel"] = ImportAuditRecord.Cancelled,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    // A row named in user terms records the request itself (import.started), so a handler's own rows do not replace it.
+    public static bool StandsInForHandler(AuditActionDescriptor descriptor, IAdminHttpOperationDefinition? operation)
+        => DefaultAuditActionResolver.IsGenericAdminAction(descriptor)
+            && (operation is null || !UserTermActions.ContainsKey(operation.OperationId));
+
     public static AuditActionDescriptor Refine(AuditActionDescriptor descriptor, IAdminHttpOperationDefinition? operation)
     {
         if (operation is null || !DefaultAuditActionResolver.IsGenericAdminAction(descriptor))
