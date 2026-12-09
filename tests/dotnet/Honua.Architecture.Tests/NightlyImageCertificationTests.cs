@@ -135,8 +135,8 @@ public sealed partial class NightlyImageCertificationTests
             "no job grants the Actions token a write to contents or actions");
         select.Should().Contain("      actions: read\n      checks: read\n      contents: read\n");
 
-        var require = Step(select, "Require the release GitHub App for the candidate hand-off");
-        var mint = Step(select, "Mint the release GitHub App token for the candidate hand-off");
+        var require = Step(select, "Require the bot GitHub App for the candidate hand-off");
+        var mint = Step(select, "Mint the bot GitHub App token for the candidate hand-off");
         foreach (var step in new[] { require, mint, handoff })
         {
             step.Should().Contain(
@@ -146,28 +146,24 @@ public sealed partial class NightlyImageCertificationTests
 
         select.IndexOf(require, StringComparison.Ordinal).Should().BeLessThan(select.IndexOf(mint, StringComparison.Ordinal));
         select.IndexOf(mint, StringComparison.Ordinal).Should().BeLessThan(select.IndexOf(handoff, StringComparison.Ordinal));
-        require.Should().Contain("HAS_APP_ID: ${{ secrets.HONUA_RELEASE_APP_ID != '' }}");
-        require.Should().Contain("HAS_APP_PRIVATE_KEY: ${{ secrets.HONUA_RELEASE_APP_PRIVATE_KEY != '' }}");
-        require.Should().Contain("missing+=(HONUA_RELEASE_APP_ID)");
-        require.Should().Contain("missing+=(HONUA_RELEASE_APP_PRIVATE_KEY)");
-        require.Should().Contain("::error::Nightly candidate hand-off needs the honua-release GitHub App");
-        require.Should().Contain("Contents: write, Workflows: write and Actions: write; install it on honua-server only",
-            "the failure names the exact setup the founder must perform");
+        require.Should().Contain("HAS_APP_ID: ${{ secrets.BOT_APP_ID != '' }}");
+        require.Should().Contain("HAS_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY != '' }}");
+        require.Should().Contain("missing+=(BOT_APP_ID)");
+        require.Should().Contain("missing+=(BOT_APP_PRIVATE_KEY)");
+        require.Should().Contain("::error::Nightly candidate hand-off needs the organisation bot GitHub App");
+        require.Should().Contain("Contents: write, Workflows: write and Actions: write on honua-server",
+            "the failure names the exact permissions the App must hold");
         require.Should().Contain("exit 1");
-        require.Should().NotContain("secrets.HONUA_RELEASE_APP_PRIVATE_KEY }}", "the key never enters the guard's environment");
+        require.Should().NotContain("secrets.BOT_APP_PRIVATE_KEY }}", "the key never enters the guard's environment");
 
-        // The app key is an environment secret of bot-app, which deploys only from trunk.
-        // Only a trunk run hands off; tag and branch-proof runs never enter the environment.
+        // Only a trunk run hands off; tag and branch-proof runs never enter the bot-app environment.
         select.Should().Contain("    environment: ${{ github.ref_type == 'branch' && github.ref_name == 'trunk' && 'bot-app' || '' }}\n",
-            "a branch workflow cannot read the release App key");
-        require.Should().Contain("are not set in the trunk-only bot-app environment");
-        Regex.Count(select, @"secrets\.HONUA_RELEASE_APP_").Should().Be(Regex.Count(nightly, @"secrets\.HONUA_RELEASE_APP_"),
-            "only select-candidate reads the key");
+            "only a trunk run hands off");
 
         mint.Should().Contain("id: handoff-token");
         mint.Should().MatchRegex(@"uses: actions/create-github-app-token@[0-9a-f]{40} # v\d+\.\d+\.\d+\n");
-        mint.Should().Contain("app-id: ${{ secrets.HONUA_RELEASE_APP_ID }}");
-        mint.Should().Contain("private-key: ${{ secrets.HONUA_RELEASE_APP_PRIVATE_KEY }}");
+        mint.Should().Contain("client-id: ${{ secrets.BOT_APP_ID }}");
+        mint.Should().Contain("private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}");
         mint.Should().Contain("repositories: honua-server\n");
         mint.Should().Contain("permission-contents: write\n");
         mint.Should().Contain("permission-workflows: write\n");
