@@ -66,6 +66,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             outerOrder.Add("page_source." + alias + suffix);
         }
 
+        if (sql.CountsMatchedKeys)
+        {
+            AppendFirstPageWithTotalSource(sql, query, new PagedSourceColumns(columns, outerOrder));
+            return;
+        }
+
         sql.Append(CultureInfo.InvariantCulture,
             $" FROM (SELECT {string.Join(", ", columns)} FROM {BuildFeatureSource(query, sql)}");
         // All user, layer, branch and security filters must precede pagination.

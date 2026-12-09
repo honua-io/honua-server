@@ -92,7 +92,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private enum FeatureReadPagingMode
     {
         Exact,
-        ProbeNextPage
+        ProbeNextPage,
+        FirstPageWithTotal
     }
 
     private enum FeatureReadPlanMode
@@ -119,10 +120,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
         var allowSerialPlan = options.PlanMode == FeatureReadPlanMode.AllowSerial;
-        var sql = BuildFeatureSelect(query, probeLimit);
+        var sql = BuildSessionSelect(query, options.PagingMode);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var session = new FeatureReadSession(lease, ownership) { ReadsDistinctRows = query.Distinct };
+        var session = new FeatureReadSession(lease, ownership)
+        {
+            ReadsDistinctRows = query.Distinct,
+            MatchedTotal = sql.CountsMatchedKeys ? 0 : null
+        };
         try
         {
             var connection = session.Connection;
@@ -187,7 +192,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
                     if (useSerialPlan)
                     {
-                        session.Batch = CreateSerialSpatialReadBatch(connection, sql);
+                        session.Batch = CreateScopedPlannerReadBatch(
+                            connection, sql, sql.CountsMatchedKeys ? FirstPageTotalPlan : SerialSpatialPlan);
                         session.Reader = await session.Batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                         if (!await session.Reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
                         {
@@ -210,7 +216,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     return session;
                 }
                 catch (PostgresException exception) when (
-                    attempt == 0 && !cancellationToken.IsCancellationRequested &&
+                    attempt == 0 && !sql.CountsMatchedKeys && !cancellationToken.IsCancellationRequested &&
                     CanHealStorageMappedSelect(connection, exception))
                 {
                     var retrySpec = new StorageMappedHealRetrySpec { Sql = sql, Query = query, ProbeLimit = probeLimit };
@@ -304,6 +310,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public NpgsqlBatch? Batch { get; set; }
         public NpgsqlDataReader? Reader { get; set; }
         public NativeAttributeDecoder? NativeAttributes { get; set; }
+        public long? MatchedTotal { get; set; }
         public bool ReadsDistinctRows { get; init; }
 
         public async ValueTask DisposeQueryAsync()
