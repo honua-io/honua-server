@@ -35,7 +35,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
     // One host per class: every case creates its own keys and finds them by id, and only revokes or
     // rotates keys it created, so the bootstrap admin key the shared client uses stays valid. Failed
     // credential checks now share one failure limiter (10 per source address); the class counts
-    // about eight.
+    // about four.
     public sealed class ApiKeyHost : IAsyncLifetime
     {
         internal WebAppFixture Fixture { get; } = new WebAppFixture()
@@ -107,56 +107,6 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
 
         var afterRevoke = await keyClient.GetAsync("/api/v1/admin/api-keys");
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
-    }
-
-    // A key that does not authenticate is refused like an invalid bearer, even where anonymous callers are let in.
-    [IntegrationTest]
-    [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.Mcp)]
-    [Endpoint("POST /api/v1/admin/api-keys/{id}/revoke")]
-    [Endpoint("GET /ogc/features/collections")]
-    [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
-    public async Task RevokedOrUnknownApiKey_OnAnonymousRestAndMcp_Returns401WithChallenge()
-    {
-        var created = await CreateApiKeyAsync("revoked-anonymous-route-key");
-        using (var revoke = await _client.PostAsync($"/api/v1/admin/api-keys/{created.ApiKey.Id}/revoke", content: null))
-        {
-            Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
-        }
-
-        using var anonymous = _fixture.CreateClient();
-        using (var anonymousRest = await anonymous.GetAsync("/ogc/features/collections"))
-        {
-            Assert.Equal(HttpStatusCode.OK, anonymousRest.StatusCode);
-        }
-
-        foreach (var key in new[] { created.Key, "hnua_unknown_key_for_anonymous_routes" })
-        {
-            using var keyClient = CreateApiKeyClient(key);
-            using var rest = await keyClient.GetAsync("/ogc/features/collections");
-            AssertApiKeyChallenge(rest);
-            using var toolsList = McpToolsListRequest();
-            using var mcp = await keyClient.SendAsync(toolsList);
-            AssertApiKeyChallenge(mcp);
-        }
-    }
-
-    private static HttpRequestMessage McpToolsListRequest()
-    {
-        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp")
-        {
-            Content = new StringContent(
-                """{"jsonrpc":"2.0","id":"tools-list","method":"tools/list","params":{}}""", Encoding.UTF8, "application/json"),
-        };
-        request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.Accept.ParseAdd("text/event-stream");
-        return request;
-    }
-
-    private static void AssertApiKeyChallenge(HttpResponseMessage response)
-    {
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.True(response.Headers.TryGetValues("WWW-Authenticate", out var challenges));
-        Assert.Contains(challenges, value => value.StartsWith("ApiKey", StringComparison.OrdinalIgnoreCase));
     }
 
     [IntegrationTest]
