@@ -93,7 +93,7 @@ def test_core_analyst_read_authenticated_matches_anonymous_baseline(
             authenticated_layers = {str(entry[0]) for entry in pyogrio.list_layers(dsn)}
             protected = {
                 name for name in authenticated_layers - public_layers
-                if name.split(":")[-1] == fixture.AUTHENTICATED_WFS_TYPE_LOCAL_NAME
+                if name == fixture.AUTHENTICATED_WFS_TYPE_NAME
             }
             assert len(protected) == 1, {
                 "public": sorted(public_layers),
@@ -140,7 +140,7 @@ def test_core_analyst_read_invalid_credential_returns_protocol_challenge(
         ]
         matches = [
             name for name in type_names
-            if name.split(":")[-1] == fixture.AUTHENTICATED_WFS_TYPE_LOCAL_NAME
+            if name == fixture.AUTHENTICATED_WFS_TYPE_NAME
         ]
         assert len(matches) == 1, type_names
         url = (

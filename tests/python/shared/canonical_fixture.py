@@ -30,9 +30,9 @@ FIXTURE_MANIFEST_PATH = (
 SERVICE_ID = "test_service"
 COLLECTION_ID = "0"
 
-# Canonical feature publication from client-compat-auth-wave1.yaml and
-# honua.seed_metadata_v2_compat_snapshot; WFS names use publication IDs.
-AUTHENTICATED_WFS_TYPE_LOCAL_NAME = "pub-cert-auth-vector-feature-2011"
+# The protected layer from client-compat-auth-wave1.yaml, named "<service>:<layer>" like every
+# OGC layer name.
+AUTHENTICATED_WFS_TYPE_NAME = "cert_auth_vector:Authenticated_Test_Layer"
 
 # Styles resolve an exact publication; protected vector-tile URLs retain layer IDs.
 AUTHENTICATED_RASTER_PUBLICATION_ID = "pub-cert-auth-raster-ogc-2010"
