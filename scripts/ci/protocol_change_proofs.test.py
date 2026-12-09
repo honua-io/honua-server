@@ -99,6 +99,13 @@ class PlanTests(unittest.TestCase):
         self.assertIn("gdal_ogr", proofs.python_tests)
         self.assertFalse(any(path.startswith("gdal_ogr/") for path in proofs.python_tests))
 
+    def test_smoke_sources_alone_require_the_serving_smoke(self):
+        for source in MODULE.SERVING_SMOKE_SOURCES:
+            with self.subTest(source=source):
+                proofs = plan([source])
+                self.assertTrue(proofs.serving_smoke)
+                self.assertEqual(proofs.server_shards, [])
+
     def test_stac_change_runs_stac_clients_without_the_serving_smoke(self):
         proofs = plan(["src/Honua.Protocols/Stac/Services/Example.cs"])
         self.assertEqual(proofs.python_tests, ["stac_client"])
@@ -141,8 +148,7 @@ class WorkflowTests(unittest.TestCase):
         proof_map = MODULE.load_map(ROOT)
         smoke_paths = {f"{path}**" for group in proof_map["groups"] if group["serving_smoke"] for path in group["paths"]}
         triggers = set(workflow["on"]["pull_request"]["paths"])
-        self.assertEqual(triggers - {".github/protocol-change-proofs.json", ".github/workflows/protocol-serving-smoke.yml",
-                                     "scripts/ci/smoke-serving-formats.sh"}, smoke_paths)
+        self.assertEqual(triggers - set(MODULE.SERVING_SMOKE_SOURCES), smoke_paths)
         steps = "\n".join(step.get("run", "") for step in workflow["jobs"]["smoke"]["steps"])
         self.assertIn('scripts/ci/smoke-serving-formats.sh "${IMAGE}"', steps)
 
@@ -153,6 +159,17 @@ class WorkflowTests(unittest.TestCase):
         required = self.jobs["required"]
         self.assertIn("protocol-client-tests", required["needs"])
         self.assertIn("protocol-client-tests=${PROTOCOL_CLIENT_RESULT}", self.steps("required"))
+        self.assertIn("serving-smoke-verdict", required["needs"])
+        self.assertIn("protocol-serving-smoke=${SERVING_SMOKE_RESULT}", self.steps("required"))
+
+    def test_serving_smoke_verdict_runs_exactly_when_the_plan_needs_the_smoke(self):
+        job = self.jobs["serving-smoke-verdict"]
+        self.assertEqual(job["needs"], ["affected-shards-select"])
+        self.assertIn("protocol_serving_smoke == 'true'", job["if"])
+        self.assertIn("steps.protocol-proofs.outputs.serving_smoke",
+                      self.jobs["affected-shards-select"]["outputs"]["protocol_serving_smoke"])
+        self.assertIn('serving-smoke-verdict.py --sha "${HEAD_SHA}"', self.steps("serving-smoke-verdict"))
+        self.assertGreater(int(job["timeout-minutes"]), 40, "the verdict must outwait the smoke's own timeout")
 
 
 if __name__ == "__main__":
