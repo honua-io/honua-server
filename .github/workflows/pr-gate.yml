@@ -1076,7 +1076,7 @@ jobs:
       # dotnet test starts: a pull inside Testcontainers has no time bound and stalled this shard to its limit.
       - name: Prepare GeoServer test image
         if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
-        timeout-minutes: 12
+        timeout-minutes: 22
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1084,6 +1084,7 @@ jobs:
             docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
             rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
           fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin \
             || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry"
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
@@ -1246,7 +1247,7 @@ jobs:
       # dotnet test starts: a pull inside Testcontainers has no time bound and stalled this shard to its limit.
       - name: Prepare GeoServer test image
         if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
-        timeout-minutes: 12
+        timeout-minutes: 22
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1254,6 +1255,7 @@ jobs:
             docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
             rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
           fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin \
             || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry"
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver

@@ -124,7 +124,8 @@ with tempfile.TemporaryDirectory(prefix="ci-image-fixtures-") as directory:
         for line in calls:
             if not line.startswith("timeout "):
                 continue
-            expected_timeout = "240s" if "/geoserver:" in line else "60s"
+            expected_timeout = ("900s" if "docker.osgeo.org/geoserver:" in line
+                                else "240s" if "/geoserver:" in line else "60s")
             assert line.startswith(f"timeout {expected_timeout} docker pull "), (mode, args, line)
         if index == 0:
             assert [line.split()[-1] for line in calls if line.startswith("tag ")] == [
