@@ -6,6 +6,7 @@ TRUNCATE honua.service_layers RESTART IDENTITY CASCADE;
 TRUNCATE honua.layer_fields RESTART IDENTITY CASCADE;
 TRUNCATE honua.raster_tiles RESTART IDENTITY CASCADE;
 TRUNCATE honua.raster_statistics RESTART IDENTITY CASCADE;
+TRUNCATE honua.raster_blocks RESTART IDENTITY CASCADE;
 TRUNCATE honua.raster_data RESTART IDENTITY CASCADE;
 TRUNCATE honua.layers RESTART IDENTITY CASCADE;
 TRUNCATE honua.services RESTART IDENTITY CASCADE;
@@ -93,41 +94,30 @@ VALUES
     (101, 'id', 'Integer', 0, FALSE, 'Raster identifier'),
     (102, 'id', 'Integer', 0, FALSE, 'Raster identifier');
 
-INSERT INTO honua.raster_data (
-    layer_id,
-    name,
-    description,
-    raster,
-    acquisition_date,
-    created_at
-)
-VALUES
-    (
-        101,
-        'cite-dem-west-primary',
-        'Constant elevation fixture for WCS CITE coverage 101',
-        ST_AddBand(
-            ST_MakeEmptyRaster(16, 16, -122.52, 37.86, 0.01, -0.01, 0, 0, 4326),
-            '32BF'::text,
-            125.0,
-            -9999.0
-        ),
-        '2024-01-01T00:00:00Z',
-        '2024-01-01T00:00:00Z'
-    ),
-    (
-        102,
-        'cite-dem-east-primary',
-        'Constant elevation fixture for WCS CITE coverage 102',
-        ST_AddBand(
-            ST_MakeEmptyRaster(24, 24, -122.44, 37.80, 0.005, -0.005, 0, 0, 4326),
-            '32BF'::text,
-            80.0,
-            -9999.0
-        ),
-        '2024-01-02T00:00:00Z',
-        '2024-01-02T00:00:00Z'
-    );
+-- Written as an import writes them: headers on raster_data, pixels in raster_blocks.
+SELECT honua.insert_raster_data(
+    p_layer_id => 101,
+    p_name => 'cite-dem-west-primary',
+    p_raster => ST_AddBand(
+        ST_MakeEmptyRaster(16, 16, -122.52, 37.86, 0.01, -0.01, 0, 0, 4326),
+        '32BF'::text,
+        125.0,
+        -9999.0),
+    p_description => 'Constant elevation fixture for WCS CITE coverage 101',
+    p_acquisition_date => '2024-01-01T00:00:00Z',
+    p_created_at => '2024-01-01T00:00:00Z');
+
+SELECT honua.insert_raster_data(
+    p_layer_id => 102,
+    p_name => 'cite-dem-east-primary',
+    p_raster => ST_AddBand(
+        ST_MakeEmptyRaster(24, 24, -122.44, 37.80, 0.005, -0.005, 0, 0, 4326),
+        '32BF'::text,
+        80.0,
+        -9999.0),
+    p_description => 'Constant elevation fixture for WCS CITE coverage 102',
+    p_acquisition_date => '2024-01-02T00:00:00Z',
+    p_created_at => '2024-01-02T00:00:00Z');
 
 INSERT INTO honua.raster_statistics (
     raster_data_id,

@@ -27,6 +27,12 @@ internal sealed class CapOutputCacheLifetimeAtCdnLifetimePolicy : IOutputCachePo
     // Also applied by any later policy that re-admits storage, so a re-admitted entry obeys the same limit.
     internal static void Apply(OutputCacheContext context)
     {
+        if (SharedCacheResponse.IsGenerationAddressed(context.HttpContext))
+        {
+            context.AllowCacheStorage = false;
+            return;
+        }
+
         if (SharedCacheResponse.SharedLifetime(context.HttpContext) is not { } cdnLifetime)
         {
             return;

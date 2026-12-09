@@ -19,7 +19,20 @@ internal static class TileGeneration
 {
     internal const string QueryParameter = "g";
 
-    internal static async Task<string?> ResolveAsync(HttpContext context, TileGenerationTarget? target, CancellationToken cancellationToken)
+    // A document naming the generation is kept out of this task's output cache: another task's edit cannot evict it,
+    // and replaying it would advertise a superseded address after the CDN purge.
+    internal static async Task<string?> AdvertiseAsync(HttpContext context, TileGenerationTarget? target, CancellationToken cancellationToken)
+    {
+        var generation = await ResolveAsync(context, target, cancellationToken).ConfigureAwait(false);
+        if (generation is not null)
+        {
+            SharedCacheResponse.MarkGenerationAddressed(context);
+        }
+
+        return generation;
+    }
+
+    private static async Task<string?> ResolveAsync(HttpContext context, TileGenerationTarget? target, CancellationToken cancellationToken)
     {
         if (target is null
             || !IsManagedFeatureTable(target)

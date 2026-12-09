@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Raster extension discovery must precede migrations; seed/restart must retain the floor.
+# Raster extension discovery must precede migrations; the seed and a restart must keep the raster blocks.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 cd "$repo_root"
@@ -25,10 +25,10 @@ count="$("${compose[@]}" exec -T postgres psql -U postgres -d honua_cite_wcs -At
 "${compose[@]}" exec -T honua-server /app/honua-healthcheck --ready
 count="$("${compose[@]}" exec -T postgres psql -U postgres -d honua_cite_wcs -Atc 'SELECT count(*) FROM honua.raster_data')"
 [[ "$count" == 2 ]]
-# Check the actual migration effect that the old handcrafted seed omitted.
-storage="$("${compose[@]}" exec -T postgres psql -U postgres -d honua_cite_wcs -Atc "SELECT attstorage FROM pg_attribute WHERE attrelid = 'honua.raster_data'::regclass AND attname = 'raster'")"
-[[ "$storage" == e ]]
+# Each coverage must have full-resolution blocks, which the WCS readers serve pixels from.
+blocked="$("${compose[@]}" exec -T postgres psql -U postgres -d honua_cite_wcs -Atc 'SELECT count(DISTINCT raster_data_id) FROM honua.raster_blocks WHERE overview_factor = 1')"
+[[ "$blocked" == 2 ]]
 endpoint="$("${compose[@]}" port honua-server 8080)"
 capabilities="$(curl --fail --silent --show-error --max-time 15 "http://localhost:${endpoint##*:}/ogc/services/cite/wcs?service=WCS&version=2.0.1&request=GetCapabilities")"
 grep -q 'CoverageSummary' <<< "$capabilities"
-echo 'PASS: WCS extension-first migration, data-only seed, restart and raster storage floor'
+echo 'PASS: WCS extension-first migration, data-only seed, restart and raster blocks'
