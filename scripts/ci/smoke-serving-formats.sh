@@ -210,7 +210,7 @@ legend_layer="$(python3 - "$OUT/wms-capabilities.xml" <<'PYLAYER'
 import sys
 import xml.etree.ElementTree as ElementTree
 names = [element.text for element in ElementTree.parse(sys.argv[1]).iter('{http://www.opengis.net/wms}Name')
-         if element.text and ':CNG_Features' in element.text]
+         if element.text and element.text.endswith(':cng-features')]
 if len(names) != 1:
     raise SystemExit(f'WMS capabilities name the CNG layer {len(names)} times')
 print(names[0])
