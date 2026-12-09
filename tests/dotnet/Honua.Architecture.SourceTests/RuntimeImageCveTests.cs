@@ -95,6 +95,23 @@ public sealed class RuntimeImageCveTests
     }
 
     [ArchitectureTest]
+    public void ServingImages_KeyTheRootfsCutOnTheSecurityPocketIndexes()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        foreach (var relativePath in new[] { "Dockerfile", "docker/Dockerfile.aot" })
+        {
+            var dockerfile = File.ReadAllText(Path.Join(repositoryRoot, relativePath)).ReplaceLineEndings("\n");
+            var cutStage = dockerfile[dockerfile.IndexOf("AS chiseled-rootfs\n", StringComparison.Ordinal)..];
+            cutStage = cutStage[..cutStage.IndexOf("sh docker/runtime/cut-rootfs.sh", StringComparison.Ordinal)];
+
+            cutStage.Should().Contain("ADD https://archive.ubuntu.com/ubuntu/dists/resolute-security/InRelease ",
+                $"a cached amd64 cut in {relativePath} would keep a libc the security archive has already fixed");
+            cutStage.Should().Contain("ADD https://ports.ubuntu.com/ubuntu-ports/dists/resolute-security/InRelease ",
+                $"a cached arm64 cut in {relativePath} would keep a libc the security archive has already fixed");
+        }
+    }
+
+    [ArchitectureTest]
     public void LambdaJitImage_DropsTheEmulatorFromThePublishedStageOnly()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
