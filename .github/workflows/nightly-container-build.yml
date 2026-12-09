@@ -43,10 +43,13 @@ env:
 # One build per candidate sha: a candidate-tag run is grouped by its commit and is
 # never cancelled by a later hand-off for the same sha (a duplicate queues behind it,
 # and the selector does not dispatch while one is queued or running). Trunk and
-# branch runs keep superseding each other by ref.
+# branch runs keep superseding each other by ref. ECS-only trunk runs, which
+# certified-image-dispatch.yml starts after each certifying full CI run, queue in
+# their own group without cancelling the running build, so they never cancel the
+# 06:00 build; a newer certified sha replaces one still pending.
 concurrency:
-  group: nightly-container-build-${{ startsWith(github.ref, 'refs/tags/nightly-candidate-') && format('candidate-{0}', github.sha) || github.ref }}
-  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/nightly-candidate-') }}
+  group: nightly-container-build-${{ startsWith(github.ref, 'refs/tags/nightly-candidate-') && format('candidate-{0}', github.sha) || format('{0}{1}', github.ref, inputs.ecs_only && '-ecs-only' || '') }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/nightly-candidate-') && !inputs.ecs_only }}
 
 jobs:
   # The image follows certification (honua-io/honua-release#376 R18). The release
@@ -1646,3 +1649,22 @@ jobs:
             echo "::error::This run was meant to publish the AOT image, but Publish AOT Manifests was '${MANIFEST_RESULT}' and Candidate AOT image certification tests was '${CERTIFICATION_RESULT}'. A skipped job is not image evidence."
             exit 1
           fi
+
+      - name: Link the published AOT image digest
+        env:
+          IMAGE: ${{ needs.manifest-aot.outputs.image }}
+          SHA: ${{ needs.select-candidate.outputs.sha }}
+          SHA7: ${{ needs.select-candidate.outputs.sha7 }}
+          CERTIFYING_RUN_ID: ${{ needs.select-candidate.outputs.certifying_run_id }}
+        run: |
+          {
+            echo "### Published AOT image"
+            echo
+            echo "- Image: \`${IMAGE}\`"
+            echo "- Tags: \`nightly-aot-${SHA7}\`, \`nightly-${SHA7}\`"
+            echo "- Digest: [${IMAGE##*@}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/pkgs/container/${GITHUB_REPOSITORY#*/})"
+            echo "- Source: [\`${SHA}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA})"
+            if [ -n "${CERTIFYING_RUN_ID}" ]; then
+              echo "- Certified by: [CI run ${CERTIFYING_RUN_ID}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${CERTIFYING_RUN_ID})"
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"

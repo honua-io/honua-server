@@ -272,7 +272,7 @@ class WorkflowCompletion(unittest.TestCase):
             self.assertEqual(gate['jobs'][job].get('if'), condition, job)
         self.assertEqual(gate['jobs']['required']['name'],
                          "${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}")
-        self.assertEqual(gate['jobs']['required']['needs'], ['pr-gate', 'fast-tests', 'fast-server-tests', 'format', 'ci-router-validation', 'affected-shards', 'server-test-producer'])
+        self.assertEqual(gate['jobs']['required']['needs'], ['pr-gate', 'fast-tests', 'fast-server-tests', 'format', 'ci-router-validation', 'affected-shards', 'server-test-producer', 'protocol-client-tests'])
         # Evaluate actual Actions expressions for the expensive steps. True and
         # false/absent classification must respectively skip and preserve them.
         for verdict in ('true', 'false', ''):
@@ -334,6 +334,7 @@ class WorkflowCompletion(unittest.TestCase):
         for key in keys:
             for result, expected in (('success', 0), ('failure', 1), ('skipped', 1), ('cancelled', 1)):
                 env = dict(os.environ, GITHUB_EVENT_NAME='pull_request', SERVER_PRODUCER_RESULT='success',
+                           PROTOCOL_CLIENT_RESULT='skipped',
                            **{name: 'success' for name in keys})
                 env[key] = result
                 run = subprocess.run(['bash', '-c', aggregate], capture_output=True, env=env)

@@ -187,7 +187,9 @@ public sealed partial class NightlyImageCertificationTests
         // Candidate-tag runs share trunk base mirrors, one build per candidate sha.
         nightly.Should().Contain("!startsWith(github.ref, 'refs/tags/nightly-candidate-')) && format('/proof-{0}', github.run_id)");
         nightly.Should().Contain("format('candidate-{0}', github.sha)");
-        nightly.Should().Contain("cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/nightly-candidate-') }}");
+        nightly.Should().Contain("cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/nightly-candidate-') && !inputs.ecs_only }}");
+        nightly.Should().Contain("format('{0}{1}', github.ref, inputs.ecs_only && '-ecs-only' || '')",
+            "automatic ECS-only builds queue apart from the scheduled build instead of cancelling it");
 
         // Safety net: every build and attest job refuses a candidate other than github.sha.
         foreach (var job in BuildJobs.Concat(["manifest-aot", "manifest-lambda-aot", "manifest-jit"]))
