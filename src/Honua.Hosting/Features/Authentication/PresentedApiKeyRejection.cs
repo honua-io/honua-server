@@ -11,11 +11,20 @@ public static class PresentedApiKeyRejection
 {
     private static readonly object RejectedKey = new();
 
-    // The request presented an API key that did not authenticate and no other credential did.
+    // The request presented an API key that did not authenticate and no other credential did. An endpoint that
+    // reads its own credential from the API-key header (a job callback credential) judges that header itself.
     private static bool HasRejection(HttpContext context)
         => context.Items.TryGetValue(RejectedKey, out var rejected)
             && rejected is true
-            && context.User.Identity?.IsAuthenticated != true;
+            && context.User.Identity?.IsAuthenticated != true
+            && context.GetEndpoint()?.Metadata.GetMetadata<OwnApiKeyHeaderCredential>() is null;
+
+    public static TBuilder ValidatesOwnApiKeyHeaderCredential<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return builder.WithMetadata(new OwnApiKeyHeaderCredential());
+    }
 
     public static IApplicationBuilder UsePresentedApiKeyRejection(this IApplicationBuilder app)
     {
@@ -33,4 +42,6 @@ public static class PresentedApiKeyRejection
     }
 
     internal static void MarkRejected(HttpContext context) => context.Items[RejectedKey] = true;
+
+    private sealed class OwnApiKeyHeaderCredential;
 }
