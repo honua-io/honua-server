@@ -66,37 +66,34 @@ def page_suite(row_name: str, suites: dict[str, dict[str, Any]]) -> dict[str, An
     return None
 
 
-def render_status(page: str, summary: dict[str, Any], run: EvidenceRun) -> str:
-    totals = summary["totals"]
-    if not totals.get("allPassed") or not all(is_green(suite) for suite in summary["suites"]):
-        raise OutcomeError("the conformance summary is not fully green; the status page is not refreshed")
-    paragraph = EVIDENCE_PARAGRAPH.search(page)
-    previous = REPORTED_PASSED.search(paragraph.group(0)) if paragraph else None
-    if not paragraph or not previous:
-        raise OutcomeError("docs/cite-status.md has no 'Every row is backed by' paragraph reporting a passed total")
+def suite_cells(suite: dict[str, Any], run: EvidenceRun) -> str:
+    rate = round(100 * suite["passed"] / suite["totalTests"])
+    return f"{suite['passed']} / {suite['totalTests']} | {rate}% | [{run.date}]({run.run_url})"
 
-    suites = {suite["name"]: suite for suite in summary["suites"]}
+
+def render_rows(page: str, suites: dict[str, dict[str, Any]], run: EvidenceRun) -> str:
+    """Rewrites every suite row from the summary and appends a row for each suite new to the page."""
     reported: set[str] = set()
-
-    def suite_row(name: str, profile: str, suite: dict[str, Any]) -> str:
-        rate = round(100 * suite["passed"] / suite["totalTests"])
-        return (f"| {name} | {profile} | {suite['passed']} / {suite['totalTests']} | "
-                f"{rate}% | [{run.date}]({run.run_url}) |")
 
     def row(match: re.Match[str]) -> str:
         suite = page_suite(match.group("name"), suites)
         if suite is None:
             raise OutcomeError(f"page row {match.group('name')!r} has no suite in the conformance summary")
         reported.add(suite["name"])
-        return suite_row(match.group("name"), match.group("profile"), suite)
+        return f"| {match.group('name')} | {match.group('profile')} | {suite_cells(suite, run)} |"
 
     page = SUITE_ROW.sub(row, page)
-    added = [suite_row(name, "`default`", suites[name]) for name in sorted(set(suites) - reported)]
+    added = [f"| {name} | `default` | {suite_cells(suites[name], run)} |" for name in sorted(set(suites) - reported)]
+    rows = list(SUITE_ROW.finditer(page))
+    if added and not rows:
+        raise OutcomeError("docs/cite-status.md has no suite table to add rows to")
     if added:
-        last_row = list(SUITE_ROW.finditer(page))[-1]
-        page = page[:last_row.end()] + "".join(f"\n{line}" for line in added) + page[last_row.end():]
+        page = page[:rows[-1].end()] + "".join(f"\n{line}" for line in added) + page[rows[-1].end():]
+    return page
 
-    page = EVIDENCE_PARAGRAPH.sub(lambda _: "\n".join([
+
+def evidence_paragraph(totals: dict[str, Any], run: EvidenceRun) -> str:
+    return "\n".join([
         "Every row is backed by",
         f"[CITE Evidence Report run {run.run_id}]({run.run_url})",
         f"and its `{run.bundle}` bundle, built from `trunk` source commit",
@@ -105,7 +102,19 @@ def render_status(page: str, summary: dict[str, Any], run: EvidenceRun) -> str:
         f"{totals['cantTell']} CantTell across {totals['suites']} suites",
         "(`allPassed=true`). OGC API Features includes the complete Part 2 CRS class.",
         "Every suite step and the bundle build passed.",
-    ]), page, count=1)
+    ])
+
+
+def render_status(page: str, summary: dict[str, Any], run: EvidenceRun) -> str:
+    totals = summary["totals"]
+    if not totals.get("allPassed") or not all(is_green(suite) for suite in summary["suites"]):
+        raise OutcomeError("the conformance summary is not fully green; the status page is not refreshed")
+    paragraph = EVIDENCE_PARAGRAPH.search(page)
+    previous = REPORTED_PASSED.search(paragraph.group(0)) if paragraph else None
+    if not paragraph or not previous:
+        raise OutcomeError("docs/cite-status.md has no 'Every row is backed by' paragraph reporting a passed total")
+    page = render_rows(page, {suite["name"]: suite for suite in summary["suites"]}, run)
+    page = EVIDENCE_PARAGRAPH.sub(lambda _: evidence_paragraph(totals, run), page, count=1)
     old_total, new_total = previous.group(1), str(totals["passed"])
     page = re.sub(rf"\b{old_total}/{old_total}\b", f"{new_total}/{new_total}", page)
     page = re.sub(r"\bweekly(\s+)schedule\b", r"nightly\1schedule", page)
