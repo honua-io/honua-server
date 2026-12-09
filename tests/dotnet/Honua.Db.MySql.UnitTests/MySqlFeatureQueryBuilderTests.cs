@@ -7,6 +7,7 @@ using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Tiles;
 using Honua.Core.Queries.Filters;
 using Honua.Db.MySql;
@@ -435,7 +436,7 @@ public class MySqlFeatureQueryBuilderTests
     [Fact]
     public void BuildSelectQuery_GeographicEnvelopeWiderThanHalfTheWorld_BindsTwoHalves()
     {
-        var query = new FeatureQuery { SpatialFilter = CreateEnvelopeFilter(-180, -90, 2.8125, 90) };
+        var query = new FeatureQuery { SpatialFilter = CreateEnvelopeFilter(BoundingBox.Create(-180, -90, 2.8125, 90)) };
 
         var result = _builder.BuildSelectQuery(LayerId, query);
 
@@ -450,24 +451,24 @@ public class MySqlFeatureQueryBuilderTests
     [Fact]
     public void BuildSelectQuery_GeographicEnvelopeOfHalfTheWorld_BindsTheFilterUnchanged()
     {
-        var filter = CreateEnvelopeFilter(-180, -90, 0, 90);
+        var filter = CreateEnvelopeFilter(BoundingBox.Create(-180, -90, 0, 90));
 
         var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
 
         Assert.Equal(filter.Geometry, Assert.IsType<byte[]>(Assert.Single(result.WhereParameters)));
     }
 
-    private static SpatialFilter CreateEnvelopeFilter(double minX, double minY, double maxX, double maxY)
+    private static SpatialFilter CreateEnvelopeFilter(BoundingBox envelope)
         => SpatialFilter.Create(
             geometry: [0x01],
             spatialRelationship: SpatialRelationship.Intersects,
             srid: 4326,
             isSimpleEnvelope: true,
             allowEnvelopeOnly: true,
-            envelopeMinX: minX,
-            envelopeMinY: minY,
-            envelopeMaxX: maxX,
-            envelopeMaxY: maxY);
+            envelopeMinX: envelope.MinX,
+            envelopeMinY: envelope.MinY,
+            envelopeMaxX: envelope.MaxX,
+            envelopeMaxY: envelope.MaxY);
 
     private static double[] RingBounds(byte[] wkb, int polygonOffset)
     {

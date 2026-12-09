@@ -139,10 +139,13 @@ internal sealed partial class MySqlFeatureQueryBuilder
         if (engineFlavor == MySqlEngineFlavor.Mysql
             && filter.IsSimpleEnvelope
             && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY }
-            && MySqlGeographicEnvelope.NeedsSplit(minX, maxX)
             && GeographicSridClassifier.IsGeographicSrid(mapping.Srid))
         {
-            return MySqlGeographicEnvelope.SplitAtCentreMeridian(minX, minY, maxX, maxY);
+            var envelope = BoundingBox.Create(minX, minY, maxX, maxY);
+            if (MySqlGeographicEnvelope.NeedsSplit(envelope))
+            {
+                return MySqlGeographicEnvelope.SplitAtCentreMeridian(envelope);
+            }
         }
 
         return WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);

@@ -24,7 +24,8 @@ internal static partial class RasterMapRenderingPipeline
     // A layer's saved presentation (the Console "Layer presentation" override, stored as the
     // resource's geoservices:drawingInfo extension) is the drawingInfo FeatureServer/MapServer
     // metadata advertise, so server-rendered images and legends draw it too. Without an override,
-    // or when the saved renderer converts to nothing renderable, the catalog style applies.
+    // or when the saved renderer converts to nothing renderable, the catalog style applies, and a
+    // host without a style catalog draws the default symbols.
     internal static async Task<RasterStylePlan> GetRasterStylePlanAsync(
         RasterStyleSources styleSources,
         MetadataV2Object resource,

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.MySql.Features.Infrastructure;
 
@@ -15,42 +16,45 @@ internal static class MySqlGeographicEnvelope
     private const uint WkbPolygon = 3;
     private const uint WkbMultiPolygon = 6;
     private const int RingPointCount = 5;
+    private const int GeometryHeaderSize = 1 + 4 + 4;
+    private const int PolygonSize = GeometryHeaderSize + 4 + (RingPointCount * 2 * sizeof(double));
 
-    public static bool NeedsSplit(double minX, double maxX)
-        => maxX - minX > MaxUnambiguousLongitudeSpan;
+    public static bool NeedsSplit(BoundingBox envelope)
+        => envelope.MaxX - envelope.MinX > MaxUnambiguousLongitudeSpan;
 
-    public static byte[] SplitAtCentreMeridian(double minX, double minY, double maxX, double maxY)
+    public static byte[] SplitAtCentreMeridian(BoundingBox envelope)
     {
-        var centreX = minX + ((maxX - minX) / 2);
-        const int headerSize = 1 + 4 + 4;
-        const int polygonSize = 1 + 4 + 4 + 4 + (RingPointCount * 2 * sizeof(double));
-        var wkb = new byte[headerSize + (2 * polygonSize)];
-        var offset = WriteHeader(wkb, 0, WkbMultiPolygon, count: 2);
-        offset = WritePolygon(wkb, offset, minX, minY, centreX, maxY);
-        WritePolygon(wkb, offset, centreX, minY, maxX, maxY);
+        var centreX = envelope.MinX + ((envelope.MaxX - envelope.MinX) / 2);
+        var wkb = new byte[GeometryHeaderSize + (2 * PolygonSize)];
+        WriteHeader(wkb.AsSpan(), WkbMultiPolygon, count: 2);
+        WritePolygon(wkb.AsSpan(GeometryHeaderSize), envelope with { MaxX = centreX });
+        WritePolygon(wkb.AsSpan(GeometryHeaderSize + PolygonSize), envelope with { MinX = centreX });
         return wkb;
     }
 
-    private static int WritePolygon(byte[] wkb, int offset, double minX, double minY, double maxX, double maxY)
+    private static void WritePolygon(Span<byte> polygon, BoundingBox envelope)
     {
-        offset = WriteHeader(wkb, offset, WkbPolygon, count: 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(offset), RingPointCount);
-        offset += 4;
-        ReadOnlySpan<double> ring = [minX, minY, maxX, minY, maxX, maxY, minX, maxY, minX, minY];
-        foreach (var ordinate in ring)
+        WriteHeader(polygon, WkbPolygon, count: 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(polygon[GeometryHeaderSize..], RingPointCount);
+        ReadOnlySpan<double> ring =
+        [
+            envelope.MinX, envelope.MinY,
+            envelope.MaxX, envelope.MinY,
+            envelope.MaxX, envelope.MaxY,
+            envelope.MinX, envelope.MaxY,
+            envelope.MinX, envelope.MinY
+        ];
+        var ordinates = polygon[(GeometryHeaderSize + 4)..];
+        for (var i = 0; i < ring.Length; i++)
         {
-            BinaryPrimitives.WriteDoubleLittleEndian(wkb.AsSpan(offset), ordinate);
-            offset += sizeof(double);
+            BinaryPrimitives.WriteDoubleLittleEndian(ordinates[(i * sizeof(double))..], ring[i]);
         }
-
-        return offset;
     }
 
-    private static int WriteHeader(byte[] wkb, int offset, uint geometryType, uint count)
+    private static void WriteHeader(Span<byte> geometry, uint geometryType, uint count)
     {
-        wkb[offset] = LittleEndianByteOrder;
-        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(offset + 1), geometryType);
-        BinaryPrimitives.WriteUInt32LittleEndian(wkb.AsSpan(offset + 5), count);
-        return offset + 9;
+        geometry[0] = LittleEndianByteOrder;
+        BinaryPrimitives.WriteUInt32LittleEndian(geometry[1..], geometryType);
+        BinaryPrimitives.WriteUInt32LittleEndian(geometry[5..], count);
     }
 }
