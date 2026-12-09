@@ -22,8 +22,8 @@ internal sealed partial class CdnInvalidationService
     // would schedule is logged as not sent instead.
     private volatile bool _stopping;
 
-    private SharedCachePurgeBacked? ActivePurgeBacked
-        => _options?.CurrentValue is { CacheTagsEnabled: true, PurgeBacked: { Configured: true } purgeBacked } ? purgeBacked : null;
+    private SharedCacheOptions? ActivePurgeBacked
+        => _options?.CurrentValue is { IssuesPurgeBackedLifetimes: true } options ? options : null;
 
     // Sends every purge this task still holds: pending in a window (retries included) or waiting to settle. Leases are
     // not claimed and a busy CDN is not waited for: a purge sent twice costs less than one lost.
@@ -157,7 +157,7 @@ internal sealed partial class CdnInvalidationService
             return;
         }
 
-        var plan = _delivery.Failed(sent, purgeBacked.LongestSharedLifetime);
+        var plan = _delivery.Failed(sent, purgeBacked.LongestPurgeBackedLifetime);
         if (plan.Abandoned > 0)
         {
             Log.FailedEditPurgeAbandoned(logger, plan.Abandoned);

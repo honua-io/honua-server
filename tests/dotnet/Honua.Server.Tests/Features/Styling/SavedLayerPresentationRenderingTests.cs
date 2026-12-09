@@ -159,14 +159,14 @@ public sealed class SavedLayerPresentationRenderingTests : IAsyncLifetime
 
     private static readonly string WmsLegendGraphicUrl =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0" +
-        $"&LAYER={WebAppFixture.TestLayerId}&FORMAT=image/png";
+        $"&LAYER={WebAppFixture.TestOgcLayerName}&FORMAT=image/png";
 
     // Web Mercator z4 tile (x=2, y=6) contains the seeded points near -122.5, 37.5.
     private const string TileUrl = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/tile/4/6/2";
 
     private static readonly string WmtsTileUrl =
         $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-        $"&LAYER={WebAppFixture.TestLayerId}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad" +
+        $"&LAYER={WebAppFixture.TestOgcLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad" +
         "&TILEMATRIX=4&TILEROW=6&TILECOL=2";
 
     private async Task<byte[]> GetPngAsync(string url)
@@ -247,7 +247,7 @@ public sealed class SavedLayerPresentationRenderingTests : IAsyncLifetime
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS" +
             $"?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX={Bbox3857}" +
             "&WIDTH=256&HEIGHT=256&CRS=EPSG:3857" +
-            $"&LAYERS={WebAppFixture.TestLayerId}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
+            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, Encoding.UTF8.GetString(content));
         return content;

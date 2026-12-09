@@ -260,7 +260,7 @@ internal static partial class LayerDeletionEndpoints
             Action = isService ? "service.delete" : "layer.delete",
             Outcome = AuditOutcome.Success,
             CorrelationId = context.TraceIdentifier,
-            Details = JsonSerializer.Serialize(result, LayerPublishingJsonContext.Default.LayerDeletionResult)
+            Details = DeletionDetails(result, context),
         };
         try
         {
@@ -271,6 +271,13 @@ internal static partial class LayerDeletionEndpoints
         {
             LayerDeletionLog.AuditFailed(logger, ex);
         }
+    }
+
+    private static string DeletionDetails(LayerDeletionResult result, HttpContext context)
+    {
+        var details = JsonSerializer.SerializeToNode(result, LayerPublishingJsonContext.Default.LayerDeletionResult)!.AsObject();
+        AuditActorIdentity.AddTo(details, context.User);
+        return details.ToJsonString();
     }
 
     private static IResult? MapFailure(Exception exception, ILogger<LayerDeletionEndpointsLog> logger)

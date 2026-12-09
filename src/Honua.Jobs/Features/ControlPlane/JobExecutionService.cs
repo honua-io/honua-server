@@ -1722,10 +1722,17 @@ internal sealed partial class JobExecutionContext(
         try
         {
             var job = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
-            if (!TryObserveLease(job) || job!.CancellationRequestedAt.HasValue)
+            if (!TryObserveLease(job))
             {
                 throw new InvalidOperationException(
                     $"Execution lease for job '{operationId}' is no longer owned by worker '{workerId}'.");
+            }
+
+            // An operator cancellation is not a lost lease: the worker still owns the job and ends it as Cancelled
+            // straight away instead of leaving it to the stale-heartbeat sweep.
+            if (job.CancellationRequestedAt.HasValue)
+            {
+                throw new OperationCanceledException($"Job '{operationId}' was cancelled by an operator.");
             }
         }
         finally

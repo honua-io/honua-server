@@ -33,13 +33,15 @@ public sealed record FeatureStorageMapping(
 
     public const string ManagedFeaturesTableName = "features";
 
+    // The shared feature table the server writes, keyed by layer.
+    public bool IsManagedFeatureTable =>
+        ManagedFeaturesTableName.Equals(TableName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase);
+
     // A managed write against a layer published over an arbitrary source table is not readable back, so the protocols must refuse it.
     public bool SupportsManagedWrites =>
-        !IsSourceBacked
-        || (ManagedFeaturesTableName.Equals(TableName, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase)
-            && LayerDiscriminatorValue.HasValue);
+        !IsSourceBacked || (IsManagedFeatureTable && LayerDiscriminatorValue.HasValue);
 
     // Read by the server's own store: not published from a customer source and not reached through a data connection.
     public static bool IsServerManagedTable(MetadataV2Object resource, MetadataV2StorageBinding binding)

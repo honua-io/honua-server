@@ -33,8 +33,8 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     private const string ObjectIdField = "objectid";
     private const string LayerName = "Test Layer";
     private const string RelatedLayerName = "Related Test Layer 1";
-    private const string LayerTypeName = "pub-layer-0";
-    private const string RelatedLayerTypeName = "pub-layer-1";
+    private const string LayerTypeName = WebAppFixture.TestOgcLayerLocalName;
+    private const string RelatedLayerTypeName = "Related_Test_Layer_1";
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .ConfigureWebHost(builder =>

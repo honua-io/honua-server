@@ -55,7 +55,7 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
             Arg.Any<CancellationToken>()).Returns(QueryResult<Feature>.Create(1, [candidate]));
 
         var response = await _fixture.Client.GetAsync(
-            WmsPath("mapserver") + GetMapQuery + $"&LAYERS={layer}&STYLES=&TIME=2024-06-15T12:00:00Z");
+            WmsPath("mapserver") + GetMapQuery + $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&TIME=2024-06-15T12:00:00Z");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
@@ -73,14 +73,14 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
     public async Task Wms_GetMap_DuplicateLayers_QueriesFeatureReaderOnce(string route)
     {
-        var layer = WebAppFixture.TestLayerId;
+        const string layerName = WebAppFixture.TestOgcLayerName;
         var response = await _fixture.Client.GetAsync(
-            WmsPath(route) + GetMapQuery + $"&LAYERS={layer},{layer},{layer}&STYLES=,default,");
+            WmsPath(route) + GetMapQuery + $"&LAYERS={layerName},{layerName},{layerName}&STYLES=,default,");
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
-        await _reader.Received(1).QueryAsync(layer, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await _reader.Received(1).QueryAsync(WebAppFixture.TestLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
     [IntegrationTheory]
@@ -93,7 +93,7 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
     public async Task Wms_GetMap_LayersOverCap_ReturnsInvalidParameterValue(string route)
     {
         var layers = string.Join(',', Enumerable.Repeat(
-            WebAppFixture.TestLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            WebAppFixture.TestOgcLayerName,
             new QueryLimits().MaxMapLayersPerRequest + 1));
 
         var response = await _fixture.Client.GetAsync(
@@ -113,16 +113,16 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task Wms_GetFeatureInfo_DuplicateQueryLayers_QueriesFeatureReaderOnce()
     {
-        var layer = WebAppFixture.TestLayerId;
+        const string layerName = WebAppFixture.TestOgcLayerName;
         var response = await _fixture.Client.GetAsync(
             WmsPath("mapserver") +
             "?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0&CRS=CRS:84&BBOX=-180,-90,180,90" +
-            $"&WIDTH=256&HEIGHT=256&LAYERS={layer},{layer}&QUERY_LAYERS={layer},{layer},{layer}" +
+            $"&WIDTH=256&HEIGHT=256&LAYERS={layerName},{layerName}&QUERY_LAYERS={layerName},{layerName},{layerName}" +
             "&INFO_FORMAT=application/json&I=41&J=74");
 
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
-        await _reader.Received(1).QueryAsync(layer, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await _reader.Received(1).QueryAsync(WebAppFixture.TestLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
     }
 
     [IntegrationTest]
@@ -131,7 +131,7 @@ public sealed class OgcClassicWmsLayerBoundsTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public async Task Wms_GetFeatureInfo_QueryLayersOverCap_ReturnsInvalidParameterValue()
     {
-        var layer = WebAppFixture.TestLayerId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        const string layer = WebAppFixture.TestOgcLayerName;
         var queryLayers = string.Join(',', Enumerable.Repeat(layer, new QueryLimits().MaxMapLayersPerRequest + 1));
 
         var response = await _fixture.Client.GetAsync(

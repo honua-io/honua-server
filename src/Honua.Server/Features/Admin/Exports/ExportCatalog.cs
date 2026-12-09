@@ -46,6 +46,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     internal const string NotPublicReason = "The public data path is not enabled for Exports on this installation.";
     internal const string PublicCopyWithdrawnReason =
         "The public copy of this Export was withdrawn because its Layer is no longer public or the Export was unpublished.";
+    internal const string CancelledMessage = "The export job was cancelled before it produced a Version.";
     internal const int DefaultListLimit = 50;
     internal const int MaxListLimit = 200;
     internal const int MaxVersionsReturned = 100;
@@ -294,7 +295,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             PublicUrl = isPublic ? publicDelivery!.CollectionUrl : null,
             NotPublicReason = isPublic ? null : publicDelivery?.Reason ?? NotPublicReason,
             JobId = state.Job?.JobId,
-            Message = state.Job?.Status == OperationStatus.Failed ? state.Job.ErrorMessage : null,
+            Message = Message(state.Job),
             Versions = detail.Versions
         };
     }
@@ -333,7 +334,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     private static string VersionFilePath(string version, string fileName)
         => $"{Uri.EscapeDataString(version)}/{Uri.EscapeDataString(fileName)}";
 
-    private static string Status(ExportVersion? current, List<string> versionIds, TileOperationProgress? job)
+    internal static string Status(ExportVersion? current, List<string> versionIds, TileOperationProgress? job)
     {
         if (job?.Status is OperationStatus.Queued or OperationStatus.Processing)
         {
@@ -345,8 +346,20 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             return ExportResponse.Ready;
         }
 
-        return versionIds.Count > 0 ? ExportResponse.Unpublished : ExportResponse.Failed;
+        if (versionIds.Count > 0)
+        {
+            return ExportResponse.Unpublished;
+        }
+
+        return job?.Status == OperationStatus.Cancelled ? ExportResponse.Cancelled : ExportResponse.Failed;
     }
+
+    internal static string? Message(TileOperationProgress? job) => job?.Status switch
+    {
+        OperationStatus.Failed => job.ErrorMessage,
+        OperationStatus.Cancelled => job.ErrorMessage ?? CancelledMessage,
+        _ => null
+    };
 
     private static ExportSourceRequest Source(ExportVersion? current, TileOperationProgress? job) => new()
     {

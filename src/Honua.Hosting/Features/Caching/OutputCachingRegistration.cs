@@ -9,6 +9,7 @@ using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Licensing;
+using Honua.Infrastructure.SharedCaching;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.Extensions.Options;
@@ -431,8 +432,9 @@ internal static class OutputCachingRegistration
                 policy.SetVaryByRouteValue("layerId", "z", "x", "y");
                 // `where` for attribute filtering; `time` for the temporal-animation
                 // contract so /tiles/...mvt?time=A,B does not collide with the
-                // unfiltered or other-range cache entries.
-                policy.SetVaryByQuery("where", "time");
+                // unfiltered or other-range cache entries; the tile generation so a
+                // newly advertised generation is rendered rather than replayed.
+                policy.SetVaryByQuery("where", "time", TileGeneration.QueryParameter);
                 policy.Tag("mvt-tiles", "tiles");
             });
 

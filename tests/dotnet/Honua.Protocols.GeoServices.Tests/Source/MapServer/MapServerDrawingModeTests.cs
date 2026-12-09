@@ -100,7 +100,7 @@ public sealed class MapServerDrawingModeTests : MapServerEndpointTestBase
         else { await AssertWmtsCacheUnavailableAsync(capabilitiesResponse); }
 
         using var wmtsTileResponse = await Fixture.Client.GetAsync(wmts +
-            "&REQUEST=GetTile&LAYER=0&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+            $"&REQUEST=GetTile&LAYER={serviceName}:{WebAppFixture.TestOgcLayerLocalName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
         if (cached) { await AssertPngAsync(wmtsTileResponse); }
         else { await AssertWmtsCacheUnavailableAsync(wmtsTileResponse); }
 
@@ -111,7 +111,7 @@ public sealed class MapServerDrawingModeTests : MapServerEndpointTestBase
         canonicalCapabilitiesResponse.StatusCode.Should().Be(HttpStatusCode.OK, canonicalBody);
         XDocument.Parse(canonicalBody).Descendants().Where(element => element.Name.LocalName == "Layer").Should().NotBeEmpty();
         using var canonicalTileResponse = await Fixture.Client.GetAsync(canonicalWmts +
-            "&REQUEST=GetTile&LAYER=0&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+            $"&REQUEST=GetTile&LAYER={serviceName}:{WebAppFixture.TestOgcLayerLocalName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
         await AssertPngAsync(canonicalTileResponse);
 
         const string selection = "?f=json&levels=0&exportExtent=-180,-85,180,85&exportExtentSR=4326&maxTiles=1";

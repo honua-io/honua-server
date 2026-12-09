@@ -9,7 +9,7 @@ TRUNCATE honua.relationships RESTART IDENTITY CASCADE;
 TRUNCATE honua.layers RESTART IDENTITY CASCADE;
 TRUNCATE honua.services RESTART IDENTITY CASCADE;
 TRUNCATE honua.feature_change_outbox RESTART IDENTITY;
-TRUNCATE features RESTART IDENTITY;
+TRUNCATE honua.features RESTART IDENTITY;
 
 INSERT INTO honua.services (
     service_name,

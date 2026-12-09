@@ -61,7 +61,7 @@ public sealed class Wfs20MultiTypeReadBoundTests : IClassFixture<Wfs20MultiTypeR
     public async Task GetFeature_QualifiedResourceIdsWithoutTypeNames_CountsOnlyNamedTypes()
     {
         using var response = await _fixture.App.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&RESULTTYPE=hits&RESOURCEID=bound_type_3.1,bound_type_5.2");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&RESULTTYPE=hits&RESOURCEID=bound_types.bound_type_3.1,bound_types.bound_type_5.2");
         var content = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
@@ -74,7 +74,7 @@ public sealed class Wfs20MultiTypeReadBoundTests : IClassFixture<Wfs20MultiTypeR
     public async Task GetFeature_ResourceIdNamingNoPublishedType_KeepsFullSelection()
     {
         using var response = await _fixture.App.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&RESULTTYPE=hits&RESOURCEID=bound_type_3.1,missing_type.2");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&RESULTTYPE=hits&RESOURCEID=bound_types.bound_type_3.1,bound_types.missing_type.2");
         var content = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
@@ -86,7 +86,7 @@ public sealed class Wfs20MultiTypeReadBoundTests : IClassFixture<Wfs20MultiTypeR
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task GetFeature_ResourceIdsAllNamingOneType_CountsOnlyThatType()
     {
-        await AssertCountedLayersAsync("VERSION=2.0.0&RESOURCEID=bound_type_3.1,bound_type_3.2", [3]);
+        await AssertCountedLayersAsync("VERSION=2.0.0&RESOURCEID=bound_types.bound_type_3.1,bound_types.bound_type_3.2", [3]);
     }
 
     [IntegrationTest]
@@ -104,7 +104,7 @@ public sealed class Wfs20MultiTypeReadBoundTests : IClassFixture<Wfs20MultiTypeR
     {
         // Narrowing to the one named type would accept the bare id; the full selection still rejects it.
         using var response = await _fixture.App.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&RESULTTYPE=hits&VERSION=2.0.0&RESOURCEID=bound_type_3.1,7");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&RESULTTYPE=hits&VERSION=2.0.0&RESOURCEID=bound_types.bound_type_3.1,7");
         var content = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -116,7 +116,7 @@ public sealed class Wfs20MultiTypeReadBoundTests : IClassFixture<Wfs20MultiTypeR
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task GetFeature_LegacyFeatureIdsWithoutTypeName_CountsOnlyNamedTypes()
     {
-        await AssertCountedLayersAsync("VERSION=1.1.0&FEATUREID=bound_type_3.1,bound_type_5.2", [3, 5]);
+        await AssertCountedLayersAsync("VERSION=1.1.0&FEATUREID=bound_types.bound_type_3.1,bound_types.bound_type_5.2", [3, 5]);
     }
 
     private async Task AssertCountsEveryTypeAsync(string query)

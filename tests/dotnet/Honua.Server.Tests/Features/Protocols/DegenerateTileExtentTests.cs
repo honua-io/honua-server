@@ -20,6 +20,7 @@ namespace Honua.Server.Tests.Features.Protocols;
 [Collection("Database")]
 public sealed class DegenerateTileExtentTests : IAsyncLifetime
 {
+    private const string WmtsLayerName = $"{WebAppFixture.TestServiceId}:Related_Test_Layer_1";
     private readonly LimitsOptions _limits = new();
     private readonly WebAppFixture _fixture;
 
@@ -60,7 +61,7 @@ public sealed class DegenerateTileExtentTests : IAsyncLifetime
         matrices[^1].Element(ows + "Identifier")!.Value.Should().Be(maxZoom.ToString(CultureInfo.InvariantCulture));
         var tileSpanDegrees = 360.0 / int.Parse(matrices[^1].Element(wmts + "MatrixWidth")!.Value, CultureInfo.InvariantCulture);
         var layer = document.Descendants(wmts + "Layer").Single(element =>
-            element.Element(ows + "Identifier")!.Value == "1");
+            element.Element(ows + "Identifier")!.Value == WmtsLayerName);
         var bounds = layer.Element(ows + "WGS84BoundingBox")!;
         var lower = Coordinates(bounds.Element(ows + "LowerCorner")!.Value);
         var upper = Coordinates(bounds.Element(ows + "UpperCorner")!.Value);
@@ -101,7 +102,7 @@ public sealed class DegenerateTileExtentTests : IAsyncLifetime
         XNamespace wmts = "http://www.opengis.net/wmts/1.0";
         XNamespace ows = "http://www.opengis.net/ows/1.1";
         var bounds = XDocument.Parse(await response.Content.ReadAsStringAsync()).Descendants(wmts + "Layer")
-            .Single(element => element.Element(ows + "Identifier")!.Value == "1").Element(ows + "WGS84BoundingBox")!;
+            .Single(element => element.Element(ows + "Identifier")!.Value == WmtsLayerName).Element(ows + "WGS84BoundingBox")!;
         Coordinates(bounds.Element(ows + "LowerCorner")!.Value).Should().Equal(-180, -19);
         Coordinates(bounds.Element(ows + "UpperCorner")!.Value).Should().Equal(180, -16);
     }

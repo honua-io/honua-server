@@ -24,7 +24,7 @@ public sealed class WmsAuthorizationProofTests : OgcClassicAuthorizationProofTes
     {
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0" +
-            $"&BBOX=37.4,-122.6,37.6,-122.4&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestLayerId}" +
+            $"&BBOX=37.4,-122.6,37.6,-122.4&WIDTH=256&HEIGHT=256&CRS=EPSG:4326&LAYERS={WebAppFixture.TestOgcLayerName}" +
             "&STYLES=&FORMAT=image/png";
 
         using var denied = await Outsider().GetAsync(url);
@@ -49,8 +49,8 @@ public sealed class WmsAuthorizationProofTests : OgcClassicAuthorizationProofTes
         // (90 - 37.5) / 180 * 256 = 74.7. So the success case returns a known feature.
         var url =
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0" +
-            $"&BBOX=-180,-90,180,90&CRS=CRS:84&WIDTH=256&HEIGHT=256&LAYERS={WebAppFixture.TestLayerId}" +
-            $"&QUERY_LAYERS={WebAppFixture.TestLayerId}&INFO_FORMAT=text/plain&I=41&J=74";
+            $"&BBOX=-180,-90,180,90&CRS=CRS:84&WIDTH=256&HEIGHT=256&LAYERS={WebAppFixture.TestOgcLayerName}" +
+            $"&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}&INFO_FORMAT=text/plain&I=41&J=74";
 
         using var denied = await Outsider().GetAsync(url);
         await AssertWmsAccessDeniedAsync(denied);

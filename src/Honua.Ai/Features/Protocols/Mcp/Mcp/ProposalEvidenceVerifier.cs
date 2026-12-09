@@ -57,7 +57,7 @@ internal sealed class ProposalEvidenceVerifier(
         }
         catch (JsonException ex)
         {
-            throw Invalid($"The proposal-evidence envelope is invalid: {ex.Message}");
+            throw Invalid(McpArgumentErrors.Describe(ex, "The proposal-evidence envelope is invalid"));
         }
 
         if (!string.Equals(signed.SchemaVersion, StudioAiSignedTranscript.CurrentSchemaVersion, StringComparison.Ordinal)

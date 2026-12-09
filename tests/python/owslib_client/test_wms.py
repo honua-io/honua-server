@@ -56,16 +56,16 @@ def wms111(lane_config: LaneConfig) -> WebMapService:
 def wms_layer(wms: WebMapService, lane_config: LaneConfig) -> str:
     """Resolve the capabilities layer name for the configured raster layer id.
 
-    WMS advertises the layer under its human-facing name, while the compose
-    service is configured by numeric layer id, so the name is discovered through
-    the OGC API - Features collection for the same layer rather than hard-coded.
-    A mismatch here is itself a cross-protocol identity bug and fails loudly.
+    WMS names the layer "<service>:<layer>" and carries the human-facing title in
+    Title, while the compose service is configured by numeric layer id, so the
+    name is discovered through the OGC API - Features collection title for the
+    same layer rather than hard-coded. A mismatch here is itself a cross-protocol
+    identity bug and fails loudly.
     """
-    if lane_config.raster_layer_id in wms.contents:
-        return lane_config.raster_layer_id
     title = Features(lane_config.oaf_url).collection(lane_config.raster_layer_id)["title"]
-    if title in wms.contents:
-        return title
+    for name, layer in wms.contents.items():
+        if layer.title == title:
+            return name
     pytest.fail(
         f"WMS advertises {list(wms.contents)}, none of which is the configured raster layer "
         f"{lane_config.raster_layer_id!r} (OGC API title {title!r})."

@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Text.Json.Nodes;
+using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Infrastructure.Security;
 
 namespace Honua.Infrastructure.Middleware;
@@ -28,4 +30,11 @@ internal static class AuditActorIdentity
 
     public static string? Subject(ClaimsPrincipal? principal)
         => CanonicalSecurityActor.Resolve(principal) is { } actor ? actor.SubjectId ?? actor.ApiKeyId : null;
+
+    public static void AddTo(JsonObject details, ClaimsPrincipal? principal)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorNameDetail, DisplayName(principal));
+        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorSubjectDetail, Subject(principal));
+    }
 }
