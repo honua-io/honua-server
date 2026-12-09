@@ -474,7 +474,7 @@ key of its layer `metadata` JSON.
 
 ## Conformance
 
-The published classic-service profiles pass in full: WMS 1.1.1/1.3 (126/126 and 213/213), WFS 1.0/1.1/2.0 `basic` (162/162, 39/39 and 167/167), the separate WFS 2.0 Transactional profile (25/25), WCS 2.0 (82/82), and WMTS 1.0 (60/60). The passing counts cover the built-in gridsets and parameters; custom-gridset and elevation-dimension behaviour is additive and CITE-neutral (re-validation pending). Authoritative status and receipt: [API standards summary](../compatibility/ogc-conformance.md) and [cite-status.md](../../cite-status.md).
+The published classic-service profiles pass in full: WMS 1.1.1/1.3 (127/127 and 216/216), WFS 1.0/1.1/2.0 `basic` (162/162, 39/39 and 167/167), the separate WFS 2.0 Transactional profile (25/25), WCS 2.0 (82/82), and WMTS 1.0 (60/60). The passing counts cover the built-in gridsets and parameters; custom-gridset and elevation-dimension behaviour is additive and CITE-neutral (re-validation pending). Authoritative status and receipt: [API standards summary](../compatibility/ogc-conformance.md) and [cite-status.md](../../cite-status.md).
 
 ## Guides that use this
 
