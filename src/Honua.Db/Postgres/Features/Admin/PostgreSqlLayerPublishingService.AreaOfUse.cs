@@ -83,7 +83,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
                 ? new CrsAreaOfUse(srid, new LonLatBox
                 {
-                    West = reader.GetDouble(0), South = reader.GetDouble(1), East = reader.GetDouble(2), North = reader.GetDouble(3)
+                    West = reader.GetDouble(0),
+                    South = reader.GetDouble(1),
+                    East = reader.GetDouble(2),
+                    North = reader.GetDouble(3)
                 })
                 : null;
         }
