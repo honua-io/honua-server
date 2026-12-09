@@ -102,7 +102,7 @@ wait_for_http() {
 }
 
 seed_sta10_fixture() {
-    log "Clearing migration-059 demo rows and resetting STA sequences..."
+    log "Clearing STA rows and resetting STA sequences..."
     compose_cmd exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d honua_cite_sta10 <<'SQL' >/dev/null
 TRUNCATE TABLE
     honua.sta_observation,
