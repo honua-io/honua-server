@@ -25,10 +25,11 @@ public sealed class CrsAreaOfUseTests
     [UnitTheory]
     [InlineData(-150.0, 60.0, -140.0, 65.0, true)]
     [InlineData(173.0, 52.0, 179.0, 53.0, true)]
-    [InlineData(-179.9, 51.4, 179.9, 71.0, true)]
+    [InlineData(173.0, 52.0, 185.0, 53.0, true)]
+    [InlineData(-179.9, 51.4, 179.9, 71.0, false)]
+    [InlineData(0.0, 52.0, 185.0, 60.0, false)]
     [InlineData(-120.0, 60.0, -110.0, 65.0, false)]
-    [InlineData(-179.9, 40.0, 179.9, 71.0, false)]
-    public void Covers_AreaAcrossTheAntimeridian_AcceptsDataOnEitherSideOrStraddlingIt(
+    public void Covers_AreaAcrossTheAntimeridian_AcceptsOnlyDataConfinedToItsLobes(
         double west, double south, double east, double north, bool expected)
         => AlaskaAlbers.Covers(west, south, east, north).Should().Be(expected);
 }

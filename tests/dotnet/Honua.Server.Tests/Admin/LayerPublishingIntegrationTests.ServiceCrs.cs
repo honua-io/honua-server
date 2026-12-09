@@ -18,6 +18,7 @@ public sealed partial class LayerPublishingIntegrationTests
 {
     private const int NewYorkStatePlaneSrid = 2263;
     private const int WebMercatorSrid = 3857;
+    private const int AlaskaAlbersSrid = 3338;
     private const double ManhattanWest = -74.02;
     private const double ManhattanSouth = 40.70;
     private const double ManhattanEast = -73.98;
@@ -118,6 +119,39 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync(
                 $"DROP TABLE IF EXISTS public.{statePlaneTable}; DROP TABLE IF EXISTS public.{hawaiiTable};");
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Protocol(TestProtocols.Admin)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishIntoAlaskaService_AcceptsDataAcrossTheAntimeridianAndRefusesDataBeyondIt()
+    {
+        var alaskaTable = $"crs_alaska_{Guid.NewGuid():N}";
+        var aleutianTable = $"crs_aleutian_{Guid.NewGuid():N}";
+        var straddlingTable = $"crs_straddling_{Guid.NewGuid():N}";
+        try
+        {
+            await UseServerFeatureStoreConnectionAsync();
+            await CreateSquaresTableAsync(alaskaTable, AlaskaAlbersSrid, (-150.0, 61.0));
+            await CreateSquaresTableAsync(aleutianTable, 4326, (175.0, 52.0), (-175.0, 52.0));
+            await CreateSquaresTableAsync(straddlingTable, 4326, (175.0, 52.0), (-175.0, 52.0), (0.0, 60.0));
+            TrackPublishedLayer(await PublishLayerAsync(ManhattanLayerRequest(alaskaTable, AlaskaAlbersSrid, "source")));
+
+            var aleutians = await PublishLayerAsync(ManhattanLayerRequest(aleutianTable, 4326, "managed"));
+            aleutians.Srid.Should().Be(AlaskaAlbersSrid);
+
+            using var request = JsonContent.Create(ManhattanLayerRequest(straddlingTable, 4326, "managed"), options: _jsonOptions);
+            using var response = await _client.PostAsync($"/api/v1/admin/connections/{_connectionId}/layers", request);
+            var payload = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, payload);
+            payload.Should().Contain($"outside the area EPSG:{AlaskaAlbersSrid} is defined for");
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+                $"DROP TABLE IF EXISTS public.{alaskaTable}; DROP TABLE IF EXISTS public.{aleutianTable}; DROP TABLE IF EXISTS public.{straddlingTable};");
         }
     }
 
@@ -250,6 +284,20 @@ public sealed partial class LayerPublishingIntegrationTests
             INSERT INTO public.{table} VALUES (1, 'manhattan', ST_Transform(ST_Multi(
                 ST_MakeEnvelope({ManhattanWest}, {ManhattanSouth}, {ManhattanEast}, {ManhattanNorth}, 4326)), {srid}));
             """));
+
+    // One 0.2-degree square per center, stored in the given SRID.
+    private Task CreateSquaresTableAsync(string table, int srid, params (double Lon, double Lat)[] centers)
+    {
+        var rows = string.Join(", ", centers.Select((center, index) => string.Create(CultureInfo.InvariantCulture,
+            $"({index + 1}, 'square {index + 1}', ST_Transform(ST_Multi(ST_MakeEnvelope({center.Lon - 0.1}, {center.Lat - 0.1}, {center.Lon + 0.1}, {center.Lat + 0.1}, 4326)), {srid}))")));
+        return _fixture.Postgres.ExecuteDdlUnderLockAsync(string.Create(CultureInfo.InvariantCulture, $"""
+            CREATE TABLE public.{table} (
+                id integer PRIMARY KEY,
+                name text NOT NULL,
+                geom geometry(MultiPolygon, {srid}) NOT NULL);
+            INSERT INTO public.{table} VALUES {rows};
+            """));
+    }
 
     private PublishLayerRequest ManhattanLayerRequest(string table, int srid, string storageMode) => new()
     {

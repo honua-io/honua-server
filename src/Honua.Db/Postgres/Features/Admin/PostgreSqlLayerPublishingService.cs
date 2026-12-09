@@ -576,7 +576,16 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         managedLayerId: null,
                         cancellationToken)
                     .ConfigureAwait(false);
-                RequireExtentWithinAreaOfUse(extent, targetAreaOfUse, srid);
+                await RequireExtentWithinAreaOfUseAsync(
+                        connection,
+                        copyTransaction,
+                        (schema, effectiveTable, geometryColumn),
+                        storageSrid,
+                        extent,
+                        targetAreaOfUse,
+                        srid,
+                        cancellationToken)
+                    .ConfigureAwait(false);
 
                 layerId = await ReserveLayerIdAsync(connection, copyTransaction, cancellationToken).ConfigureAwait(false);
                 var globalIdIndex = ManagedGlobalIdIndexFor(storage, layerId, ResolveEditingForPublish(request, fields)?.GlobalIdField);

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Queries.Filters;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -17,8 +18,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private const double FullTurnDegrees = 360.0;
 
-    private const double HalfTurnDegrees = 180.0;
-
     private const string UndefinedFunctionSqlState = "42883";
 
     internal readonly record struct CrsAreaOfUse(double West, double South, double East, double North)
@@ -28,18 +27,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 && north <= North + AreaOfUseToleranceDegrees
                 && CoversLongitudes(west, east);
 
+        public bool CrossesAntimeridian => West > East;
+
         // An area that crosses the antimeridian has its west bound east of its east bound; unwrapped past 180,
         // it covers a box either as given or shifted one turn east.
-        // A source across the antimeridian reaches the check as a box spanning nearly all longitudes, which
-        // only such an area can hold; its longitudes are not checked, its latitudes still are.
         private bool CoversLongitudes(double west, double east)
         {
-            if (West > East && east - west > HalfTurnDegrees)
-            {
-                return true;
-            }
-
-            var unwrappedEast = West <= East ? East : East + FullTurnDegrees;
+            var unwrappedEast = CrossesAntimeridian ? East + FullTurnDegrees : East;
             return WithinLongitudes(west, east, unwrappedEast) || WithinLongitudes(west + FullTurnDegrees, east + FullTurnDegrees, unwrappedEast);
         }
 
@@ -76,7 +70,18 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
-    private static void RequireExtentWithinAreaOfUse(LayerExtentInsert? catalogExtent, CrsAreaOfUse? area, int targetSrid)
+    // Data on both sides of the antimeridian has a catalog extent spanning nearly all longitudes. For an area
+    // that crosses the antimeridian the data is measured again with longitudes shifted to 0 to 360, where
+    // data confined to the area's lobes is narrow and data anywhere else stays wide.
+    private static async Task RequireExtentWithinAreaOfUseAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        (string Schema, string Table, string? GeometryColumn) source,
+        int sourceSrid,
+        LayerExtentInsert? catalogExtent,
+        CrsAreaOfUse? area,
+        int targetSrid,
+        CancellationToken cancellationToken)
     {
         if (catalogExtent is not { } extent || area is not { } bounds
             || bounds.Covers(extent.MinX, extent.MinY, extent.MaxX, extent.MaxY))
@@ -84,7 +89,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return;
         }
 
-        var source = string.Create(
+        if (bounds.CrossesAntimeridian
+            && source.GeometryColumn is { } geometryColumn
+            && await ReadShiftedLongitudeExtentAsync(
+                    connection,
+                    transaction,
+                    new LayerExtentScan(
+                        $"{SqlIdentifier.QuoteIdentifier(source.Schema)}.{SqlIdentifier.QuoteIdentifier(source.Table)}",
+                        SqlIdentifier.QuoteIdentifier(geometryColumn)),
+                    sourceSrid,
+                    cancellationToken)
+                .ConfigureAwait(false) is { } shifted
+            && bounds.Covers(shifted.West, extent.MinY, shifted.East, extent.MaxY))
+        {
+            return;
+        }
+
+        var measured = string.Create(
             CultureInfo.InvariantCulture,
             $"lon {extent.MinX:0.##} to {extent.MaxX:0.##}, lat {extent.MinY:0.##} to {extent.MaxY:0.##}");
         var defined = string.Create(
@@ -92,7 +113,36 @@ internal sealed partial class PostgreSqlLayerPublishingService
             $"lon {bounds.West:0.##} to {bounds.East:0.##}, lat {bounds.South:0.##} to {bounds.North:0.##}");
         throw new LayerPublishingException(
             LayerPublishingErrorKind.Unprocessable,
-            $"The data ({source}) is outside the area EPSG:{targetSrid} is defined for ({defined}), "
+            $"The data ({measured}) is outside the area EPSG:{targetSrid} is defined for ({defined}), "
             + "so it would be served distorted. Publish it to a service in a CRS that covers it.");
+    }
+
+    private static async Task<(double West, double East)?> ReadShiftedLongitudeExtentAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        LayerExtentScan scan,
+        int sourceSrid,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT ST_XMin(box), ST_XMax(box)
+            FROM (
+                SELECT ST_Extent(ST_ShiftLongitude(ST_Transform(
+                    ST_SetSRID(ST_Envelope({scan.QuotedGeometryColumn}::geometry),
+                        COALESCE(NULLIF(ST_SRID({scan.QuotedGeometryColumn}::geometry), 0), @sourceSrid)),
+                    {CatalogExtentSrid}))) AS box
+                FROM {scan.QualifiedTable}
+                WHERE {scan.QuotedGeometryColumn} IS NOT NULL{scan.LayerPredicate}
+            ) shifted;
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction)
+        {
+            CommandTimeout = LayerExtentCommandTimeoutSeconds
+        };
+        command.Parameters.AddWithValue("@sourceSrid", sourceSrid > 0 ? sourceSrid : CatalogExtentSrid);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) && !reader.IsDBNull(0)
+            ? (reader.GetDouble(0), reader.GetDouble(1))
+            : null;
     }
 }
