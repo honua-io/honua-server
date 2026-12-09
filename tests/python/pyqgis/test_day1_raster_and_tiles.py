@@ -175,9 +175,10 @@ def test_wms_raster_layer_loads_and_renders(
     started = time.monotonic()
     wms_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/MapServer/WMS"
     layer_name = _discover_wms_layer_name(wms_url)
+    # QGIS matches the layers value literally: an encoded "<service>:<layer>" colon names no layer.
     uri = (
         "contextualWMSLegend=0&crs=EPSG:4326&dpiMode=7&featureCount=10"
-        f"&format=image/png&layers={quote(layer_name, safe='')}"
+        f"&format=image/png&layers={quote(layer_name, safe=':')}"
         f"&styles=&url={quote(wms_url, safe='')}"
     )
 
@@ -215,7 +216,7 @@ def test_wmts_raster_layer_loads_and_renders(
     uri = (
         f"crs={params['crs']}&dpiMode=7"
         f"&format={quote(params['format'], safe='')}"
-        f"&layers={quote(params['layer'], safe='')}"
+        f"&layers={quote(params['layer'], safe=':')}"
         f"&styles={quote(params['style'], safe='')}"
         f"&tileMatrixSet={quote(params['tile_matrix_set'], safe='')}"
         f"&url={quote(caps_url, safe='')}"

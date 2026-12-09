@@ -67,7 +67,7 @@ def test_protected_style_probe_uses_publication_and_checks_tile_access(auth_mode
     monkeypatch.delenv("HONUA_CERT_RASTER_LAYER_ID", raising=False)
     monkeypatch.delenv("HONUA_CERT_RASTER_PUBLICATION_ID", raising=False)
     credentials = AuthCredentials("fixture-key", "https://fixture.example", "fixture", "fixture-signing-key")
-    tiles = "http://fixture/tiles/2010/{z}/{x}/{y}.mvt"
+    tiles = "http://fixture/tiles/2010/{z}/{x}/{y}.mvt?g=7-3"
     style = {"sources": {"layer-2010": {"type": "vector", "tiles": [tiles]}}, "layers": [{
         "id": "layer-2010-circle", "source": "layer-2010", "source-layer": "layer",
         "paint": {"circle-radius": 4, "circle-color": "#2D69A5", "circle-opacity": 1,

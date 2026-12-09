@@ -11,6 +11,9 @@ export const SERVICE_NAME = 'browser_compat';
 export const POINT_LAYER_ID = 2000;
 export const POLYGON_LAYER_ID = 2002;
 
+/** WMS and WMTS name the point layer "<service>:<layer>". */
+export const POINT_LAYER_NAME = `${SERVICE_NAME}:Browser_Points`;
+
 /** Seed feature centers (San Francisco area). */
 export const POINT_CENTER: [number, number] = [-122.4194, 37.7749];
 

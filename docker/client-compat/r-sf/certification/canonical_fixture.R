@@ -29,11 +29,11 @@ cf_server_config_path <- function() {
 SERVICE_ID <- "test_service"
 COLLECTION_ID <- "0"
 
-# Seeded layer title and canonical publication identity from
-# honua.seed_metadata_v2_compat_snapshot in tests/seed/client-compat-v1.sql.
-# WFS advertises the publication ID across all supported WFS versions.
+# Seeded layer title from tests/seed/client-compat-v1.sql. Every supported WFS version
+# names the layer "<service>:<layer>".
 LAYER_NAME <- "Test Layer"
-WFS_TYPE_LOCAL_NAME <- "pub-test-service-feature-0"
+WFS_TYPE_LOCAL_NAME <- "Test_Layer"
+WFS_TYPE_NAME <- paste0(SERVICE_ID, ":", WFS_TYPE_LOCAL_NAME)
 
 # Row counts in the seeded `features` table for layer 0.
 TOTAL_FEATURES <- 10L
