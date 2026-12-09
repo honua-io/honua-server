@@ -104,27 +104,30 @@ internal static partial class SensorThingsEndpoints
         }
         else
         {
+            var expandedQuery = BuildExpandedQuery(request, (distinctIds, skip, fetchTop, includeDerived, ctx.Budget.EntitiesRemaining));
             pages = await ctx.Store.QueryExpandedEntitiesAsync(
-                request.Relationship.Target,
-                new SensorThingsExpandedEntityQuery
-                {
-                    WhereSql = request.Expansion.WhereSql,
-                    Parameters = request.Expansion.WhereParameters,
-                    OrderBySql = request.Expansion.OrderBySql,
-                    Skip = skip,
-                    Top = fetchTop,
-                    ParentSet = request.Set,
-                    ParentIds = distinctIds,
-                    Navigation = request.Expansion.Navigation,
-                    Count = request.Expansion.Count,
-                    IncludeDerivedDatastreamIntervals = includeDerived,
-                    MaxTotalEntities = ctx.Budget.EntitiesRemaining
-                },
-                ctx.Http.RequestAborted).ConfigureAwait(false);
+                request.Relationship.Target, expandedQuery, ctx.Http.RequestAborted).ConfigureAwait(false);
         }
 
         return new() { Expansion = request.Expansion, Relationship = request.Relationship, NestedPlan = nestedPlan, Pages = pages };
     }
+
+    private static SensorThingsExpandedEntityQuery BuildExpandedQuery(
+        (string Set, long[] ParentIds, StaExpansion Expansion, SensorThingsRelationship Relationship) request,
+        (long[] DistinctIds, int Skip, int FetchTop, bool IncludeDerived, int MaxTotalEntities) paging) => new()
+    {
+        WhereSql = request.Expansion.WhereSql,
+        Parameters = request.Expansion.WhereParameters,
+        OrderBySql = request.Expansion.OrderBySql,
+        Skip = paging.Skip,
+        Top = paging.FetchTop,
+        ParentSet = request.Set,
+        ParentIds = paging.DistinctIds,
+        Navigation = request.Expansion.Navigation,
+        Count = request.Expansion.Count,
+        IncludeDerivedDatastreamIntervals = paging.IncludeDerived,
+        MaxTotalEntities = paging.MaxTotalEntities
+    };
 
     private static async Task AttachExpansionAsync(
         ShapingContext ctx,

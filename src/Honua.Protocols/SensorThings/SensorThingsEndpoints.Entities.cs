@@ -216,11 +216,13 @@ internal static partial class SensorThingsEndpoints
             // Reject a query the target cannot accept before the parent lookup, so a
             // missing Datastreams(999999)/Thing?$filter=... is 400 rather than 404.
             var shape = DescribePath(context.Request.Path.Value);
-            ValidateCoreQuery(context.Request, shape.Collection);
+            if (shape.Collection) ValidateCollectionQuery(context.Request);
+            else ValidateSingletonQuery(context.Request);
             var planResult = StaQueryPlan.Create(context.Request, StaEntitySchema.For(shape.Set), translator);
             if (!planResult.IsSuccess) return planResult.StatusCode == 501 ? StandardErrorHelpers.CreateNotImplemented(context, planResult.Error ?? "Unsupported query.") : StandardErrorHelpers.CreateBadRequest(context, planResult.Error ?? "Invalid query.");
             var resource = await ResolveResourceAsync(context, store).ConfigureAwait(false);
-            ValidateCoreQuery(context.Request, resource.Id is null);
+            if (resource.Id is null) ValidateCollectionQuery(context.Request);
+            else ValidateSingletonQuery(context.Request);
             if (!string.Equals(resource.Set, shape.Set, StringComparison.Ordinal))
             {
                 planResult = StaQueryPlan.Create(context.Request, StaEntitySchema.For(resource.Set), translator);
@@ -300,16 +302,33 @@ internal static partial class SensorThingsEndpoints
         return JsonResponse(result);
     }
 
-    private static void ValidateCoreQuery(HttpRequest request, bool collection)
+    private static void ValidateCollectionQuery(HttpRequest request)
+    {
+        foreach (var option in request.Query)
+        {
+            if (option.Key.StartsWith('$')) ValidateSupportedQueryOption(option);
+        }
+    }
+
+    private static void ValidateSingletonQuery(HttpRequest request)
     {
         foreach (var option in request.Query)
         {
             if (!option.Key.StartsWith('$')) continue;
-            if (option.Key is not ("$select" or "$expand" or "$filter" or "$orderby" or "$top" or "$skip" or "$count")) throw new UnsupportedQueryOptionException($"Query option {option.Key} is not supported.");
-            if (!collection && option.Key is "$filter" or "$orderby" or "$top" or "$skip" or "$count") throw new SensorThingsValidationException($"{option.Key} requires a collection.");
-            if (option.Key is "$top" or "$skip" && (!int.TryParse(option.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 0)) throw new SensorThingsValidationException($"{option.Key} requires a non-negative integer no greater than {int.MaxValue}.");
-            if (option.Key == "$count" && !bool.TryParse(option.Value, out _)) throw new SensorThingsValidationException("$count requires true or false.");
+            ValidateSupportedQueryOption(option);
+            if (option.Key is "$filter" or "$orderby" or "$top" or "$skip" or "$count")
+                throw new SensorThingsValidationException($"{option.Key} requires a collection.");
         }
+    }
+
+    private static void ValidateSupportedQueryOption(KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues> option)
+    {
+        if (option.Key is not ("$select" or "$expand" or "$filter" or "$orderby" or "$top" or "$skip" or "$count"))
+            throw new UnsupportedQueryOptionException($"Query option {option.Key} is not supported.");
+        if (option.Key is "$top" or "$skip" && (!int.TryParse(option.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 0))
+            throw new SensorThingsValidationException($"{option.Key} requires a non-negative integer no greater than {int.MaxValue}.");
+        if (option.Key == "$count" && !bool.TryParse(option.Value, out _))
+            throw new SensorThingsValidationException("$count requires true or false.");
     }
 
     private static void RequirePositiveEntityIds(JsonElement body)
