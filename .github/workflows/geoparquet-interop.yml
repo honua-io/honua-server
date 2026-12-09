@@ -29,6 +29,9 @@ on:
       - 'src/Honua.Core/Core/Features/FileImport/Services/FileFormatDetectionService.cs'
       - 'src/Honua.Db/Postgres/Features/FileImport/StreamingFileImportService*'
       - 'src/Honua.Core/Core/Configuration/LimitsOptions.cs'
+      # Export version selection and the Thrift footer editor behind native GEOMETRY columns.
+      - 'src/Honua.Io/Features/Export/BuiltInExportFormats.cs'
+      - 'src/Honua.Geometry/Features/FileImport/Services/ThriftCompactStruct.cs'
   workflow_dispatch:
   # The twice-daily full CI run calls this workflow, so shared inputs that
   # the narrow PR paths no longer admit still execute it on trunk.
@@ -90,6 +93,21 @@ jobs:
             --configuration Release --filter 'FullyQualifiedName~GeoParquetImportTests' \
             --logger 'trx;LogFileName=geoparquet-import.trx' --results-directory artifacts/test-results
 
+      - name: Write 2.0 and 1.1 exports and re-import them
+        if: ${{ !cancelled() }}
+        env:
+          HONUA_GEOPARQUET_INTEROP_DIR: ${{ github.workspace }}/artifacts/geoparquet-interop
+        run: |
+          dotnet test tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj \
+            --configuration Release --no-build --no-restore --filter 'FullyQualifiedName~GeoParquetExportInteropTests' \
+            --logger 'trx;LogFileName=geoparquet-export.trx' --results-directory artifacts/test-results
+
+      - name: Open the exports in GDAL, DuckDB, PyArrow and GeoPandas
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/ci/verify-geoparquet-export-interop.py artifacts/geoparquet-interop \
+            | tee artifacts/test-results/geoparquet-export-interop.txt
+
       - name: Verify independent schemas
         if: ${{ !cancelled() }}
         run: |
@@ -141,7 +159,7 @@ jobs:
 
           counts = {}
           memory = None
-          for name, expected in {"odata": 3, "import": 9, "schema": 10, "writer": 7, "writer-unit": 1, "budget": 4}.items():
+          for name, expected in {"odata": 3, "import": 9, "export": 9, "schema": 10, "writer": 7, "writer-unit": 1, "budget": 4}.items():
               report = Path(f"artifacts/test-results/geoparquet-{name}.trx")
               rows = list(ET.parse(report).getroot().iter("{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}UnitTestResult"))
               counts[name] = dict(tests=len(rows), passed=sum(row.get("outcome") == "Passed" for row in rows), expected=expected)

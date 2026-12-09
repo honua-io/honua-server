@@ -103,7 +103,8 @@ internal sealed class ExportFeatureCapture : IAsyncDisposable
         OutFields = [.. source.Fields.ParquetFields],
         EncodingLimits = GeoParquetLimits.ForArtifact(source.Limits.GeoParquet),
         FileMetadata = source.FileMetadata,
-        ObjectIdAsText = source.Fields.IdentityIsObjectId
+        ObjectIdAsText = source.Fields.IdentityIsObjectId,
+        Version = GeoParquetOutputVersion.V2_0
     };
 
     public ValueTask DisposeAsync() => GeoParquet.DisposeAsync();
