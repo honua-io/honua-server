@@ -73,9 +73,9 @@ public sealed class ClientCompatSeedSequenceTests : IAsyncLifetime
                 ("test_service", 0, 0), ("test_service", 1, 1),
                 ("test_service", 10, 2), ("test_service_mcp", 10, 0));
 
-            command.CommandText = "SELECT COUNT(*) FROM features WHERE layer_id = 1";
+            command.CommandText = "SELECT COUNT(*) FROM honua.features WHERE layer_id = 1";
             (await command.ExecuteScalarAsync()).Should().Be(3L, "the overlay must preserve the base mixed geometry fixture");
-            command.CommandText = "SELECT COUNT(*) FROM features WHERE layer_id = 10 AND ST_GeometryType(geometry) = 'ST_Polygon'";
+            command.CommandText = "SELECT COUNT(*) FROM honua.features WHERE layer_id = 10 AND ST_GeometryType(geometry) = 'ST_Polygon'";
             (await command.ExecuteScalarAsync()).Should().Be(5L, "replaying the overlay must not duplicate polygons");
 
             var snapshots = await ReadCurrentSnapshotsAsync(dataSource);

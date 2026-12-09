@@ -27,6 +27,11 @@ public interface IChangeTracker
     Task<long> GetCommittedGenerationAsync(CancellationToken cancellationToken = default)
         => GetCurrentGenerationAsync(cancellationToken);
 
+    // Never decreases for the layer, and advances once every change to it up to that point has committed.
+    // Null when the store keeps no change log, so nothing can name the layer's state.
+    Task<long?> GetLayerGenerationAsync(int layerId, CancellationToken cancellationToken = default)
+        => Task.FromResult<long?>(null);
+
     // True when any committed change, including one that later nets out, touched the layer after
     // the generation. The default counts a change to any layer, so it can only over-report.
     async Task<bool> HasLayerChangedSinceAsync(long sinceGeneration, int layerId, CancellationToken cancellationToken = default)

@@ -27,6 +27,7 @@ internal sealed class SharedCacheConfigurationDocumentationContributor(IOptionsM
                 Properties =
                 [
                     .. Lifetime("Tile", "public tiles", (ProductDefaults.Tile, current.Tile)),
+                    .. Lifetime("GenerationTile", "public tiles requested at their layer's current generation", (ProductDefaults.GenerationTile, current.GenerationTile)),
                     .. Lifetime("FeatureQuery", "public feature queries", (ProductDefaults.FeatureQuery, current.FeatureQuery)),
                     .. Lifetime("MetadataDocument", "capabilities and metadata documents", (ProductDefaults.MetadataDocument, current.MetadataDocument)),
                     .. Lifetime("StaticObject", "stored objects served by the server", (ProductDefaults.StaticObject, current.StaticObject)),
@@ -83,6 +84,7 @@ internal sealed class SharedCacheConfigurationDocumentationContributor(IOptionsM
     public IReadOnlyList<EnvironmentVariableInfo> GetEnvironmentVariables() =>
     [
         new() { Name = "SharedCache__Tile__SharedMaxAgeSeconds", ConfigPath = "SharedCache.Tile", Description = "Seconds the CDN keeps a public tile", Default = "300", Required = false, Example = "600" },
+        new() { Name = "SharedCache__GenerationTile__SharedMaxAgeSeconds", ConfigPath = "SharedCache.GenerationTile", Description = "Seconds the CDN keeps a public tile requested at its layer's current generation", Default = "86400", Required = false, Example = "86400" },
         new() { Name = "SharedCache__Layers__{serviceId}/{layerId}__SharedMaxAgeSeconds", ConfigPath = "SharedCache.Layers", Description = "Seconds the CDN keeps responses for one layer", Default = "", Required = false, Example = "15" },
         new() { Name = "SharedCache__Emergency__AllPublicLayers", ConfigPath = "SharedCache.Emergency", Description = "Force the emergency lifetime on every public layer", Default = "false", Required = false, Example = "true" },
         new() { Name = "SharedCache__PurgeBacked__Layers__0", ConfigPath = "SharedCache.PurgeBacked.Layers", Description = "A layer written only through the service; its public tiles and queries may use the purge-backed CDN lifetimes while tag purges reach the CDN", Default = "", Required = false, Example = "parcels/3" },

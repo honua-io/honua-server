@@ -76,7 +76,7 @@ public sealed class CompatCompileBindingAndAccessPolicyTests : IAsyncLifetime
         // Three rows for layer 4100, two for layer 4101 — distinct counts so a
         // discriminator regression (returning all rows) is detectable.
         """
-        INSERT INTO features (layer_id, geometry, attributes)
+        INSERT INTO honua.features (layer_id, geometry, attributes)
         SELECT 4100, ST_SetSRID(ST_GeomFromText(wkt), 4326), jsonb_build_object('name', name)
         FROM (VALUES
             ('p-a', 'POINT(-122.4194 37.7749)'),
@@ -85,7 +85,7 @@ public sealed class CompatCompileBindingAndAccessPolicyTests : IAsyncLifetime
         ) AS seed(name, wkt);
         """,
         """
-        INSERT INTO features (layer_id, geometry, attributes)
+        INSERT INTO honua.features (layer_id, geometry, attributes)
         SELECT 4101, ST_SetSRID(ST_GeomFromText(wkt), 4326), jsonb_build_object('name', name)
         FROM (VALUES
             ('l-a', 'LINESTRING(-122.43 37.77, -122.41 37.78)'),

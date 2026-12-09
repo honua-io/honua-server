@@ -28,6 +28,8 @@ public sealed class PooledTileData : IDisposable
 
     public int Length => _length;
 
+    public string? EncodingStrategy { get; set; }
+
     public ReadOnlyMemory<byte> Memory => Volatile.Read(ref _buffer) is { } buffer
         ? buffer.AsMemory(0, _length)
         : ReadOnlyMemory<byte>.Empty;
