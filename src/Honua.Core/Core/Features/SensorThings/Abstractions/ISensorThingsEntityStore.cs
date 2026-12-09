@@ -20,6 +20,42 @@ public interface ISensorThingsEntityStore
 
     Task<SensorThingsEntityPage> QueryEntitiesAsync(string entitySet, SensorThingsEntityQuery query, CancellationToken cancellationToken);
 
+    async Task<IReadOnlyDictionary<long, SensorThingsEntityPage>> QueryExpandedEntitiesAsync(
+        string entitySet,
+        SensorThingsExpandedEntityQuery query,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var pages = new Dictionary<long, SensorThingsEntityPage>(query.ParentIds.Count);
+        long retained = 0;
+        var rowLimit = query.MaxTotalEntities > 0 ? (long)query.MaxTotalEntities + query.ParentIds.Count : long.MaxValue;
+        foreach (var parentId in query.ParentIds)
+        {
+            var page = await QueryEntitiesAsync(
+                entitySet,
+                new SensorThingsEntityQuery(
+                    query.WhereSql,
+                    query.Parameters,
+                    query.OrderBySql,
+                    query.Skip,
+                    query.Top,
+                    query.ParentSet,
+                    parentId,
+                    query.Navigation,
+                    query.Count,
+                    query.IncludeDerivedDatastreamIntervals),
+                cancellationToken).ConfigureAwait(false);
+            pages[parentId] = page;
+            retained += Math.Min(page.Entities.Count, Math.Max(1, query.Top));
+            if (retained > rowLimit)
+            {
+                break;
+            }
+        }
+
+        return pages;
+    }
+
     Task<long> CreateEntityAsync(string entitySet, JsonElement body, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<long>> CreateEntityBatchAsync(string entitySet, IReadOnlyList<JsonElement> bodies, CancellationToken cancellationToken);
@@ -34,6 +70,10 @@ public interface ISensorThingsEntityStore
 public sealed record SensorThingsEntityQuery(string? WhereSql, IReadOnlyList<object?> Parameters,
     string OrderBySql, int Skip, int Top, string? ParentSet = null, long? ParentId = null, string? Navigation = null, bool Count = false,
     bool IncludeDerivedDatastreamIntervals = true);
+
+public sealed record SensorThingsExpandedEntityQuery(string? WhereSql, IReadOnlyList<object?> Parameters,
+    string OrderBySql, int Skip, int Top, string ParentSet, IReadOnlyList<long> ParentIds, string Navigation, bool Count = false,
+    bool IncludeDerivedDatastreamIntervals = true, int MaxTotalEntities = 0);
 
 public sealed record SensorThingsEntityPage(IReadOnlyList<JsonElement> Entities, long Count);
 

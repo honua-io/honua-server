@@ -259,8 +259,8 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<IAlertLifecycleStore, PostgresAlertLifecycleStore>();
         services.AddScoped<IAlertAuditOutbox, PostgresAlertAuditOutbox>();
 
-        // OGC SensorThings API observations store
-        services.AddScoped<Honua.Core.Features.SensorThings.Abstractions.IObservationStore>(
+        // OGC SensorThings API entity store
+        services.AddScoped<Honua.Core.Features.SensorThings.Abstractions.ISensorThingsEntityStore>(
             serviceProvider => new Honua.Db.Postgres.Features.SensorThings.PostgresObservationStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<IDatabaseSchemaGuard>(),
@@ -269,9 +269,6 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetService<ISchemaContext>(),
                 serviceProvider.GetRequiredService<IConfiguration>(),
                 serviceProvider.GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()));
-        services.AddScoped<Honua.Core.Features.SensorThings.Abstractions.ISensorThingsEntityStore>(
-            serviceProvider => (Honua.Core.Features.SensorThings.Abstractions.ISensorThingsEntityStore)
-                serviceProvider.GetRequiredService<Honua.Core.Features.SensorThings.Abstractions.IObservationStore>());
 
         // Console Operate read APIs
         services.AddScoped<IAuditLogReader, PostgresAuditLogReader>();

@@ -65,34 +65,25 @@ internal static partial class SensorThingsEndpoints
         ConfigureNavigation(endpoints.MapGet("/sta/v1.1/HistoricalLocations({id:long})/Locations", HandleCoreRead), "HistoricalLocationsLocations");
         ConfigureNavigation(endpoints.MapGet("/sta/v1.1/Observations({id:long})/FeatureOfInterest", HandleCoreRead), "ObservationsFeatureOfInterest");
         ConfigureNavigation(endpoints.MapGet("/sta/v1.1/FeaturesOfInterest({id:long})/Observations", HandleCoreRead), "FeaturesOfInterestObservations");
+        MapCatchAllEntityEndpoints(endpoints);
+    }
+
+    private static void MapCatchAllEntityEndpoints(IEndpointRouteBuilder endpoints)
+    {
         endpoints.MapGet("/sta/v1.1/{**resourcePath}", HandleCoreRead)
             .AddEndpointFilter(EnforceReadAccessAsync)
-            .WithTags("SensorThings")
-            .Produces(401)
-            .Produces(403);
+            .WithTags("SensorThings").Produces(401).Produces(403);
         var writes = endpoints.MapMethods("/sta/v1.1/{**resourcePath}", ["POST", "PATCH", "DELETE", "PUT"], HandleCoreWrite)
-            .WithTags("SensorThings")
-            .Produces(200)
-            .Produces(201)
-            .Produces(400)
-            .Produces(401)
-            .Produces(403)
-            .Produces(404)
-            .Produces(409);
-        if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousWritesDangerouslyPath)) writes.AllowAnonymous();
-        else writes.RequireAdminAuthorization();
+            .WithTags("SensorThings").Produces(200).Produces(201).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
+        if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousWritesDangerouslyPath))
+            writes.AllowAnonymous();
+        else
+            writes.RequireAdminAuthorization();
     }
 
     private static void ConfigureCoreWrite(RouteHandlerBuilder route, IEndpointRouteBuilder endpoints)
     {
-        route.WithTags("SensorThings")
-            .Produces(200)
-            .Produces(201)
-            .Produces(400)
-            .Produces(401)
-            .Produces(403)
-            .Produces(404)
-            .Produces(409);
+        route.WithTags("SensorThings").Produces(200).Produces(201).Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
         if (endpoints.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(SensorThingsOptions.AllowAnonymousWritesDangerouslyPath)) route.AllowAnonymous();
         else route.RequireAdminAuthorization();
     }
@@ -242,7 +233,7 @@ internal static partial class SensorThingsEndpoints
                 budget.ChargeQuery();
                 var entity = await store.GetEntityAsync(resource.Set, id, context.RequestAborted).ConfigureAwait(false);
                 if (entity is null) return StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
-                var shaped = await ShapeEntityAsync(context, store, translator, resource.Set, entity.Value, plan, 0, budget).ConfigureAwait(false);
+                var shaped = await ShapeEntityAsync(new(context, store, budget), (resource.Set, entity.Value, plan)).ConfigureAwait(false);
                 if (resource.Property is { } property)
                 {
                     JsonNode? value = shaped;
@@ -270,11 +261,19 @@ internal static partial class SensorThingsEndpoints
             var page = await store.QueryEntitiesAsync(resource.Set, new(plan.WhereSql, plan.WhereParameters, plan.OrderBySql, plan.Options.Skip, plan.Options.FetchTop,
                 resource.ParentSet, resource.ParentId, resource.Navigation, plan.Options.Count,
                 IncludeDerivedDatastreamIntervals(resource.Set, plan)), context.RequestAborted).ConfigureAwait(false);
+            var pageEntities = page.Entities.Take(plan.Options.Top).ToArray();
             var valueArray = new JsonArray();
-            foreach (var entity in page.Entities.Take(plan.Options.Top))
+            if (resource.Reference)
             {
-                var shaped = await ShapeEntityAsync(context, store, translator, resource.Set, entity, plan, 0, budget).ConfigureAwait(false);
-                valueArray.Add(resource.Reference ? (JsonNode)new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({entity.GetProperty("@iot.id").GetInt64().ToString(CultureInfo.InvariantCulture)})" } : shaped);
+                foreach (var entity in pageEntities)
+                {
+                    valueArray.Add((JsonNode)new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({entity.GetProperty("@iot.id").GetInt64().ToString(CultureInfo.InvariantCulture)})" });
+                }
+            }
+            else
+            {
+                var shapedEntities = await ShapeEntitiesAsync(new(context, store, budget), new(resource.Set, pageEntities, plan, 0)).ConfigureAwait(false);
+                foreach (var shaped in shapedEntities) valueArray.Add((JsonNode)shaped);
             }
             var result = new JsonObject { ["value"] = valueArray };
             if (plan.Options.Count) result["@iot.count"] = page.Count;
@@ -296,74 +295,6 @@ internal static partial class SensorThingsEndpoints
             if (option.Key is "$top" or "$skip" && (!int.TryParse(option.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number < 0)) throw new SensorThingsValidationException($"{option.Key} requires a non-negative integer no greater than {int.MaxValue}.");
             if (option.Key == "$count" && !bool.TryParse(option.Value, out _)) throw new SensorThingsValidationException("$count requires true or false.");
         }
-    }
-
-    private static async Task<JsonObject> ShapeEntityAsync(HttpContext context, ISensorThingsEntityStore store, StaFilterTranslator translator, string set, JsonElement entity, StaQueryPlan plan, int depth, ExpansionBudget budget)
-    {
-        if (depth > StaQueryPlan.MaxExpansionDepth) throw new SensorThingsValidationException("$expand exceeds the maximum depth.");
-        var result = JsonNode.Parse(entity.GetRawText())!.AsObject();
-        var id = entity.GetProperty("@iot.id").GetInt64();
-        var self = $"{StaBase(context)}/{set}({id.ToString(CultureInfo.InvariantCulture)})";
-        result["@iot.selfLink"] = self;
-        foreach (var relationship in SensorThingsRelationships.For(set)) result[$"{relationship.Key}@iot.navigationLink"] = $"{self}/{relationship.Key}";
-        foreach (var expansion in plan.Expansions)
-        {
-            var relationship = SensorThingsRelationships.For(set)[expansion.Navigation];
-            var nestedPlan = expansion.NestedPlan
-                ?? throw new SensorThingsValidationException("Invalid nested query.");
-            budget.ChargeQuery();
-            var page = await store.QueryEntitiesAsync(relationship.Target, new(expansion.WhereSql, expansion.WhereParameters, expansion.OrderBySql,
-                expansion.Skip, expansion.Top == 0 ? 0 : expansion.Top + 1, set, id, expansion.Navigation, expansion.Count,
-                IncludeDerivedDatastreamIntervals(relationship.Target, nestedPlan)), context.RequestAborted).ConfigureAwait(false);
-            if (!relationship.Many)
-            {
-                if (page.Entities.Count == 0) result[expansion.Navigation] = null;
-                else
-                {
-                    budget.ChargeEntities(1);
-                    result[expansion.Navigation] = await ShapeEntityAsync(context, store, translator, relationship.Target, page.Entities[0], nestedPlan, depth + 1, budget).ConfigureAwait(false);
-                }
-            }
-            else
-            {
-                var relatedEntities = page.Entities.Take(expansion.Top).ToArray();
-                budget.ChargeEntities(relatedEntities.Length);
-                var nested = new JsonArray();
-                foreach (var related in relatedEntities) nested.Add((JsonNode)await ShapeEntityAsync(context, store, translator, relationship.Target, related, nestedPlan, depth + 1, budget).ConfigureAwait(false));
-                result[expansion.Navigation] = nested;
-                if (expansion.Count) result[$"{expansion.Navigation}@iot.count"] = page.Count;
-                if (page.Entities.Count > expansion.Top && expansion.Top > 0)
-                {
-                    var query = ExpansionQuery(expansion);
-                    query["$skip"] = ((long)expansion.Skip + expansion.Top).ToString(CultureInfo.InvariantCulture);
-                    result[$"{expansion.Navigation}@iot.nextLink"] = QueryHelpers.AddQueryString($"{self}/{expansion.Navigation}", query);
-                }
-            }
-        }
-        if (plan.HasProjection)
-        {
-            var members = plan.ProjectedMembers.Concat(plan.Expansions.SelectMany(e => new[] { $"{e.Navigation}@iot.nextLink", $"{e.Navigation}@iot.count" })).ToArray();
-            result = StaProjection.ProjectEntity(result, members);
-        }
-        return result;
-    }
-
-    private static bool IncludeDerivedDatastreamIntervals(string set, StaQueryPlan plan)
-    {
-        if (!string.Equals(set, "Datastreams", StringComparison.Ordinal) || !plan.HasProjection)
-        {
-            return true;
-        }
-
-        foreach (var member in plan.ProjectedMembers)
-        {
-            if (member is "phenomenonTime" or "resultTime" or "observedArea")
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static void RequirePositiveEntityIds(JsonElement body)
@@ -408,6 +339,8 @@ internal static partial class SensorThingsEndpoints
     {
         private int _entitiesRemaining = MaxExpandedEntities;
         private int _queriesRemaining = MaxExpansionQueries;
+
+        public int EntitiesRemaining => _entitiesRemaining;
 
         public void ChargeQuery()
         {
@@ -497,40 +430,41 @@ internal static partial class SensorThingsEndpoints
                 if (resource.Id is null) throw new SensorThingsValidationException("PATCH requires an entity identifier.");
                 if (!await store.PatchEntityAsync(resource.Set, resource.Id.Value, body, context.RequestAborted).ConfigureAwait(false))
                     return StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
-                var patched = await store.GetEntityAsync(resource.Set, resource.Id.Value, context.RequestAborted).ConfigureAwait(false);
-                if (patched is null) return Results.Ok();
-                var patchTranslator = context.RequestServices.GetRequiredService<StaFilterTranslator>();
-                var patchPlan = StaQueryPlan.CreateFromOptions(new StaQueryOptions(), StaEntitySchema.For(resource.Set), patchTranslator).Plan!;
-                var patchShaped = await ShapeEntityAsync(context, store, patchTranslator, resource.Set, patched.Value, patchPlan, 0, new ExpansionBudget()).ConfigureAwait(false);
                 CoreMutationLog.Completed(logger, context.Request.Method, resource.Set, resource.Id.Value);
-                return JsonResponse(patchShaped, 200);
+                return await FormatMutationResponseAsync(context, store, new(resource.Set, resource.Id.Value, 200)).ConfigureAwait(false);
             }
             if (resource.Id is not null) throw new SensorThingsValidationException("POST requires an entity collection.");
-            if (resource.ParentSet is not null)
-            {
-                var inverse = SensorThingsRelationships.For(resource.Set).Single(r => r.Value.Target == resource.ParentSet);
-                var nested = JsonNode.Parse(body.GetRawText())!.AsObject();
-                var reference = new JsonObject { ["@iot.id"] = resource.ParentId };
-                nested[inverse.Key] = inverse.Value.Many ? new JsonArray(reference) : reference;
-                body = JsonSerializer.SerializeToElement(nested, SensorThingsJsonContext.Default.JsonObject);
-            }
+            if (resource.ParentSet is not null) body = BindParentReference(resource, body);
             var id = await store.CreateEntityAsync(resource.Set, body, context.RequestAborted).ConfigureAwait(false);
-            var entity = await store.GetEntityAsync(resource.Set, id, context.RequestAborted).ConfigureAwait(false);
             context.Response.Headers.Location = $"{StaBase(context)}/{resource.Set}({id.ToString(CultureInfo.InvariantCulture)})";
             CoreMutationLog.Completed(logger, context.Request.Method, resource.Set, id);
-            if (entity is null)
-            {
-                return Results.StatusCode(201);
-            }
-            var translator = context.RequestServices.GetRequiredService<StaFilterTranslator>();
-            var plan = StaQueryPlan.CreateFromOptions(new StaQueryOptions(), StaEntitySchema.For(resource.Set), translator).Plan!;
-            var shaped = await ShapeEntityAsync(context, store, translator, resource.Set, entity.Value, plan, 0, new ExpansionBudget()).ConfigureAwait(false);
-            return JsonResponse(shaped, 201);
+            return await FormatMutationResponseAsync(context, store, new(resource.Set, id, 201)).ConfigureAwait(false);
         }
         catch (ResourceNotFoundException) { return StandardErrorHelpers.CreateNotFound(context, "Sensing resource was not found."); }
         catch (JsonException) { return StandardErrorHelpers.CreateBadRequest(context, "Request body must be valid JSON."); }
         catch (SensorThingsConflictException ex) { return StandardErrorHelpers.CreateConflict(context, ex.Message); }
         catch (SensorThingsValidationException ex) { return StandardErrorHelpers.CreateBadRequest(context, ex.Message); }
+    }
+
+    private readonly record struct MutationTarget(string Set, long Id, int StatusCode);
+
+    private static JsonElement BindParentReference(Resource resource, JsonElement body)
+    {
+        var inverse = SensorThingsRelationships.For(resource.Set).Single(r => r.Value.Target == resource.ParentSet);
+        var nested = JsonNode.Parse(body.GetRawText())!.AsObject();
+        var reference = new JsonObject { ["@iot.id"] = resource.ParentId };
+        nested[inverse.Key] = inverse.Value.Many ? new JsonArray(reference) : reference;
+        return JsonSerializer.SerializeToElement(nested, SensorThingsJsonContext.Default.JsonObject);
+    }
+
+    private static async Task<IResult> FormatMutationResponseAsync(HttpContext context, ISensorThingsEntityStore store, MutationTarget target)
+    {
+        var entity = await store.GetEntityAsync(target.Set, target.Id, context.RequestAborted).ConfigureAwait(false);
+        if (entity is null) return Results.StatusCode(target.StatusCode);
+        var translator = context.RequestServices.GetRequiredService<StaFilterTranslator>();
+        var plan = StaQueryPlan.CreateFromOptions(new StaQueryOptions(), StaEntitySchema.For(target.Set), translator).Plan!;
+        var shaped = await ShapeEntityAsync(new(context, store, new ExpansionBudget()), (target.Set, entity.Value, plan)).ConfigureAwait(false);
+        return JsonResponse(shaped, target.StatusCode);
     }
 
     private static IResult JsonResponse(JsonNode value, int status = 200) => Results.Json(value, SensorThingsJsonContext.Default.JsonNode, statusCode: status);

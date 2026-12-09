@@ -10,90 +10,53 @@ SCRIPT = ROOT / "parse_sta10_results.py"
 BASELINE = json.loads((ROOT / "sta10-baseline.json").read_text(encoding="utf-8"))
 
 SPEC = importlib.util.spec_from_file_location("parse_sta10_results", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
-
-def build_xml(overrides: dict[str, tuple[str, str | None, str | None]] | None = None, *, config_fail: bool = False) -> str:
-    overrides = overrides or {}
-    groups = [
-        (
-            "Conformance Level 1",
-            "org.opengis.cite.sta10.sensingCore.Capability1Tests",
-            [
-                "checkResourcePaths",
-                "checkServiceRootUri",
-                "readEntitiesAndCheckResponse",
-                "readEntityAndCheckResponse",
-                "readNonexistentEntity",
-                "readPropertyOfEntityAndCheckResponse",
-            ],
-        ),
-        (
-            "Conformance Level 2",
-            "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests",
-            [
-                "createEntities",
-                "createEntitiesWithDeepInsert",
-                "createInvalidEntities",
-                "createInvalidEntitiesWithDeepInsert",
-                "deleteEntities",
-                "deleteNoneexistentEntities",
-                "invalidPatchEntities",
-                "patchEntities",
-            ],
-        ),
-        (
-            "Conformance Level 3",
-            "org.opengis.cite.sta10.filteringExtension.Capability3Tests",
-            [
-                "checkQueriesPriorityOrdering",
-                "readEntitiesWithCountQO",
-                "readEntitiesWithExpandQO",
-                "readEntitiesWithFilterQO",
-                "readEntitiesWithOrderbyQO",
-                "readEntitiesWithSelectQO",
-                "readEntitiesWithSkipQO",
-                "readEntitiesWithTopQO",
-            ],
-        ),
-    ]
-
-    passed = failed = skipped = 0
-    tests_xml = []
-    for test_name, class_name, methods in groups:
-        method_xml = []
-        cfg_status = "FAIL" if (config_fail and test_name == "Conformance Level 2") else "PASS"
-        method_xml.append(
-            f'<test-method is-config="true" name="obtainTestSubject" status="{cfg_status}" />'
-        )
-        for method in methods:
-            key = f"{class_name}#{method}"
-            status, exc_cls, exc_msg = overrides.get(key, ("PASS", None, None))
-            if status == "PASS":
-                passed += 1
-            elif status == "FAIL":
-                failed += 1
-            else:
-                skipped += 1
-            exc_block = ""
-            if exc_cls is not None:
-                exc_block = f'<exception class="{exc_cls}"><message><![CDATA[{exc_msg or ""}]]></message></exception>'
-            method_xml.append(
-                f'<test-method name="{method}" status="{status}">{exc_block}</test-method>'
-            )
-        tests_xml.append(
-            f'<test name="{test_name}"><class name="{class_name}">{"".join(method_xml)}</class></test>'
-        )
-
-    total = passed + failed + skipped
-    return (
-        f'<?xml version="1.0" encoding="UTF-8"?>'
-        f'<testng-results ignored="0" total="{total}" passed="{passed}" failed="{failed}" skipped="{skipped}">'
-        f'<suite name="sta10-1.5">{"".join(tests_xml)}</suite></testng-results>'
-    )
-
+STA10_GROUPS = [
+    (
+        "Conformance Level 1",
+        "org.opengis.cite.sta10.sensingCore.Capability1Tests",
+        [
+            "checkResourcePaths",
+            "checkServiceRootUri",
+            "readEntitiesAndCheckResponse",
+            "readEntityAndCheckResponse",
+            "readNonexistentEntity",
+            "readPropertyOfEntityAndCheckResponse",
+        ],
+    ),
+    (
+        "Conformance Level 2",
+        "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests",
+        [
+            "createEntities",
+            "createEntitiesWithDeepInsert",
+            "createInvalidEntities",
+            "createInvalidEntitiesWithDeepInsert",
+            "deleteEntities",
+            "deleteNoneexistentEntities",
+            "invalidPatchEntities",
+            "patchEntities",
+        ],
+    ),
+    (
+        "Conformance Level 3",
+        "org.opengis.cite.sta10.filteringExtension.Capability3Tests",
+        [
+            "checkQueriesPriorityOrdering",
+            "readEntitiesWithCountQO",
+            "readEntitiesWithExpandQO",
+            "readEntitiesWithFilterQO",
+            "readEntitiesWithOrderbyQO",
+            "readEntitiesWithSelectQO",
+            "readEntitiesWithSkipQO",
+            "readEntitiesWithTopQO",
+        ],
+    ),
+]
 
 UPSTREAM_DEFECT_OVERRIDES = {
     "org.opengis.cite.sta10.filteringExtension.Capability3Tests#checkQueriesPriorityOrdering": (
@@ -109,13 +72,55 @@ UPSTREAM_DEFECT_OVERRIDES = {
 }
 
 
+def _render_method(method: str, entry: tuple[str, str | None, str | None]) -> str:
+    status, exc_cls, exc_msg = entry
+    exc_block = (
+        f'<exception class="{exc_cls}"><message><![CDATA[{exc_msg or ""}]]></message></exception>'
+        if exc_cls is not None
+        else ""
+    )
+    return f'<test-method name="{method}" status="{status}">{exc_block}</test-method>'
+
+
+def _render_suite(
+    overrides: dict[str, tuple[str, str | None, str | None]],
+    failing_config_level: str | None = None,
+) -> str:
+    counts = {"PASS": 0, "FAIL": 0, "SKIP": 0}
+    tests_xml: list[str] = []
+    for test_name, class_name, methods in STA10_GROUPS:
+        cfg_status = "FAIL" if failing_config_level == test_name else "PASS"
+        method_xml = [f'<test-method is-config="true" name="obtainTestSubject" status="{cfg_status}" />']
+        for method in methods:
+            entry = overrides.get(f"{class_name}#{method}", ("PASS", None, None))
+            counts["PASS" if entry[0] == "PASS" else "FAIL" if entry[0] == "FAIL" else "SKIP"] += 1
+            method_xml.append(_render_method(method, entry))
+        tests_xml.append(f'<test name="{test_name}"><class name="{class_name}">{"".join(method_xml)}</class></test>')
+    total = sum(counts.values())
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<testng-results ignored="0" total="{total}" passed="{counts["PASS"]}" failed="{counts["FAIL"]}" skipped="{counts["SKIP"]}">'
+        f'<suite name="sta10-1.5">{"".join(tests_xml)}</suite></testng-results>'
+    )
+
+
+def build_xml(overrides: dict[str, tuple[str, str | None, str | None]] | None = None) -> str:
+    return _render_suite(overrides or {})
+
+
+def build_xml_with_level2_config_failure(
+    overrides: dict[str, tuple[str, str | None, str | None]] | None = None,
+) -> str:
+    return _render_suite(overrides or {}, failing_config_level="Conformance Level 2")
+
+
 class Sta10ParserTests(unittest.TestCase):
     def evaluate(self, xml_text: str, profile: str = "default") -> dict:
         with tempfile.TemporaryDirectory() as tmp:
             xml_path = Path(tmp) / "testng-results.xml"
             xml_path.write_text(xml_text, encoding="utf-8")
-            result_file, methods, raw, errors = MODULE.parse_testng(xml_path)
-            return MODULE.evaluate(result_file, methods, raw, errors, profile, BASELINE)
+            parsed = MODULE.parse_testng(xml_path)
+            return MODULE.evaluate(MODULE.EvalRequest(parsed=parsed, profile=profile, baseline=BASELINE))
 
     def test_default_profile_passes_with_exact_known_upstream_defects(self) -> None:
         report = self.evaluate(build_xml(UPSTREAM_DEFECT_OVERRIDES), profile="default")
@@ -150,16 +155,7 @@ class Sta10ParserTests(unittest.TestCase):
     def test_cud_profile_passes_levels_1_and_2_when_level_3_skipped(self) -> None:
         overrides = {
             f"org.opengis.cite.sta10.filteringExtension.Capability3Tests#{m}": ("SKIP", None, None)
-            for m in (
-                "checkQueriesPriorityOrdering",
-                "readEntitiesWithCountQO",
-                "readEntitiesWithExpandQO",
-                "readEntitiesWithFilterQO",
-                "readEntitiesWithOrderbyQO",
-                "readEntitiesWithSelectQO",
-                "readEntitiesWithSkipQO",
-                "readEntitiesWithTopQO",
-            )
+            for m in STA10_GROUPS[2][2]
         }
         report = self.evaluate(build_xml(overrides), profile="cud")
         self.assertTrue(report["passed"])
@@ -175,7 +171,7 @@ class Sta10ParserTests(unittest.TestCase):
         self.assertEqual(all_green["evaluated"]["passed"], 22)
 
     def test_config_failure_in_selected_level_fails_closed(self) -> None:
-        report = self.evaluate(build_xml(UPSTREAM_DEFECT_OVERRIDES, config_fail=True), profile="default")
+        report = self.evaluate(build_xml_with_level2_config_failure(UPSTREAM_DEFECT_OVERRIDES), profile="default")
         self.assertFalse(report["passed"])
         self.assertTrue(any("obtainTestSubject" in err for err in report["errors"]))
 

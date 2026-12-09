@@ -1,0 +1,140 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using Honua.Core.Features.SensorThings.Abstractions;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Honua.Db.Postgres.Features.SensorThings;
+
+internal sealed partial class PostgresObservationStore
+{
+    private readonly record struct ExpandedBatchContext(
+        NpgsqlConnection Connection,
+        SensingTables Tables,
+        string EntitySet,
+        SensorThingsExpandedEntityQuery Query,
+        long[] DistinctParents,
+        string RelationSql,
+        string ExtraWhere);
+
+    public async Task<IReadOnlyDictionary<long, SensorThingsEntityPage>> QueryExpandedEntitiesAsync(
+        string entitySet,
+        SensorThingsExpandedEntityQuery query,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var distinctParents = query.ParentIds.Distinct().ToArray();
+        if (distinctParents.Length == 0)
+        {
+            return new Dictionary<long, SensorThingsEntityPage>();
+        }
+
+        await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
+        var tables = await ResolveSensingTablesAsync(lease.Connection, null, cancellationToken).ConfigureAwait(false);
+        var whereSql = BindSensingSql(query.WhereSql, tables);
+        var relationSql = RelationshipPredicate(tables, query.ParentSet, query.Navigation, "d", "p.parent_id");
+        var extraWhere = string.IsNullOrWhiteSpace(whereSql) ? string.Empty : $" AND ({whereSql})";
+        var ctx = new ExpandedBatchContext(lease.Connection, tables, entitySet, query, distinctParents, relationSql, extraWhere);
+
+        var counts = query.Count
+            ? await ReadExpandedCountsAsync(ctx, cancellationToken).ConfigureAwait(false)
+            : new Dictionary<long, long>();
+        var grouped = await ReadExpandedRowsAsync(ctx, cancellationToken).ConfigureAwait(false);
+        return BuildExpandedPages(distinctParents, grouped, counts);
+    }
+
+    private static async Task<Dictionary<long, long>> ReadExpandedCountsAsync(
+        ExpandedBatchContext ctx,
+        CancellationToken cancellationToken)
+    {
+        var counts = new Dictionary<long, long>(ctx.DistinctParents.Length);
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT p.parent_id, count(d.id)
+            FROM unnest(@parents) AS p(parent_id)
+            LEFT JOIN LATERAL (
+                SELECT d.id
+                FROM {ctx.Tables.EntityTable(ctx.EntitySet)} d
+                WHERE {ctx.RelationSql}{ctx.ExtraWhere}
+            ) d ON true
+            GROUP BY p.parent_id
+            """,
+            ctx.Connection);
+        AddFilterParameters(command, ctx.Query.Parameters);
+        command.Parameters.Add(new NpgsqlParameter("parents", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = ctx.DistinctParents });
+        await using var reader = await ExecuteCatalogReaderAsync(command, cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            counts[reader.GetInt64(0)] = reader.GetInt64(1);
+        }
+
+        return counts;
+    }
+
+    private static async Task<Dictionary<long, List<JsonElement>>> ReadExpandedRowsAsync(
+        ExpandedBatchContext ctx,
+        CancellationToken cancellationToken)
+    {
+        var grouped = ctx.DistinctParents.ToDictionary(static id => id, static _ => new List<JsonElement>());
+        if (ctx.Query.Top <= 0)
+        {
+            return grouped;
+        }
+
+        await using var command = CreateExpandedRowsCommand(ctx);
+        await using var reader = await ExecuteCatalogReaderAsync(command, cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            grouped[reader.GetInt64(0)].Add(NormalizeEntity(ctx.EntitySet, reader.GetString(1)));
+        }
+
+        return grouped;
+    }
+
+    private static NpgsqlCommand CreateExpandedRowsCommand(ExpandedBatchContext ctx)
+    {
+        var orderSql = BindSensingSql(ctx.Query.OrderBySql, ctx.Tables);
+        var projection = EntityJsonSql(ctx.Tables, ctx.EntitySet, includeDerivedIntervals: ctx.Query.IncludeDerivedDatastreamIntervals);
+        var outerLimitSql = ctx.Query.MaxTotalEntities > 0 ? "\nLIMIT @maxRows" : string.Empty;
+        var command = new NpgsqlCommand(
+            $"""
+            SELECT p.parent_id, expanded.entity_json
+            FROM unnest(@parents) AS p(parent_id)
+            CROSS JOIN LATERAL (
+                SELECT ({projection})::text AS entity_json
+                FROM {ctx.Tables.EntityTable(ctx.EntitySet)} d
+                WHERE {ctx.RelationSql}{ctx.ExtraWhere}
+                ORDER BY {orderSql}
+                OFFSET @skip LIMIT @top
+            ) expanded{outerLimitSql}
+            """,
+            ctx.Connection);
+        AddFilterParameters(command, ctx.Query.Parameters);
+        command.Parameters.Add(new NpgsqlParameter("parents", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = ctx.DistinctParents });
+        command.Parameters.AddWithValue("skip", ctx.Query.Skip);
+        command.Parameters.AddWithValue("top", ctx.Query.Top);
+        if (ctx.Query.MaxTotalEntities > 0)
+        {
+            command.Parameters.AddWithValue("maxRows", (long)ctx.Query.MaxTotalEntities + ctx.DistinctParents.Length + 1);
+        }
+
+        return command;
+    }
+
+    private static Dictionary<long, SensorThingsEntityPage> BuildExpandedPages(
+        long[] distinctParents,
+        Dictionary<long, List<JsonElement>> grouped,
+        Dictionary<long, long> counts)
+    {
+        var pages = new Dictionary<long, SensorThingsEntityPage>(distinctParents.Length);
+        foreach (var parentId in distinctParents)
+        {
+            pages[parentId] = new SensorThingsEntityPage(grouped[parentId], counts.GetValueOrDefault(parentId));
+        }
+
+        return pages;
+    }
+}

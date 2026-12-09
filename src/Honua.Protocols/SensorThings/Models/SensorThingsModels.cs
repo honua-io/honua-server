@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Honua.Protocols.SensorThings.Models;
@@ -59,7 +60,13 @@ public sealed record StaThing
     public required string Description { get; init; }
 
     [JsonPropertyName("properties")]
-    public IReadOnlyDictionary<string, string>? Properties { get; init; }
+    public JsonElement? Properties { get; init; }
+
+    [JsonPropertyName("Locations@iot.navigationLink")]
+    public string? LocationsNavigationLink { get; init; }
+
+    [JsonPropertyName("HistoricalLocations@iot.navigationLink")]
+    public string? HistoricalLocationsNavigationLink { get; init; }
 
     [JsonPropertyName("Datastreams@iot.navigationLink")]
     public required string DatastreamsNavigationLink { get; init; }
@@ -79,11 +86,14 @@ public sealed record StaSensor
     [JsonPropertyName("description")]
     public required string Description { get; init; }
 
+    [JsonPropertyName("properties")]
+    public JsonElement? Properties { get; init; }
+
     [JsonPropertyName("encodingType")]
     public required string EncodingType { get; init; }
 
     [JsonPropertyName("metadata")]
-    public required string Metadata { get; init; }
+    public required JsonElement Metadata { get; init; }
 
     [JsonPropertyName("Datastreams@iot.navigationLink")]
     public required string DatastreamsNavigationLink { get; init; }
@@ -105,6 +115,9 @@ public sealed record StaObservedProperty
 
     [JsonPropertyName("description")]
     public required string Description { get; init; }
+
+    [JsonPropertyName("properties")]
+    public JsonElement? Properties { get; init; }
 
     [JsonPropertyName("Datastreams@iot.navigationLink")]
     public required string DatastreamsNavigationLink { get; init; }
@@ -139,14 +152,23 @@ public sealed record StaDatastream
     [JsonPropertyName("description")]
     public required string Description { get; init; }
 
+    [JsonPropertyName("properties")]
+    public JsonElement? Properties { get; init; }
+
     [JsonPropertyName("observationType")]
     public required string ObservationType { get; init; }
 
     [JsonPropertyName("unitOfMeasurement")]
     public required StaUnitOfMeasurement UnitOfMeasurement { get; init; }
 
+    [JsonPropertyName("observedArea")]
+    public JsonElement? ObservedArea { get; init; }
+
     [JsonPropertyName("phenomenonTime")]
     public string? PhenomenonTime { get; init; }
+
+    [JsonPropertyName("resultTime")]
+    public string? ResultTime { get; init; }
 
     [JsonPropertyName("Observations@iot.navigationLink")]
     public required string ObservationsNavigationLink { get; init; }
@@ -183,10 +205,22 @@ public sealed record StaObservationCreate
     public string? ResultTime { get; init; }
 
     [JsonPropertyName("result")]
-    public required double Result { get; init; }
+    public required JsonElement Result { get; init; }
+
+    [JsonPropertyName("validTime")]
+    public string? ValidTime { get; init; }
+
+    [JsonPropertyName("resultQuality")]
+    public JsonElement? ResultQuality { get; init; }
+
+    [JsonPropertyName("parameters")]
+    public JsonElement? Parameters { get; init; }
 
     [JsonPropertyName("Datastream")]
     public StaEntityReference? Datastream { get; init; }
+
+    [JsonPropertyName("FeatureOfInterest")]
+    public StaEntityReference? FeatureOfInterest { get; init; }
 }
 
 public sealed record StaEntityReference
@@ -224,11 +258,17 @@ public sealed record StaDatastreamCreate
     [JsonPropertyName("description")]
     public required string Description { get; init; }
 
+    [JsonPropertyName("properties")]
+    public JsonElement? Properties { get; init; }
+
     [JsonPropertyName("observationType")]
     public string? ObservationType { get; init; }
 
     [JsonPropertyName("unitOfMeasurement")]
     public required StaUnitOfMeasurement UnitOfMeasurement { get; init; }
+
+    [JsonPropertyName("observedArea")]
+    public JsonElement? ObservedArea { get; init; }
 
     [JsonPropertyName("Thing")]
     public required StaEntityReference Thing { get; init; }
@@ -256,9 +296,20 @@ public sealed record StaObservation
     public string? ResultTime { get; init; }
 
     [JsonPropertyName("result")]
-    public required System.Text.Json.JsonElement Result { get; init; }
+    public required JsonElement Result { get; init; }
+
+    [JsonPropertyName("validTime")]
+    public string? ValidTime { get; init; }
+
+    [JsonPropertyName("resultQuality")]
+    public JsonElement? ResultQuality { get; init; }
+
+    [JsonPropertyName("parameters")]
+    public JsonElement? Parameters { get; init; }
 
     [JsonPropertyName("Datastream@iot.navigationLink")]
     public required string DatastreamNavigationLink { get; init; }
 
+    [JsonPropertyName("FeatureOfInterest@iot.navigationLink")]
+    public string? FeatureOfInterestNavigationLink { get; init; }
 }
