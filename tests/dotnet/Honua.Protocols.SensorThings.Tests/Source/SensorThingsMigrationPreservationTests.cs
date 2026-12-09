@@ -107,7 +107,7 @@ public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
 
     [IntegrationTest]
     [Operation(Operations.TestInfrastructure)]
-    public async Task FreshInstall_RemovesTheMigrationDemoStation_ButKeepsEntitiesACustomerDatastreamUses()
+    public async Task FreshInstall_RemovesTheMigrationDemoStation_ButKeepsWhatCustomerDataUses()
     {
         var schema = "sta_demo_" + Guid.NewGuid().ToString("N");
         await _postgres.CreateSchemaUnderLockAsync(schema);
@@ -143,6 +143,27 @@ public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
             (await CountAsync(connection, "sta_datastream")).Should().Be(1, "only the demo datastream goes");
             foreach (var table in new[] { "sta_thing", "sta_sensor", "sta_observed_property" })
                 (await CountAsync(connection, table)).Should().Be(1, "{0} row 1 is still used by the customer datastream", table);
+        }
+        finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
+
+        schema = "sta_demo_posted_" + Guid.NewGuid().ToString("N");
+        await _postgres.CreateSchemaUnderLockAsync(schema);
+        try
+        {
+            foreach (var script in new[] { "059_CreateSensorThings.sql", "116_AddSensorThingsIdSequences.sql", "127_CompleteSensorThingsSensing.sql" })
+                await ApplyAsync(schema, script);
+            await _postgres.ExecuteAsync("""
+                INSERT INTO sta_observation(id,datastream_id,phenomenon_time,result_time,result) VALUES (1001,1,now(),now(),99);
+                INSERT INTO sta_location(name,description,encoding_type,location) VALUES ('Roof','Customer site','application/geo+json','{"type":"Point","coordinates":[0,0]}');
+                INSERT INTO sta_thing_location(thing_id,location_id) SELECT 1, max(id) FROM sta_location;
+                """, schema);
+
+            await ApplyAsync(schema, "261_RemoveSensorThingsDemoSeed.sql");
+
+            await using var connection = await _postgres.GetConnectionAsync(schema);
+            (await CountAsync(connection, "sta_observation")).Should().Be(1, "only the 48 seeded observations go");
+            foreach (var table in new[] { "sta_datastream", "sta_thing", "sta_thing_location" })
+                (await CountAsync(connection, table)).Should().Be(1, "{0} still holds data a customer posted", table);
         }
         finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
     }
