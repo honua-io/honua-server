@@ -53,7 +53,7 @@ def identity(feature, typename):
                     ("objectid", properties.get("objectid")), ("gml_id", properties.get("gml_id"))) if value is not None]
     assert identifiers, "feature has no published identity"
     decoded = []
-    prefixes = (typename, typename.rsplit(":", 1)[-1])
+    prefixes = (typename, typename.rsplit(":", 1)[-1], typename.replace(":", ".", 1))
     for value in identifiers:
         if type(value) is int:
             decoded.append(value)
