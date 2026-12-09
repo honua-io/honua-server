@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""Dispatch the full ci.yml matrix on trunk inside the overnight window when the crons did not.
+"""Dispatch the full ci.yml matrix on trunk after merges, coalesced to one running and one queued run.
 
-GitHub delivers this repository's `schedule` events hours late. A late full run lands in the 07:00-22:00 Pacific
-daytime window, where it is cancelled to free heavy runners, so trunk never certifies and
-the nightly container build has no candidate to image.
+full-ci-dispatch.yml calls this on every trunk push after a short debounce, and once after the
+runner quiet window. It dispatches a full run (`full_ci=true`, the same scope as the scheduled
+run) unless trunk head already has an active or finished full run, or the time is inside the
+12:00-13:15 UTC runner quiet window.
 
-`push` events are not throttled, so full-ci-dispatch.yml calls this script on every trunk
-push (plus an hourly backup cron). Between 22:00 and 03:00 Pacific it dispatches one full run when
-none is queued or running, the night has had fewer than `--max-per-night` full runs that
-were not cancelled, and trunk head has no completed full result yet. Outside the window
-it does nothing: a run dispatched by 02:59 Pacific needs about 2 h 50 min plus queueing and
-finishes before 07:00 Pacific. The window is Pacific wall-clock time, so it holds in both PST
-and PDT. The ci.yml crons stay; a scheduled run that does
-arrive counts like a dispatched one. A night with no trunk push before 03:00 Pacific relies on
-those crons, because the backup cron is delivered late too.
+The bound on full runs comes from ci.yml's concurrency group: every full trunk run shares
+`ci-refs/heads/trunk` without cancel-in-progress, so at most one full run is in progress and one
+is pending, and a newer dispatch replaces the pending one before it starts. A burst of merges
+therefore starts at most two full runs (the one already running and one at the newest head), and
+continuous merging starts at most one full run per full-run duration plus one. This script never
+dispatches while a full run at trunk head is active, so it does not churn the pending slot either.
+
+`--covered-base SHA` prints the head of the newest earlier full run that is an ancestor of SHA, so
+a full run can name the commit range it covers.
 """
 
 from __future__ import annotations
@@ -22,12 +23,12 @@ import argparse
 import datetime as dt
 import json
 import os
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
 
 import gh_api
 
@@ -35,7 +36,8 @@ FULL_EVENTS = frozenset({"schedule", "workflow_dispatch"})
 FULL_TITLE_PREFIX = "CI full"
 # Lifecycle order: a run that advances between two listings is still caught by a later one.
 ACTIVE_STATUSES = ("requested", "waiting", "pending", "queued", "in_progress")
-PACIFIC = ZoneInfo("America/Los_Angeles")
+# A full run lands at least daily (the ci.yml backstop), so a covered base is within this window.
+COVERED_BASE_LOOKBACK = dt.timedelta(days=3)
 
 
 class DispatchError(RuntimeError):
@@ -54,12 +56,10 @@ def is_full_run(run: dict, branch: str) -> bool:
 
 @dataclass(frozen=True)
 class Policy:
-    """The overnight dispatch window, in `zone` local hours, and the nightly run limit."""
+    """The UTC runner quiet window in which no full run starts."""
     branch: str = "trunk"
-    window_start_hour: int = 22
-    last_dispatch_hour: int = 3
-    zone: dt.tzinfo = PACIFIC
-    max_per_night: int = 2
+    quiet_start: dt.time = dt.time(12, 0)
+    quiet_end: dt.time = dt.time(13, 15)
 
 
 @dataclass(frozen=True)
@@ -69,37 +69,51 @@ class Snapshot:
     trunk_head: str
 
 
+def in_quiet_window(now: dt.datetime, policy: Policy) -> bool:
+    moment = now.astimezone(dt.timezone.utc).time()
+    return policy.quiet_start <= moment < policy.quiet_end
+
+
 def decide(snapshot: Snapshot, policy: Policy = Policy()) -> tuple[bool, str]:
-    """(dispatch, reason) for one trunk push or backup tick."""
-    local = snapshot.now.astimezone(policy.zone)
-    if not in_window(local, policy):
-        return False, (f"outside the {policy.window_start_hour:02d}:00-{policy.last_dispatch_hour:02d}:00 "
-                       f"{local:%Z} dispatch window ({local:%H:%M} {local:%Z})")
-    full = [run for run in snapshot.runs if is_full_run(run, policy.branch)]
-    active = [run for run in full if run.get("status") != "completed"]
-    if active:
-        return False, f"full run {active[0].get('id')} is {active[0].get('status')}"
-    tonight = [run for run in full
-               if parse_time(run["created_at"]) >= night_start(local, policy)
-               and run.get("conclusion") != "cancelled"]
-    if len(tonight) >= policy.max_per_night:
-        return False, f"{len(tonight)} full runs already started tonight (limit {policy.max_per_night})"
+    """(dispatch, reason) for one trunk push or catch-up tick."""
+    if in_quiet_window(snapshot.now, policy):
+        return False, (f"inside the {policy.quiet_start:%H:%M}-{policy.quiet_end:%H:%M} UTC runner quiet window; "
+                       "the catch-up tick after it dispatches")
     head = snapshot.trunk_head
-    finished = sorted((run for run in full if run.get("conclusion") not in (None, "cancelled")),
+    full = [run for run in snapshot.runs if is_full_run(run, policy.branch)]
+    at_head = [run for run in full if run.get("head_sha") == head]
+    active = [run for run in at_head if run.get("status") != "completed"]
+    if active:
+        return False, f"full run {active[0].get('id')} at trunk head {head[:12]} is {active[0].get('status')}"
+    finished = sorted((run for run in at_head if run.get("conclusion") not in (None, "cancelled")),
                       key=lambda run: parse_time(run["created_at"]), reverse=True)
-    if finished and finished[0].get("head_sha") == head:
+    if finished:
         return False, (f"trunk head {head[:12]} already has full result {finished[0].get('id')} "
                        f"({finished[0].get('conclusion')})")
+    running = [run for run in full if run.get("status") != "completed"]
+    if running:
+        return True, (f"trunk head {head[:12]} has no full run; it queues behind full run "
+                      f"{running[0].get('id')} ({running[0].get('status')}) and replaces any pending one")
     return True, f"no full run is active and trunk head {head[:12]} has no full result"
 
 
-def in_window(local: dt.datetime, policy: Policy) -> bool:
-    return not policy.last_dispatch_hour <= local.hour < policy.window_start_hour
+def covered_base(runs: list[dict], head: str, branch: str,
+                 is_ancestor: Callable[[str, str], bool]) -> str:
+    """Head of the newest finished full run before `head` on its first-parent history, or ''."""
+    earlier = sorted((run for run in runs
+                      if is_full_run(run, branch) and run.get("status") == "completed"
+                      and run.get("conclusion") not in (None, "cancelled")
+                      and run.get("head_sha") and run.get("head_sha") != head),
+                     key=lambda run: parse_time(run["created_at"]), reverse=True)
+    for run in earlier:
+        if is_ancestor(run["head_sha"], head):
+            return run["head_sha"]
+    return ""
 
 
-def night_start(local: dt.datetime, policy: Policy) -> dt.datetime:
-    day = local.date() if local.hour >= policy.window_start_hour else local.date() - dt.timedelta(days=1)
-    return dt.datetime.combine(day, dt.time(policy.window_start_hour), tzinfo=policy.zone)
+def git_is_ancestor(base: str, head: str) -> bool:
+    return subprocess.run(["git", "merge-base", "--is-ancestor", base, head],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
 def gh_json(path: str) -> dict:
@@ -130,21 +144,24 @@ class RunHistory:
     def active(self) -> list[dict]:
         return [run for status in ACTIVE_STATUSES for run in self.runs(status=status)]
 
-    def collect(self, head: str, since: dt.datetime) -> list[dict]:
-        """The runs decide() reads: active ones, tonight's and those at trunk head.
+    def collect(self, head: str) -> list[dict]:
+        """The runs decide() reads: active ones and those at trunk head.
 
         Each comes from its own filtered, fully paged listing, so affected runs dispatched by trunk
-        pushes cannot push an active or counted full run off an unfiltered first page.
+        pushes cannot push an active full run off an unfiltered first page.
         """
-        created = f">={since.astimezone(dt.timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
-        runs = self.active() + self.runs(created=created) + self.runs(head_sha=head)
+        runs = self.active() + self.runs(head_sha=head)
         return list({run.get("id"): run for run in runs}.values())
+
+    def since(self, moment: dt.datetime) -> list[dict]:
+        return self.runs(created=f">={moment.astimezone(dt.timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
 
 
 def dispatch_once(target: Target) -> None:
     """POST the dispatch exactly once: a retry GitHub had already accepted would queue a second full run."""
+    body = {"ref": target.branch, "inputs": {"full_ci": "true"}}
     result = gh_api.gh_api([f"repos/{target.repository}/actions/workflows/{target.workflow}/dispatches",
-                      "--method", "POST", "--input", "-"], json.dumps({"ref": target.branch}))
+                            "--method", "POST", "--input", "-"], json.dumps(body))
     if result.returncode != 0:
         raise DispatchError(f"dispatch of {target.workflow} failed: {gh_api.failure_detail(result)}")
 
@@ -170,22 +187,32 @@ def wait_for_new_run(target: Target, known: set) -> dict | None:
     return None
 
 
+def print_covered_base(target: Target, head: str) -> int:
+    since = dt.datetime.now(dt.timezone.utc) - COVERED_BASE_LOOKBACK
+    runs = RunHistory(gh_json, target).since(since)
+    print(covered_base(runs, head, target.branch, git_is_ancestor))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY", "honua-io/honua-server"))
     parser.add_argument("--workflow", default="ci.yml")
     parser.add_argument("--branch", default="trunk")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--covered-base", metavar="SHA",
+                        help="print the head of the newest earlier full run that SHA contains, then exit")
     args = parser.parse_args(argv)
 
     target = Target(args.repository, args.workflow, args.branch)
+    if args.covered_base:
+        return print_covered_base(target, args.covered_base)
     policy = Policy(branch=target.branch)
     now = dt.datetime.now(dt.timezone.utc)
-    local = now.astimezone(policy.zone)
     head, runs = "", []
-    if in_window(local, policy):
+    if not in_quiet_window(now, policy):
         head = gh_json(f"repos/{target.repository}/commits/{target.branch}")["sha"]
-        runs = RunHistory(gh_json, target).collect(head, night_start(local, policy))
+        runs = RunHistory(gh_json, target).collect(head)
     dispatch, reason = decide(Snapshot(now, runs, head), policy)
     if not dispatch:
         print(f"::notice::no dispatch: {reason}")

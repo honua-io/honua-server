@@ -1,17 +1,18 @@
 name: Full CI dispatch
 
-# GitHub delivers this repository's schedule events hours late, so the ci.yml full-run crons
-# often land in the 07:00-22:00 Pacific daytime window and are cancelled. Push events are not
-# throttled: on every trunk push (plus an hourly backup inside the window) this dispatches one
-# full ci.yml run between 22:00 and 03:00 Pacific when none is active and trunk head has no full
-# result yet, at most two a night. A night without trunk pushes before 03:00 Pacific relies on the
-# ci.yml crons, because the backup cron here is delivered late too. Set repository variable
-# HONUA_FULL_CI_DISPATCH=off to stop it.
+# Runs the full ci.yml matrix on trunk after merges, coalesced. Every trunk push waits a short
+# debounce, then dispatches one full run unless trunk head already has an active or finished one.
+# ci.yml's trunk concurrency group keeps at most one full run in progress and one pending, and a
+# newer dispatch replaces the pending run, so a burst of merges starts at most two full runs.
+# This workflow's own group keeps one dispatcher running and one pending, so a burst also runs at
+# most two dispatchers. No full run starts in the 12:00-13:15 UTC runner quiet window; the 13:20
+# UTC tick catches up merges that landed inside it. ci.yml keeps one daily scheduled full run as a
+# backstop. Set repository variable HONUA_FULL_CI_DISPATCH=off to stop this workflow.
 on:
   push:
     branches: [trunk]
   schedule:
-    - cron: "41 5-10 * * *"
+    - cron: "20 13 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -31,7 +32,7 @@ jobs:
     name: Full CI dispatch
     if: github.repository == 'honua-io/honua-server' && vars.HONUA_FULL_CI_DISPATCH != 'off'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: write
       contents: read
@@ -50,7 +51,13 @@ jobs:
       - name: Self-test the dispatch decision
         run: python3 scripts/ci/full-ci-dispatch.test.py
 
-      - name: Dispatch the full matrix when the overnight window has none
+      # Merges that land within the debounce share one dispatch: the pushes behind this one wait
+      # as a single pending dispatcher, and the run dispatched here already takes the newest head.
+      - name: Debounce trunk pushes
+        if: github.event_name == 'push'
+        run: sleep 240
+
+      - name: Dispatch the full matrix unless trunk head has one
         env:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}

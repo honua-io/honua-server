@@ -250,9 +250,8 @@ class CompletedBaseExecutionTests(unittest.TestCase):
     def test_missing_green_does_not_mislabel_execution_base_as_green(self):
         self.assertIn("ancestor unknown", self.run_investigation_summary(""))
 
-    def test_both_daily_full_schedules_remain_enabled(self):
-        self.assertEqual(workflow("ci.yml")["on"]["schedule"],
-                         [{"cron": "23 7 * * *"}, {"cron": "23 13 * * *"}])
+    def test_daily_full_backstop_schedule_remains_enabled(self):
+        self.assertEqual(workflow("ci.yml")["on"]["schedule"], [{"cron": "23 7 * * *"}])
 
 
 class SuspectRangeTests(unittest.TestCase):
@@ -481,7 +480,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
         self.assertIn("github.ref == 'refs/heads/trunk'", job["if"])
         self.assertNotIn("pull_request", job["if"])
-        step = job["steps"][-1]
+        step = next(step for step in job["steps"] if step.get("name") == "Cancel runs a full run covers")
         self.assertEqual(step["env"]["RUN_SCOPE"],
                          "${{ (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}")
         self.assertIn('supersede_trailing_runs.py "${RUN_SCOPE}"', step["run"])
