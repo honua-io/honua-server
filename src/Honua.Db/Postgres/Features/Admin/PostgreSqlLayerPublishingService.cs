@@ -576,14 +576,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         managedLayerId: null,
                         cancellationToken)
                     .ConfigureAwait(false);
-                await RequireExtentWithinAreaOfUseAsync(
-                        connection,
-                        copyTransaction,
-                        (schema, effectiveTable, geometryColumn),
-                        storageSrid,
+                await RequireWithinAreaOfUseAsync(
+                        new AreaOfUseScan(targetAreaOfUse, copyTransaction, storageSrid) { Source = (schema, effectiveTable, geometryColumn) },
                         extent,
-                        targetAreaOfUse,
-                        srid,
                         cancellationToken)
                     .ConfigureAwait(false);
 

@@ -49,40 +49,9 @@ public sealed partial class LayerPublishingIntegrationTests
             var layer = await PublishLayerAsync(ManhattanLayerRequest(wgs84Table, 4326, "managed"));
 
             layer.Srid.Should().Be(NewYorkStatePlaneSrid);
-            var expected = await ManhattanInStatePlaneAsync();
-            var layerIndex = layer.ServiceLayerIndex!.Value;
-            using (var metadata = await GetJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{layerIndex}?f=json"))
-            {
-                metadata.RootElement.GetProperty("extent").GetProperty("spatialReference").GetProperty("wkid").GetInt32()
-                    .Should().Be(NewYorkStatePlaneSrid);
-                AssertStatePlaneExtent(metadata.RootElement.GetProperty("extent"), expected);
-            }
-
-            using (var query = await GetJsonAsync(FeatureServerQuery(layerIndex, "where=1%3D1&outFields=id")))
-            {
-                query.RootElement.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(NewYorkStatePlaneSrid);
-                var ring = query.RootElement.GetProperty("features")[0].GetProperty("geometry").GetProperty("rings")[0];
-                ring.EnumerateArray().Select(vertex => vertex[0].GetDouble()).Min()
-                    .Should().BeApproximately(expected.MinX, StatePlaneFeetTolerance);
-                ring.EnumerateArray().Select(vertex => vertex[1].GetDouble()).Max()
-                    .Should().BeApproximately(expected.MaxY, StatePlaneFeetTolerance);
-            }
-
-            using (var collection = await GetJsonAsync($"/ogc/features/collections/{layer.StorageLayerId}?f=json"))
-            {
-                collection.RootElement.GetProperty("storageCrs").GetString()
-                    .Should().Be($"http://www.opengis.net/def/crs/EPSG/0/{NewYorkStatePlaneSrid}");
-                var bbox = collection.RootElement.GetProperty("extent").GetProperty("spatial").GetProperty("bbox")[0];
-                bbox[0].GetDouble().Should().BeApproximately(ManhattanWest, 0.01);
-                bbox[1].GetDouble().Should().BeApproximately(ManhattanSouth, 0.01);
-                bbox[2].GetDouble().Should().BeApproximately(ManhattanEast, 0.01);
-                bbox[3].GetDouble().Should().BeApproximately(ManhattanNorth, 0.01);
-            }
-
-            var (tileX, tileY) = WebMercatorTile((ManhattanWest + ManhattanEast) / 2, (ManhattanSouth + ManhattanNorth) / 2, 12);
-            using var tile = await _client.GetAsync($"/tiles/{layer.StorageLayerId}/12/{tileX}/{tileY}.mvt");
-            tile.StatusCode.Should().Be(HttpStatusCode.OK);
-            (await tile.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
+            await AssertFeatureServerServesStatePlaneAsync(layer.ServiceLayerIndex!.Value, await ManhattanInStatePlaneAsync());
+            await AssertOgcCollectionStoresStatePlaneAsync(layer.StorageLayerId);
+            await AssertManhattanTileIsServedAsync(layer.StorageLayerId);
         }
         finally
         {
@@ -202,6 +171,44 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP TABLE IF EXISTS public.{mercatorTable};");
         }
+    }
+
+    private async Task AssertFeatureServerServesStatePlaneAsync(int layerIndex, Envelope expected)
+    {
+        using (var metadata = await GetJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{layerIndex}?f=json"))
+        {
+            metadata.RootElement.GetProperty("extent").GetProperty("spatialReference").GetProperty("wkid").GetInt32()
+                .Should().Be(NewYorkStatePlaneSrid);
+            AssertStatePlaneExtent(metadata.RootElement.GetProperty("extent"), expected);
+        }
+
+        using var query = await GetJsonAsync(FeatureServerQuery(layerIndex, "where=1%3D1&outFields=id"));
+        query.RootElement.GetProperty("spatialReference").GetProperty("wkid").GetInt32().Should().Be(NewYorkStatePlaneSrid);
+        var ring = query.RootElement.GetProperty("features")[0].GetProperty("geometry").GetProperty("rings")[0];
+        ring.EnumerateArray().Select(vertex => vertex[0].GetDouble()).Min()
+            .Should().BeApproximately(expected.MinX, StatePlaneFeetTolerance);
+        ring.EnumerateArray().Select(vertex => vertex[1].GetDouble()).Max()
+            .Should().BeApproximately(expected.MaxY, StatePlaneFeetTolerance);
+    }
+
+    private async Task AssertOgcCollectionStoresStatePlaneAsync(int storageLayerId)
+    {
+        using var collection = await GetJsonAsync($"/ogc/features/collections/{storageLayerId}?f=json");
+        collection.RootElement.GetProperty("storageCrs").GetString()
+            .Should().Be($"http://www.opengis.net/def/crs/EPSG/0/{NewYorkStatePlaneSrid}");
+        var bbox = collection.RootElement.GetProperty("extent").GetProperty("spatial").GetProperty("bbox")[0];
+        bbox[0].GetDouble().Should().BeApproximately(ManhattanWest, 0.01);
+        bbox[1].GetDouble().Should().BeApproximately(ManhattanSouth, 0.01);
+        bbox[2].GetDouble().Should().BeApproximately(ManhattanEast, 0.01);
+        bbox[3].GetDouble().Should().BeApproximately(ManhattanNorth, 0.01);
+    }
+
+    private async Task AssertManhattanTileIsServedAsync(int storageLayerId)
+    {
+        var (tileX, tileY) = WebMercatorTile((ManhattanWest + ManhattanEast) / 2, (ManhattanSouth + ManhattanNorth) / 2, 12);
+        using var tile = await _client.GetAsync($"/tiles/{storageLayerId}/12/{tileX}/{tileY}.mvt");
+        tile.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await tile.Content.ReadAsByteArrayAsync()).Should().NotBeEmpty();
     }
 
     private async Task AssertWgs84GeoParquetAsync(string path)
