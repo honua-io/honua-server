@@ -12,7 +12,7 @@ This page is the single fixed-path answer to "what is the current OGC CITE
 pass rate for each protocol on `trunk`?" It exists so that number has one address.
 
 Every row is backed by a run of the CITE Evidence Report workflow. It runs on a
-weekly schedule, on `v*.*.*` release tags, for release candidates, and on manual
+nightly schedule, on `v*.*.*` release tags, for release candidates, and on manual
 dispatch, and it fails if any suite regresses. Each run uploads a `cite.json`
 receipt naming the server image digest, the source commit and every suite's
 counts. Whether this page is stale is reported in the receipt and as a warning,
@@ -21,13 +21,12 @@ apart from the verdict; the nightly refresh pull request brings it up to date.
 ## Current Per-Protocol Status
 
 Every row is backed by
-[CITE Evidence Report run 48199510568](https://github.com/honua-io/honua-server/actions/runs/48199510568)
-and its `cite-conformance-evidence-38` bundle, built from source commit
-`82e8db38cf87ba7d08c6307d33eff33648b6e900` and started 2026-12-09. That commit's
-tree is identical to `trunk` commit `2ac07fe7305d4593eb380d3473646a9adaf0d304`.
-It reports 1142 passed, 0 failed, 0 skipped, and 0 CantTell across 14 suites
+[CITE Evidence Report run 48266899315](https://github.com/honua-io/honua-server/actions/runs/48266899315)
+and its `cite-conformance-evidence-39` bundle, built from `trunk` source commit
+`04d8d97c223c3d063b7c55f775cca292b3a5c150` and started 2026-12-09. It reports
+1162 passed, 0 failed, 0 skipped, and 0 CantTell across 15 suites
 (`allPassed=true`). OGC API Features includes the complete Part 2 CRS class.
-Every suite passed; the run failed only its freshness check on this page.
+Every suite step and the bundle build passed.
 
 These self-run OGC CITE test suite results cover the source commit above (Honua
 passes the official OGC CITE test suites in CI and is not yet listed in the
@@ -41,20 +40,21 @@ December 9 bundle records 167/167 as well.
 
 | Suite | Profile | Passed / Total | Pass Rate | Last Evidence Run |
 |---|---|---:|---:|---|
-| OGC API Features 1.0 | `default` | 137 / 137 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| OGC API Tiles 1.0 | `default` | 16 / 16 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| GeoPackage 1.2 | `applicable` | 31 / 31 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| GML 3.2 | `applicable` | 17 / 17 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| KML 2.2 | `applicable` | 42 / 42 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WFS 1.0 | `basic` | 162 / 162 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WFS 1.1 | `basic` | 39 / 39 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WFS 2.0 | `basic` | 167 / 167 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WFS 2.0 Transactional | `transactional` | 25 / 25 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WCS 2.0 | `core` | 82 / 82 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WPS 2.0 | `basic-async` | 21 / 21 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WMS 1.1.1 | `default` | 127 / 127 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WMS 1.3 | `default` | 216 / 216 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
-| WMTS 1.0 | `default` | 60 / 60 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48199510568) |
+| OGC API Features 1.0 | `default` | 137 / 137 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| OGC API Tiles 1.0 | `default` | 16 / 16 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| GeoPackage 1.2 | `applicable` | 31 / 31 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| GML 3.2 | `applicable` | 17 / 17 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| KML 2.2 | `applicable` | 42 / 42 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WFS 1.0 | `basic` | 162 / 162 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WFS 1.1 | `basic` | 39 / 39 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WFS 2.0 | `basic` | 167 / 167 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WFS 2.0 Transactional | `transactional` | 25 / 25 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WCS 2.0 | `core` | 82 / 82 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WPS 2.0 | `basic-async` | 21 / 21 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WMS 1.1.1 | `default` | 127 / 127 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WMS 1.3 | `default` | 216 / 216 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| WMTS 1.0 | `default` | 60 / 60 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
+| SensorThings API 1.0 | `default` | 20 / 20 | 100% | [2026-12-09](https://github.com/honua-io/honua-server/actions/runs/48266899315) |
 
 The WFS 2.0 transactional leg (`cite-wfs20-transactional-results`) measures
 TransactionalWFS independently from the `basic` leg; LockFeature is not
@@ -99,11 +99,13 @@ GetFeatureInfo, and `application/vnd.ogc.gml` GML FeatureInfo.
   classes against the canonical process/job runtime.
 - **WMS 1.1.1 / 1.3 `default`** — the official ETS default profiles.
 - **WMTS 1.0 `default`** — the official ETS default profile.
+- **SensorThings API 1.0 `default`** — the official `ets-sta10` default profile
+  against the SensorThings endpoint under `/sta`.
 
 ## OGC API surfaces without an official CITE ETS
 
 Some OGC API standards do not (yet) have an official CITE Executable Test Suite,
-so they are not part of the 1142/1142 suite count above. They are still shipped as
+so they are not part of the 1162/1162 suite count above. They are still shipped as
 conformant protocol adapters and proven with targeted integration tests plus an
 accurate `/conformance` declaration:
 
@@ -114,7 +116,7 @@ accurate `/conformance` declaration:
   Phase 1 disclosure that POST/DELETE returned `501` no longer applies).
   MapLibre is served from canonical storage; SLD 1.0/1.1 are derived on demand.
   **Conformance status: there is no official OGC API – Styles CITE/ETS
-  executable test suite yet**, so this surface is not part of the 1142/1142 count
+  executable test suite yet**, so this surface is not part of the 1162/1162 count
   above and there is no external pass-rate to report. Honua's status is proven
   by internal integration tests that exercise every claimed conformance class —
   `GetConformance_ListsThePhase1ConformanceClasses` asserts all six classes are

@@ -1,12 +1,12 @@
 ---
 type: reference
 title: "OGC conformance"
-description: "Honua Server currently passes 1142/1142 OGC CITE assertions across 14 suites on trunk."
+description: "Honua Server currently passes 1162/1162 OGC CITE assertions across 15 suites on trunk."
 resource: "honua://capability/serve.ogc-api-features"
 ---
 # OGC conformance
 
-Honua Server passes official OGC CITE test suites (1142/1142 assertions across 14 suites on
+Honua Server passes official OGC CITE test suites (1162/1162 assertions across 15 suites on
 `trunk`, including WFS 2.0 `basic` at 167/167) in self-run CI; Honua is not yet listed in the
 official OGC compliance database. The canonical per-suite pass rates and evidence-run links
 live in [`docs/cite-status.md`](../../cite-status.md) — see that page for the
@@ -49,7 +49,7 @@ the canonical passed/total counts and pass rate per suite, including the WFS
 Some OGC API surfaces have no official CITE executable test suite yet — Styles,
 Maps, Processes, Coverages, and Records. They are shipped as conformant adapters
 proven by targeted integration tests plus accurate `/conformance` declarations,
-and are not part of the 1142/1142 count. See the
+and are not part of the 1162/1162 count. See the
 [OGC API surfaces without an official CITE ETS](../../cite-status.md#ogc-api-surfaces-without-an-official-cite-ets)
 section of the CITE status page.
 
