@@ -103,13 +103,19 @@ public sealed class GeoParquetExportInteropTests
         }
     }
 
-    [UnitTest]
+    [UnitTheory]
+    [InlineData(1)]
+    [InlineData(2)]
     [Operation(Operations.Export)]
-    public async Task Export_V2_StatesEachRowGroupsBoundingBoxAndGeometryTypes()
+    public async Task Export_V2_StatesEachRowGroupsBoundingBoxAndGeometryTypes(int maxRowsPerBatch)
     {
         var path = Path.Join(Path.GetTempPath(), $"honua-geoparquet-statistics-{Guid.NewGuid():N}.parquet");
         var square = new Polygon(new LinearRing([new(10, 20), new(30, 20), new(30, 50), new(10, 50), new(10, 20)]));
-        var request = Request(GeoParquetOutputVersion.V2_0, 3857) with { GeometryType = ExportGeometryType.Mixed };
+        var request = Request(GeoParquetOutputVersion.V2_0, 3857) with
+        {
+            GeometryType = ExportGeometryType.Mixed,
+            Limits = new LimitsOptions { GeoParquet = new GeoParquetLimits { MaxRowsPerBatch = maxRowsPerBatch, RowsPerRowGroup = 2 } },
+        };
         try
         {
             var written = await GeoParquetExportWriter.WriteAsync(

@@ -152,9 +152,10 @@ public static partial class GeoParquetFeatureWriter
     }
 
     // Gathers geospatial statistics while batches are encoded, so the written file is never read back.
-    // Segments end wherever the encoder can start a row group: at each batch, at every RowsPerRowGroup
-    // rows of the file and at every MaxRowsPerBatch rows of a batch. They are merged per row group
-    // from the footer's row counts; a segment crossing a row group is a writer defect and fails.
+    // Segments end wherever the encoder can start a row group: buffered artifact writes every
+    // RowsPerRowGroup rows of the file, response writes at each batch and every MaxRowsPerBatch rows
+    // within it, so there is at most one segment per row group. They are merged per row group from the
+    // footer's row counts; a segment crossing a row group is a writer defect and fails.
     private sealed class NativeGeometryStatistics
     {
         private readonly string _column;
@@ -179,7 +180,7 @@ public static partial class GeoParquetFeatureWriter
             var batchStart = _fileRows;
             for (var row = 0; row < geometry.Length; row++, _fileRows++)
             {
-                if (row == 0 || MayStartRowGroup(_fileRows - batchStart))
+                if (StartsRowGroup(_fileRows - batchStart))
                 {
                     _segments.Add(new StatisticsSegment());
                 }
@@ -213,8 +214,10 @@ public static partial class GeoParquetFeatureWriter
             return statistics;
         }
 
-        private bool MayStartRowGroup(long batchRow)
-            => batchRow % _rowsPerChunk == 0 || (_rowsPerRowGroup is int rowsPerRowGroup && _fileRows % rowsPerRowGroup == 0);
+        private bool StartsRowGroup(long batchRow)
+            => _rowsPerRowGroup is int rowsPerRowGroup
+                ? _fileRows % rowsPerRowGroup == 0
+                : batchRow % _rowsPerChunk == 0;
 
         private sealed class StatisticsSegment
         {
