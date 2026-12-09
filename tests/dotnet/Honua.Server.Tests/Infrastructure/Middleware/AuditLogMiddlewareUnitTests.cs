@@ -93,6 +93,21 @@ public sealed class AuditLogMiddlewareUnitTests
     }
 
     [Fact]
+    public async Task AnonymousRequest_WhenAuthorizationAlreadyRecordedTheAuthenticationFailure_EmitsNothing()
+    {
+        var context = BuildContext(
+            method: "GET",
+            routePattern: "/api/v{version:apiVersion}/admin/services",
+            authenticated: false);
+        AuditContextResolver.MarkAuthorizationFailureAudited(context);
+        AuditContextResolver.MarkAuthenticationFailureAudited(context);
+
+        await InvokeAsync(context, finalStatus: StatusCodes.Status401Unauthorized);
+
+        _audit.Events.Should().BeEmpty("the authorization result handler already wrote the auth.failure row");
+    }
+
+    [Fact]
     public async Task EndpointAuthorizationMarker_WhenFinalStatusIsUnauthorized_DoesNotSuppressAuthenticationFailure()
     {
         var context = BuildContext(
@@ -442,6 +457,32 @@ public sealed class AuditLogMiddlewareUnitTests
         await InvokeRecordingAsync(context, HandlerEvent("service.delete", AuditEventType.DataDelete));
 
         _audit.Events.Should().ContainSingle().Which.Action.Should().Be("service.delete");
+    }
+
+    [UnitTest]
+    public async Task CatalogAdminWrite_WhenHandlerRecordedItsOwnEvent_EmitsOnlyTheHandlerEvent()
+    {
+        var context = WithOperation(
+            WithRequestTracking(BuildContext(
+                "DELETE", "/api/v{version:apiVersion}/admin/connections/{id}/tables/{schema}/{table}", authenticated: true)),
+            "admin.connections.tables.delete");
+
+        await InvokeRecordingAsync(context, HandlerEvent("table.delete", AuditEventType.DataDelete));
+
+        _audit.Events.Should().ContainSingle().Which.Action.Should().Be("table.delete");
+    }
+
+    [UnitTest]
+    public async Task CatalogAdminWrite_WhenHandlerRecordedNothing_EmitsTheOperationRow()
+    {
+        var context = WithOperation(
+            WithRequestTracking(BuildContext(
+                "DELETE", "/api/v{version:apiVersion}/admin/connections/{id}/tables/{schema}/{table}", authenticated: true)),
+            "admin.connections.tables.delete");
+
+        await InvokeAsync(context, finalStatus: StatusCodes.Status200OK);
+
+        _audit.Events.Should().ContainSingle().Which.Action.Should().Be("connections.tables.delete");
     }
 
     [UnitTest]
