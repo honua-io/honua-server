@@ -113,15 +113,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
             using var rows = await ReadFeatureRowsAsync(session, cancellationToken).ConfigureAwait(false);
             var total = session.MatchedTotal.GetValueOrDefault();
-            // The key index can be dropped or replaced inside the probe lifetime. A page that is not
-            // exactly the first rows of the counted matches is discarded instead of being trusted.
-            if (total > MaxFirstPageTotalMatches)
-            {
-                RememberOverBudget(query.SpatialFilter.GetValueOrDefault());
-                return null;
-            }
-
-            if (rows.Count != Math.Min(total, query.Limit.GetValueOrDefault()))
+            if (!IsExactFirstPage(query, rows.Count, total))
             {
                 return null;
             }
@@ -139,6 +131,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 connection.Connection, _planHealContext, "storage_mapped_select");
             return null;
         }
+    }
+
+    // The key index can be dropped or replaced inside the probe lifetime. A page that is not
+    // exactly the first rows of the counted matches is discarded instead of being trusted.
+    private bool IsExactFirstPage(FeatureQuery query, int rowCount, long total)
+    {
+        if (total > MaxFirstPageTotalMatches)
+        {
+            RememberOverBudget(query.SpatialFilter.GetValueOrDefault());
+            return false;
+        }
+
+        return rowCount == Math.Min(total, query.Limit.GetValueOrDefault());
     }
 
     // Joining keys back is only exact, and only cheap, through a unique index on a non-null key.
