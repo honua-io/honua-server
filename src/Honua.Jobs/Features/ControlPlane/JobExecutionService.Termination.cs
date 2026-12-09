@@ -72,9 +72,13 @@ internal sealed partial class JobExecutionService
             var current = write < TerminationWriteAttempts
                 ? await GetTerminableJobAsync(termination, cancellationToken).ConfigureAwait(false)
                 : null;
-            if (current is null)
+            if (current is null || !IsSameAttempt(job, current))
             {
-                Log.TerminalStateSkipped(logger, job.OperationId, "CAS conflict on terminate");
+                if (current is not null || write == TerminationWriteAttempts)
+                {
+                    Log.TerminalStateSkipped(logger, job.OperationId, "CAS conflict on terminate");
+                }
+
                 cancellationTokens.Remove(job.OperationId, termination.WorkerId);
                 return;
             }
@@ -87,6 +91,11 @@ internal sealed partial class JobExecutionService
         cancellationTokens.Remove(job.OperationId, termination.WorkerId);
         await CompleteTerminationAsync(terminal, cancellationToken).ConfigureAwait(false);
     }
+
+    private static bool IsSameAttempt(ExecutionJobRecord read, ExecutionJobRecord reread)
+        => reread.AttemptCount == read.AttemptCount
+            && reread.ClaimedAt == read.ClaimedAt
+            && reread.ManualRetryGeneration == read.ManualRetryGeneration;
 
     private static ExecutionJobRecord CreateTerminatedJob(ExecutionJobRecord job, JobTermination termination)
     {
