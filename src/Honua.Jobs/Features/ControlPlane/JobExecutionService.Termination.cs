@@ -10,6 +10,8 @@ internal sealed partial class JobExecutionService
 {
     internal const string CommittedCancellationWarning = "Cancellation requested after sink data committed; committed-effect receipts are retained.";
 
+    private const int TerminationWriteAttempts = 5;
+
     private sealed record JobTermination(string OperationId, string WorkerId, ExecutionJobStatus Status, string Reason);
 
     private async Task TerminateJobAsync(JobTermination termination, CancellationToken cancellationToken)
@@ -59,14 +61,26 @@ internal sealed partial class JobExecutionService
         return job;
     }
 
+    // An operator cancel stamps the record and applies the backend observation while the worker is
+    // already ending the attempt, so the first terminal write can lose its version race. Re-read and
+    // write again; giving up leaves a heartbeat-less Running job for the stale-heartbeat sweep.
     private async Task PersistTerminationAsync(ExecutionJobRecord job, JobTermination termination, CancellationToken cancellationToken)
     {
         var terminal = CreateTerminatedJob(job, termination);
-        if (!await jobStore.TrySetAsync(terminal, cancellationToken: cancellationToken).ConfigureAwait(false))
+        for (var write = 1; !await jobStore.TrySetAsync(terminal, cancellationToken: cancellationToken).ConfigureAwait(false); write++)
         {
-            Log.TerminalStateSkipped(logger, job.OperationId, "CAS conflict on terminate");
-            cancellationTokens.Remove(job.OperationId, termination.WorkerId);
-            return;
+            var current = write < TerminationWriteAttempts
+                ? await GetTerminableJobAsync(termination, cancellationToken).ConfigureAwait(false)
+                : null;
+            if (current is null)
+            {
+                Log.TerminalStateSkipped(logger, job.OperationId, "CAS conflict on terminate");
+                cancellationTokens.Remove(job.OperationId, termination.WorkerId);
+                return;
+            }
+
+            job = current;
+            terminal = CreateTerminatedJob(job, termination);
         }
 
         ControlPlaneTelemetry.RecordExecutionTransition(job, terminal);
