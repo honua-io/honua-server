@@ -51,10 +51,17 @@ def decide(sha: str, nightly_runs: list[dict], has_evidence: Callable[[dict], bo
     return True, f"no Nightly Container Build run has imaged {sha}"
 
 
+def builds_ecs_image(run: dict) -> bool:
+    """Trunk and candidate-tag runs build the ECS image; branch runs are Lambda-only proofs."""
+    ref = run.get("head_branch") or ""
+    return ref == "trunk" or ref.startswith("nightly-candidate-")
+
+
 def nightly_runs_at(repository: str, sha: str, fetch: Callable[[str], dict]) -> list[dict]:
     path = f"repos/{repository}/actions/workflows/{NIGHTLY_WORKFLOW}/runs?head_sha={sha}"
     runs = gh_api.Listing(fetch, DispatchError).pages(path, "workflow_runs")
-    return [run for run in runs if (run.get("head_repository") or {}).get("full_name") == repository]
+    return [run for run in runs
+            if (run.get("head_repository") or {}).get("full_name") == repository and builds_ecs_image(run)]
 
 
 def run_has_evidence(repository: str, sha: str, fetch: Callable[[str], dict]) -> Callable[[dict], bool]:

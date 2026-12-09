@@ -56,6 +56,15 @@ class DecideTests(unittest.TestCase):
             self.assertFalse(dispatch, status)
             self.assertIn(status, reason)
 
+    def test_branch_proof_runs_at_the_sha_do_not_block_the_dispatch(self):
+        own = {"full_name": "o/r"}
+        runs = [nightly(1, status="in_progress", conclusion=None, head_branch="feature/x", head_repository=own),
+                nightly(2, head_branch="trunk", head_repository=own),
+                nightly(3, head_branch="nightly-candidate-aaaaaaa", head_repository=own),
+                nightly(4, head_branch="trunk", head_repository={"full_name": "fork/r"})]
+        listed = MODULE.nightly_runs_at("o/r", SHA, lambda path: {"workflow_runs": runs})
+        self.assertEqual([run["id"] for run in listed], [2, 3])
+
     def test_evidence_check_reads_the_quickstart_artifact(self):
         listings = {"repos/o/r/actions/runs/9/artifacts?name=honua-compose-quickstart-aaaaaaa": {
             "artifacts": [{"name": "honua-compose-quickstart-aaaaaaa", "expired": False}]}}
