@@ -377,7 +377,10 @@ public enum LayerPublishingErrorKind
 
     Conflict,
 
-    Unknown
+    Unknown,
+
+    // The request is well formed but its data cannot be published as asked.
+    Unprocessable
 }
 
 public sealed class LayerPublishingException : Exception

@@ -41,6 +41,8 @@ internal static class McpApprovedToolCall
 
     private const string ApprovedReplayItemKey = "honua.mcp.approved-tool-call";
 
+    private const string ReplayedProposerItemKey = "honua.mcp.approved-tool-call.proposer";
+
     private const string ProposingItemKey = "honua.mcp.proposing-tool-call";
 
     private const string AuthorizationOutcome = "tool-authorized";
@@ -60,10 +62,19 @@ internal static class McpApprovedToolCall
     public static OperationApprovalCoverage? ReplayedApproval(HttpContext httpContext)
         => httpContext.Items.TryGetValue(ApprovedReplayItemKey, out var coverage) ? coverage as OperationApprovalCoverage : null;
 
-    public static IDisposable BeginApprovedReplay(HttpContext httpContext, OperationApprovalCoverage approval)
+    // The replay runs under the approving person's sign-in; the proposing agent is kept so the work stays attributed to it.
+    public static string? ReplayedProposer(HttpContext httpContext)
+        => httpContext.Items.TryGetValue(ReplayedProposerItemKey, out var proposer) ? proposer as string : null;
+
+    public static IDisposable BeginApprovedReplay(HttpContext httpContext, OperationApprovalCoverage approval, string? proposerActorId)
     {
         httpContext.Items[ApprovedReplayItemKey] = approval;
-        return new ItemScope(httpContext, ApprovedReplayItemKey);
+        if (!string.IsNullOrWhiteSpace(proposerActorId))
+        {
+            httpContext.Items[ReplayedProposerItemKey] = proposerActorId;
+        }
+
+        return new ItemScope(httpContext, [ApprovedReplayItemKey, ReplayedProposerItemKey]);
     }
 
     // A proposal is filed only from the tool's own proposal path, after the tool has checked the
@@ -133,7 +144,7 @@ internal static class McpApprovedToolCall
             },
         };
         httpContext.Items[ProposingItemKey] = call.ToolName;
-        using (new ItemScope(httpContext, ProposingItemKey))
+        using (new ItemScope(httpContext, [ProposingItemKey]))
         {
             return await invoker
                 .SubmitAsync(request, PublishServiceTool.PolicyContext(httpContext, AuthorizationOutcome), cancellationToken)
@@ -165,8 +176,14 @@ internal static class McpApprovedToolCall
             $"{canonicalArguments[..previewLength]}... ({bytes.Length:N0} bytes in all, sha256 {digest})");
     }
 
-    private sealed class ItemScope(HttpContext httpContext, string key) : IDisposable
+    private sealed class ItemScope(HttpContext httpContext, string[] keys) : IDisposable
     {
-        public void Dispose() => httpContext.Items.Remove(key);
+        public void Dispose()
+        {
+            foreach (var key in keys)
+            {
+                httpContext.Items.Remove(key);
+            }
+        }
     }
 }
