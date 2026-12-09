@@ -60,7 +60,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // the server even when a secure connection route was used to reach that database.
     internal sealed record LayerStorageScope(Guid? ConnectionId, IReadOnlySet<int>? ManagedLayerIds = null)
     {
-        // A binding that names no connection belongs to the built-in imported-data connection, as its listing shows.
+        // The connection listing places a binding that names no connection under the built-in imported-data connection.
         public bool MatchesUnboundBindings { get; init; }
     }
 

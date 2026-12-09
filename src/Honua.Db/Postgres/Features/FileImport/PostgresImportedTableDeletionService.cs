@@ -69,6 +69,12 @@ internal sealed class PostgresImportedTableDeletionService(
             return target with { Outcome = ImportedTableDeletionOutcome.InUse, References = references };
         }
 
+        var dependents = await ReadDependentObjectsAsync(transaction, table, cancellationToken).ConfigureAwait(false);
+        if (dependents.Count > 0)
+        {
+            return target with { Outcome = ImportedTableDeletionOutcome.InUse, DependentObjects = dependents };
+        }
+
         // No Layer reads them any more, so the per-geometry-type views Honua created over the table go with it.
         await GeometryFamilyViews.DetachAsync(
             new GeometryFamilyViews.TableScope
@@ -79,8 +85,7 @@ internal sealed class PostgresImportedTableDeletionService(
                 Table = table.Table,
             },
             cancellationToken).ConfigureAwait(false);
-        var dependents = await ReadDependentObjectsAsync(transaction, table, cancellationToken).ConfigureAwait(false);
-        if (dependents.Count > 0 || !await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        if (!await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false))
         {
             return target with { Outcome = ImportedTableDeletionOutcome.InUse, DependentObjects = dependents };
         }
@@ -160,14 +165,26 @@ internal sealed class PostgresImportedTableDeletionService(
         NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand("""
+            WITH RECURSIVE dependent_view(oid) AS (
+                SELECT rewrite.ev_class
+                FROM pg_catalog.pg_depend dependency
+                JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+                WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+                  AND dependency.refobjid = @oid
+                  AND rewrite.ev_class <> @oid
+                UNION
+                SELECT rewrite.ev_class
+                FROM dependent_view
+                JOIN pg_catalog.pg_depend dependency ON dependency.refobjid = dependent_view.oid
+                JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+                WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+                  AND rewrite.ev_class <> dependent_view.oid
+            )
             SELECT format('%I.%I', dependent_schema.nspname, dependent.relname) AS name
-            FROM pg_catalog.pg_depend dependency
-            JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
-            JOIN pg_catalog.pg_class dependent ON dependent.oid = rewrite.ev_class
+            FROM dependent_view
+            JOIN pg_catalog.pg_class dependent ON dependent.oid = dependent_view.oid
             JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
-            WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
-              AND dependency.refobjid = @oid
-              AND dependent.oid <> @oid
+            WHERE COALESCE(pg_catalog.obj_description(dependent.oid, 'pg_class'), '') NOT LIKE @familyMarker
             UNION
             SELECT format('%I.%I', dependent_schema.nspname, dependent.relname)
             FROM pg_catalog.pg_constraint foreign_key
@@ -178,6 +195,7 @@ internal sealed class PostgresImportedTableDeletionService(
               AND foreign_key.conrelid <> @oid
             ORDER BY name
             """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("familyMarker", GeometryFamilyViews.MarkerPrefix + "%");
         command.Parameters.AddWithValue("oid", NpgsqlTypes.NpgsqlDbType.Oid, table.Oid);
         var names = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
