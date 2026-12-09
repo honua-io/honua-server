@@ -36,6 +36,8 @@ namespace Honua.CloudIntegration.Tests;
 public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgresFixture postgres)
     : IClassFixture<LocalSubstratePostgresFixture>
 {
+    private const long LegacyThingId = 9201;
+    private const long ConfiguredThingId = 9202;
     private const string DropLegacyRasterTablesSql =
         "DROP TABLE IF EXISTS honua.raster_blocks, honua.raster_layer_statistics, honua.raster_sensor_metadata, " +
         "honua.raster_footprints, honua.raster_overviews, honua.raster_tiles, honua.raster_statistics, honua.raster_data CASCADE;";
@@ -1208,13 +1210,16 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         restart.Successful.Should().BeTrue(restart.Error?.ToString());
         restart.AppliedScripts.Should().BeEmpty();
 
+        await ExecuteAsync(connectionString, $"""
+            INSERT INTO {schema}.sta_thing(id, name, description) VALUES ({ConfiguredThingId}, 'Configured station', 'Configured schema');
+            """);
         var observationStore = new PostgresObservationStore(
             new TestConnectionProvider(connectionString),
             guard,
             ServerCoreSchemaMigrations.Manifest,
             schema);
         var things = await observationStore.QueryEntitiesAsync("Things", new SensorThingsEntityQuery(null, [], "d.id ASC", 0, 10), CancellationToken.None);
-        things.Entities.Should().ContainSingle(thing => thing.GetProperty("@iot.id").GetInt64() == 1,
+        things.Entities.Should().ContainSingle(thing => thing.GetProperty("@iot.id").GetInt64() == ConfiguredThingId,
             "runtime SensorThings SQL must read from the same configured schema the guard verified");
 
         await using var connection = new NpgsqlConnection(connectionString);
@@ -1368,6 +1373,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             """);
         var legacyAttachment = await CaptureLegacyAttachmentAsync(connectionString);
         await ExecuteAsync(connectionString, $"""
+            INSERT INTO honua.sta_thing(id, name, description) VALUES ({LegacyThingId}, 'Legacy station', 'Written before adoption');
+            """);
+        await ExecuteAsync(connectionString, $"""
             INSERT INTO honua.metadata_v2_release_packages (
                 package_id,
                 package_key,
@@ -1487,7 +1495,7 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             ServerCoreSchemaMigrations.Manifest,
             schema);
         (await observationStore.QueryEntitiesAsync("Things", new SensorThingsEntityQuery(null, [], "d.id ASC", 0, 10), CancellationToken.None))
-            .Entities.Should().ContainSingle(thing => thing.GetProperty("@iot.id").GetInt64() == 1,
+            .Entities.Should().ContainSingle(thing => thing.GetProperty("@iot.id").GetInt64() == LegacyThingId,
                 "the adopted SensorThings rows must remain available through configured-schema runtime SQL");
 
         var releasePackageStore = new PostgresMetadataReleasePackageStore(
