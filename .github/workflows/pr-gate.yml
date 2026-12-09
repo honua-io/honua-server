@@ -1355,7 +1355,7 @@ jobs:
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.protocol_python_tests != ''
     needs: [affected-shards-select]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       TESTCONTAINERS_RYUK_DISABLED: false
@@ -1441,7 +1441,7 @@ jobs:
       && !github.event.pull_request.draft
       && needs.affected-shards-select.outputs.protocol_serving_smoke == 'true'
     needs: [affected-shards-select]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       IMAGE: honua-pr-serving-smoke:${{ github.run_id }}-${{ github.run_attempt }}
