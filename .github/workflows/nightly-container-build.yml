@@ -45,8 +45,8 @@ env:
 # and the selector does not dispatch while one is queued or running). Trunk and
 # branch runs keep superseding each other by ref. ECS-only trunk runs, which
 # certified-image-dispatch.yml starts after each certifying full CI run, queue in
-# their own group and are never cancelled, so they cannot cancel the 06:00 build or
-# each other's builds.
+# their own group without cancelling the running build, so they never cancel the
+# 06:00 build; a newer certified sha replaces one still pending.
 concurrency:
   group: nightly-container-build-${{ startsWith(github.ref, 'refs/tags/nightly-candidate-') && format('candidate-{0}', github.sha) || format('{0}{1}', github.ref, inputs.ecs_only && '-ecs-only' || '') }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/nightly-candidate-') && !inputs.ecs_only }}
