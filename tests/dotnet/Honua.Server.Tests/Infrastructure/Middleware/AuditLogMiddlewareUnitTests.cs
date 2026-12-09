@@ -92,7 +92,7 @@ public sealed class AuditLogMiddlewareUnitTests
             "an endpoint-specific authorization event supersedes the generic auth.denied event");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task AnonymousRequest_WhenAuthorizationAlreadyRecordedTheAuthenticationFailure_EmitsNothing()
     {
         var context = BuildContext(
