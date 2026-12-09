@@ -136,15 +136,16 @@ class CoveredBaseTests(unittest.TestCase):
                 run(4, "2026-11-15T10:00:00", conclusion="success", head_sha="4" * 40,
                     display_title="CI affected affected x..y", event="workflow_dispatch"),
                 run(5, "2026-11-15T11:00:00", status="in_progress", conclusion=None, head_sha=HEAD)]
-        base = MODULE.covered_base(runs, HEAD, "trunk", lambda base, head: True)
+        base = MODULE.covered_base(MODULE.finished_full_heads(runs, HEAD, "trunk"), HEAD, lambda base, head: True)
         self.assertEqual(base, "2" * 40)
 
     def test_runs_off_the_head_history_are_skipped(self):
         runs = [run(1, "2026-11-14T07:00:00", conclusion="success", head_sha="1" * 40),
                 run(2, "2026-11-15T07:00:00", conclusion="success", head_sha="2" * 40)]
-        base = MODULE.covered_base(runs, HEAD, "trunk", lambda base, head: base == "1" * 40)
-        self.assertEqual(base, "1" * 40)
-        self.assertEqual(MODULE.covered_base([], HEAD, "trunk", lambda base, head: True), "")
+        heads = MODULE.finished_full_heads(runs, HEAD, "trunk")
+        self.assertEqual(heads, ["2" * 40, "1" * 40])
+        self.assertEqual(MODULE.covered_base(heads, HEAD, lambda base, head: base == "1" * 40), "1" * 40)
+        self.assertEqual(MODULE.covered_base([], HEAD, lambda base, head: True), "")
 
 
 class RunHistoryTests(unittest.TestCase):

@@ -96,18 +96,19 @@ def decide(snapshot: Snapshot, policy: Policy = Policy()) -> tuple[bool, str]:
     return True, f"no full run is active and trunk head {head[:12]} has no full result"
 
 
-def covered_base(runs: list[dict], head: str, branch: str,
-                 is_ancestor: Callable[[str, str], bool]) -> str:
-    """Head of the newest finished full run before `head` on its first-parent history, or ''."""
+def finished_full_heads(runs: list[dict], head: str, branch: str) -> list[str]:
+    """Heads of finished full runs other than `head`, newest first."""
     earlier = sorted((run for run in runs
                       if is_full_run(run, branch) and run.get("status") == "completed"
                       and run.get("conclusion") not in (None, "cancelled")
                       and run.get("head_sha") and run.get("head_sha") != head),
                      key=lambda run: parse_time(run["created_at"]), reverse=True)
-    for run in earlier:
-        if is_ancestor(run["head_sha"], head):
-            return run["head_sha"]
-    return ""
+    return [run["head_sha"] for run in earlier]
+
+
+def covered_base(candidates: list[str], head: str, is_ancestor: Callable[[str, str], bool]) -> str:
+    """The first candidate on `head`'s history, or ''."""
+    return next((candidate for candidate in candidates if is_ancestor(candidate, head)), "")
 
 
 def git_is_ancestor(base: str, head: str) -> bool:
@@ -189,7 +190,7 @@ def wait_for_new_run(target: Target, known: set) -> dict | None:
 def print_covered_base(target: Target, head: str) -> int:
     since = dt.datetime.now(dt.timezone.utc) - COVERED_BASE_LOOKBACK
     runs = RunHistory(gh_json, target).since(since)
-    print(covered_base(runs, head, target.branch, git_is_ancestor))
+    print(covered_base(finished_full_heads(runs, head, target.branch), head, git_is_ancestor))
     return 0
 
 
