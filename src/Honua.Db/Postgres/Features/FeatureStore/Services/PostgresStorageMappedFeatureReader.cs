@@ -226,6 +226,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var offset = query.Offset.GetValueOrDefault();
+        if (CanReadFirstPageWithTotal(query, connection) &&
+            await TryReadFirstPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false) is { } counted)
+        {
+            return counted;
+        }
+
         ImmutableArray<Feature> items = default;
         if (!query.Distinct && offset == 0 && query.Limit is int limit && limit > 0)
         {
@@ -616,6 +622,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                ReadMatchedTotal(session, reader);
                 rows.Add(ReadFeature(reader, rowContext));
             }
 
@@ -634,7 +641,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private SqlBuilder BuildFeatureSelectCore(FeatureQuery query, bool probeLimit, SmallintComparison? comparison,
         FeatureSelectProjection projection = FeatureSelectProjection.Default)
     {
-        var sql = new SqlBuilder { SmallintComparison = comparison };
+        var countsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal;
+        var sql = new SqlBuilder { SmallintComparison = comparison, CountsMatchedKeys = countsMatchedKeys };
         // Preserve Z/M ordinates through extended WKB when the canonical query requests it (returnZ/
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
@@ -653,6 +661,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         var distanceSelect = BuildDistanceSelectExpression(query, sql);
         var nativeSelect = BuildNativeAttributeSelect(sql);
+        var matchedSelect = countsMatchedKeys ? ", page_source." + MatchedTotalColumn : string.Empty;
 
         if (query.Distinct)
         {
@@ -668,7 +677,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             sql.Append(CultureInfo.InvariantCulture, $"""
                 SELECT {_primaryKeyColumn}::bigint AS objectid,
                        {geometrySelect} AS geometry,
-                       {attributesSelect} AS attributes{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
+                       {attributesSelect} AS attributes{matchedSelect}{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
                 """);
             if (projection != FeatureSelectProjection.ManagedSnapshot
                 && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
@@ -2358,6 +2367,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public bool HasOuterFilter { get; set; }
 
         public SmallintComparison? SmallintComparison { get; init; }
+
+        public bool CountsMatchedKeys { get; init; }
 
         public string[] NativeAttributeNames { get; set; } = [];
 

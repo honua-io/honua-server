@@ -14,7 +14,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         Default,
         Json,
-        ManagedSnapshot
+        ManagedSnapshot,
+        FirstPageWithTotal
     }
 
     private readonly record struct ManagedSnapshotOrdinals
