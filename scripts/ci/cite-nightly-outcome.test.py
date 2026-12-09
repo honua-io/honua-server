@@ -30,7 +30,8 @@ SUITES = [("ogcapi-features", "OGC API Features", 137), ("ogcapi-tiles", "OGC AP
           ("wfs20-transactional", "WFS 2.0 Transactional", 25), ("wms11", "WMS 1.1.1", 127),
           ("wms13", "WMS 1.3", 216), ("wmts10", "WMTS 1.0", 60), ("wcs20", "WCS 2.0", 82),
           ("wps20", "WPS 2.0", 21), ("gml32", "GML 3.2", 17), ("gpkg12", "GeoPackage 1.2", 31),
-          ("kml22", "KML 2.2", 42)]
+          ("kml22", "KML 2.2", 42), ("sta10", "SensorThings API 1.0", 20)]
+TOTAL = sum(total for _, _, total in SUITES)
 
 
 def green_summary() -> dict:
@@ -59,10 +60,12 @@ class RenderStatusTests(unittest.TestCase):
     def test_evidence_paragraph_review_date_and_totals_move_together(self):
         self.assertIn("Last reviewed: 2026-12-10", self.rendered)
         self.assertIn(f"[CITE Evidence Report run {RUN.run_id}]({RUN.run_url})", self.rendered)
-        self.assertIn(f"`{RUN.sha}` and started 2026-12-10. It reports\n1142 passed, 0 failed", self.rendered)
-        self.assertIn("1142/1142", self.rendered)
-        old = previous_total(PAGE)
-        self.assertNotIn(f"{old}/{old}", self.rendered)
+        self.assertIn(f"`{RUN.sha}` and started 2026-12-10. It reports\n{TOTAL} passed, 0 failed", self.rendered)
+        self.assertIn(f"{TOTAL}/{TOTAL}", self.rendered)
+        stale_page = PAGE.replace(previous_total(PAGE), "1100")
+        rendered = MODULE.render_status(stale_page, green_summary(), RUN)
+        self.assertIn(f"{TOTAL}/{TOTAL}", rendered)
+        self.assertNotIn("1100/1100", rendered)
 
     def test_the_rest_of_the_page_is_unchanged(self):
         def strip(text: str) -> str:
@@ -93,15 +96,15 @@ class RenderStatusTests(unittest.TestCase):
 
     def test_a_suite_new_to_the_page_gets_a_row_after_the_last_one(self):
         summary = green_summary()
-        summary["suites"].append({"id": "sta10", "name": "SensorThings API 1.0", "status": "passed",
+        summary["suites"].append({"id": "ogcapi-processes", "name": "OGC API Processes", "status": "passed",
                                   "totalTests": 40, "passed": 40, "failed": 0, "skipped": 0, "cantTell": 0})
-        summary["totals"].update(suites=15, totalTests=1182, passed=1182)
+        summary["totals"].update(suites=len(SUITES) + 1, totalTests=TOTAL + 40, passed=TOTAL + 40)
         rendered = MODULE.render_status(PAGE, summary, RUN)
         rows = MODULE.SUITE_ROW.findall(rendered)
         self.assertEqual(len(rows), len(SUITES) + 1)
-        self.assertEqual(rows[-1][0], "SensorThings API 1.0")
-        self.assertIn(f"| SensorThings API 1.0 | `default` | 40 / 40 | 100% | [2026-12-10]({RUN.run_url}) |", rendered)
-        self.assertIn("across 15 suites", rendered)
+        self.assertEqual(rows[-1][0], "OGC API Processes")
+        self.assertIn(f"| OGC API Processes | `default` | 40 / 40 | 100% | [2026-12-10]({RUN.run_url}) |", rendered)
+        self.assertIn(f"across {len(SUITES) + 1} suites", rendered)
         self.assertEqual(MODULE.render_status(rendered, summary, RUN), rendered)
 
     def test_refuses_a_page_row_without_a_suite(self):
