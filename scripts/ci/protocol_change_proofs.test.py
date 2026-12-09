@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline tests for protocol_change_proofs.py, its shard ranking and its PR Gate wiring.
 
-The replay fixture is the changed-file list of pull request #10800, which merged
+The replay fixture is the changed-file list of a protocol change that merged
 green and broke trunk in three places the PR Gate never ran: the Admin Layer
 Management 2 and Admin Catalog and Configuration shards, the gdal_ogr WFS
 export/query tests, and the serving-format legend smoke in Store image proofs.
@@ -62,7 +62,7 @@ class ProofMapTests(unittest.TestCase):
 
 
 class ReplayTests(unittest.TestCase):
-    """#10800 replayed through the selection picks every group that broke trunk."""
+    """The replayed protocol change selects every group that broke trunk."""
 
     def test_pr_10800_selects_the_admin_shards_gdal_wfs_clients_and_serving_smoke(self):
         proofs = plan(replay_files())
@@ -91,7 +91,7 @@ class ReplayTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     def test_diff_outside_protocol_paths_selects_nothing(self):
         proofs = plan(["docs/cite-status.md", "src/Honua.Jobs/Features/ControlPlane/JobExecutionService.cs"])
-        self.assertEqual(proofs, MODULE.ProofPlan([], [], [], False))
+        self.assertEqual(proofs, MODULE.ProofPlan(groups=[], server_shards=[], python_tests=[], serving_smoke=False))
 
     def test_shared_catalog_path_runs_the_whole_gdal_directory_once(self):
         proofs = plan(["src/Honua.Core/Core/Features/Catalog/Example.cs",

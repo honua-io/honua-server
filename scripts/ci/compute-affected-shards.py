@@ -769,6 +769,12 @@ def selection_rows(result: dict[str, Any]) -> list[str]:
     return lines
 
 
+def candidates_line(result: dict[str, Any]) -> str:
+    proofs = ", ".join(f"`{name}`" for name in result.get("protocol_proofs") or []) or "none"
+    return (f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, selected `{len(result['shards'])}`; "
+            f"protocol change proofs, run on top of the cap: {proofs}")
+
+
 def render_summary(result: dict[str, Any]) -> str:
     lines = ["### PR Gate / Affected shards — selection", ""]
     if result["skip"] and result["reason"] == time_budget.DEFERRED_SKIP_REASON:
@@ -788,10 +794,7 @@ def render_summary(result: dict[str, Any]) -> str:
         f"(`run_all={str(result['router_run_all']).lower()}`)",
         f"- Selection: `{result['reason']}`, project scope "
         f"`{result['project_scope']}`, test ownership `{result['test_ownership']}`",
-        f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, "
-        f"selected `{len(result['shards'])}`",
-        "- Protocol change proofs, run on top of the cap: "
-        + (", ".join(f"`{name}`" for name in result.get("protocol_proofs") or []) or "none"),
+        candidates_line(result),
         f"- Projected cost: `{result['projected_runner_minutes']}` runner-minutes, "
         f"`{result['projected_wall_clock_minutes']}` min wall clock (parallel)",
         "",
