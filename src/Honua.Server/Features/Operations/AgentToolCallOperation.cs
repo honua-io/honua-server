@@ -293,7 +293,7 @@ internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> 
     }
 }
 
-internal sealed class AgentToolCallApprovalMapper : IOperationApprovalRequestMapper
+internal sealed class AgentToolCallApprovalMapper(IServiceProvider services) : IOperationApprovalRequestMapper
 {
     public string OperationId => McpApprovedToolCall.OperationId;
 
@@ -306,26 +306,28 @@ internal sealed class AgentToolCallApprovalMapper : IOperationApprovalRequestMap
         }
 
         var context = input.Context;
+        var (tool, arguments) = AgentToolCallOperation.Resolve(services, input.Request);
         var payload = new AgentToolCallApprovalPayload
         {
-            ToolName = input.Request.Parameters[McpApprovedToolCall.ToolNameParameter] ?? string.Empty,
-            Arguments = input.Request.Parameters[McpApprovedToolCall.ArgumentsParameter] ?? "{}",
+            ToolName = tool.Name,
+            Arguments = arguments,
             TenantId = context.TenantId,
             SchemaName = context.SchemaName,
         };
+        var description = McpApprovedToolCall.Describe(tool, arguments);
         var serialized = JsonSerializer.Serialize(payload, AgentToolCallApprovalJsonContext.Default.AgentToolCallApprovalPayload);
         return new OperationGatewayRequest
         {
             OperationInstanceId = context.OperationInstanceId,
             OperationId = OperationId,
-            Kind = OperationClass.AdminConfigChange,
+            Kind = description.Kind,
             RequestedBy = context.PrincipalId,
             Reason = input.Decision.Reason,
             CorrelationId = context.CorrelationId,
             ExecutionPayload = serialized,
             Plan = new OperationProposalPlan
             {
-                Summary = McpApprovedToolCall.Describe(payload.ToolName, payload.Arguments),
+                Summary = description.Summary,
                 Diff = [$"tool: {payload.ToolName}", $"arguments: {McpApprovedToolCall.PreviewArguments(payload.Arguments)}"],
                 RiskLevel = ProposalRiskLevel.Medium,
                 ExecutionPayload = serialized,

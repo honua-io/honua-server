@@ -75,8 +75,8 @@ public sealed class McpAccessAuditPostgresIntegrationTests(DatabaseFixtureAdapte
         var jobService = Substitute.For<IGeoprocessingJobService>();
         var surface = new McpDataAccessSurface(
             [
-                new ListLayersTool(jobService, NullLogger<ListLayersTool>.Instance),
-                new QueryFeaturesTool(jobService, NullLogger<QueryFeaturesTool>.Instance),
+                new ListLayersTool(NullLogger<ListLayersTool>.Instance),
+                new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance),
             ],
             [new PromotionSurfaceIndexResource(null, null, jobService, NullLogger<PromotionSurfaceIndexResource>.Instance)],
             NullLogger<McpDataAccessSurface>.Instance);

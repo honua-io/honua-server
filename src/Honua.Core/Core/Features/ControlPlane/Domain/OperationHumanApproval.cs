@@ -42,6 +42,7 @@ public sealed record OperationHumanApprovalEvidence
 
     public int Version { get; init; }
     public required string ActorId { get; init; }
+    public string? ActorDisplayName { get; init; }
     public required string Channel { get; init; }
     public required string SessionReference { get; init; }
     public required string CapabilityReference { get; init; }

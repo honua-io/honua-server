@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Queries.Filters;
+
 namespace Honua.Protocols.OData.Services;
 
 internal static class ODataContextSelection
@@ -51,36 +53,7 @@ internal static class ODataContextSelection
             .LastOrDefault(option => option.StartsWith("$select=", StringComparison.OrdinalIgnoreCase))?[8..];
     }
 
-    internal static List<string> SplitTopLevel(string expression)
-    {
-        var result = new List<string>();
-        var depth = 0;
-        var start = 0;
-
-        for (var i = 0; i < expression.Length; i++)
-        {
-            var c = expression[i];
-            if (c == '(')
-            {
-                depth++;
-            }
-            else if (c == ')')
-            {
-                depth = Math.Max(0, depth - 1);
-            }
-            else if (c == ',' && depth == 0)
-            {
-                result.Add(expression[start..i]);
-                start = i + 1;
-            }
-        }
-
-        if (start < expression.Length)
-        {
-            result.Add(expression[start..]);
-        }
-
-        return result;
-    }
+    internal static List<string> SplitTopLevel(string expression) =>
+        ODataQueryTokenizer.SplitTopLevelRaw(expression, ',');
 
 }

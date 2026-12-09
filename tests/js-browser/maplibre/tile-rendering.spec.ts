@@ -11,8 +11,9 @@ test.describe('Tile Rendering', () => {
   test('[JS-EXT-01][JS-EXT-02] MVT tiles are fetched and decoded successfully', async ({ page, request }) => {
     const tileRequests: { url: string; status: number; contentType: string }[] = [];
 
-    // Intercept tile requests to verify they complete with correct content-type.
-    await page.route('**/tiles/**/*.mvt', async (route) => {
+    // Intercept tile requests to verify they complete with correct content-type. Advertised tile URLs carry a
+    // generation query, so match the path rather than the whole URL.
+    await page.route((url) => url.pathname.includes('/tiles/') && url.pathname.endsWith('.mvt'), async (route) => {
       const response = await route.fetch();
       tileRequests.push({
         url: route.request().url(),

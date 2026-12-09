@@ -317,7 +317,7 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     [InlineData("/stac/collections/1/queryables")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}")]
-    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::GetFeatureById&ID={RelatedLayerTypeName}.1")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::GetFeatureById&ID={WebAppFixture.TestServiceId}.{RelatedLayerTypeName}.1")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}&VALUEREFERENCE={MaskedAttribute}")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=1.1.0&TYPENAME={RelatedLayerTypeName}")]
     public async Task StoredObjectIdMaskOnOneLayer_ARequestNamingThatLayerIsForbidden(string request)

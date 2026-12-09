@@ -28,6 +28,7 @@ This directory contains reproducible Docker inputs for OGC CITE and related conf
 - `gml32/` - GML 3.2 CITE compose.
 - `gpkg12/` - GeoPackage 1.2 CITE compose.
 - `kml22/` - KML 2.2 CITE compose.
+- `sta10/` - OGC SensorThings API 1.0 (`ogccite/ets-sta10:1.5-teamengine-6.0.0-RC2`) compose, config, and official Deep Insert precondition seed.
 - `shared/` - Seed data, test data, and runner scripts reused by multiple suites.
 
 Runner scripts in `scripts/conformance/cite/` are the supported entry points. They reference the suite compose files under this directory and keep result artifacts outside `docker/cite/`.

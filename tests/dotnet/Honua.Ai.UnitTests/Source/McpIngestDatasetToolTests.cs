@@ -32,6 +32,8 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 [Protocol(TestProtocols.Mcp)]
 public sealed class McpIngestDatasetToolTests
 {
+    private static readonly Guid CatalogConnectionId = Guid.Parse("6f1c2b8e-3d4a-4f5b-9c6d-7e8f9a0b1c2d");
+
     private const string GeoJsonData =
         """{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[-97.74,30.27]},"properties":{"name":"Capitol"}}]}""";
 
@@ -184,7 +186,7 @@ public sealed class McpIngestDatasetToolTests
         registry.GetActiveConnectionsAsync(Arg.Any<CancellationToken>())
             .Returns((IEnumerable<DataConnection>)[
                 new() { Name = "other-db", Provider = "postgis", IsActive = true },
-                new() { Name = "catalog", Provider = "postgis", IsActive = true }
+                new() { Name = "catalog", Provider = "postgis", IsActive = true, ConnectionId = CatalogConnectionId }
             ]);
         resolver.ResolveConnectionStringAsync("other-db", Arg.Any<CancellationToken>())
             .Returns("Host=elsewhere;Database=other");
@@ -209,7 +211,7 @@ public sealed class McpIngestDatasetToolTests
 
         var structured = AssertToolSucceeded(response);
         structured.GetProperty("success").GetBoolean().Should().BeTrue();
-        structured.GetProperty("connectionId").GetString().Should().Be("catalog");
+        structured.GetProperty("connectionId").GetString().Should().Be(CatalogConnectionId.ToString("D"));
 
         captured!.CsvOptions.Should().NotBeNull();
         captured.CsvOptions!.LongitudeColumn.Should().Be("lon");
@@ -272,7 +274,7 @@ public sealed class McpIngestDatasetToolTests
             .Returns((IEnumerable<DataConnection>)[
                 new() { Name = "inactive", Provider = "postgis", IsActive = false },
                 new() { Name = "broken", Provider = "postgis", IsActive = true },
-                new() { Name = "catalog", Provider = "postgis", IsActive = true }
+                new() { Name = "catalog", Provider = "postgis", IsActive = true, ConnectionId = CatalogConnectionId }
             ]);
         var resolver = Substitute.For<ISecureConnectionResolver>();
         resolver.ResolveConnectionStringAsync("broken", Arg.Any<CancellationToken>())
@@ -291,7 +293,7 @@ public sealed class McpIngestDatasetToolTests
             """{"format":"csv","data":"name,lon,lat\nA,-97.7,30.2\n","datasetName":"stops"}""");
 
         var structured = AssertToolSucceeded(response);
-        structured.GetProperty("connectionId").GetString().Should().Be("catalog");
+        structured.GetProperty("connectionId").GetString().Should().Be(CatalogConnectionId.ToString("D"));
         await resolver.DidNotReceive().ResolveConnectionStringAsync("inactive", Arg.Any<CancellationToken>());
     }
 

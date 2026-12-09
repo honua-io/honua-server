@@ -20,8 +20,6 @@ internal static class StaEntityMapper
 
     public static StaObservation MapObservation(SensorThingsObservation observation, string staBase)
     {
-        // FeaturesOfInterest has no entity read surface in this Preview adapter.
-        // An opaque ingest identifier is not a resolvable entity: do not advertise it.
         return new StaObservation
         {
             IotId = observation.Id,
@@ -29,7 +27,8 @@ internal static class StaEntityMapper
             PhenomenonTime = observation.PhenomenonTimeEnd is { } end ? $"{FormatInstant(observation.PhenomenonTime)}/{FormatInstant(end)}" : FormatInstant(observation.PhenomenonTime),
             ResultTime = observation.ResultTime is { } rt ? FormatInstant(rt) : null,
             Result = ResultValue(observation),
-            DatastreamNavigationLink = $"{staBase}/Observations({observation.Id})/Datastream"
+            DatastreamNavigationLink = $"{staBase}/Observations({observation.Id})/Datastream",
+            FeatureOfInterestNavigationLink = $"{staBase}/Observations({observation.Id})/FeatureOfInterest"
         };
     }
 

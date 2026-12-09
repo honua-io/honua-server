@@ -3,14 +3,16 @@ run-name: "CI ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'sch
 
 on:
   schedule:
-    # Full integration lane. PR CI is selective; release workflows own
-    # packaging/publishing smoke. Keep full runs outside 07:00–22:00 Pacific
-    # standard time: 23:23 and 05:23 PST.
+    # Backstop for the full integration lane: full-ci-dispatch.yml dispatches a
+    # coalesced full run after trunk merges, and these still land when no merge
+    # does. 13:23 UTC also catches up merges held by the 12:00-13:15 UTC quiet
+    # window. PR CI is selective; release workflows own packaging/publishing smoke.
     - cron: '23 7 * * *'
     - cron: '23 13 * * *'
-  # Per-PR verification lives in pr-gate.yml. Full CI runs on trunk twice
-  # daily or by dispatch, keeping runtime proofs and protocol builds off the
-  # per-push critical path while preserving complete integration coverage.
+  # Per-PR verification lives in pr-gate.yml. Full CI runs on trunk after
+  # merges (full-ci-dispatch.yml), twice daily, or by dispatch, keeping runtime
+  # proofs and protocol builds off the per-push critical path while preserving
+  # complete integration coverage.
   workflow_dispatch:
     inputs:
       merge_train_nonce:
@@ -312,12 +314,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: scripts/ci
+          # History back to the previous full run names the commits this run covers.
+          fetch-depth: 0
+          filter: blob:none
 
       - name: Cancel runs a full run covers
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_SCOPE: ${{ (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}
         run: python3 scripts/ci/supersede_trailing_runs.py "${RUN_SCOPE}"
+
+      - name: Name the commit range this full run covers
+        if: ${{ !inputs.selective_base || inputs.full_ci }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$(python3 scripts/ci/full-ci-dispatch.py --covered-base "${GITHUB_SHA}")"
+          {
+            echo "## Commits this full run covers"
+            echo
+            if [ -n "${base}" ]; then
+              scripts/ci/trunk-suspect-range.sh "${base}" "${GITHUB_SHA}" | sed '/^## Suspect merge range$/d'
+            else
+              echo "No earlier finished full run on trunk in the last three days; the range starts before it."
+            fi
+          } >> "${GITHUB_STEP_SUMMARY}"
 
   changes:
     name: Detect Non-Test Changes

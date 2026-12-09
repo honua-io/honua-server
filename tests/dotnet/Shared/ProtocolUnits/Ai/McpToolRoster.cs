@@ -42,14 +42,14 @@ internal static class McpToolRoster
 
     internal static IMcpTool[] MapDiscoveryAndStudio(IGeoprocessingJobService jobService) =>
     [
-        new ListLayersTool(jobService, NullLogger<ListLayersTool>.Instance),
-        new DescribeLayerTool(jobService, NullLogger<DescribeLayerTool>.Instance),
+        new ListLayersTool(NullLogger<ListLayersTool>.Instance),
+        new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),
         new ListJobsTool(jobService, NullLogger<ListJobsTool>.Instance),
         new GetJobResultsTool(jobService, NullLogger<GetJobResultsTool>.Instance),
         new DiagnoseJobTool(NullLogger<DiagnoseJobTool>.Instance),
         new JobEvidenceTool(NullLogger<JobEvidenceTool>.Instance),
-        new QueryFeaturesTool(jobService, NullLogger<QueryFeaturesTool>.Instance),
-        new RenderMapTool(jobService, NullLogger<RenderMapTool>.Instance),
+        new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance),
+        new RenderMapTool(NullLogger<RenderMapTool>.Instance),
         new GetStyleTool(jobService, NullLogger<GetStyleTool>.Instance),
         new ApplyStylePresetTool(jobService, NullLogger<ApplyStylePresetTool>.Instance),
         new ResolveEntityTool(jobService, NullLogger<ResolveEntityTool>.Instance),

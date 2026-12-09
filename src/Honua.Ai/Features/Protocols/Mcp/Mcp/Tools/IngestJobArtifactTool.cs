@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FileImport.Abstractions;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.MultiTenancy.Abstractions;
@@ -28,6 +30,20 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
     public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport];
 
     public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "jobId");
+
+    public McpProposalDescription DescribeProposal(JsonElement arguments)
+    {
+        var table = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "table"));
+        var artifact = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "artifactId"));
+        var srid = arguments.ValueKind == JsonValueKind.Object
+            && arguments.TryGetProperty("targetSrid", out var value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out var targetSrid)
+                ? $", stored as EPSG:{targetSrid.ToString(CultureInfo.InvariantCulture)}"
+                : string.Empty;
+        return new(OperationClass.DataImport,
+            $"Import into new table {table} from artifact {artifact} of job {ApprovalSummaryText.Quote(SourceJobId(arguments))}{srid}.");
+    }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 
@@ -180,7 +196,7 @@ internal sealed class IngestJobArtifactTool(ILogger<IngestJobArtifactTool> logge
         var configuration = services.GetService<IConfiguration>();
         var match = await CatalogConnectionDiscovery.FindUniqueAsync(
             services, configuration?["ConnectionStrings:DefaultConnection"], cancellationToken).ConfigureAwait(false);
-        return new CatalogConnectionMatch(match.Connection?.Name, match.Ambiguous);
+        return new CatalogConnectionMatch(match.Connection?.ConnectionId.ToString("D"), match.Ambiguous);
     }
 
     private readonly record struct CatalogConnectionMatch(string? ConnectionId, bool Ambiguous);

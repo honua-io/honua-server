@@ -37,6 +37,7 @@ internal static class AdminConnectImportOperationCatalog
         Read("admin.connections.objects.list", "Browse connection objects", "/connections/{id}/objects", "listConnectionObjects"),
         new("admin.connections.test-draft", "Test draft connection", HttpMethod.Post, "/connections/test", "testDraftConnection", OperationSideEffectClass.ReadOnly, SupportsDryRun: true, DryRunPath: "/connections/test"),
         new("admin.connections.test", "Test connection", HttpMethod.Post, "/connections/{id}/test", "testConnection", OperationSideEffectClass.ReadOnly, SupportsDryRun: true, DryRunPath: "/connections/{id}/test"),
+        Write("admin.connections.tables.delete", "Delete unpublished imported table", HttpMethod.Delete, "/connections/{id}/tables/{schema}/{table}", "deleteConnectionTable", OperationSideEffectClass.DestroysState),
         new("admin.connections.tables.validate", "Validate connection table", HttpMethod.Post, "/connections/{id}/tables/validate", "validateConnectionTableForPublish", OperationSideEffectClass.ReadOnly, SupportsDryRun: true, DryRunPath: "/connections/{id}/tables/validate"),
         Write("admin.connections.extents.refresh", "Refresh layer extents", HttpMethod.Post, "/connections/{id}/layers/extents/refresh", "refreshConnectionLayerExtents", OperationSideEffectClass.MutatesMetadata),
         Write("admin.connections.features.refresh", "Refresh layer features", HttpMethod.Post, "/connections/{id}/layers/{storageLayerId}/features/refresh", "refreshConnectionLayerFeatures", OperationSideEffectClass.MutatesMetadata),

@@ -24,6 +24,7 @@ public sealed class OperatorJourneyMcpRosterTests
         new Dictionary<string, OperationApprovalModel>(StringComparer.Ordinal)
         {
             ["admin.connections.create"] = OperationApprovalModel.OperatorGate,
+            ["admin.connections.tables.delete"] = OperationApprovalModel.OperatorGate,
             ["admin.exports.create"] = OperationApprovalModel.OperatorGate,
             ["admin.exports.delete"] = OperationApprovalModel.OperatorGate,
             ["admin.import.upload-object"] = OperationApprovalModel.OperatorGate,

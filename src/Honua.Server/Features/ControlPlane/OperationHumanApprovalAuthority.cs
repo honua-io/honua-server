@@ -61,6 +61,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
         {
             Version = OperationHumanApprovalEvidence.CurrentVersion,
             ActorId = verified.ActorId,
+            ActorDisplayName = verified.DisplayName,
             Channel = verified.Channel,
             SessionReference = verified.SessionReference,
             CapabilityReference = verified.CapabilityReference,
@@ -159,6 +160,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
         return new VerifiedHumanDecision
         {
             ActorId = human.ActorId,
+            DisplayName = human.DisplayName,
             ApproverIsRequester = ResolveApproverIsRequester(target.RequestedBy, human.ActorId),
             SessionReference = human.SessionReference,
             Channel = human.Channel,
@@ -294,6 +296,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
         return new VerifiedHumanSession
         {
             ActorId = actor.ActorId,
+            DisplayName = PersonDisplayName(principal),
             SessionReference = Hash(Encoding.UTF8.GetBytes(sessionId!)),
             Channel = session.Origin == AdminAuthSessionOrigin.Builtin
                 ? OperationHumanApprovalEvidence.InteractivePasswordChannel
@@ -303,6 +306,11 @@ internal sealed partial class OperationHumanApprovalAuthority(
             ExpiresAt = session.ExpiresAt,
         };
     }
+
+    private static string? PersonDisplayName(ClaimsPrincipal principal)
+        => new[] { ClaimTypes.Email, "email", "preferred_username", ClaimTypes.Name, "name" }
+            .Select(type => principal.FindFirst(type)?.Value)
+            .FirstOrDefault(static value => !string.IsNullOrWhiteSpace(value));
 
     private static void ValidateBoundProposal(OperationProposal proposal)
     {
@@ -357,6 +365,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
     private sealed record VerifiedHumanDecision
     {
         public required string ActorId { get; init; }
+        public string? DisplayName { get; init; }
         public required bool ApproverIsRequester { get; init; }
         public required string SessionReference { get; init; }
         public required string Channel { get; init; }
@@ -367,6 +376,7 @@ internal sealed partial class OperationHumanApprovalAuthority(
     private sealed record VerifiedHumanSession
     {
         public required string ActorId { get; init; }
+        public string? DisplayName { get; init; }
         public required string SessionReference { get; init; }
         public required string Channel { get; init; }
         public required string ClaimsDigest { get; init; }

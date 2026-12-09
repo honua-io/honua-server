@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -51,6 +52,16 @@ internal sealed class PublishResultTool : IMcpApprovedReplayTool, IMcpInputRequi
     public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.DatasetImport, ReplayedOperation.ServicePublish];
 
     public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "sourceId");
+
+    public McpProposalDescription DescribeProposal(JsonElement arguments)
+    {
+        var layer = McpApprovedToolCall.StringArgument(arguments, "layerName") is { } layerName
+            ? $"layer {ApprovalSummaryText.Quote(layerName)}"
+            : "a layer named after the result";
+        var service = ApprovalSummaryText.Quote(McpApprovedToolCall.StringArgument(arguments, "serviceName") ?? "default");
+        return new(OperationClass.ServicePublish,
+            $"Publish the result of job {ApprovalSummaryText.Quote(SourceJobId(arguments))} as {layer} in service {service}.");
+    }
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 

@@ -481,7 +481,7 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
         self.assertIn("github.ref == 'refs/heads/trunk'", job["if"])
         self.assertNotIn("pull_request", job["if"])
-        step = job["steps"][-1]
+        step = next(step for step in job["steps"] if step.get("name") == "Cancel runs a full run covers")
         self.assertEqual(step["env"]["RUN_SCOPE"],
                          "${{ (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}")
         self.assertIn('supersede_trailing_runs.py "${RUN_SCOPE}"', step["run"])

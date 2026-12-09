@@ -2,8 +2,8 @@ name: CITE Evidence Report
 
 on:
   schedule:
-    # Weekly Sunday 04:30 UTC (outside the 12:00-13:15 UTC runner quiet window)
-    - cron: '30 4 * * 0'
+    # Nightly 04:30 UTC (outside the 12:00-13:15 UTC runner quiet window)
+    - cron: '30 4 * * *'
   push:
     tags:
       - 'v*.*.*'
@@ -57,6 +57,9 @@ jobs:
       actions: read
       pages: write
       id-token: write
+    outputs:
+      suites_green: ${{ steps.verdict.outcome == 'success' }}
+      status_page_fresh: ${{ steps.freshness.outputs.fresh }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,6 +214,7 @@ jobs:
           run_suite "GML 3.2" ./scripts/conformance/cite/run-cite-gml32-tests.sh applicable
           run_suite "GeoPackage 1.2" ./scripts/conformance/cite/run-cite-gpkg12-tests.sh applicable
           run_suite "KML 2.2" ./scripts/conformance/cite/run-cite-kml22-tests.sh applicable
+          run_suite "SensorThings API 1.0" ./scripts/conformance/cite/run-cite-sta10-tests.sh default
 
           {
             echo 'exit_codes<<EOF'
@@ -264,6 +268,7 @@ jobs:
       # interleave their own per-suite "Tests failed: 0" lines into this job's
       # log, so a bare non-zero exit here reads as "failed with zero failures".
       - name: Fail on conformance issues
+        id: verdict
         if: always()
         env:
           EXIT_CODES: ${{ steps.run-cite.outputs.exit_codes }}
@@ -327,9 +332,47 @@ jobs:
           fi
           echo "All CITE suites passed: $totals."
 
-      - name: Assert CITE status freshness
+      # Freshness is its own signal: a stale docs/cite-status.md is the refresh pull request's
+      # job (nightly-outcome below), not a conformance failure, so it never fails the run.
+      - name: Check CITE status page freshness
+        id: freshness
         if: always()
-        run: scripts/ci/check-cite-status-freshness.sh docs/cite-status.md
+        run: |
+          if scripts/ci/check-cite-status-freshness.sh docs/cite-status.md; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::docs/cite-status.md is stale. The conformance verdict above is unaffected; the nightly status refresh pull request updates the page."
+          fi
+
+      - name: Write the CITE receipt
+        id: receipt
+        if: always()
+        env:
+          SERVER_IMAGE: ${{ inputs.server_image }}
+          SOURCE_SHA: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STATUS_PAGE_FRESH: ${{ steps.freshness.outputs.fresh || 'false' }}
+          VERDICT_OUTCOME: ${{ steps.verdict.outcome }}
+        run: |
+          set -euo pipefail
+          image=(--image "${SERVER_IMAGE}")
+          if [[ -z "${SERVER_IMAGE}" ]]; then
+            image=(--image-id "$(docker image inspect honua-server:latest --format '{{.Id}}')")
+          fi
+          python3 scripts/ci/cite-receipt.py --summary artifacts/cite-evidence/conformance-summary.json \
+            --output artifacts/cite-receipt/cite.json --source-sha "${SOURCE_SHA}" --run-url "${RUN_URL}" \
+            "${image[@]}" --verdict-outcome "${VERDICT_OUTCOME}" --status-page-fresh "${STATUS_PAGE_FRESH}" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the CITE receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cite-receipt-${{ github.run_number }}
+          path: artifacts/cite-receipt/cite.json
+          retention-days: 90
+          if-no-files-found: warn
 
       - name: Upload reviewed CITE status snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -356,3 +399,125 @@ jobs:
       - name: Deploy GitHub Pages
         id: deploy-pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  nightly-outcome:
+    # A nightly run on trunk either refreshes docs/cite-status.md through a pull request (every
+    # suite fully green) or opens/updates one tracking issue naming each failing suite and its
+    # first failing test. Release-candidate callers (workflow_call) and candidate-image runs
+    # keep their own reporting.
+    name: Report the nightly CITE outcome
+    needs: evidence
+    if: >-
+      always()
+      && needs.evidence.result != 'cancelled'
+      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && github.ref == 'refs/heads/trunk'
+      && inputs.server_image == ''
+      && startsWith(github.workflow_ref, format('{0}/.github/workflows/cite-evidence-report.yml@', github.repository))
+    runs-on: ubuntu-latest
+    # The organisation bot's key lives in this trunk-only environment; its pull request triggers
+    # PR Gate, which a pull request opened with the Actions token would not.
+    environment: bot-app
+    timeout-minutes: 15
+    concurrency:
+      group: cite-nightly-outcome
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Create organisation bot token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: honua-server
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          # Merging trunk into an open refresh branch carries trunk's workflow files with it.
+          permission-workflows: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: trunk
+          fetch-depth: 0
+          token: ${{ steps.bot.outputs.token }}
+
+      - name: Self-test the outcome reporter
+        run: python3 scripts/ci/cite-nightly-outcome.test.py
+
+      - name: Download the evidence bundle
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cite-conformance-evidence-${{ github.run_number }}
+          path: artifacts/cite-evidence
+
+      - name: Open or update the status refresh pull request
+        if: needs.evidence.outputs.suites_green == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BUNDLE: cite-conformance-evidence-${{ github.run_number }}
+          TESTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          branch=ci/cite-status-refresh
+          git_as_owner() { git -c user.name='Mike McDougall' -c user.email='mike@honua.io' "$@"; }
+          if git ls-remote --exit-code --heads origin "${branch}" >/dev/null; then
+            git fetch --quiet origin "${branch}"
+            git checkout --quiet -B "${branch}" "origin/${branch}"
+            git_as_owner merge --quiet --no-edit -X theirs origin/trunk
+          else
+            git checkout --quiet -B "${branch}" origin/trunk
+          fi
+          started="$(cut -c1-10 artifacts/cite-evidence/execution-started-at.txt)"
+          python3 scripts/ci/cite-nightly-outcome.py render-status \
+            --summary artifacts/cite-evidence/conformance-summary.json --status docs/cite-status.md \
+            --run-id "${GITHUB_RUN_ID}" --run-url "${RUN_URL}" --bundle "${BUNDLE}" --date "${started}" --sha "${TESTED_SHA}"
+          if git diff --quiet origin/trunk -- docs/cite-status.md; then
+            echo "docs/cite-status.md on trunk already reports this evidence; no pull request." | tee -a "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          if ! git diff --quiet -- docs/cite-status.md; then
+            git add docs/cite-status.md
+            git_as_owner commit --quiet -m "docs(cite): refresh CITE status from nightly evidence run ${GITHUB_RUN_ID}"
+          fi
+          git push --quiet origin HEAD:refs/heads/ci/cite-status-refresh
+          totals="$(jq -r '.totals | "\(.passed)/\(.totalTests) assertions across \(.suites) suites"' artifacts/cite-evidence/conformance-summary.json)"
+          body="$(mktemp)"
+          {
+            echo "Refreshes \`docs/cite-status.md\` from the nightly [CITE Evidence Report run ${GITHUB_RUN_ID}](${RUN_URL}) (\`${BUNDLE}\`, trunk \`${TESTED_SHA}\`)."
+            echo
+            echo "Every suite passed: ${totals}. The rows, the evidence paragraph, the totals and the review date come from the run's \`conformance-summary.json\`; nothing else on the page changes."
+          } > "${body}"
+          number="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${branch}" --state open --json number --jq '.[0].number // empty' </dev/null)"
+          if [ -n "${number}" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/pulls/${number}" -F "body=@${body}" --silent </dev/null
+            echo "Updated pull request #${number}." | tee -a "${GITHUB_STEP_SUMMARY}"
+          else
+            gh pr create --repo "${GITHUB_REPOSITORY}" --base trunk --head "${branch}" \
+              --title "docs(cite): refresh CITE status from the nightly evidence run" --body-file "${body}" </dev/null \
+              | tee -a "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Close the failure tracking issue
+        if: needs.evidence.outputs.suites_green == 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/cite-nightly-outcome.py close-failure --run-url "${RUN_URL}" | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Open or update the failure tracking issue
+        if: needs.evidence.outputs.suites_green != 'true'
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/cite-nightly-outcome.py track-failure --evidence artifacts/cite-evidence --run-url "${RUN_URL}" \
+            | tee -a "${GITHUB_STEP_SUMMARY}"

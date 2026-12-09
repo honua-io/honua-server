@@ -82,6 +82,7 @@ internal static class McpInputDescriptions
             "tenantId" when operationId != "admin.tenant.create" => "honua_admin_tenant_list",
             "scope" when operationId == "admin.oauth-scope.delete" => "honua_admin_oauth_scope_list",
             "schema" or "table" when operationId is "admin.layer.publish" or "admin.connections.tables.validate"
+                or "admin.connections.tables.delete"
                 => "honua_admin_connection_tables_list",
             "folderId" or "If-Match" => PublishedOperationTool.ProjectName("folder.list"),
             "exportId" when operationId is "admin.exports.get" or "admin.exports.delete"

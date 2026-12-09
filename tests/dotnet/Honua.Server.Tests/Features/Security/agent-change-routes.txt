@@ -19,6 +19,7 @@ DELETE /api/v{version:apiVersion}/admin/connections/{id:guid}
 DELETE /api/v{version:apiVersion}/admin/connections/{id}/layers/{storageLayerId:int}
 DELETE /api/v{version:apiVersion}/admin/connections/{id}/services/{serviceName}
 DELETE /api/v{version:apiVersion}/admin/connections/{id}/tables
+DELETE /api/v{version:apiVersion}/admin/connections/{id}/tables/{schema}/{table}
 DELETE /api/v{version:apiVersion}/admin/exports/{exportId}
 DELETE /api/v{version:apiVersion}/admin/field-mask-policies/{id:guid}
 DELETE /api/v{version:apiVersion}/admin/folders/{id}

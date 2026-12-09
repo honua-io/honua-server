@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Guardrails.Domain;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
 
@@ -31,6 +32,9 @@ internal sealed class CancelJobTool : IMcpApprovedReplayTool
     public IReadOnlyList<ReplayedOperation> ReplayedOperations { get; } = [ReplayedOperation.JobControl];
 
     public string? SourceJobId(JsonElement arguments) => McpApprovedToolCall.StringArgument(arguments, "jobId");
+
+    public McpProposalDescription DescribeProposal(JsonElement arguments)
+        => new(OperationClass.Geoprocess, $"Cancel job {ApprovalSummaryText.Quote(SourceJobId(arguments))}.");
 
     public string WorkflowFamily => McpTelemetry.WorkflowFamily.Lifecycle;
 

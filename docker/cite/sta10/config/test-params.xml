@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<values xmlns:parsers="http://www.occamlab.com/te/parsers">
+  <parsers:session>
+    <parsers:test>ets-sta10</parsers:test>
+    <parsers:profile>default</parsers:profile>
+  </parsers:session>
+  <value key="uri">http://honua-server:8080/sta/v1.1</value>
+  <value key="level">3</value>
+</values>

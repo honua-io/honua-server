@@ -26,6 +26,7 @@ public sealed class SensorThingsExpansionBudgetTests
     private const int RunawayCeiling = 500;
 
     private static readonly IReadOnlyList<JsonElement> Rows = CreateRows();
+    private static readonly long[] ExpectedBatchParentIds = [10L, 20L, 30L];
 
     [UnitTest]
     public async Task Expand_CyclicLocations_Returns400WithinTheQueryBudget()
@@ -126,6 +127,52 @@ public sealed class SensorThingsExpansionBudgetTests
             .Single(call => call.GetMethodInfo().Name == nameof(ISensorThingsEntityStore.QueryEntitiesAsync))
             .GetArguments()[1]!;
         query.IncludeDerivedDatastreamIntervals.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task Expand_CollectionOfMultipleParents_BatchesChildQueriesViaQueryExpandedEntitiesAsync()
+    {
+        var store = Substitute.For<ISensorThingsEntityStore>();
+        var things = new[]
+        {
+            JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["@iot.id"] = 10L }),
+            JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["@iot.id"] = 20L }),
+            JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["@iot.id"] = 30L })
+        };
+        store.QueryEntitiesAsync("Things", Arg.Any<SensorThingsEntityQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new SensorThingsEntityPage(things, 3));
+        store.QueryExpandedEntitiesAsync("Datastreams", Arg.Any<SensorThingsExpandedEntityQuery>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<long, SensorThingsEntityPage>
+            {
+                [10L] = new([JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["@iot.id"] = 101L })], 1),
+                [20L] = new([], 0),
+                [30L] = new([JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["@iot.id"] = 301L })], 1)
+            });
+
+        var result = await SensorThingsEndpoints.HandleCoreRead(
+            Context("/sta/v1.1/Things", "?$top=3&$expand=Datastreams($count=true)"), store, Translator());
+
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        await store.Received(1).QueryExpandedEntitiesAsync(
+            "Datastreams",
+            Arg.Is<SensorThingsExpandedEntityQuery>(q => q.ParentIds.SequenceEqual(ExpectedBatchParentIds) && q.Count),
+            Arg.Any<CancellationToken>());
+        await store.DidNotReceive().QueryEntitiesAsync(
+            "Datastreams",
+            Arg.Any<SensorThingsEntityQuery>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    public void ODataQueryTokenizer_SplitTopLevel_RespectsParenthesesAndEscapedQuotes()
+    {
+        var parts = ODataQueryTokenizer.SplitTopLevel(
+            "Datastreams($filter=name eq 'a, ''b'' (c)';$top=2), Locations($select=name)",
+            ',');
+
+        parts.Should().Equal(
+            "Datastreams($filter=name eq 'a, ''b'' (c)';$top=2)",
+            "Locations($select=name)");
     }
 
     private static DefaultHttpContext Context(string path, string query)

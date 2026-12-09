@@ -2160,7 +2160,7 @@ public sealed class OperationsToolsetTests
 
         return new ServicePublishExecutor(
             publishing,
-            resolver,
+            new ServicePublishConnections(resolver),
             graphProvider ?? Substitute.For<IMetadataV2GraphProvider>(),
             TimeProvider.System,
             notifications,

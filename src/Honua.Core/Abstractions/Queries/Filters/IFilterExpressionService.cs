@@ -55,6 +55,9 @@ public interface IFilterExpressionService
 {
     FilterParseResult Parse(FilterLanguage language, string? filter);
 
+    FilterParseResult ParseOrderExpression(FilterLanguage language, string? expression) =>
+        FilterParseResult.Failure($"Order expression parsing is not supported for '{language}'.");
+
     FilterParseResult ParseAndNormalize(FilterLanguage language, string? filter, MetadataV2Object resource);
 
     FilterExpression Normalize(FilterExpression expression, MetadataV2Object resource);

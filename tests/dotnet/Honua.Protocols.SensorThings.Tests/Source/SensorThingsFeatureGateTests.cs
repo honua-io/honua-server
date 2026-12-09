@@ -20,8 +20,8 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
 
     public SensorThingsFeatureGateTests()
     {
-        // appsettings.Test.json enables SensorThings for the protocol test shard. Override it here
-        // to verify that the adapter is not registered unless the experimental flag is explicitly true.
+        // Override Protocols:Enabled without "sensorthings" to verify that the adapter
+        // respects protocol-module selection when excluded at runtime.
         _fixture = new WebAppFixture()
             .ConfigureWebHost(builder =>
             {
@@ -29,8 +29,7 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
                 {
                     cfg.AddInMemoryCollection(new Dictionary<string, string?>
                     {
-                        ["Capabilities:Experimental:Enabled"] = "false",
-                        ["Capabilities:Experimental:serve.sensorthings:Enabled"] = "false",
+                        ["Protocols:Enabled"] = "geoservices,ogc-api",
                     });
                 });
             });
@@ -50,7 +49,7 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
         {
             using var response = await _fixture.Client.GetAsync(path);
             response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-                "the discovery document must share the SensorThings experimental feature gate");
+                "the discovery document must respect Protocols:Enabled when sensorthings is excluded");
         }
     }
 
@@ -75,7 +74,7 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync("/sta/v1.1/Things");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "SensorThings routes must not be registered unless its Preview capability is explicitly enabled");
+            "SensorThings routes must not be registered when sensorthings is excluded from Protocols:Enabled");
     }
 
     [IntegrationTest]
@@ -88,7 +87,7 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
         var response = await _fixture.Client.PostAsync("/sta/v1.1/Observations", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "SensorThings ingest routes must not be registered when its Preview capability is disabled");
+            "SensorThings ingest routes must not be registered when sensorthings is excluded from Protocols:Enabled");
     }
 
     [IntegrationTest]
@@ -101,7 +100,7 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
         var response = await _fixture.Client.PostAsync("/sta/v1.1/Datastreams", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "SensorThings datastream creation routes must not be registered when its Preview capability is disabled");
+            "SensorThings datastream creation routes must not be registered when sensorthings is excluded from Protocols:Enabled");
     }
 
     [IntegrationTest]
@@ -113,6 +112,6 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync("/sta/v1.1/Observations");
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "SensorThings read routes must not be registered when its Preview capability is disabled");
+            "SensorThings read routes must not be registered when sensorthings is excluded from Protocols:Enabled");
     }
 }

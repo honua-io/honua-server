@@ -18,7 +18,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Infrastructure.Migrations;
 using Honua.Core.Features.Raster.Domain;
-using Honua.Core.Features.SensorThings.Domain;
+using Honua.Core.Features.SensorThings.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Db.Postgres.Features.Metadata;
 using Honua.Db.Postgres.Features.Raster;
@@ -1213,8 +1213,8 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             guard,
             ServerCoreSchemaMigrations.Manifest,
             schema);
-        var things = await observationStore.ListThingsAsync(CatalogQuery.Page(0, 10), CancellationToken.None);
-        things.Should().ContainSingle(thing => thing.Id == 1,
+        var things = await observationStore.QueryEntitiesAsync("Things", new SensorThingsEntityQuery(null, [], "d.id ASC", 0, 10), CancellationToken.None);
+        things.Entities.Should().ContainSingle(thing => thing.GetProperty("@iot.id").GetInt64() == 1,
             "runtime SensorThings SQL must read from the same configured schema the guard verified");
 
         await using var connection = new NpgsqlConnection(connectionString);
@@ -1486,8 +1486,8 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             approvedGuard,
             ServerCoreSchemaMigrations.Manifest,
             schema);
-        (await observationStore.ListThingsAsync(CatalogQuery.Page(0, 10), CancellationToken.None))
-            .Should().ContainSingle(thing => thing.Id == 1,
+        (await observationStore.QueryEntitiesAsync("Things", new SensorThingsEntityQuery(null, [], "d.id ASC", 0, 10), CancellationToken.None))
+            .Entities.Should().ContainSingle(thing => thing.GetProperty("@iot.id").GetInt64() == 1,
                 "the adopted SensorThings rows must remain available through configured-schema runtime SQL");
 
         var releasePackageStore = new PostgresMetadataReleasePackageStore(
@@ -2196,7 +2196,7 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
 
             case StoreOperation.SensorThingsRead:
                 var observationStore = new PostgresObservationStore(provider, guard, ServerCoreSchemaMigrations.Manifest);
-                await observationStore.ListThingsAsync(CatalogQuery.Page(0, 1), CancellationToken.None);
+                await observationStore.QueryEntitiesAsync("Things", new SensorThingsEntityQuery(null, [], "d.id ASC", 0, 1), CancellationToken.None);
                 return;
 
             case StoreOperation.MetadataReleasePackageRead:

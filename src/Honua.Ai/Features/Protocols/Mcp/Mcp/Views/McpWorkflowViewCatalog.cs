@@ -223,7 +223,7 @@ internal static class McpWorkflowViewCatalog
             "The bounded path an admin uses to connect or ingest data, publish a layer, set access, "
             + "style and render a map. Use the setup view for Studio authoring and publication. Select folders, metadata, "
             + "access or exports to organize folders, edit metadata, manage keys and grants, or export a Layer as files.",
-        Revision = "configure.v5",
+        Revision = "configure.v6",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -244,7 +244,8 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "admin",
                 Title = "Closed admin roster",
-                Description = "Read server status and API-key grants, then create, test, import, publish, and set access.",
+                Description = "Read server status and API-key grants, then create, test, import, publish, set access, "
+                    + "and delete an imported table that was never published.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_admin_server_status"),
@@ -259,6 +260,7 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_admin_import_upload_object"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_import_upload_url"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_layer_publish"),
+                    McpWorkflowViewMemberRule.Exact("honua_admin_connections_tables_delete"),
                     McpWorkflowViewMemberRule.Exact("honua_admin_services_access_policy_set"),
                 ],
             },

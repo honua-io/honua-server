@@ -166,7 +166,9 @@ public sealed partial class LayerPublishingIntegrationTests
         var deleted = JsonSerializer.Deserialize<ApiResponse<LayerDeletionResult>>(firstPayload, _jsonOptions)!.Data!;
         deleted.PendingFeatureCleanupLayerIds.Should().Equal(layer.StorageLayerId);
         deleted.FeatureCleanupJobId.Should().NotBeNullOrWhiteSpace();
-        deleted.FeatureCleanupStatusUrl.Should().NotBeNullOrWhiteSpace();
+        deleted.FeatureCleanupStatusUrl.Should().Be($"/api/v1/admin/jobs/{deleted.FeatureCleanupJobId}");
+        using var cleanupStatus = await _client.GetAsync(deleted.FeatureCleanupStatusUrl);
+        cleanupStatus.StatusCode.Should().NotBe(HttpStatusCode.NotFound, "the status URL names the admin jobs route");
 
         using var items = await _client.GetAsync($"/ogc/features/collections/{layer.StorageLayerId}/items?f=json");
         items.StatusCode.Should().Be(HttpStatusCode.NotFound, await items.Content.ReadAsStringAsync());

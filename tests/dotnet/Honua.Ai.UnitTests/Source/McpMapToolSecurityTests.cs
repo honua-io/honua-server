@@ -37,8 +37,6 @@ public sealed class McpMapToolSecurityTests
     private const int LayerIndex = 0;
     private const int StorageLayerId = 42;
 
-    private readonly IGeoprocessingJobService _jobService = Substitute.For<IGeoprocessingJobService>();
-
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_describe_layer")]
@@ -113,8 +111,8 @@ public sealed class McpMapToolSecurityTests
 
     private McpDataAccessSurface BuildSurface() => new(
         [
-            new DescribeLayerTool(_jobService, NullLogger<DescribeLayerTool>.Instance),
-            new RenderMapTool(_jobService, NullLogger<RenderMapTool>.Instance)
+            new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),
+            new RenderMapTool(NullLogger<RenderMapTool>.Instance)
         ],
         [],
         NullLogger<McpDataAccessSurface>.Instance);

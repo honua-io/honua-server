@@ -68,16 +68,17 @@ public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
             try
             {
                 await fixture.InitializeAsync();
-                var store = fixture.GetService<IObservationStore>();
-                var datastream = await store.GetDatastreamAsync(9001, CancellationToken.None);
+                var store = fixture.GetService<ISensorThingsEntityStore>();
+                var datastream = await store.GetEntityAsync("Datastreams", 9001, CancellationToken.None);
                 datastream.Should().NotBeNull();
-                datastream!.PhenomenonTimeStart.Should().BeNull("an unresolved legacy datastream ID must not link to a later matching catalog ID");
-                datastream.PhenomenonTimeEnd.Should().BeNull();
-                datastream.UnitName.Should().BeNull();
-                datastream.UnitSymbol.Should().BeNull();
-                datastream.UnitDefinition.Should().BeNull();
-                var listed = (await store.ListDatastreamsAsync(CatalogQuery.Page(0, 100), CancellationToken.None)).Single(item => item.Id == 9001);
-                listed.PhenomenonTimeStart.Should().BeNull();
+                datastream!.Value.TryGetProperty("phenomenonTime", out _).Should().BeFalse("an unresolved legacy datastream ID must not link to a later matching catalog ID");
+                var unit = datastream.Value.GetProperty("unitOfMeasurement");
+                unit.GetProperty("name").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+                unit.GetProperty("symbol").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+                unit.GetProperty("definition").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+                var page = await store.QueryEntitiesAsync("Datastreams", new(null, [], "id ASC", 0, 100), CancellationToken.None);
+                var listed = page.Entities.Single(item => item.GetProperty("@iot.id").GetInt64() == 9001);
+                listed.TryGetProperty("phenomenonTime", out _).Should().BeFalse();
             }
             finally { await fixture.DisposeAsync(); }
             await _postgres.ExecuteDdlUnderLockAsync($"CREATE TABLE {schema}.sta_observation_future PARTITION OF {schema}.sta_observation FOR VALUES FROM ('2030-01-01') TO ('2031-01-01')", schema);

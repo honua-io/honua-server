@@ -45,6 +45,9 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
     [Endpoint("POST /mcp tools/call honua_ingest_dataset")]
     [Endpoint("POST /mcp tools/call honua_publish_service")]
     [Endpoint("POST /api/v1/admin/connections")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    [Endpoint("GET /api/v1/admin/proposals/{id}")]
     public async Task FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration()
     {
         var postgres = new PostgresFixture();
@@ -53,6 +56,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         var dataset = $"mcpingest{suffix}";
         var secondDataset = $"mcpsecond{suffix}";
         var serviceName = $"mcpingest{suffix}";
+        var namedService = $"mcpnamed{suffix}";
         var aliasName = $"mcpalias{suffix}";
         string? databaseName = null;
         try
@@ -93,38 +97,23 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 GeneratedAt = DateTimeOffset.UtcNow
             }, expectedEtag: null);
 
-            await AssertAgentIngestFilesAProposalAsync(admin, new
-            {
-                format = "geojson",
-                data = GeoJson,
-                datasetName = dataset
-            });
+            var ingestProposal = await AssertAgentIngestFilesAProposalAsync(admin, new { format = "geojson", data = GeoJson, datasetName = dataset });
+            await AssertApproverReadsAsync(person, ingestProposal, new("DataImport",
+                $"Import into new table \"{dataset}\" from inline GeoJSON data: 1 row, 1 field, source CRS as detected."));
 
-            var ingested = await CallHumanIngestToolAsync(factory.Services, new
-            {
-                format = "geojson",
-                data = GeoJson,
-                datasetName = dataset
-            });
+            var ingested = await CallHumanIngestToolAsync(factory.Services, new { format = "geojson", data = GeoJson, datasetName = dataset });
             ingested.GetProperty("success").GetBoolean().Should().BeTrue(ingested.GetRawText());
             ingested.GetProperty("rowCount").GetInt32().Should().Be(1);
-            var connectionName = ingested.GetProperty("connectionId").GetString();
-            connectionName.Should().Be("Imported data", "ingest creates the built-in connection on a fresh install");
-            (await registry.GetConnectionByNameAsync("Imported data")).Should().NotBeNull();
+            var importedData = await registry.GetConnectionByNameAsync("Imported data");
+            importedData.Should().NotBeNull("ingest creates the built-in connection on a fresh install");
+            var connectionId = ingested.GetProperty("connectionId").GetString();
+            connectionId.Should().Be(importedData!.ConnectionId.ToString("D"), "publish and delete look layers up by connection id");
             var schema = ingested.GetProperty("schema").GetString();
             var table = ingested.GetProperty("table").GetString();
 
-            var published = await CallToolAsync(admin, "honua_publish_service", new
-            {
-                connectionId = connectionName,
-                schema,
-                table,
-                geometryColumn = ingested.GetProperty("geometryColumn").GetString(),
-                primaryKey = ingested.GetProperty("primaryKey").GetString(),
-                srid = ingested.GetProperty("srid").GetInt32(),
-                layerName = "Honolulu",
-                serviceName,
-            });
+            var published = await CallToolAsync(admin, "honua_publish_service", PublishArguments(ingested, connectionId, serviceName));
+            await AssertApproverReadsAsync(person, published.GetProperty("proposalId").GetString()!, new("ServicePublish",
+                $"Publish table \"{schema}.{table}\" as layer \"Honolulu\" in service \"{serviceName}\"."));
             using var human = await HumanApprovalHttpClient.AuthenticateAsync(() => factory.CreateClient(), identityProvider);
             var completed = await McpPublicationFixtureSetup.ApprovePublicationAsync(human, admin, published);
             completed.Result!.Details["storageLayerId"].Should().NotBeNullOrWhiteSpace();
@@ -154,6 +143,15 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
             features[0].GetProperty("geometry").GetProperty("x").GetDouble().Should().BeApproximately(-157.86, 1e-6);
             features[0].GetProperty("geometry").GetProperty("y").GetDouble().Should().BeApproximately(21.31, 1e-6);
 
+            using var layerDeleted = await person.DeleteAsync(
+                $"/api/v1/admin/connections/{connectionId}/layers/{completed.Result.Details["storageLayerId"]}");
+            layerDeleted.StatusCode.Should().Be(HttpStatusCode.OK, await layerDeleted.Content.ReadAsStringAsync());
+
+            var publishedByName = await CallToolAsync(admin, "honua_publish_service", PublishArguments(ingested, importedData.Name, namedService));
+            await McpPublicationFixtureSetup.ApprovePublicationAsync(human, admin, publishedByName);
+            using var serviceDeleted = await person.DeleteAsync($"/api/v1/admin/connections/{connectionId}/services/{namedService}");
+            serviceDeleted.StatusCode.Should().Be(HttpStatusCode.OK, await serviceDeleted.Content.ReadAsStringAsync());
+
             // A person registers a second connection to this same database. Imported tables still
             // live behind the built-in connection, so ingest keeps naming it.
             using var created = await person.PostAsJsonAsync("/api/v1/admin/connections", new
@@ -179,7 +177,7 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
                 datasetName = secondDataset
             });
             second.GetProperty("success").GetBoolean().Should().BeTrue(second.GetRawText());
-            second.GetProperty("connectionId").GetString().Should().Be("Imported data");
+            second.GetProperty("connectionId").GetString().Should().Be(connectionId);
         }
         finally
         {
@@ -278,7 +276,32 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         return result.GetProperty("structuredContent").Clone();
     }
 
-    private static async Task AssertAgentIngestFilesAProposalAsync(HttpClient client, object arguments)
+    private sealed record ApproverView(string Kind, string Summary);
+
+    private static object PublishArguments(JsonElement ingested, string? connectionKey, string serviceName) => new
+    {
+        connectionId = connectionKey,
+        schema = ingested.GetProperty("schema").GetString(),
+        table = ingested.GetProperty("table").GetString(),
+        geometryColumn = ingested.GetProperty("geometryColumn").GetString(),
+        primaryKey = ingested.GetProperty("primaryKey").GetString(),
+        srid = ingested.GetProperty("srid").GetInt32(),
+        layerName = "Honolulu",
+        serviceName,
+    };
+
+    private static async Task AssertApproverReadsAsync(HttpClient person, string proposalId, ApproverView expected)
+    {
+        using var response = await person.GetAsync($"/api/v1/admin/proposals/{proposalId}");
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var proposal = JsonDocument.Parse(payload);
+        proposal.RootElement.GetProperty("kind").GetString().Should().Be(expected.Kind);
+        proposal.RootElement.GetProperty("summary").GetString().Should().Be(expected.Summary);
+        proposal.RootElement.GetProperty("requestedByName").GetString().Should().Be("publication-fixture", payload);
+    }
+
+    private static async Task<string> AssertAgentIngestFilesAProposalAsync(HttpClient client, object arguments)
     {
         using var response = await client.PostAsJsonAsync("/mcp", new
         {
@@ -295,7 +318,9 @@ public sealed class McpIngestCatalogConnectionIntegrationTests
         var structured = result.GetProperty("structuredContent");
         structured.GetProperty("status").GetString().Should().Be("AwaitingApproval", payload);
         structured.GetProperty("requiresApproval").GetBoolean().Should().BeTrue(payload);
-        structured.GetProperty("proposalId").GetString().Should().NotBeNullOrWhiteSpace(payload);
+        var proposalId = structured.GetProperty("proposalId").GetString();
+        proposalId.Should().NotBeNullOrWhiteSpace(payload);
+        return proposalId!;
     }
 
     private static async Task<JsonElement> CallHumanIngestToolAsync(IServiceProvider services, object arguments)

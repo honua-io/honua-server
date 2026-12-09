@@ -61,25 +61,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return result is int id ? id : null;
     }
 
-    private async Task<int> InsertLayerAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
-        string layerName,
-        string? description,
-        string schema,
-        string table,
-        string primaryKeyColumn,
-        string? geometryColumn,
-        string geometryType,
-        int srid,
-        int storageSrid,
-        LayerExtentInsert? extent,
-        bool enabled,
-        string storageOptionsJson,
-        CancellationToken cancellationToken)
+    private async Task InsertLayerAsync(NpgsqlTransaction transaction, PublicationCatalogPlan plan, CancellationToken cancellationToken)
     {
+        var storage = plan.Storage;
         var sql = $"""
             INSERT INTO {LayersTable} (
+                layer_id,
                 layer_name,
                 description,
                 table_schema,
@@ -95,6 +82,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 enabled
             )
             VALUES (
+                @layerId,
                 @name,
                 @description,
                 @schema,
@@ -111,37 +99,41 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 END,
                 TRUE,
                 @enabled
-            )
-            RETURNING layer_id;
+            );
             """;
 
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@name", layerName);
-        command.Parameters.AddWithValue("@description", (object?)description ?? DBNull.Value);
-        command.Parameters.AddWithValue("@schema", schema);
-        command.Parameters.AddWithValue("@table", table);
-        command.Parameters.AddWithValue("@primaryKeyColumn", primaryKeyColumn);
-        command.Parameters.Add("@geometryColumn", NpgsqlDbType.Text).Value = (object?)geometryColumn ?? DBNull.Value;
-        command.Parameters.Add("@storageOptions", NpgsqlDbType.Jsonb).Value = storageOptionsJson;
-        command.Parameters.AddWithValue("@geometryType", geometryType);
-        command.Parameters.AddWithValue("@srid", srid);
-        command.Parameters.AddWithValue("@storageSrid", storageSrid);
-        AddNullableDouble(command, "@extentMinX", extent?.MinX);
-        AddNullableDouble(command, "@extentMinY", extent?.MinY);
-        AddNullableDouble(command, "@extentMaxX", extent?.MaxX);
-        AddNullableDouble(command, "@extentMaxY", extent?.MaxY);
-        command.Parameters.AddWithValue("@extentSrid", extent?.Srid ?? CatalogExtentSrid);
-        command.Parameters.AddWithValue("@enabled", enabled);
+        await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("@layerId", plan.LayerId);
+        command.Parameters.AddWithValue("@name", plan.Request.LayerName.Trim());
+        command.Parameters.AddWithValue("@description", (object?)plan.Request.Description ?? DBNull.Value);
+        command.Parameters.AddWithValue("@schema", storage.Schema);
+        command.Parameters.AddWithValue("@table", storage.Table);
+        command.Parameters.AddWithValue("@primaryKeyColumn", storage.PrimaryKeyColumn);
+        command.Parameters.Add("@geometryColumn", NpgsqlDbType.Text).Value = (object?)storage.GeometryColumn ?? DBNull.Value;
+        command.Parameters.Add("@storageOptions", NpgsqlDbType.Jsonb).Value = storage.StorageOptionsJson;
+        command.Parameters.AddWithValue("@geometryType", plan.GeometryType);
+        command.Parameters.AddWithValue("@srid", plan.Srid);
+        command.Parameters.AddWithValue("@storageSrid", storage.StorageSrid);
+        AddNullableDouble(command, "@extentMinX", plan.Extent?.MinX);
+        AddNullableDouble(command, "@extentMinY", plan.Extent?.MinY);
+        AddNullableDouble(command, "@extentMaxX", plan.Extent?.MaxX);
+        AddNullableDouble(command, "@extentMaxY", plan.Extent?.MaxY);
+        command.Parameters.AddWithValue("@extentSrid", plan.Extent?.Srid ?? CatalogExtentSrid);
+        command.Parameters.AddWithValue("@enabled", plan.Request.Enabled);
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
 
-        var result = await command.ExecuteScalarAsync(cancellationToken);
-        if (result is not int layerId)
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Unknown,
-                "Failed to create layer.");
-        }
-
-        return layerId;
+    // Taken from the layers sequence, so no other publish can be given it, before any catalog row names it.
+    private async Task<int> ReserveLayerIdAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await EnsureLayerSequenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(
+            "SELECT nextval(pg_get_serial_sequence(@layersTable, 'layer_id'))::int;", connection, transaction);
+        command.Parameters.AddWithValue("@layersTable", LayersTable);
+        return (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
     }
 
     private async Task EnsureLayerSequenceAsync(
@@ -158,16 +150,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 SELECT last_value, is_called
                 FROM {LayersSequence}
             )
-            SELECT setval(
-                pg_get_serial_sequence(@layersTable, 'layer_id'),
-                GREATEST(layer_state.max_layer_id, sequence_state.last_value),
-                CASE
-                    WHEN layer_state.max_layer_id = 0 AND sequence_state.is_called = FALSE THEN FALSE
-                    ELSE TRUE
-                END
-            )
+            SELECT setval(pg_get_serial_sequence(@layersTable, 'layer_id'), layer_state.max_layer_id, TRUE)
             FROM layer_state
-            CROSS JOIN sequence_state;
+            CROSS JOIN sequence_state
+            WHERE layer_state.max_layer_id > sequence_state.last_value
+               OR (layer_state.max_layer_id = sequence_state.last_value AND NOT sequence_state.is_called);
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);

@@ -3,6 +3,8 @@
 
 using System.Security.Claims;
 using Honua.Infrastructure.Authentication;
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Middleware;
@@ -26,6 +28,23 @@ internal static class McpAuthorizationHelper
 
         AgentPrincipal.MarkRequestPrincipal(context);
         return context.User;
+    }
+
+    private static readonly OperatorScopeAuthorizer ScopeAuthorizer = new();
+
+    // A bearer token's scopes only narrow what the principal's grants and the layer's access policy allow.
+    public static ClaimsPrincipal EnsureScopePermits(HttpContext context, OperatorOperation operation)
+    {
+        var principal = EnsurePrincipal(context);
+        var decision = ScopeAuthorizer.Evaluate(principal, OperatorResourceType.PublishedService, operation);
+        return decision.IsAllowed
+            ? principal
+            : throw new Geoprocessing.GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                decision.Reason ?? $"The access token's scopes do not permit '{operation}' on published layers.",
+                OperatorResourceType.PublishedService,
+                operation,
+                Geoprocessing.AuthorizationDenialReason.InsufficientScope);
     }
 
     // Display names are never used once a durable subject or API-key identity is present.

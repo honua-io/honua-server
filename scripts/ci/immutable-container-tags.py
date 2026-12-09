@@ -91,28 +91,34 @@ def uses_jit_default(sha):
     return 'type=raw,value=nightly-aot-${{ needs.select-candidate.outputs.sha7 }}' in result.stdout
 
 
-def common_publication_tags(repository, sha):
+def common_publication_tags(repository, key):
     suffixes = ['nightly', 'nightly-aot']
     if not repository.startswith('docker.io/'):
         suffixes.append('nightly-compose-executor')
-    return [f'{repository}:{suffix}-{sha[:7]}' for suffix in suffixes]
+    return [f'{repository}:{suffix}-{key}' for suffix in suffixes]
 
 
-def architecture_tags(repository, sha, suffixes):
-    return [f'{repository}:{suffix}-{sha[:7]}-{arch}'
+def architecture_tags(repository, key, suffixes):
+    return [f'{repository}:{suffix}-{key}-{arch}'
             for suffix in suffixes for arch in ('amd64', 'arm64')]
 
 
-def ecs_publication_tags(repository, sha):
-    return common_publication_tags(repository, sha) + architecture_tags(repository, sha, ['nightly-aot'])
+def ecs_publication_tags(repository, sha, tag_key=''):
+    """A candidate build's tag key carries its release version, so it never meets the nightly tags of its sha."""
+    key = tag_key or sha[:7]
+    return common_publication_tags(repository, key) + architecture_tags(repository, key, ['nightly-aot'])
+
+
+def valid_tag_key(tag_key, sha):
+    return not tag_key or bool(re.fullmatch(rf'{sha[:7]}(?:-[0-9A-Za-z.-]{{1,100}})?', tag_key))
 
 
 def publication_tags(repository, sha):
-    tags = common_publication_tags(repository, sha)
+    tags = common_publication_tags(repository, sha[:7])
     other_variants = ['nightly-lambda-aot', 'nightly-jit']
     tags += [f'{repository}:{suffix}-{sha[:7]}' for suffix in other_variants]
     architecture_default = 'nightly-aot' if uses_jit_default(sha) else 'nightly'
-    tags += architecture_tags(repository, sha, [architecture_default, *other_variants])
+    tags += architecture_tags(repository, sha[:7], [architecture_default, *other_variants])
     if supports_full_variant(sha):
         tags += [f'{repository}:nightly-jit-{sha[:7]}-full{suffix}'
                  for suffix in ('', '-amd64', '-arm64')]
@@ -139,8 +145,10 @@ def check_publication(tags_by_repository, release_version, expected_version, *, 
 
 
 def report_publication(args):
-    select_tags = ecs_publication_tags if args.ecs_only else publication_tags
-    tags_by_repository = [select_tags(repository, args.sha) for repository in args.already_imaged]
+    if args.ecs_only:
+        tags_by_repository = [ecs_publication_tags(repository, args.sha, args.tag_key) for repository in args.already_imaged]
+    else:
+        tags_by_repository = [publication_tags(repository, args.sha) for repository in args.already_imaged]
     release_version = args.release_version
     if args.ecs_only and not release_version:
         release_version = args.expected_version
@@ -166,9 +174,14 @@ def main():
     parser.add_argument('--ecs-only', action='store_true', help='Check only ECS AOT and Compose evidence tags')
     parser.add_argument('--scheduled', action='store_true', help='Skip a partial publication with another version')
     parser.add_argument('--tag', help='Return an existing immutable tag digest, or empty if absent')
+    parser.add_argument('--tag-key', default='', help='ECS-only per-sha tag key: <sha7>, or <sha7>-<release version> for a candidate build')
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9a-f]{40}', args.sha):
         parser.error('Expected a full lowercase commit SHA')
+    if not valid_tag_key(args.tag_key, args.sha):
+        parser.error('--tag-key must be <sha7> or <sha7>-<release version> for this sha')
+    if args.tag_key and not args.ecs_only:
+        parser.error('--tag-key applies to ECS-only candidate builds')
     if args.ecs_only and not (args.already_imaged or args.tag):
         parser.error('--ecs-only requires --already-imaged or --tag')
     try:

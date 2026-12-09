@@ -229,6 +229,8 @@ public sealed class AgentToolCallReplayAuthorityTests
 
         public string? SourceJobId(JsonElement arguments) => sourceJobId;
 
+        public McpProposalDescription DescribeProposal(JsonElement arguments) => throw new NotSupportedException();
+
         public McpToolDescriptor Describe() => throw new NotSupportedException();
 
         public Task<McpToolsCallResult> InvokeAsync(HttpContext httpContext, JsonElement? arguments, CancellationToken cancellationToken)

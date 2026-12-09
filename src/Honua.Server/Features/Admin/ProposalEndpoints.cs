@@ -141,10 +141,14 @@ internal static class ProposalEndpoints
             return true;
         });
 
-        var response = new ProposalListResponse
+        var names = ProposalActorNames.For(context);
+        var summaries = new List<ProposalSummaryResponse>();
+        foreach (var proposal in filtered)
         {
-            Proposals = filtered.Select(ToSummary).ToArray()
-        };
+            summaries.Add(await names.NameAsync(ToSummary(proposal), proposal).ConfigureAwait(false));
+        }
+
+        var response = new ProposalListResponse { Proposals = summaries };
 
         return Results.Json(response, ProposalJsonContext.Default.ProposalListResponse);
     }
@@ -171,7 +175,8 @@ internal static class ProposalEndpoints
             : null;
         var pinState = await ServicePublishProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
             .ConfigureAwait(false);
-        return Results.Json(ToDetail(proposal, OperationProposalExecutionView.From(proposal, execution), pinState),
+        var detail = ToDetail(proposal, OperationProposalExecutionView.From(proposal, execution), pinState);
+        return Results.Json(await ProposalActorNames.For(context).NameAsync(detail, proposal).ConfigureAwait(false),
             ProposalJsonContext.Default.ProposalDetailResponse);
     }
 
@@ -242,7 +247,8 @@ internal static class ProposalEndpoints
                 .ConfigureAwait(false);
             return resolved == null
                 ? Results.NotFound()
-                : Results.Json(ToDetail(resolved), ProposalJsonContext.Default.ProposalDetailResponse);
+                : Results.Json(await NamedDetailAsync(resolved, context).ConfigureAwait(false),
+                    ProposalJsonContext.Default.ProposalDetailResponse);
         }
         catch (HumanApprovalRequiredException exception)
         {
@@ -318,7 +324,9 @@ internal static class ProposalEndpoints
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
             var pinState = await ServicePublishProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
                 .ConfigureAwait(false);
-            return Results.Json(new ProposalHumanReviewResponse { Proposal = ToDetail(proposal, pinState: pinState), Review = review },
+            var detail = await ProposalActorNames.For(context).NameAsync(ToDetail(proposal, pinState: pinState), proposal)
+                .ConfigureAwait(false);
+            return Results.Json(new ProposalHumanReviewResponse { Proposal = detail, Review = review },
                 ProposalHumanReviewJsonContext.Default.ProposalHumanReviewResponse);
         }
         catch (HumanApprovalRequiredException exception)
@@ -381,7 +389,8 @@ internal static class ProposalEndpoints
                 .ConfigureAwait(false);
             return resolved == null
                 ? Results.NotFound()
-                : Results.Json(ToDetail(resolved), ProposalJsonContext.Default.ProposalDetailResponse);
+                : Results.Json(await NamedDetailAsync(resolved, context).ConfigureAwait(false),
+                    ProposalJsonContext.Default.ProposalDetailResponse);
         }
         catch (InvalidOperationException ex)
         {
@@ -447,6 +456,9 @@ internal static class ProposalEndpoints
                 detail: "Approving an operation proposal requires the 'approve' permission.",
                 statusCode: StatusCodes.Status403Forbidden);
     }
+
+    private static Task<ProposalDetailResponse> NamedDetailAsync(OperationProposal proposal, HttpContext context)
+        => ProposalActorNames.For(context).NameAsync(ToDetail(proposal), proposal);
 
     // The filtered list indexes approval records; detail reads include the bound execution outcome.
     private static ProposalSummaryResponse ToSummary(OperationProposal proposal) => new()

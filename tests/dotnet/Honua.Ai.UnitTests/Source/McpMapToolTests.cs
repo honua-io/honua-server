@@ -516,7 +516,7 @@ public sealed partial class McpMapToolTests
         structured.GetProperty("serviceLayerIndex").GetInt32().Should().Be(LayerIndex);
         structured.TryGetProperty("layerId", out _).Should().BeFalse();
         structured.GetProperty("studioSourceId").GetString().Should().Be("svc-parcels/0");
-        StructuredContentShouldMatchOutputSchema(result, new DescribeLayerTool(_jobService,
+        StructuredContentShouldMatchOutputSchema(result, new DescribeLayerTool(
             NullLogger<DescribeLayerTool>.Instance).Describe().OutputSchema!.Value);
         structured.GetProperty("geometryType").GetString().Should().Be(nameof(MetadataV2GeometryType.Polygon));
         structured.GetProperty("srid").GetInt32().Should().Be(4326);
@@ -678,7 +678,7 @@ public sealed partial class McpMapToolTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public void Describe_QueryFeatures_AdvertisesPagingAndCountParameters()
     {
-        var descriptor = new QueryFeaturesTool(_jobService, NullLogger<QueryFeaturesTool>.Instance).Describe();
+        var descriptor = new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance).Describe();
 
         descriptor.InputSchema.GetProperty("additionalProperties").GetBoolean().Should().BeFalse();
         var inputProps = descriptor.InputSchema.GetProperty("properties");
@@ -1578,10 +1578,10 @@ public sealed partial class McpMapToolTests
 
     private McpDataAccessSurface BuildSurface() => new(
         [
-            new ListLayersTool(_jobService, NullLogger<ListLayersTool>.Instance),
-            new DescribeLayerTool(_jobService, NullLogger<DescribeLayerTool>.Instance),
-            new QueryFeaturesTool(_jobService, NullLogger<QueryFeaturesTool>.Instance),
-            new RenderMapTool(_jobService, NullLogger<RenderMapTool>.Instance)
+            new ListLayersTool(NullLogger<ListLayersTool>.Instance),
+            new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),
+            new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance),
+            new RenderMapTool(NullLogger<RenderMapTool>.Instance)
         ],
         [new TemporaryFileResource(_jobService, Options.Create(new TemporaryFileOptions()), NullLogger<TemporaryFileResource>.Instance)],
         NullLogger<McpDataAccessSurface>.Instance);
