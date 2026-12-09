@@ -242,18 +242,19 @@ starts when the last lease returns. Minimum pool size applies while the source
 pool remains active; a later request recreates an expired pool. Active leases
 finish normally, and the primary default database pool is unaffected.
 
-By default every source-bound read asks the key service to unwrap the stored
-credential. `Limits:Connections:CredentialUnwrapReuseSeconds` (0 to 60, default
-0) lets a read take a connection from the source's existing pool without that
-call when the same stored credential was unwrapped within that many seconds.
+A source-bound read asks the key service to unwrap the stored credential unless
+the same stored credential was unwrapped moments ago.
+`Limits:Connections:CredentialUnwrapReuseSeconds` (0 to 60, default 5) lets a
+read take a connection from the source's existing pool without that call when
+the credential was unwrapped within that many seconds. At 0 every read calls
+the key service.
 Only a digest of the stored ciphertext is compared, and no extra copy of the
 credential is cached. The window runs from the moment the key service was
 asked, and reuse does not extend it. Editing, rotating, deactivating or
 deleting the connection takes effect at once. Disabling the key in the key
 service can take up to the configured number of seconds, plus the time a read
 waits for a connection slot (`ConnectionAcquisitionTimeoutSeconds`), to stop
-reads against a warm pool. Leave the setting at 0 where key revocation must be
-immediate.
+reads against a warm pool. Set it to 0 where key revocation must be immediate.
 
 The full admission set (adaptive bounds, target lease duration, update interval) is in the [environment variable reference](../environment-variables.md#admission-and-pooling). Pool and admission behavior can be observed at `GET /monitoring/metrics/connection-pool` (requires admin authentication).
 

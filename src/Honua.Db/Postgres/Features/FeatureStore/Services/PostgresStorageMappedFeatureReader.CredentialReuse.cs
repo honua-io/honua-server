@@ -10,7 +10,7 @@ using Honua.Db.Postgres.Features.Security;
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 // Lets a read reuse the pool of a stored credential that the key service unwrapped moments
-// ago (Limits:Connections:CredentialUnwrapReuseSeconds, off by default). Only a digest of
+// ago (Limits:Connections:CredentialUnwrapReuseSeconds, 5 by default, 0 turns it off). Only a digest of
 // the stored ciphertext is compared: the credential itself stays where it already is, in
 // the pool, and is never copied into a second cache.
 internal sealed partial class PostgresStorageMappedFeatureReader

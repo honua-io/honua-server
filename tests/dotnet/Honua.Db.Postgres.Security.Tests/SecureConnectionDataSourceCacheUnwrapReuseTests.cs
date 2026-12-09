@@ -15,9 +15,21 @@ public sealed partial class SecureConnectionDataSourceCacheTests
 
     [SecurityTest]
     [UnitTest]
-    public void UnwrapReuse_IsOffByDefault()
+    public void UnwrapReuse_IsOnByDefault()
     {
         using var cache = new SecureConnectionDataSourceCache(IdleConfiguration());
+        using var unwrapped = cache.AcquireUnwrapped(BoundPool, SampleConnectionString, new UnwrapMark("stamp", cache.UnwrapClock()));
+
+        using var reused = cache.TryAcquireUnwrapped(BoundPool, "stamp");
+
+        Assert.NotNull(reused);
+    }
+
+    [SecurityTest]
+    [UnitTest]
+    public void UnwrapReuse_IsOffWhenSetToZero()
+    {
+        using var cache = new SecureConnectionDataSourceCache(ReuseConfiguration(seconds: 0));
         using var unwrapped = cache.AcquireUnwrapped(BoundPool, SampleConnectionString, new UnwrapMark("stamp", cache.UnwrapClock()));
 
         Assert.Null(cache.TryAcquireUnwrapped(BoundPool, "stamp"));
@@ -106,11 +118,11 @@ public sealed partial class SecureConnectionDataSourceCacheTests
         await AssertDisposedAsync(reused.DataSource);
     }
 
-    private static IConfiguration ReuseConfiguration() => new ConfigurationBuilder()
+    private static IConfiguration ReuseConfiguration(int seconds = 5) => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Limits:Connections:ConnectionIdleLifetimeSeconds"] = "10",
             ["Limits:Connections:ConnectionPruningIntervalSeconds"] = "1",
-            ["Limits:Connections:CredentialUnwrapReuseSeconds"] = "5"
+            ["Limits:Connections:CredentialUnwrapReuseSeconds"] = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture)
         }).Build();
 }

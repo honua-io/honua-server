@@ -41,7 +41,7 @@ public sealed class PostgresCredentialUnwrapReuseIntegrationTests(PostgresFixtur
     public Task DisposeAsync() => fixture.DropDatabaseAsync(new NpgsqlConnectionStringBuilder(_sourceString).Database!);
 
     [IntegrationTest]
-    public async Task ByDefault_EveryReadUnwrapsTheCredential()
+    public async Task WithTheWindowOff_EveryReadUnwrapsTheCredential()
     {
         using var harness = new Harness(fixture.DataSource, reuseSeconds: 0);
         var encryption = Encryption();

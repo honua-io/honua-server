@@ -185,7 +185,7 @@ public class ConnectionLimits
     // this long, plus the wait for a connection slot, to stop reads against a warm pool.
     // Editing, rotating or deactivating the connection takes effect at once.
     [Range(0, 60)]
-    public int CredentialUnwrapReuseSeconds { get; set; }
+    public int CredentialUnwrapReuseSeconds { get; set; } = 5;
 
     [Range(1, 300)]
     public int CommandTimeoutSeconds { get; set; } = 30;

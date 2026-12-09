@@ -374,7 +374,7 @@ Database connection pool and query admission:
 | `Database__InstanceClass` | unset | Database instance class, for example `db.t4g.small`. Pool sizing reads the database's connection limit from it. |
 | `Database__MaxConnections` | unset | The database's `max_connections`. Wins over `Database__InstanceClass`. Automatic sizing reserves one listener per task within an 80% budget, then sizes two pools per task; it refuses a budget too small for one connection per pool. |
 | `Limits__Connections__ConnectionIdleLifetimeSeconds` | `600` | Idle connection lifetime. |
-| `Limits__Connections__CredentialUnwrapReuseSeconds` | `0` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
+| `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
 | `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. |
 | `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Max wait to acquire a pooled connection. |
