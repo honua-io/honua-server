@@ -31,6 +31,13 @@
     <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2104;IL3053</WarningsNotAsErrors>
   </PropertyGroup>
 
+  <!-- Server GC otherwise pins one thread per heap to host CPUs 0..n-1. Under a container CPU limit
+       every .NET process on the host picks the same cores, and a collection waits there with the
+       whole server suspended. DOTNET_GCNoAffinitize=0 restores pinning. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.NoAffinitize" Value="true" />
+  </ItemGroup>
+
   <!-- Build-profile defaults and compile constants for custom Docker images. -->
   <Import Project="..\..\eng\Honua.BuildProfiles.props" />
   <!-- Protocol profiles are a separate axis from provider/cloud presets. -->
