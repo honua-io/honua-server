@@ -39,7 +39,8 @@ jobs:
   smoke:
     name: Protocol serving smoke
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ubuntu-latest
+    # The smoke's hash-pinned Python wheels match ubuntu-24.04's interpreter, as in Store image proofs.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
       IMAGE: honua-pr-serving-smoke:${{ github.run_id }}-${{ github.run_attempt }}
