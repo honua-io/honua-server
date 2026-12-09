@@ -202,7 +202,21 @@ code="$(curl -sS --max-time 120 -H "X-API-Key: $admin_key" -o "$OUT/cng.gpkg" -w
   || fail "GeoPackage export failed"
 [[ "$code" == 200 ]] || fail "GeoPackage export answered HTTP ${code}"
 "$format_python" "$format_assertions" gpkg "$OUT/cng.gpkg" --feature-count "$seeded_feature_count"
-path="/rest/services/cng-map/MapServer/WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER=1000&FORMAT=image/png&WIDTH=24&HEIGHT=24&TRANSPARENT=TRUE"
+path="/rest/services/cng-map/MapServer/WMS?SERVICE=WMS&REQUEST=GetCapabilities&VERSION=1.3.0"
+code="$(curl -sS --max-time 120 -o "$OUT/wms-capabilities.xml" -w '%{http_code}' "http://127.0.0.1:${PORT}${path}")" \
+  || fail "WMS capabilities request failed"
+[[ "$code" == 200 ]] || fail "WMS capabilities answered HTTP ${code}"
+legend_layer="$(python3 - "$OUT/wms-capabilities.xml" <<'PYLAYER'
+import sys
+import xml.etree.ElementTree as ElementTree
+names = [element.text for element in ElementTree.parse(sys.argv[1]).iter('{http://www.opengis.net/wms}Name')
+         if element.text and ':CNG_Features' in element.text]
+if len(names) != 1:
+    raise SystemExit(f'WMS capabilities name the CNG layer {len(names)} times')
+print(names[0])
+PYLAYER
+)" || fail "WMS capabilities do not name the CNG layer"
+path="/rest/services/cng-map/MapServer/WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER=${legend_layer}&FORMAT=image/png&WIDTH=24&HEIGHT=24&TRANSPARENT=TRUE"
 code="$(curl -sS --max-time 120 -o "$OUT/legend.png" -w '%{http_code}' "http://127.0.0.1:${PORT}${path}")" \
   || fail "legend request failed"
 [[ "$code" == 200 ]] || fail "legend answered HTTP ${code}"
