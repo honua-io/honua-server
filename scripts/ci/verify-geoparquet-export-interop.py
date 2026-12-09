@@ -40,10 +40,21 @@ def check_pyarrow(path: Path, version: str, srid: int) -> list[str]:
     geo_version = json.loads(metadata.metadata[b"geo"])["version"]
     if geo_version != f"{version}.0":
         problems.append(f"geo version {geo_version}")
+    # read_table() types the column from the Arrow schema embedded in the footer, not the logical type.
+    extension = pq.read_table(path).schema.field("geometry").metadata or {}
     if version == "1.1":
         if logical_type.startswith("Geometry"):
             problems.append(f"1.1 file has logical type {logical_type}")
+        if b"ARROW:extension:name" in extension:
+            problems.append("1.1 file declares a GeoArrow geometry field")
         return problems
+    if extension.get(b"ARROW:extension:name") != b"geoarrow.wkb":
+        problems.append(f"read_table() geometry field metadata {extension}")
+    else:
+        crs = json.loads(extension[b"ARROW:extension:metadata"])["crs"]
+        crs_code = crs if srid == 4326 else crs.get("id", {}).get("code")
+        if crs_code != ("OGC:CRS84" if srid == 4326 else srid):
+            problems.append(f"read_table() geometry CRS {str(crs)[:80]}")
     expected_type = "Geometry(crs=)" if srid == 4326 else '"code":3857'
     if expected_type not in logical_type:
         problems.append(f"logical type {logical_type[:80]}")

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FileImport.Services;
@@ -49,6 +50,7 @@ public sealed class GeoParquetExportInteropTests
 
             await using var stream = File.OpenRead(path);
             AssertGeometryColumnType(ParquetGeospatialSchemaReader.Read(stream), version, srid);
+            AssertEmbeddedArrowGeometryField(stream, version, srid);
 
             var metadata = await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
             metadata.Srid.Should().Be(srid);
@@ -87,6 +89,7 @@ public sealed class GeoParquetExportInteropTests
 
             await using var stream = File.OpenRead(path);
             AssertGeometryColumnType(ParquetGeospatialSchemaReader.Read(stream), GeoParquetOutputVersion.V2_0, 3857);
+            AssertEmbeddedArrowGeometryField(stream, GeoParquetOutputVersion.V2_0, 3857);
             (await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None)).Srid.Should().Be(3857);
         }
         finally
@@ -127,6 +130,35 @@ public sealed class GeoParquetExportInteropTests
         else
         {
             GeoParquetCrsResolver.ResolveParquetCrs(column.Crs, fileMetadata: null).Srid.Should().Be(srid);
+        }
+    }
+
+    // Arrow readers take the column type from the Arrow schema embedded in the footer, so a 2.0
+    // geometry field must declare geoarrow.wkb there with the column's CRS.
+    private static void AssertEmbeddedArrowGeometryField(Stream stream, GeoParquetOutputVersion version, int srid)
+    {
+        stream.Position = 0;
+        using var reader = new ParquetSharp.Arrow.FileReader(stream, leaveOpen: true);
+        var metadata = reader.Schema.GetFieldByName("geometry").Metadata ?? new Dictionary<string, string>();
+        stream.Position = 0;
+        if (version == GeoParquetOutputVersion.V1_1)
+        {
+            metadata.Should().NotContainKey("ARROW:extension:name");
+            return;
+        }
+
+        metadata.Should().Contain("ARROW:extension:name", "geoarrow.wkb");
+        using var extension = JsonDocument.Parse(metadata["ARROW:extension:metadata"]);
+        var crs = extension.RootElement.GetProperty("crs");
+        if (srid == 4326)
+        {
+            crs.GetString().Should().Be("OGC:CRS84");
+            extension.RootElement.GetProperty("crs_type").GetString().Should().Be("authority_code");
+        }
+        else
+        {
+            crs.GetProperty("id").GetProperty("code").GetInt32().Should().Be(srid);
+            extension.RootElement.GetProperty("crs_type").GetString().Should().Be("projjson");
         }
     }
 

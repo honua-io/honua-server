@@ -402,8 +402,8 @@ public static partial class GeoParquetFeatureWriter
             schemaFields.Add(new Field(bboxColumnName, CreateBboxStructType(), nullable: true));
         }
 
-        var schema = new Schema(schemaFields, BuildGeoParquetMetadata(
-            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering, version));
+        var schema = WithGeoArrowGeometryField(new Schema(schemaFields, BuildGeoParquetMetadata(
+            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering, version)));
         return (schema, fieldsToInclude, objectIdFieldName, geometryColumnName, bboxColumnName);
     }
 

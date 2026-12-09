@@ -12,7 +12,9 @@ namespace Honua.Infrastructure.Services;
 // GeoParquet 2.0 stores geometry in a native Parquet GEOMETRY column. The encoder writes plain
 // BYTE_ARRAY WKB, so the footer is edited afterwards: the column gains the GEOMETRY logical type
 // carrying the same CRS as the `geo` metadata, every row group gains geospatial statistics, and the
-// byte-wise min/max statistics, which mean nothing for WKB, are dropped.
+// byte-wise min/max statistics, which mean nothing for WKB, are dropped. Arrow readers restore the
+// Arrow schema embedded in the footer ahead of the Parquet logical type, so the Arrow field declares
+// geoarrow.wkb with that CRS too; otherwise PyArrow reads the column as plain binary.
 public static partial class GeoParquetFeatureWriter
 {
     private const short FileSchema = 2;
@@ -25,6 +27,10 @@ public static partial class GeoParquetFeatureWriter
     private static readonly short[] ByteOrderStatisticsFields = [1, 2, 5, 6, 7, 8];
     private const short ColumnGeospatialStatistics = 17;
     private const int GeometryReadBatchRows = 1024;
+    private const string ArrowExtensionNameKey = "ARROW:extension:name";
+    private const string ArrowExtensionMetadataKey = "ARROW:extension:metadata";
+    private const string GeoArrowWkbExtensionName = "geoarrow.wkb";
+    private const string Crs84GeoArrowMetadata = @"{""crs"":""OGC:CRS84"",""crs_type"":""authority_code""}";
 
     private sealed record NativeGeometryColumn(string Name, string? Crs);
 
@@ -50,6 +56,26 @@ public static partial class GeoParquetFeatureWriter
         }
 
         ParquetFooter.Replace(parquet, footerStart, metadata);
+    }
+
+    private static Schema WithGeoArrowGeometryField(Schema schema)
+    {
+        if (NativeGeometryColumnOf(schema) is not { } column)
+        {
+            return schema;
+        }
+
+        var extensionMetadata = column.Crs is { } crs ? $@"{{""crs"":{crs},""crs_type"":""projjson""}}" : Crs84GeoArrowMetadata;
+        var fields = schema.FieldsList
+            .Select(field => field.Name == column.Name
+                ? new Field(field.Name, field.DataType, field.IsNullable,
+                [
+                    new(ArrowExtensionNameKey, GeoArrowWkbExtensionName),
+                    new(ArrowExtensionMetadataKey, extensionMetadata),
+                ])
+                : field)
+            .ToList();
+        return new Schema(fields, schema.Metadata);
     }
 
     private static NativeGeometryColumn? NativeGeometryColumnOf(Schema schema)
