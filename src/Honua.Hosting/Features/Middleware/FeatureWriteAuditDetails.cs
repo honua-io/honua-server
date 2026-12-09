@@ -92,8 +92,7 @@ internal static class FeatureWriteAuditDetails
             details["serviceNames"] = new JsonArray(layer.ServiceNames.Select(static name => (JsonNode?)name).ToArray());
         }
 
-        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorNameDetail, AuditActorIdentity.DisplayName(principal));
-        AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorSubjectDetail, AuditActorIdentity.Subject(principal));
+        AuditActorIdentity.AddTo(details, principal);
         return details.ToJsonString();
     }
 

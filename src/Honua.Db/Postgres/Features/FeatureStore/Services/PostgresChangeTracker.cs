@@ -30,6 +30,12 @@ internal sealed class PostgresChangeTracker : IChangeTracker
 
     public async Task<long> GetCompactedThroughGenerationAsync(CancellationToken cancellationToken = default)
     {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadCompactedThroughAsync(connection, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<long> ReadCompactedThroughAsync(NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
         const string sql = """
             SELECT COALESCE((
                 SELECT compacted_through
@@ -37,7 +43,6 @@ internal sealed class PostgresChangeTracker : IChangeTracker
                 WHERE singleton
             ), 0)::BIGINT
             """;
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         try
         {
@@ -69,6 +74,36 @@ internal sealed class PostgresChangeTracker : IChangeTracker
         await using var command = new NpgsqlCommand(sql, connection);
         var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
         return result is long generation ? generation : 0L;
+    }
+
+    // Bounded by the committed prefix, published here without waiting: writers commit out of generation
+    // order, so a visible change above it may still have an earlier, uncommitted one beneath it. Null when the
+    // prefix cannot be published, so tiles stay unaddressed rather than failing. Compaction deletes change rows up to compacted_through, so that floor
+    // keeps the value from falling back when a layer's newest row is compacted away.
+    public async Task<long?> GetLayerGenerationAsync(int layerId, CancellationToken cancellationToken = default)
+    {
+        const string sql = """
+            SELECT COALESCE(MAX(generation), 0)::BIGINT FROM honua.feature_changes
+            WHERE layer_id = $1 AND version_id IS NULL AND generation <= $2
+            """;
+
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        long horizon;
+        try
+        {
+            horizon = await FeatureChangePrefix.PublishAsync(connection, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException)
+        {
+            return null;
+        }
+
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue(NpgsqlDbType.Integer, layerId);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, horizon);
+        var newestChange = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as long? ?? 0L;
+        var compactedThrough = await ReadCompactedThroughAsync(connection, cancellationToken).ConfigureAwait(false);
+        return Math.Max(newestChange, Math.Min(compactedThrough, horizon));
     }
 
     public async Task<bool> HasLayerChangedSinceAsync(long sinceGeneration, int layerId, CancellationToken cancellationToken = default)

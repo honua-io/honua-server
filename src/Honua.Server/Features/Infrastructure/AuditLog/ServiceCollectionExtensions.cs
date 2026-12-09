@@ -33,10 +33,11 @@ internal static class AuditLogServiceCollectionExtensions
             }
 
             var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
-            return new PostgresAuditLog(
+            var sink = new PostgresAuditLog(
                 connectionProvider,
                 loggerFactory.CreateLogger<PostgresAuditLog>(),
                 chainKey: sp.GetService<AuditChainKeySnapshot>()?.Key ?? ReadOnlyMemory<byte>.Empty);
+            return new RequestTrackingAuditLog(sink, sp.GetRequiredService<RequestAuditRecords>());
         });
 
         return services;

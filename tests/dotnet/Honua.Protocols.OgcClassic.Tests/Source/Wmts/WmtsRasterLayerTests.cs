@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using System.Net;
 using System.Xml.Linq;
 using FluentAssertions;
@@ -31,6 +30,8 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
     private const int NonSpatialLayerIndex = 202;
     private const string RasterLayerName = "wmts_ortho";
     private const string NonSpatialTableName = "wmts_lookup";
+    private const string RasterWmtsLayerName = $"{WebAppFixture.TestServiceId}:{RasterLayerName}";
+    private const string NonSpatialWmtsLayerName = $"{WebAppFixture.TestServiceId}:{NonSpatialTableName}";
 
     private readonly WebAppFixture _fixture = new();
 
@@ -65,8 +66,8 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
             var layers = doc.Descendants(wmts + "Contents").Elements(wmts + "Layer")
                 .ToDictionary(el => el.Element(ows + "Identifier")!.Value, el => el, StringComparer.Ordinal);
 
-            var expectedId = RasterLayerIndex.ToString(CultureInfo.InvariantCulture);
-            var nonSpatialId = NonSpatialLayerIndex.ToString(CultureInfo.InvariantCulture);
+            const string expectedId = RasterWmtsLayerName;
+            const string nonSpatialId = NonSpatialWmtsLayerName;
 
             layers.Should().ContainKey(expectedId);
             layers.Should().NotContainKey(nonSpatialId);
@@ -98,7 +99,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
         {
             using var mercatorResp = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-                $"&LAYER={RasterLayerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+                $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
             mercatorResp.StatusCode.Should().Be(HttpStatusCode.OK, await mercatorResp.Content.ReadAsStringAsync());
             mercatorResp.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
 
@@ -110,7 +111,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
 
             using var crs84Resp = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-                $"&LAYER={RasterLayerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WorldCRS84Quad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+                $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WorldCRS84Quad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
             crs84Resp.StatusCode.Should().Be(HttpStatusCode.OK, await crs84Resp.Content.ReadAsStringAsync());
             crs84Resp.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
 
@@ -139,14 +140,14 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
         {
             using var nonSpatialResp = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-                $"&LAYER={NonSpatialLayerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+                $"&LAYER={NonSpatialWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
             nonSpatialResp.StatusCode.Should().Be(HttpStatusCode.BadRequest);
             (await nonSpatialResp.Content.ReadAsStringAsync()).Should().Contain("InvalidParameterValue");
 
             // Eastern hemisphere tile (col=1 at z=0 in WorldCRS84Quad) has no raster coverage.
             using var emptyTileResp = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-                $"&LAYER={RasterLayerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WorldCRS84Quad&TILEMATRIX=0&TILEROW=0&TILECOL=1");
+                $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WorldCRS84Quad&TILEMATRIX=0&TILEROW=0&TILECOL=1");
             emptyTileResp.StatusCode.Should().Be(HttpStatusCode.OK, await emptyTileResp.Content.ReadAsStringAsync());
             using var emptyBitmap = SKBitmap.Decode(await emptyTileResp.Content.ReadAsByteArrayAsync());
             emptyBitmap.Should().NotBeNull();
@@ -154,7 +155,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
 
             using var featureInfoResp = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0" +
-                $"&LAYER={RasterLayerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=10&J=10&INFOFORMAT=application/json");
+                $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=10&J=10&INFOFORMAT=application/json");
             featureInfoResp.StatusCode.Should().Be(HttpStatusCode.NotImplemented);
         }
         finally
@@ -187,7 +188,7 @@ public sealed class WmtsRasterLayerTests : IAsyncLifetime
 
             using var response = await fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0" +
-                $"&LAYER={RasterLayerIndex}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+                $"&LAYER={RasterWmtsLayerName}&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
             response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             (await response.Content.ReadAsByteArrayAsync()).Should().Equal(cogPng);
         }

@@ -9,6 +9,7 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.SharedCaching;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -219,7 +220,7 @@ internal static partial class FeatureServerEndpoints
             .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         public static readonly FrozenSet<string> Tiles =
-            new[] { "where", "time", "token" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+            new[] { "where", "time", "token", TileGeneration.QueryParameter }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
         public static readonly FrozenSet<string> H3Tiles =
             new[] { "where", "resolution", "token" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);

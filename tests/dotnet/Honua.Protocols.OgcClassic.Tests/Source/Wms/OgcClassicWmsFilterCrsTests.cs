@@ -71,7 +71,7 @@ public sealed class OgcClassicWmsFilterCrsTests : IAsyncLifetime
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&REQUEST=GetFeatureInfo&VERSION=1.3.0" +
             "&CRS=EPSG:3857&BBOX=-1000,-1000,1000,1000&WIDTH=10&HEIGHT=10" +
-            $"&LAYERS={WebAppFixture.TestLayerId}&QUERY_LAYERS={WebAppFixture.TestLayerId}" +
+            $"&LAYERS={WebAppFixture.TestOgcLayerName}&QUERY_LAYERS={WebAppFixture.TestOgcLayerName}" +
             $"&INFO_FORMAT=application/json&I=5&J=5&FILTER={Uri.EscapeDataString(filter)}");
         var content = await response.Content.ReadAsStringAsync();
 

@@ -62,6 +62,18 @@ public sealed class CapOutputCacheLifetimeAtCdnLifetimePolicyTests
 
     [UnitTest]
     [Operation(Operations.Cache)]
+    public async Task ServeResponseAsync_DocumentNamingATileGeneration_DoesNotStore()
+    {
+        var context = Request(ResponseCacheClass.MetadataDocument, new SharedCacheOptions());
+        SharedCacheResponse.MarkGenerationAddressed(context.HttpContext);
+
+        await new CapOutputCacheLifetimeAtCdnLifetimePolicy().ServeResponseAsync(context, CancellationToken.None);
+
+        context.AllowCacheStorage.Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Cache)]
     public async Task ServeResponseAsync_NoDeclaredClass_LeavesLifetime()
     {
         var context = new OutputCacheContext

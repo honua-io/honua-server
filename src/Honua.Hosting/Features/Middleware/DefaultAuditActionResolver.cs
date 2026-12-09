@@ -152,7 +152,40 @@ internal sealed class DefaultAuditActionResolver : IAuditActionResolver
         Add("DELETE", "/api/enrich/datasets/{id}",
             ControlPlane("enrich.dataset.delete", "enrichment-dataset"));
 
+        AddStudioContentRoutes(pairs);
+
         return pairs.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    // Studio maps and apps change outside the admin prefix; each content mutation is recorded with its actor
+    // and the request path that carries the draft, item or map id.
+    private static void AddStudioContentRoutes(Dictionary<string, AuditActionDescriptor> pairs)
+    {
+        void Add(string method, string pattern, AuditActionDescriptor descriptor)
+            => pairs[$"{method} {Normalize(pattern)}"] = descriptor;
+
+        Add("POST", "/api/v{version:apiVersion}/studio/maps/generate",
+            ControlPlane("studio.map.create", "studio-map"));
+        Add("POST", "/api/v{version:apiVersion}/studio/apps/generate",
+            ControlPlane("studio.app.create", "studio-app"));
+        Add("DELETE", "/api/v{version:apiVersion}/studio/{kind}/{id:guid}",
+            ControlPlane("studio.content.delete", "studio-content"));
+        Add("POST", "/api/v{version:apiVersion}/studio/package-drafts",
+            ControlPlane("studio.draft.create", "studio-draft"));
+        Add("PUT", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}",
+            ControlPlane("studio.draft.save", "studio-draft"));
+        Add("DELETE", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}",
+            ControlPlane("studio.draft.delete", "studio-draft"));
+        Add("POST", "/api/v{version:apiVersion}/studio/drafts/{draftId:guid}/revisions/{generation:long}/restore",
+            ControlPlane("studio.draft.restore", "studio-draft"));
+        Add("POST", "/api/v{version:apiVersion}/studio/package-drafts/{draftId:guid}/content-versions",
+            ControlPlane("studio.version.save", "studio-version"));
+        Add("POST", "/api/v{version:apiVersion}/studio/content-items/{itemId:guid}/versions/{versionId:guid}/reopen",
+            ControlPlane("studio.version.reopen", "studio-version"));
+        Add("POST", "/api/v{version:apiVersion}/studio/content-items/{itemId:guid}/versions/{versionId:guid}/publish-requests",
+            ControlPlane("studio.publish.request", "studio-content"));
+        Add("POST", "/api/v{version:apiVersion}/studio/content-items/{itemId:guid}/rollback-requests",
+            ControlPlane("studio.rollback.request", "studio-content"));
     }
 
     private static AuditActionDescriptor ControlPlane(string action, string resourceType) => new()

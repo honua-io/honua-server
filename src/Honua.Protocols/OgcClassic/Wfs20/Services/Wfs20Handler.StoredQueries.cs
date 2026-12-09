@@ -596,13 +596,10 @@ internal sealed partial class Wfs20Handler
     }
 
 
-    // Binds the feature namespaces declared in resource metadata, so qualified feature type
-    // names written as content resolve.
-    private static void WriteDeclaredNamespaces(XmlWriter writer, IEnumerable<WfsFeatureTypeDescriptor> descriptors)
+    // Binds the feature type namespaces, so qualified feature type names written as content resolve.
+    private static void WriteFeatureTypeNamespaces(XmlWriter writer, IEnumerable<WfsFeatureTypeDescriptor> descriptors)
     {
-        foreach (var descriptor in descriptors
-            .Where(static descriptor => descriptor.Declared.NamespacePrefix is not null)
-            .DistinctBy(static descriptor => descriptor.NamespacePrefix))
+        foreach (var descriptor in descriptors.DistinctBy(static descriptor => descriptor.NamespacePrefix))
         {
             writer.WriteAttributeString("xmlns", descriptor.NamespacePrefix, null, descriptor.NamespaceUri);
         }
@@ -617,7 +614,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteStartDocument();
             writer.WriteStartElement("wfs", "ListStoredQueriesResponse", Wfs20Utilities.WfsNamespace);
             writer.WriteAttributeString("xmlns", FeatureNamespacePrefix, null, FeatureNamespaceUri);
-            WriteDeclaredNamespaces(writer, descriptors);
+            WriteFeatureTypeNamespaces(writer, descriptors);
 
             writer.WriteStartElement("wfs", "StoredQuery", Wfs20Utilities.WfsNamespace);
             writer.WriteAttributeString("id", GetFeatureByIdStoredQueryId);
@@ -661,7 +658,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteAttributeString("xmlns", "fes", null, Wfs20Utilities.FesNamespace);
             writer.WriteAttributeString("xmlns", "xsd", null, "http://www.w3.org/2001/XMLSchema");
             writer.WriteAttributeString("xmlns", FeatureNamespacePrefix, null, FeatureNamespaceUri);
-            WriteDeclaredNamespaces(writer, descriptors);
+            WriteFeatureTypeNamespaces(writer, descriptors);
 
             if (includeBuiltIn)
             {
@@ -813,11 +810,9 @@ internal sealed partial class Wfs20Handler
         string featureId)
     {
         var trimmedFeatureId = featureId.Trim();
-        var lastDot = trimmedFeatureId.LastIndexOf('.');
-        if (lastDot > 0)
+        if (trimmedFeatureId.Contains('.', StringComparison.Ordinal))
         {
-            var typeName = trimmedFeatureId[..lastDot];
-            return descriptors.FirstOrDefault(descriptor => MatchesRequestedType(descriptor, typeName));
+            return FindFeatureIdOwner(descriptors, trimmedFeatureId);
         }
 
         return descriptors.Count == 1

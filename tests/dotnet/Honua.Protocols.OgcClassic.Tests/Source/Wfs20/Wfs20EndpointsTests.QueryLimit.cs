@@ -19,7 +19,7 @@ public sealed partial class Wfs20EndpointsTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_Post_GetFeature_OverTheQueryLimit_ReturnsExceptionReport()
     {
-        var queries = string.Concat(Enumerable.Repeat("""<wfs:Query typeNames="pub-layer-0" />""", OverLimitQueries));
+        var queries = string.Concat(Enumerable.Repeat("""<wfs:Query typeNames="Test_Layer" />""", OverLimitQueries));
         var requestBody = $"""
             <wfs:GetFeature service="WFS" version="2.0.0" xmlns:wfs="http://www.opengis.net/wfs/2.0">{queries}</wfs:GetFeature>
             """;
@@ -36,7 +36,7 @@ public sealed partial class Wfs20EndpointsTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_KvpMultiQueryOverTheQueryLimit_ReturnsExceptionReport()
     {
-        var typeNames = string.Join(',', Enumerable.Repeat("pub-layer-0", OverLimitQueries));
+        var typeNames = string.Join(',', Enumerable.Repeat("Test_Layer", OverLimitQueries));
         var filters = Uri.EscapeDataString(string.Join(';', Enumerable.Repeat("name='missing'", OverLimitQueries)));
 
         var response = await _fixture.Client.GetAsync(

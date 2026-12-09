@@ -22,6 +22,8 @@ internal static partial class VectorTileExecution
 {
     private const string MvtContentType = "application/vnd.mapbox-vector-tile";
 
+    internal const string EncodingStrategyHeader = "Honua-Tile-Strategy";
+
     internal static FeatureQuery CreateQuery(
         int spatialReferenceSrid,
         string? where = null,
@@ -163,6 +165,12 @@ internal static partial class VectorTileExecution
             }
 
             response.Activity?.SetTag("honua.tile.bytes", tileData.Length);
+            if (tileData.EncodingStrategy is { } strategy)
+            {
+                response.HttpContext.Response.Headers[EncodingStrategyHeader] = strategy;
+                response.Activity?.SetTag("honua.tile.strategy", strategy);
+            }
+
             return new PooledTileContentResult(tileData, MvtContentType);
         }
         catch

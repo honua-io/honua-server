@@ -25,12 +25,9 @@ internal sealed class SharedCachePurgeBacked
     public SharedCacheLifetime FeatureQuery { get; set; } =
         new() { MaxAgeSeconds = 0, SharedMaxAgeSeconds = 300, StaleWhileRevalidateSeconds = 30 };
 
-    internal bool Configured => AllLayers || Layers.Count > 0;
-
-    // How long a CDN may still hold a copy stored with a purge-backed lifetime, including stale-while-revalidate.
-    internal TimeSpan LongestSharedLifetime => TimeSpan.FromSeconds(Math.Max(
+    internal int LongestSharedLifetimeSeconds => Math.Max(
         Math.Max(0, Tile.SharedMaxAgeSeconds) + Math.Max(0, Tile.StaleWhileRevalidateSeconds),
-        Math.Max(0, FeatureQuery.SharedMaxAgeSeconds) + Math.Max(0, FeatureQuery.StaleWhileRevalidateSeconds)));
+        Math.Max(0, FeatureQuery.SharedMaxAgeSeconds) + Math.Max(0, FeatureQuery.StaleWhileRevalidateSeconds));
 
     // The share of the monthly budget kept back, rounded up so that a small limit still keeps one.
     internal static int BudgetReserve(int monthlyLimit)

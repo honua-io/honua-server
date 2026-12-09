@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 [Protocol(TestProtocols.Wfs20)]
 public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
 {
-    private const string TypeName = "pub-layer-0";
+    private const string TypeName = "Test_Layer";
     private const string LaeaEuropeUrn = "urn:ogc:def:crs:EPSG::3035";
     private const double LaeaNorthing = 3210000;
     private const double LaeaEasting = 4321000;
@@ -108,16 +108,16 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
             : ("http://www.opengis.net/wfs", "http://www.opengis.net/gml");
         var transaction = $$"""
             <wfs:Transaction service="WFS" version="{{version}}"
-                xmlns:wfs="{{wfsNamespace}}" xmlns:gml="{{gmlNamespace}}" xmlns:honua="http://honua.io/wfs">
+                xmlns:wfs="{{wfsNamespace}}" xmlns:gml="{{gmlNamespace}}" xmlns:test="http://honua.io/wfs/test">
               <wfs:Insert>
-                <honua:{{TypeName}}>
-                  <honua:name>{{name}}</honua:name>
-                  <honua:shape>
+                <test:{{TypeName}}>
+                  <test:name>{{name}}</test:name>
+                  <test:shape>
                     <gml:Point srsName="{{LaeaEuropeUrn}}">
                       <gml:pos>{{LaeaNorthing.ToString(CultureInfo.InvariantCulture)}} {{LaeaEasting.ToString(CultureInfo.InvariantCulture)}}</gml:pos>
                     </gml:Point>
-                  </honua:shape>
-                </honua:{{TypeName}}>
+                  </test:shape>
+                </test:{{TypeName}}>
               </wfs:Insert>
             </wfs:Transaction>
             """;
@@ -125,7 +125,7 @@ public sealed class Wfs20NorthingFirstAxisOrderTests : IAsyncLifetime
         var response = await _fixture.Client.PostAsync("/wfs", content);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
-        var match = Regex.Match(body, $"\"(?<id>{Regex.Escape(TypeName)}\\.\\d+)\"", RegexOptions.CultureInvariant);
+        var match = Regex.Match(body, $"\"(?<id>{Regex.Escape(WebAppFixture.TestServiceId + "." + TypeName)}\\.\\d+)\"", RegexOptions.CultureInvariant);
         match.Success.Should().BeTrue(body);
         return match.Groups["id"].Value;
     }

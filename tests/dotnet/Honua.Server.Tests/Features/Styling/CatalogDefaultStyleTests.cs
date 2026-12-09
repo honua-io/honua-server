@@ -27,6 +27,7 @@ namespace Honua.Server.Tests.Features.Styling;
 public sealed class CatalogDefaultStyleTests : IAsyncLifetime
 {
     private const int LayerId = 1;
+    private const string OgcLayerName = $"{WebAppFixture.TestServiceId}:Related_Test_Layer_1";
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
@@ -156,7 +157,7 @@ public sealed class CatalogDefaultStyleTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
     public Task WmsGetMap_CatalogPromotionAndEdit_RendersCurrentStyle() => RenderAsync(
-        "/ogc/services/test/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&LAYERS=1&STYLES=&CRS=CRS:84&BBOX=-123,37,-122,38&WIDTH=256&HEIGHT=256");
+        "/ogc/services/test/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&LAYERS=" + OgcLayerName + "&STYLES=&CRS=CRS:84&BBOX=-123,37,-122,38&WIDTH=256&HEIGHT=256");
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wms13)]
@@ -164,7 +165,7 @@ public sealed class CatalogDefaultStyleTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wms13, "GetLegendGraphic")]
     [Endpoint("GET /ogc/services/{serviceId}/wms")]
     public Task WmsLegend_CatalogPromotionAndEdit_RendersCurrentStyle() => RenderAsync(
-        "/ogc/services/test/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=1&STYLE=default");
+        "/ogc/services/test/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=" + OgcLayerName + "&STYLE=default");
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wmts10)]
@@ -172,7 +173,7 @@ public sealed class CatalogDefaultStyleTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wmts10, "GetTile")]
     [Endpoint("GET /ogc/services/{serviceId}/wmts")]
     public Task WmtsTile_CatalogPromotionAndEdit_RendersCurrentStyle() => RenderAsync(
-        "/ogc/services/test/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&FORMAT=image/png&LAYER=1&STYLE=default&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
+        "/ogc/services/test/wmts?SERVICE=WMTS&VERSION=1.0.0&REQUEST=GetTile&FORMAT=image/png&LAYER=" + OgcLayerName + "&STYLE=default&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0");
 
     [IntegrationTest]
     [Protocol(TestProtocols.StaticMap)]

@@ -1841,7 +1841,7 @@ app.MapAdminStyleSuggestionEndpoints();
 app.MapAdminSldStyleEndpoints();
 
 // Configure admin alerting zone/rule endpoints
-var geofenceAlertsEnabled = CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "alerts.geofence");
+var geofenceAlertsEnabled = Honua.Alerts.GeofenceAlertsCapability.IsEnabled(builder.Configuration);
 if (geofenceAlertsEnabled)
 {
     app.MapAlertAdminEndpoints();

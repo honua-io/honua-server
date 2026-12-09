@@ -41,7 +41,7 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
         metadata.Capabilities.Should().Be("TilesOnly");
         metadata.Type.Should().Be("indexedVector");
         metadata.ExportTilesAllowed.Should().BeFalse();
-        metadata.Tiles.Should().ContainSingle().Which.Should().Be("tile/{z}/{y}/{x}.pbf");
+        metadata.Tiles.Should().ContainSingle().Which.Should().MatchRegex(@"^tile/\{z\}/\{y\}/\{x\}\.pbf\?g=\d+-\d+$");
         metadata.DefaultStyles.Should().Be("resources/styles");
         metadata.TileMap.Should().Be("tilemap");
 

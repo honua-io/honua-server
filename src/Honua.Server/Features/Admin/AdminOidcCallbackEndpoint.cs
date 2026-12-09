@@ -43,7 +43,10 @@ internal sealed partial class AdminOidcCallbackEndpoint(
 
         if (pending is null || !IsAllowedReturnPath(pending.ReturnTo))
         {
-            return FailurePage("The sign-in attempt expired or was started in another browser.", errorCode: null);
+            const string expired = "The sign-in attempt expired or was started in another browser.";
+            await AdminSignInAudit.RecordAsync(context, AdminSignInOutcome.Failure(pending?.ProviderKey, expired))
+                .ConfigureAwait(false);
+            return FailurePage(expired, errorCode: null);
         }
 
         var request = new AdminAuthTokenRequest
@@ -54,9 +57,12 @@ internal sealed partial class AdminOidcCallbackEndpoint(
         };
         var result = await AdminAuthEndpoints.HandleRequestToken(
             pending.ProviderKey, request, context, oidcOptions, sessionStore, clients, logger).ConfigureAwait(false);
-        return result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status204NoContent }
-            ? TypedResults.LocalRedirect(pending.ReturnTo)
-            : result;
+        var signedIn = result is IStatusCodeHttpResult { StatusCode: StatusCodes.Status204NoContent };
+        await AdminSignInAudit.RecordAsync(context, signedIn
+                ? AdminSignInOutcome.Success(pending.ProviderKey)
+                : AdminSignInOutcome.Failure(pending.ProviderKey, "The identity provider's response was not accepted."))
+            .ConfigureAwait(false);
+        return signedIn ? TypedResults.LocalRedirect(pending.ReturnTo) : result;
     }
 
     // The identity provider returns the browser here after sign-out (Public:BaseUrl + /admin is the registered
@@ -85,6 +91,10 @@ internal sealed partial class AdminOidcCallbackEndpoint(
             await sessionStore.RemovePendingSessionAsync(pendingId, context.RequestAborted).ConfigureAwait(false);
             AdminAuthEndpoints.DeleteCookie(context.Response, AdminAuthSessionStore.PendingSessionCookieName);
         }
+
+        await AdminSignInAudit.RecordAsync(context, AdminSignInOutcome.Failure(
+                ownAttempt ? pending!.ProviderKey : null, $"The identity provider returned {errorCode}."))
+            .ConfigureAwait(false);
 
         return FailurePage("The identity provider refused the sign-in request.", errorCode);
     }

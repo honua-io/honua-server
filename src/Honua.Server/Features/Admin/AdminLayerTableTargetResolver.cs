@@ -29,7 +29,7 @@ internal static class AdminLayerTableTargetResolver
         }
 
         var mapping = TryMap(resource, binding);
-        if (mapping is null || IsManagedFeatureStore(mapping))
+        if (mapping is null || mapping.IsManagedFeatureTable)
         {
             return new(null, $"Layer {storageLayerId} keeps its features in the managed feature store, which has no table of its own.");
         }
@@ -61,11 +61,6 @@ internal static class AdminLayerTableTargetResolver
             return null;
         }
     }
-
-    public static bool IsManagedFeatureStore(FeatureStorageMapping mapping)
-        => FeatureStorageMapping.ManagedFeaturesTableName.Equals(mapping.TableName, StringComparison.OrdinalIgnoreCase)
-           && string.Equals(mapping.AttributesColumn, "attributes", StringComparison.OrdinalIgnoreCase)
-           && string.Equals(mapping.LayerDiscriminatorColumn, "layer_id", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsServerDatabase(MetadataV2Connection? connection, MetadataV2StorageBinding binding)
         => connection is { Type: MetadataV2ConnectionType.Managed }

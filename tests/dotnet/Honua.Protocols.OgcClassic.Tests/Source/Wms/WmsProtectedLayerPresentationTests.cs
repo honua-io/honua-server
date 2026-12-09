@@ -15,14 +15,15 @@ using Honua.TestKit.Infrastructure;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
 
-// A service with one open layer (0) and one role-restricted layer (1). By default the restricted
+// A service with one open layer and one role-restricted layer. By default the restricted
 // layer is hidden from callers who cannot read it; the per-service challenge option names it in
 // capabilities and answers requests for it with 401/403 instead of "not defined".
 [Collection("Database")]
 public sealed class WmsProtectedLayerPresentationTests : OgcClassicAuthorizationProofTestBase
 {
-    private const string OpenLayer = "0";
-    private const string ProtectedLayer = "1";
+    private const string OpenLayer = WebAppFixture.TestOgcLayerName;
+    private const string ProtectedLayer = $"{WebAppFixture.TestServiceId}:Related_Test_Layer_1";
+    private const int ProtectedLayerId = 1;
     private const string Endpoint = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0";
     private const string GetMapQuery =
         "&REQUEST=GetMap&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&FORMAT=image/png&LAYERS=";
@@ -68,8 +69,8 @@ public sealed class WmsProtectedLayerPresentationTests : OgcClassicAuthorization
     [IntegrationTheory]
     [InlineData(GetMapQuery + ProtectedLayer)]
     [InlineData(GetMapQuery + OpenLayer + "," + ProtectedLayer)]
-    [InlineData("&REQUEST=GetFeatureInfo&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&LAYERS=0&QUERY_LAYERS=1&INFO_FORMAT=text/plain&I=1&J=1")]
-    [InlineData("&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=1")]
+    [InlineData("&REQUEST=GetFeatureInfo&BBOX=-90,-180,90,180&CRS=EPSG:4326&WIDTH=64&HEIGHT=64&STYLES=&LAYERS=" + OpenLayer + "&QUERY_LAYERS=" + ProtectedLayer + "&INFO_FORMAT=text/plain&I=1&J=1")]
+    [InlineData("&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=" + ProtectedLayer)]
     [Protocol(TestProtocols.Wms13)]
     [Operation(Operations.SecurityTesting)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
@@ -105,7 +106,7 @@ public sealed class WmsProtectedLayerPresentationTests : OgcClassicAuthorization
 
     [IntegrationTheory]
     [InlineData(GetMapQuery + OpenLayer + "&QUERY_LAYERS=" + ProtectedLayer)]
-    [InlineData("&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=0&LAYERS=1")]
+    [InlineData("&REQUEST=GetLegendGraphic&FORMAT=image/png&LAYER=" + OpenLayer + "&LAYERS=" + ProtectedLayer)]
     [Protocol(TestProtocols.Wms13)]
     [Operation(Operations.SecurityTesting)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
@@ -197,7 +198,7 @@ public sealed class WmsProtectedLayerPresentationTests : OgcClassicAuthorization
             WebAppFixture.TestServiceId,
             accessPolicy: new AccessPolicy { AllowAnonymous = true, AllowAnonymousWrite = false });
         Fixture.UpdateV2ResourceMetadata(
-            int.Parse(ProtectedLayer, System.Globalization.CultureInfo.InvariantCulture),
+            ProtectedLayerId,
             accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowAnonymousWrite = false, AllowedRoles = [ViewerRole] });
         if (mode is null)
         {

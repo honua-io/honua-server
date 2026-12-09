@@ -1041,7 +1041,7 @@ internal static partial class WmtsRequestHandlers
             queryResult.Items,
             new WmtsFeatureInfoFormatOptions
             {
-                LayerName = GetWmsLayerName(layer.Resource, layer.Publication),
+                LayerName = layer.Identifier,
                 HiddenFields = layer.Resource.HiddenSchemaFieldNames(),
                 InfoFormat = infoFormat,
                 Limit = remaining
@@ -1050,7 +1050,8 @@ internal static partial class WmtsRequestHandlers
 
     private static WmtsLayer[] ResolveWmtsLayers(MetadataV2GraphSnapshot snapshot, MetadataV2Service service, HttpContext context)
     {
-        var byResource = new Dictionary<string, WmtsLayer>(StringComparer.Ordinal);
+        var byIdentifier = new Dictionary<string, WmtsLayer>(StringComparer.Ordinal);
+        var layerNames = OgcLayerName.ForService(snapshot, service);
         foreach (var publication in snapshot.Index.PublicationsByService[service.Metadata.Id])
         {
             var resource = snapshot.ResolveResource(publication);
@@ -1067,22 +1068,19 @@ internal static partial class WmtsRequestHandlers
                 continue;
             }
 
-            var identifier = publication.LayerIndex.HasValue
-                ? publication.LayerIndex.Value.ToString(CultureInfo.InvariantCulture)
-                : publication.ServiceLocalId ?? publication.Metadata.Name ?? routableResource.Metadata.Name;
-
+            var identifier = layerNames[publication.Metadata.Id].Qualified;
             var candidate = new WmtsLayer(routableResource, publication, storageLayerId.Value, identifier)
             {
                 Snapshot = snapshot
             };
-            if (!byResource.TryGetValue(routableResource.Metadata.Id, out var existing) ||
+            if (!byIdentifier.TryGetValue(identifier, out var existing) ||
                 (publication.IsPrimary && !existing.Publication.IsPrimary))
             {
-                byResource[routableResource.Metadata.Id] = candidate;
+                byIdentifier[identifier] = candidate;
             }
         }
 
-        return byResource.Values
+        return byIdentifier.Values
             .OrderBy(static l => l.StorageLayerId)
             .ToArray();
     }
@@ -1160,39 +1158,21 @@ internal static partial class WmtsRequestHandlers
         { Resource = layer.Resource };
     }
 
-    private static bool TryResolveWmtsLayer(IReadOnlyList<WmtsLayer> layers, string layerIdOrName, out WmtsLayer layer)
+    private static bool TryResolveWmtsLayer(IReadOnlyList<WmtsLayer> layers, string layerName, out WmtsLayer layer)
     {
         layer = default;
-        if (string.IsNullOrWhiteSpace(layerIdOrName))
+        if (string.IsNullOrWhiteSpace(layerName))
         {
             return false;
         }
 
         // Restrict matching to renderable layers (geometry or raster); non-spatial publications
         // cannot produce a tile and must not be addressable through WMTS.
-        var candidates = layers.Where(l => OgcClassicRasterSupport.IsRenderableResource(l.Resource)).ToArray();
-        if (int.TryParse(layerIdOrName, NumberStyles.Integer, CultureInfo.InvariantCulture, out var layerId))
+        layer = layers.FirstOrDefault(l =>
+            OgcClassicRasterSupport.IsRenderableResource(l.Resource) &&
+            string.Equals(l.Identifier, layerName, StringComparison.Ordinal));
+        if (layer.Resource is not null)
         {
-            // Numeric LAYER values address the publication's protocol-facing index (the
-            // legacy "layer id" callers know about). Fall back to the storage layer id so
-            // graphs that don't carry an integer protocol-facing index still resolve.
-            var byNumeric = candidates.FirstOrDefault(l =>
-                (l.Publication.LayerIndex.HasValue && l.Publication.LayerIndex.Value == layerId)
-                || l.StorageLayerId == layerId);
-            if (byNumeric.Resource is not null)
-            {
-                layer = byNumeric;
-                return true;
-            }
-        }
-
-        var byName = candidates.FirstOrDefault(l =>
-            string.Equals(l.Identifier, layerIdOrName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(l.Resource.Metadata.Name, layerIdOrName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(GetWmsLayerName(l.Resource, l.Publication), layerIdOrName, StringComparison.OrdinalIgnoreCase));
-        if (byName.Resource is not null)
-        {
-            layer = byName;
             return true;
         }
 
@@ -1489,6 +1469,7 @@ internal static partial class WmtsRequestHandlers
             foreach (var layer in visibleLayers)
             {
                 var layerId = layer.Identifier;
+                var layerPath = Uri.EscapeDataString(layerId);
                 var isQueryable = IsWmtsLayerQueryable(layer);
                 MetadataV2TemporalRange? layerTemporalRange = wmtsTemporalRanges.TryGetValue(layer.StorageLayerId, out var fetchedRange)
                     ? fetchedRange
@@ -1507,10 +1488,10 @@ internal static partial class WmtsRequestHandlers
                 // WebMapTileServiceImageryProvider, so the advertised template was
                 // unusable even though the route itself is positional and
                 // case-insensitive. Only the advertised name changes here.
-                var tileTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerId}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png{dimensionTemplateSuffix}");
-                var featureInfoTextTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerId}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.txt{dimensionTemplateSuffix}");
-                var featureInfoJsonTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerId}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.json{dimensionTemplateSuffix}");
-                var legendHref = BaseUrlResolver.PreserveToken(request, $"{wmtsEndpoint[..^"WMTS".Length]}WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER={Uri.EscapeDataString(GetServiceLayerIdentifier(layer.Publication) ?? string.Empty)}&STYLE=default&FORMAT=image/png{legendDimensionSuffix}");
+                var tileTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}.png{dimensionTemplateSuffix}");
+                var featureInfoTextTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.txt{dimensionTemplateSuffix}");
+                var featureInfoJsonTemplate = BaseUrlResolver.PreserveToken(request, $"{wmtsRestEndpoint}/{layerPath}/{{Style}}/{{TileMatrixSet}}/{{TileMatrix}}/{{TileRow}}/{{TileCol}}/{{J}}/{{I}}.json{dimensionTemplateSuffix}");
+                var legendHref = BaseUrlResolver.PreserveToken(request, $"{wmtsEndpoint[..^"WMTS".Length]}WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER={layerPath}&STYLE=default&FORMAT=image/png{legendDimensionSuffix}");
 
                 sb.AppendLine("    <Layer>");
                 var descriptive = DescriptiveMetadataResolver.ForDataset(graph, new(layer.Resource, authoredService, layer.Publication));

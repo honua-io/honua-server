@@ -93,6 +93,17 @@ public sealed class OperateStatusEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/operate/status")]
+    public async Task GetStatus_AlertsEnabled_MatchesWhetherTheAlertListIsServed()
+    {
+        using var status = JsonDocument.Parse(await (await _client.GetAsync("/api/v1/operate/status")).Content.ReadAsStringAsync());
+        var alerts = status.RootElement.GetProperty("domains").GetProperty("alerts");
+        var alertList = await _client.GetAsync("/api/v1/admin/observability/alerts");
+
+        alerts.GetProperty("enabled").GetBoolean().Should().Be(alertList.StatusCode != HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/operate/status")]
     public async Task GetStatus_WithoutAuth_IsUnauthorized()
     {
         using var anonymous = _fixture.CreateClient();
