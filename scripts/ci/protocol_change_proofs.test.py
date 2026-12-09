@@ -73,14 +73,18 @@ class ReplayTests(unittest.TestCase):
         self.assertIn("gdal_ogr/test_wfs_query.py", proofs.python_tests)
         self.assertTrue(proofs.serving_smoke)
 
-    def test_pr_10800_affected_shard_selection_runs_both_admin_shards_within_the_cap(self):
+    def test_pr_10800_runs_both_admin_shards_on_top_of_the_capped_test_owners(self):
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts/ci/compute-affected-shards.py"),
              "--changed-files", str(REPLAY), "--cap", "6", "--time-budget"],
             cwd=ROOT, check=True, capture_output=True, text=True)
         selection = json.loads(result.stdout)
         self.assertEqual(selection["shards"][:2], ADMIN_SHARDS)
-        self.assertLessEqual(len(selection["shards"]), 6)
+        capped = selection["shards"][2:]
+        self.assertEqual(len(capped), 6)
+        ranked = {entry["name"]: entry for entry in selection["selected"]}
+        self.assertTrue(all(ranked[name]["test_class_hits"] for name in capped),
+                        "protocol proofs must not displace shards that own changed tests")
         self.assertEqual(selection["protocol_proofs"], ADMIN_SHARDS)
 
 

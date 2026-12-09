@@ -629,7 +629,8 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
 
 def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
                      inputs: SelectionInputs) -> dict[str, Any]:
-    selected = ranked[:inputs.cap]
+    limit = selection_limit(ranked, inputs.cap)
+    selected = ranked[:limit]
     return {
         "contract": CONTRACT,
         "skip": not selected,
@@ -648,11 +649,16 @@ def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
         "candidate_count": len(ranked),
         "selected": selected,
         "shards": [entry["name"] for entry in selected],
-        "dropped": [entry["name"] for entry in ranked[inputs.cap:]],
+        "dropped": [entry["name"] for entry in ranked[limit:]],
         "time_budget": None,
         "deferred_to_trunk": [],
         **time_budget.projected_minutes(selected),
     }
+
+
+def selection_limit(ranked: Sequence[dict[str, Any]], cap: int) -> int:
+    """Protocol change proofs run on top of the cap, so they never displace owners of changed tests."""
+    return cap + sum(1 for entry in ranked if entry["protocol_required"])
 
 
 def select(config: dict[str, Any], changed_files: Sequence[str],
@@ -660,7 +666,7 @@ def select(config: dict[str, Any], changed_files: Sequence[str],
     """Pure selection. Every I/O-bound input is already resolved by the caller."""
     ranked, reason = ranked_candidates(config, changed_files, inputs)
     result = selection_result(ranked, changed_files, inputs)
-    result["reason"] = reason if ranked[:inputs.cap] else "no_shards_selected"
+    result["reason"] = reason if result["selected"] else "no_shards_selected"
     return result
 
 
@@ -784,7 +790,7 @@ def render_summary(result: dict[str, Any]) -> str:
         f"`{result['project_scope']}`, test ownership `{result['test_ownership']}`",
         f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, "
         f"selected `{len(result['shards'])}`",
-        "- Protocol change proofs ranked first: "
+        "- Protocol change proofs, run on top of the cap: "
         + (", ".join(f"`{name}`" for name in result.get("protocol_proofs") or []) or "none"),
         f"- Projected cost: `{result['projected_runner_minutes']}` runner-minutes, "
         f"`{result['projected_wall_clock_minutes']}` min wall clock (parallel)",
@@ -911,7 +917,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                              tuple(proofs.server_shards))
     result = select(config, changed_files, inputs)
     if budget:
-        result = apply_time_budget(result, args.cap, budget)
+        result = apply_time_budget(result, selection_limit(result["selected"], args.cap), budget)
     return emit(result, config, args)
 
 
