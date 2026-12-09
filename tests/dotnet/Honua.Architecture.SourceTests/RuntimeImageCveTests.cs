@@ -68,13 +68,6 @@ public sealed class RuntimeImageCveTests
             "if [ \"${HONUA_INCLUDE_SQLSERVER:-false}\" = true ] || { [ \"${HONUA_STORE_PROFILE:-postgis}\" = full ] && [ \"${HONUA_INCLUDE_SQLSERVER:-true}\" != false ]; }; then";
         const string rdsCaPin =
             "90a6f1a7978a1b1b096dca6c57511ca48d3b8cf052f8e704baf358f34ea2f21b  /tmp/rds-ca.pem";
-        const string securityIndexCacheKey =
-            "ADD https://security.ubuntu.com/ubuntu/dists/resolute-security/InRelease /tmp/resolute-security.InRelease\n";
-
-        jit.Should().Contain(securityIndexCacheKey,
-            "a cached JIT cut would keep a libc the security archive has already fixed");
-        aot.Should().Contain(securityIndexCacheKey,
-            "a cached AOT cut would keep a libc the security archive has already fixed");
 
         jit.Should().Contain("sh docker/runtime/cut-rootfs.sh /rootfs &&",
             "the JIT image recuts the aspnet-extra slice set");
@@ -99,6 +92,23 @@ public sealed class RuntimeImageCveTests
         cut.Should().Contain("runtime-deps) extra_slices=\"\" ;;");
         cut.Should().Contain("cut-rootfs-retry.sh");
         retry.Should().Contain("--generate-dpkg-status");
+    }
+
+    [ArchitectureTest]
+    public void ServingImages_KeyTheRootfsCutOnTheSecurityPocketIndexes()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        foreach (var relativePath in new[] { "Dockerfile", "docker/Dockerfile.aot" })
+        {
+            var dockerfile = File.ReadAllText(Path.Join(repositoryRoot, relativePath)).ReplaceLineEndings("\n");
+            var cutStage = dockerfile[dockerfile.IndexOf("AS chiseled-rootfs\n", StringComparison.Ordinal)..];
+            cutStage = cutStage[..cutStage.IndexOf("sh docker/runtime/cut-rootfs.sh", StringComparison.Ordinal)];
+
+            cutStage.Should().Contain("ADD https://archive.ubuntu.com/ubuntu/dists/resolute-security/InRelease ",
+                $"a cached amd64 cut in {relativePath} would keep a libc the security archive has already fixed");
+            cutStage.Should().Contain("ADD https://ports.ubuntu.com/ubuntu-ports/dists/resolute-security/InRelease ",
+                $"a cached arm64 cut in {relativePath} would keep a libc the security archive has already fixed");
+        }
     }
 
     [ArchitectureTest]

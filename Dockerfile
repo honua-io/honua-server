@@ -26,9 +26,10 @@ ARG HONUA_STORE_PROFILE
 ARG HONUA_INCLUDE_SQLSERVER
 WORKDIR /src
 COPY docker/runtime/cut-rootfs*.sh docker/runtime/
-# The security pocket index is part of the cut's cache key, so a registry-cached cut
-# never outlives an Ubuntu security update.
-ADD https://security.ubuntu.com/ubuntu/dists/resolute-security/InRelease /tmp/resolute-security.InRelease
+# The security pocket indexes Chisel reads (archive for amd64, ports for arm64) are part of
+# the cut's cache key, so a registry-cached cut is redone when Ubuntu publishes a security update.
+ADD https://archive.ubuntu.com/ubuntu/dists/resolute-security/InRelease /tmp/archive-security.InRelease
+ADD https://ports.ubuntu.com/ubuntu-ports/dists/resolute-security/InRelease /tmp/ports-security.InRelease
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates file && \
     sh docker/runtime/cut-rootfs.sh /rootfs && \
