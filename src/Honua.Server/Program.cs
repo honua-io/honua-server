@@ -1603,7 +1603,7 @@ if (mcpSurfaceEnabled)
 // A presented API key that does not authenticate (revoked, unknown, or refused for this origin) is
 // answered 401 like an invalid bearer, even on routes that allow anonymous callers, after audit and
 // before tenant routing.
-app.UseWhen(PresentedApiKeyRejection.HasRejection, static rejectedKey => rejectedKey.UsePresentedApiKeyRejection());
+app.UsePresentedApiKeyRejection();
 
 // Invalid Esri portal tokens are metered here, before tenant routing or status checks can end the
 // request; the GeoServices 498 is written later so the response keeps its protocol shape.

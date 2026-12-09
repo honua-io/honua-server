@@ -13,14 +13,11 @@ public static class PresentedApiKeyRejection
 {
     private static readonly object RejectedKey = new();
 
-    /// <summary>True when the request presented an API key that did not authenticate and no other credential did.</summary>
-    public static bool HasRejection(HttpContext context)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        return context.Items.TryGetValue(RejectedKey, out var rejected)
+    // The request presented an API key that did not authenticate and no other credential did.
+    private static bool HasRejection(HttpContext context)
+        => context.Items.TryGetValue(RejectedKey, out var rejected)
             && rejected is true
             && context.User.Identity?.IsAuthenticated != true;
-    }
 
     /// <summary>Answers a rejected API key with the API-key scheme's 401 challenge.</summary>
     public static IApplicationBuilder UsePresentedApiKeyRejection(this IApplicationBuilder app)

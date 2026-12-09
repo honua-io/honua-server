@@ -69,7 +69,7 @@ internal sealed class ApiKeyAuthenticationHandler(
             _dependencies,
             Logger,
             Context.RequestAborted);
-        if (explicitKey && validation.Rejection is ApiKeyRejection.InvalidKey or ApiKeyRejection.RequestNotPermitted)
+        if (explicitKey && validation.Rejection is not ApiKeyRejection.None)
         {
             PresentedApiKeyRejection.MarkRejected(Context);
         }

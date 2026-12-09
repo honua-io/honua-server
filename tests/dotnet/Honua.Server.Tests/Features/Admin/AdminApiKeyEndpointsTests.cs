@@ -134,7 +134,8 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
             using var keyClient = CreateApiKeyClient(key);
             using var rest = await keyClient.GetAsync("/ogc/features/collections");
             AssertApiKeyChallenge(rest);
-            using var mcp = await keyClient.SendAsync(McpToolsListRequest());
+            using var toolsList = McpToolsListRequest();
+            using var mcp = await keyClient.SendAsync(toolsList);
             AssertApiKeyChallenge(mcp);
         }
     }
