@@ -63,19 +63,45 @@ internal sealed class PostgresImportedTableDeletionService(
             return target with { Outcome = ImportedTableDeletionOutcome.NotImported };
         }
 
+        if (await ReadUseAsync(transaction, table, cancellationToken).ConfigureAwait(false) is { } use)
+        {
+            return target with
+            {
+                Outcome = ImportedTableDeletionOutcome.InUse,
+                References = use.References,
+                DependentObjects = use.DependentObjects
+            };
+        }
+
+        if (!await DropWithFamilyViewsAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        {
+            return target with { Outcome = ImportedTableDeletionOutcome.InUse };
+        }
+
+        await ImportedDatasetSpatialMetadata.DeleteAsync(transaction, (MetadataSchema, target.Schema, target.Table), cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return target with { Outcome = ImportedTableDeletionOutcome.Deleted };
+    }
+
+    private sealed record TableUse(IReadOnlyList<ImportedTableReference> References, IReadOnlyList<string> DependentObjects);
+
+    private async Task<TableUse?> ReadUseAsync(NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
+    {
         var references = await ReadReferencesAsync(transaction, table, cancellationToken).ConfigureAwait(false);
         if (references.Count > 0)
         {
-            return target with { Outcome = ImportedTableDeletionOutcome.InUse, References = references };
+            return new TableUse(references, []);
         }
 
         var dependents = await ReadDependentObjectsAsync(transaction, table, cancellationToken).ConfigureAwait(false);
-        if (dependents.Count > 0)
-        {
-            return target with { Outcome = ImportedTableDeletionOutcome.InUse, DependentObjects = dependents };
-        }
+        return dependents.Count > 0 ? new TableUse([], dependents) : null;
+    }
 
-        // No Layer reads them any more, so the per-geometry-type views Honua created over the table go with it.
+    // No Layer reads them any more, so the per-geometry-type views Honua created over the table go with it.
+    private static async Task<bool> DropWithFamilyViewsAsync(
+        NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
+    {
         await GeometryFamilyViews.DetachAsync(
             new GeometryFamilyViews.TableScope
             {
@@ -85,15 +111,7 @@ internal sealed class PostgresImportedTableDeletionService(
                 Table = table.Table,
             },
             cancellationToken).ConfigureAwait(false);
-        if (!await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false))
-        {
-            return target with { Outcome = ImportedTableDeletionOutcome.InUse, DependentObjects = dependents };
-        }
-
-        await ImportedDatasetSpatialMetadata.DeleteAsync(transaction, (MetadataSchema, target.Schema, target.Table), cancellationToken)
-            .ConfigureAwait(false);
-        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
-        return target with { Outcome = ImportedTableDeletionOutcome.Deleted };
+        return await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<uint?> ReadTableOidAsync(
@@ -160,41 +178,44 @@ internal sealed class PostgresImportedTableDeletionService(
         return await ReadReferenceRowsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
-    // Views over the table and tables whose foreign keys reference it; DROP ... RESTRICT refuses either.
+    // Views over the table, directly or through other views (Honua's family views excepted), and tables whose
+    // foreign keys reference it; DROP ... RESTRICT refuses either.
+    private const string DependentObjectsSql = """
+    WITH RECURSIVE dependent_view(oid) AS (
+        SELECT rewrite.ev_class
+        FROM pg_catalog.pg_depend dependency
+        JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+        WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+          AND dependency.refobjid = @oid
+          AND rewrite.ev_class <> @oid
+        UNION
+        SELECT rewrite.ev_class
+        FROM dependent_view
+        JOIN pg_catalog.pg_depend dependency ON dependency.refobjid = dependent_view.oid
+        JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+        WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+          AND rewrite.ev_class <> dependent_view.oid
+    )
+    SELECT format('%I.%I', dependent_schema.nspname, dependent.relname) AS name
+    FROM dependent_view
+    JOIN pg_catalog.pg_class dependent ON dependent.oid = dependent_view.oid
+    JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
+    WHERE COALESCE(pg_catalog.obj_description(dependent.oid, 'pg_class'), '') NOT LIKE @familyMarker
+    UNION
+    SELECT format('%I.%I', dependent_schema.nspname, dependent.relname)
+    FROM pg_catalog.pg_constraint foreign_key
+    JOIN pg_catalog.pg_class dependent ON dependent.oid = foreign_key.conrelid
+    JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
+    WHERE foreign_key.contype = 'f'
+      AND foreign_key.confrelid = @oid
+      AND foreign_key.conrelid <> @oid
+    ORDER BY name
+    """;
+
     private static async Task<IReadOnlyList<string>> ReadDependentObjectsAsync(
         NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
     {
-        await using var command = new NpgsqlCommand("""
-            WITH RECURSIVE dependent_view(oid) AS (
-                SELECT rewrite.ev_class
-                FROM pg_catalog.pg_depend dependency
-                JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
-                WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
-                  AND dependency.refobjid = @oid
-                  AND rewrite.ev_class <> @oid
-                UNION
-                SELECT rewrite.ev_class
-                FROM dependent_view
-                JOIN pg_catalog.pg_depend dependency ON dependency.refobjid = dependent_view.oid
-                JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
-                WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
-                  AND rewrite.ev_class <> dependent_view.oid
-            )
-            SELECT format('%I.%I', dependent_schema.nspname, dependent.relname) AS name
-            FROM dependent_view
-            JOIN pg_catalog.pg_class dependent ON dependent.oid = dependent_view.oid
-            JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
-            WHERE COALESCE(pg_catalog.obj_description(dependent.oid, 'pg_class'), '') NOT LIKE @familyMarker
-            UNION
-            SELECT format('%I.%I', dependent_schema.nspname, dependent.relname)
-            FROM pg_catalog.pg_constraint foreign_key
-            JOIN pg_catalog.pg_class dependent ON dependent.oid = foreign_key.conrelid
-            JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
-            WHERE foreign_key.contype = 'f'
-              AND foreign_key.confrelid = @oid
-              AND foreign_key.conrelid <> @oid
-            ORDER BY name
-            """, transaction.Connection, transaction);
+        await using var command = new NpgsqlCommand(DependentObjectsSql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("familyMarker", GeometryFamilyViews.MarkerPrefix + "%");
         command.Parameters.AddWithValue("oid", NpgsqlTypes.NpgsqlDbType.Oid, table.Oid);
         var names = new List<string>();
