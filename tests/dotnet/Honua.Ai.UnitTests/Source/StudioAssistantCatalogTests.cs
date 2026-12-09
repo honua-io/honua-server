@@ -22,10 +22,9 @@ public sealed class StudioAssistantCatalogTests
     [InlineData(true)]
     public void Describe_CatalogTool_RoutesCanonicalReadOnlyDescriptor(bool describe)
     {
-        var jobs = Substitute.For<IGeoprocessingJobService>();
         IMcpTool tool = describe
-            ? new DescribeLayerTool(jobs, NullLogger<DescribeLayerTool>.Instance)
-            : new ListLayersTool(jobs, NullLogger<ListLayersTool>.Instance);
+            ? new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance)
+            : new ListLayersTool(NullLogger<ListLayersTool>.Instance);
         var original = tool.Describe();
         var descriptor = McpWorkflowViewDescriptorClassifier.Describe(tool);
         descriptor.Meta.Should().NotBeNull();

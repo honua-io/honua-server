@@ -1087,7 +1087,7 @@ public sealed partial class McpStyleToolTests
             [
                 new GetStyleTool(_jobService, NullLogger<GetStyleTool>.Instance),
                 new ApplyStylePresetTool(_jobService, NullLogger<ApplyStylePresetTool>.Instance),
-                new RenderMapTool(_jobService, NullLogger<RenderMapTool>.Instance),
+                new RenderMapTool(NullLogger<RenderMapTool>.Instance),
             ],
             [],
             NullLogger<McpDataAccessSurface>.Instance);

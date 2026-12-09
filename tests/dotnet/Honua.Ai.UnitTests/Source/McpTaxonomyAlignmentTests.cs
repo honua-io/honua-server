@@ -747,9 +747,8 @@ public sealed partial class McpTaxonomyAlignmentTests
     [UnitTest]
     public void RenderMap_AdvertisesOutputSchema_AndRemainsReadOnly()
     {
-        var jobService = Substitute.For<IGeoprocessingJobService>();
         var descriptor = new Honua.Ai.Protocols.Mcp.MapTools.RenderMapTool(
-                jobService, NullLogger<Honua.Ai.Protocols.Mcp.MapTools.RenderMapTool>.Instance)
+                NullLogger<Honua.Ai.Protocols.Mcp.MapTools.RenderMapTool>.Instance)
             .Describe();
 
         descriptor.OutputSchema.Should().NotBeNull();

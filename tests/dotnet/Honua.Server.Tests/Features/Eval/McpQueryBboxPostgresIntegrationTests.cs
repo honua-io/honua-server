@@ -225,7 +225,7 @@ public sealed class McpQueryBboxPostgresIntegrationTests(DatabaseFixtureAdapter 
             User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "bbox-reader")], "Test"))
         };
         var surface = new McpDataAccessSurface(
-            [new QueryFeaturesTool(Substitute.For<IGeoprocessingJobService>(), NullLogger<QueryFeaturesTool>.Instance)],
+            [new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance)],
             [],
             NullLogger<McpDataAccessSurface>.Instance);
         var argumentBag = new Dictionary<string, object>

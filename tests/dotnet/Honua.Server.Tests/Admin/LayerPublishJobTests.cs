@@ -558,7 +558,7 @@ public sealed partial class LayerPublishJobTests
         var graph = PublishedGraph("default") with { Revision = 12 };
         var executor = new ServicePublishExecutor(
             publisher,
-            Substitute.For<ISecureConnectionResolver>(),
+            new ServicePublishConnections(Substitute.For<ISecureConnectionResolver>()),
             new TestMetadataV2GraphProvider(graph),
             TimeProvider.System,
             publishedServices: services);
@@ -790,7 +790,7 @@ public sealed partial class LayerPublishJobTests
         IPublishedServiceStore? publishedServices = null)
         => new(
             Substitute.For<ILayerPublishingService>(),
-            Substitute.For<ISecureConnectionResolver>(),
+            new ServicePublishConnections(Substitute.For<ISecureConnectionResolver>()),
             graph ?? Substitute.For<IMetadataV2GraphProvider>(),
             TimeProvider.System,
             notifications: null,

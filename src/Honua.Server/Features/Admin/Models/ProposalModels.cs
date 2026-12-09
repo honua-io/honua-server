@@ -17,6 +17,10 @@ public sealed record ProposalSummaryResponse
 
     public string? RequestedByAgent { get; init; }
 
+    public string? RequestedByName { get; init; }
+
+    public string? RequestedByAgentName { get; init; }
+
     public string? FindingId { get; init; }
 
     public string? AutonomyRule { get; init; }
@@ -58,6 +62,10 @@ public sealed record ProposalDetailResponse
 
     public string? RequestedByAgent { get; init; }
 
+    public string? RequestedByName { get; init; }
+
+    public string? RequestedByAgentName { get; init; }
+
     public string? FindingId { get; init; }
 
     public string? AutonomyRule { get; init; }
@@ -81,6 +89,8 @@ public sealed record ProposalDetailResponse
     public string? GuardrailTier { get; init; }
 
     public string? ResolvedBy { get; init; }
+
+    public string? ResolvedByName { get; init; }
 
     public string? ResolutionReason { get; init; }
 

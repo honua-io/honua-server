@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.Core.Features.Guardrails.Domain;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
@@ -63,4 +64,9 @@ internal interface IMcpApprovedReplayTool : IMcpProposingTool
 
     // The job the call reads or acts on, when it has one.
     string? SourceJobId(JsonElement arguments);
+
+    // What the approving person reads: the kind of change and its concrete effect in plain words.
+    McpProposalDescription DescribeProposal(JsonElement arguments);
 }
+
+internal sealed record McpProposalDescription(OperationClass Kind, string Summary);

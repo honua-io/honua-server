@@ -39,7 +39,7 @@ public sealed class SynchronousPublishIdentityTests
                 MetadataRevision = 42,
             });
         _executor = new ServicePublishExecutor(
-            _publishing, Substitute.For<ISecureConnectionResolver>(), _graphs, TimeProvider.System,
+            _publishing, new ServicePublishConnections(Substitute.For<ISecureConnectionResolver>()), _graphs, TimeProvider.System,
             publishedServices: _promotions);
     }
 

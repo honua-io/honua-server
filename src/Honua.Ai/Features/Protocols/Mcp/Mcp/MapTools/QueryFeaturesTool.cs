@@ -35,12 +35,10 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         "Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon",
     };
 
-    private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<QueryFeaturesTool> _logger;
 
-    public QueryFeaturesTool(IGeoprocessingJobService jobService, ILogger<QueryFeaturesTool> logger)
+    public QueryFeaturesTool(ILogger<QueryFeaturesTool> logger)
     {
-        _jobService = jobService;
         _logger = logger;
     }
 
@@ -75,10 +73,7 @@ internal sealed class QueryFeaturesTool : IMcpTool, IChecksOwnArgumentNames
         McpTelemetry.EnrichActivity("QueryFeatures");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await _jobService
-            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Read);
 
         RejectUnknownArguments(arguments);
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpQueryFeaturesArgument);

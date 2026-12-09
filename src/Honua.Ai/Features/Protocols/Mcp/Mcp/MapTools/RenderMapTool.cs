@@ -23,12 +23,10 @@ internal sealed class RenderMapTool : IMcpTool
 {
     public const string ToolName = "honua_render_map";
 
-    private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<RenderMapTool> _logger;
 
-    public RenderMapTool(IGeoprocessingJobService jobService, ILogger<RenderMapTool> logger)
+    public RenderMapTool(ILogger<RenderMapTool> logger)
     {
-        _jobService = jobService;
         _logger = logger;
     }
 
@@ -61,10 +59,7 @@ internal sealed class RenderMapTool : IMcpTool
         McpTelemetry.EnrichActivity("RenderMap");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await _jobService
-            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Read);
 
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpRenderMapArgument);
 

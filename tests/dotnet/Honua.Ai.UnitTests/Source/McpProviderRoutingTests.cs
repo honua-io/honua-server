@@ -105,11 +105,10 @@ public sealed class McpProviderRoutingTests
             registrations.AddSingleton(tenant);
         }
         using var services = registrations.BuildServiceProvider();
-        var jobService = Substitute.For<IGeoprocessingJobService>();
         var surface = new McpDataAccessSurface(
-            [new QueryFeaturesTool(jobService, NullLogger<QueryFeaturesTool>.Instance),
-             new DescribeLayerTool(jobService, NullLogger<DescribeLayerTool>.Instance),
-             new ListLayersTool(jobService, NullLogger<ListLayersTool>.Instance)],
+            [new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance),
+             new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance),
+             new ListLayersTool(NullLogger<ListLayersTool>.Instance)],
             [], NullLogger<McpDataAccessSurface>.Instance);
         var context = McpTestFactory.AuthenticatedHttpContext();
         context.RequestServices = services;
