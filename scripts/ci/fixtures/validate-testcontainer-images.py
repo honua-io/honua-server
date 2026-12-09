@@ -88,10 +88,10 @@ cases = [
     ("retry", ["mysql"], 0, 2),
     ("retry", ["geoserver"], 0, 2),
     ("cached_geoserver", ["geoserver"], 0, 0),
-    ("timeout_geoserver", ["geoserver"], 1, 1),
+    ("timeout_geoserver", ["geoserver"], 1, 2),
     ("fallback", ["postgis17", "mysql"], 0, 6),
     ("exhausted", ["mysql"], 1, 4),
-    ("exhausted", ["geoserver"], 1, 2),
+    ("exhausted", ["geoserver"], 1, 4),
     ("exhausted", ["ryuk"], 1, 2),
     ("tag_failure", ["mysql"], 1, 1),
     ("tag_failure", ["geoserver"], 1, 1),
@@ -124,11 +124,20 @@ with tempfile.TemporaryDirectory(prefix="ci-image-fixtures-") as directory:
         for line in calls:
             if not line.startswith("timeout "):
                 continue
-            expected_timeout = "1800s" if "docker.osgeo.org/geoserver:" in line else "60s"
+            expected_timeout = ("900s" if "docker.osgeo.org/geoserver:" in line
+                                else "240s" if "/geoserver:" in line else "60s")
             assert line.startswith(f"timeout {expected_timeout} docker pull "), (mode, args, line)
         if index == 0:
             assert [line.split()[-1] for line in calls if line.startswith("tag ")] == [
                 "postgis/postgis:18-3.6", "postgis/postgis:17-3.5", "postgis/postgis:16-3.4", "mysql:8.0.36",
                 "postgres:16-alpine", "docker.osgeo.org/geoserver:2.28.0"]
         print(f"PASS: {mode} {args} (exit {expected}, {pulls} pulls)")
-print(f"Required-image fixtures: {len(cases) + 1} passed, 0 failed")
+mirror_map = subprocess.run(["bash", str(SCRIPT), "--mirror-map"], capture_output=True, text=True, check=True).stdout
+assert mirror_map == ("ghcr.io/honua-io/test-images/geoserver:2.28.0\tdocker.osgeo.org/geoserver:2.28.0\t"
+                      "sha256:7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b\n"), mirror_map
+mirror_workflow = (ROOT / ".github/workflows/mirror-test-images.yml").read_text(encoding="utf-8")
+assert "scripts/ci/prepare-testcontainer-images.sh --mirror-map" in mirror_workflow
+gate = (ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8")
+assert gate.count("scripts/ci/prepare-testcontainer-images.sh ryuk geoserver") == 2
+print("PASS: GeoServer mirror map, mirror workflow and PR Gate preparation")
+print(f"Required-image fixtures: {len(cases) + 2} passed, 0 failed")
