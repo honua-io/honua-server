@@ -10,7 +10,7 @@ your process. This stack needs no cloud account. For direct function development
 without a server, start with [the authoring guide](gp-devkit-authoring.md).
 
 For Python or .NET custom-code breakpoints, start with the
-[Python](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-dotnet/README.md) templates, then return here
+[Python](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/templates/gp-dotnet/README.md) templates, then return here
 to verify server authorization, queues, worker dispatch, and result retrieval.
 A local function run does not exercise those integration boundaries.
 
@@ -21,7 +21,7 @@ Use a virtual environment for the published Python SDK:
 
 ```bash
 git clone https://github.com/honua-io/honua-samples.git ../honua-samples
-git -C ../honua-samples checkout 4efc272e58789ec17ebec2125cec06304b2ce4e4
+git -C ../honua-samples checkout ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r ../honua-samples/samples/gp-local-dev/requirements.txt
@@ -51,7 +51,7 @@ KEY="$HONUA_ADMIN_PASSWORD" python ../honua-samples/samples/gp-local-dev/submit-
 
 The sample discovers `geometry.buffer`, submits it through the installed SDK,
 waits up to 120 seconds, and checks the result's bounds and area. It buffers
-`POINT(0 0)` in EPSG:3857 by 500 metres. Expect status `successful`, bounds
+`POINT(0 0)` in EPSG:32610 (UTM zone 10N) by 500 metres. Expect status `successful`, bounds
 `[-500, -500, 500, 500]`, and area within 1% of `π × 500²` square metres.
 The sample prints the job ID and complete result for inspection.
 
@@ -71,7 +71,7 @@ with HonuaClient("http://localhost:8080", api_key=os.environ["HONUA_ADMIN_PASSWO
     gp = client.geoprocessing()
     job = gp.submit_inputs("geometry.buffer", {
         "wkb": "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "srid": 3857,
+        "srid": 32610,
         "distance": 500,
         "geodesic": False,
     })
@@ -81,8 +81,9 @@ with HonuaClient("http://localhost:8080", api_key=os.environ["HONUA_ADMIN_PASSWO
     print(gp.results(job.job_id))
 ```
 
-Planar distances use the input CRS units. EPSG:4326 would interpret `500` as
-degrees. Keep the metric CRS with this result; reproject before WGS 84 map import.
+Planar distances use the input CRS units. EPSG:4326 and Web Mercator (EPSG:3857)
+buffer a metre distance on the WGS84 ellipsoid instead, so their bounds are not
+`±500` in CRS units. Keep the metric CRS with this result; reproject before WGS 84 map import.
 
 ## 3. Add native execution
 
@@ -274,7 +275,7 @@ execute through the canonical `honua-geoprocessing` plan process. See
 For AI clients, connect to this server's `/mcp` endpoint and follow
 [geoprocessing with AI](geoprocessing-with-ai.md). For GeoServices REST clients, the
 [GPServer adapter](run-geoprocessing.md) exposes service-scoped tasks over the
-same runtime. The [sample README](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/samples/gp-local-dev/README.md)
+same runtime. The [sample README](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/samples/gp-local-dev/README.md)
 links the SDK, native, and MCP examples.
 
 ## Stop or diagnose the stack

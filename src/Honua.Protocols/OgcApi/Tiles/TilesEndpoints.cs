@@ -991,7 +991,7 @@ internal static partial class TilesEndpoints
     {
         var services = context.RequestServices;
         var styleSources = new RasterStyleSources(
-            services.GetRequiredService<ILayerStyleCatalog>(),
+            services.GetService<ILayerStyleCatalog>(),
             services.GetService<IGeoServicesStyleConverter>());
         return RasterMapRenderingPipeline.GetRasterStylePlanAsync(
             styleSources,

@@ -9,9 +9,10 @@ using Honua.Core.Features.Styling.Abstractions;
 namespace Honua.Infrastructure.Rendering;
 
 // The style services a server-rendered layer draws from: the catalog style and, when a converter
-// is registered, the layer's saved drawingInfo.
+// is registered, the layer's saved drawingInfo. Hosts whose data source has no style catalog draw
+// the default symbols.
 internal readonly record struct RasterStyleSources(
-    ILayerStyleCatalog Catalog,
+    ILayerStyleCatalog? Catalog,
     IGeoServicesStyleConverter? Converter);
 
 internal static partial class RasterMapRenderingPipeline
@@ -23,7 +24,8 @@ internal static partial class RasterMapRenderingPipeline
     // A layer's saved presentation (the Console "Layer presentation" override, stored as the
     // resource's geoservices:drawingInfo extension) is the drawingInfo FeatureServer/MapServer
     // metadata advertise, so server-rendered images and legends draw it too. Without an override,
-    // or when the saved renderer converts to nothing renderable, the catalog style applies.
+    // or when the saved renderer converts to nothing renderable, the catalog style applies, and a
+    // host without a style catalog draws the default symbols.
     internal static async Task<RasterStylePlan> GetRasterStylePlanAsync(
         RasterStyleSources styleSources,
         MetadataV2Object resource,
@@ -36,7 +38,12 @@ internal static partial class RasterMapRenderingPipeline
             return saved.Plan;
         }
 
-        return await GetRasterStylePlanAsync(styleSources.Catalog, storageLayerId, cancellationToken)
+        if (styleSources.Catalog is not { } styleCatalog)
+        {
+            return BuildRasterStylePlanFromJson(mapLibreStyleJson: null);
+        }
+
+        return await GetRasterStylePlanAsync(styleCatalog, storageLayerId, cancellationToken)
             .ConfigureAwait(false);
     }
 
