@@ -15,6 +15,8 @@ public enum ImportedTableDeletionOutcome
     Busy,
 }
 
+public sealed record ImportedTableDeletionRequest(string ConnectionString, string Schema, string Table);
+
 // A Layer that reads the table, copies from it, or publishes one of its geometry types through a view.
 public sealed record ImportedTableReference(int StorageLayerId, string LayerName);
 

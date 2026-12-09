@@ -113,10 +113,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // reader projects, so the attribute document holds no copy.
     private static async Task KeepManagedCopySourceIdentityAsync(
         NpgsqlTransaction transaction,
-        ManagedLayerRows rows,
-        string sourceIdField,
+        (ManagedLayerRows Rows, string SourceKey) copy,
         CancellationToken cancellationToken)
     {
+        var rows = copy.Rows;
         var featuresTable = $"{SqlIdentifier.QuoteIdentifier(rows.FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(ManagedFeaturesTableName)}";
         var sql = $$"""
             UPDATE {{featuresTable}}
@@ -127,7 +127,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction) { CommandTimeout = 0 };
         command.Parameters.AddWithValue("@layerId", rows.LayerId);
         command.Parameters.AddWithValue("@sourceIdentity", ManagedSourceIdField);
-        command.Parameters.AddWithValue("@primaryKey", sourceIdField);
+        command.Parameters.AddWithValue("@primaryKey", copy.SourceKey);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 

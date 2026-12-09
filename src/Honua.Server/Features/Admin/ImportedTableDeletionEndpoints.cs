@@ -12,6 +12,7 @@ using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
 using Honua.Server.Features.Operations;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.Admin;
 
@@ -40,17 +41,25 @@ internal static partial class ImportedTableDeletionEndpoints
             .Produces<ApiResponse<ImportedTableDeletionResult>>(StatusCodes.Status409Conflict);
     }
 
-    private static async Task<IResult> DeleteAsync(string id, string schema, string table, HttpContext context)
+    internal sealed class ImportedTableRoute
+    {
+        [FromRoute(Name = "id")]
+        public string ConnectionId { get; init; } = string.Empty;
+
+        [FromRoute(Name = "schema")]
+        public string Schema { get; init; } = string.Empty;
+
+        [FromRoute(Name = "table")]
+        public string Table { get; init; } = string.Empty;
+    }
+
+    private static async Task<IResult> DeleteAsync([AsParameters] ImportedTableRoute route, HttpContext context)
     {
         var logger = context.RequestServices.GetRequiredService<ILogger<ImportedTableDeletionEndpointsLog>>();
         ImportedTableDeletionResult result;
         try
         {
-            var connectionId = await LayerPublishingEndpoints.ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
-            var connectionString = await context.RequestServices.GetRequiredService<ISecureConnectionResolver>()
-                .ResolveConnectionStringAsync(connectionId, context.RequestAborted).ConfigureAwait(false);
-            result = await context.RequestServices.GetRequiredService<IImportedTableDeletionService>()
-                .DeleteAsync(connectionString, schema, table, context.RequestAborted).ConfigureAwait(false);
+            result = await DeleteOnConnectionAsync(route, context).ConfigureAwait(false);
         }
         catch (ResourceNotFoundException)
         {
@@ -71,20 +80,32 @@ internal static partial class ImportedTableDeletionEndpoints
             await RecordAuditAsync(result, context, logger).ConfigureAwait(false);
         }
 
-        return result.Outcome switch
-        {
-            ImportedTableDeletionOutcome.Deleted => Json(ApiResponse<ImportedTableDeletionResult>.CreateSuccess(
-                result, $"Table '{result.Schema}.{result.Table}' was deleted."), StatusCodes.Status200OK),
-            ImportedTableDeletionOutcome.NotFound => TypedResults.NotFound(ApiResponse<object>.Failure(
-                $"Table '{result.Schema}.{result.Table}' was not found.")),
-            ImportedTableDeletionOutcome.NotImported => TypedResults.BadRequest(ApiResponse<object>.Failure(
-                $"Table '{result.Schema}.{result.Table}' was not created by an import, so it is not deleted here.")),
-            ImportedTableDeletionOutcome.Busy => Json(ApiResponse<ImportedTableDeletionResult>.Failure(
-                $"An import or publish is using table '{result.Schema}.{result.Table}'. Try again when it finishes.", result),
-                StatusCodes.Status409Conflict),
-            _ => Json(ApiResponse<ImportedTableDeletionResult>.Failure(InUseMessage(result), result), StatusCodes.Status409Conflict),
-        };
+        return ResultFor(result);
     }
+
+    private static async Task<ImportedTableDeletionResult> DeleteOnConnectionAsync(ImportedTableRoute route, HttpContext context)
+    {
+        var connectionId = await LayerPublishingEndpoints.ResolveConnectionIdAsync(route.ConnectionId, context).ConfigureAwait(false);
+        var connectionString = await context.RequestServices.GetRequiredService<ISecureConnectionResolver>()
+            .ResolveConnectionStringAsync(connectionId, context.RequestAborted).ConfigureAwait(false);
+        return await context.RequestServices.GetRequiredService<IImportedTableDeletionService>()
+            .DeleteAsync(new ImportedTableDeletionRequest(connectionString, route.Schema, route.Table), context.RequestAborted)
+            .ConfigureAwait(false);
+    }
+
+    private static IResult ResultFor(ImportedTableDeletionResult result) => result.Outcome switch
+    {
+        ImportedTableDeletionOutcome.Deleted => Json(ApiResponse<ImportedTableDeletionResult>.CreateSuccess(
+            result, $"Table '{result.Schema}.{result.Table}' was deleted."), StatusCodes.Status200OK),
+        ImportedTableDeletionOutcome.NotFound => TypedResults.NotFound(ApiResponse<object>.Failure(
+            $"Table '{result.Schema}.{result.Table}' was not found.")),
+        ImportedTableDeletionOutcome.NotImported => TypedResults.BadRequest(ApiResponse<object>.Failure(
+            $"Table '{result.Schema}.{result.Table}' was not created by an import, so it is not deleted here.")),
+        ImportedTableDeletionOutcome.Busy => Json(ApiResponse<ImportedTableDeletionResult>.Failure(
+            $"An import or publish is using table '{result.Schema}.{result.Table}'. Try again when it finishes.", result),
+            StatusCodes.Status409Conflict),
+        _ => Json(ApiResponse<ImportedTableDeletionResult>.Failure(InUseMessage(result), result), StatusCodes.Status409Conflict),
+    };
 
     private static string InUseMessage(ImportedTableDeletionResult result)
         => result.References.Count == 0

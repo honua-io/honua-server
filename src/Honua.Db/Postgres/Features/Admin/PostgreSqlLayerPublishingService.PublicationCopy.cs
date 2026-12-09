@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -109,28 +108,43 @@ internal sealed partial class PostgreSqlLayerPublishingService
             }
         }
 
-        await using var drop = new NpgsqlCommand(
-            $"DROP VIEW IF EXISTS {SqlIdentifier.QuoteIdentifier(view.Schema)}.{SqlIdentifier.QuoteIdentifier(view.ViewName)} RESTRICT;",
-            transaction.Connection,
-            transaction);
-        await drop.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+        await using var name = new NpgsqlCommand("""
+            SELECT c.oid::regclass::text
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @view AND c.relkind = 'v';
+            """, transaction.Connection, transaction);
+        name.Parameters.AddWithValue("@schema", view.Schema);
+        name.Parameters.AddWithValue("@view", view.ViewName);
+        await DropRelationAsync(transaction, "DROP VIEW", await name.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) as string)
+            .ConfigureAwait(false);
     }
 
     private static async Task DropGlobalIdIndexAsync(NpgsqlTransaction transaction, ManagedGlobalIdIndex index)
     {
-        string indexName;
-        await using (var name = new NpgsqlCommand(
-            "SELECT 'idx_features_gid_' || md5(@layerId::text || ':' || @field);", transaction.Connection, transaction))
+        await using var name = new NpgsqlCommand("""
+            SELECT c.oid::regclass::text
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relkind = 'i'
+              AND c.relname = 'idx_features_gid_' || md5(@layerId::text || ':' || @field);
+            """, transaction.Connection, transaction);
+        name.Parameters.AddWithValue("@schema", index.FeaturesSchema);
+        name.Parameters.AddWithValue("@layerId", index.LayerId);
+        name.Parameters.AddWithValue("@field", index.Field);
+        await DropRelationAsync(transaction, "DROP INDEX", await name.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false) as string)
+            .ConfigureAwait(false);
+    }
+
+    // The relation's name comes back from the catalog already quoted by regclass, so only the catalog names it.
+    private static async Task DropRelationAsync(NpgsqlTransaction transaction, string dropStatement, string? catalogName)
+    {
+        if (catalogName is null)
         {
-            name.Parameters.AddWithValue("@layerId", index.LayerId);
-            name.Parameters.AddWithValue("@field", index.Field);
-            indexName = (string)(await name.ExecuteScalarAsync(CancellationToken.None).ConfigureAwait(false))!;
+            return;
         }
 
-        await using var drop = new NpgsqlCommand(
-            $"DROP INDEX IF EXISTS {SqlIdentifier.QuoteIdentifier(index.FeaturesSchema)}.{SqlIdentifier.QuoteIdentifier(indexName)};",
-            transaction.Connection,
-            transaction);
+        await using var drop = new NpgsqlCommand($"{dropStatement} {catalogName} RESTRICT;", transaction.Connection, transaction);
         await drop.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
     }
 }

@@ -9,6 +9,5 @@ namespace Honua.Core.Features.Admin.Abstractions;
 // is left in place.
 public interface IImportedTableDeletionService
 {
-    Task<ImportedTableDeletionResult> DeleteAsync(
-        string connectionString, string schema, string table, CancellationToken cancellationToken = default);
+    Task<ImportedTableDeletionResult> DeleteAsync(ImportedTableDeletionRequest request, CancellationToken cancellationToken = default);
 }
