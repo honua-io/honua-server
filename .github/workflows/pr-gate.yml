@@ -30,6 +30,7 @@ on:
 permissions:
   issues: read
   actions: read
+  checks: read
   contents: read
   packages: read
   pull-requests: read
@@ -845,6 +846,7 @@ jobs:
       # Protocol change proofs (.github/protocol-change-proofs.json). Empty
       # unless the diff touches a protocol, naming, catalog or serving path.
       protocol_python_tests: ${{ steps.protocol-proofs.outputs.python_tests }}
+      protocol_serving_smoke: ${{ steps.protocol-proofs.outputs.serving_smoke }}
     steps:
       - *job-temp
       # Same shape as the `format` job's admission failure. `rerun-failed-jobs`
@@ -903,6 +905,7 @@ jobs:
           python3 scripts/ci/fixtures/validate-affected-shards.py
           python3 scripts/ci/protocol_change_proofs.py --check
           python3 scripts/ci/protocol_change_proofs.test.py
+          python3 scripts/ci/serving-smoke-verdict.test.py
 
       - name: Select affected shard families
         id: select
@@ -1430,6 +1433,33 @@ jobs:
             const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
             await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
 
+  serving-smoke-verdict:
+    # The serving smoke builds an image, which stays out of this workflow
+    # (ServingImageBoundaryTests), so it runs in protocol-serving-smoke.yml.
+    # When the proof plan needs it, this job waits for that check run on the
+    # head commit and fails unless it succeeded, so the verdict reaches PR Gate.
+    name: PR Gate / Protocol serving smoke verdict
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.protocol_serving_smoke == 'true'
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - *job-temp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/serving-smoke-verdict.py
+          sparse-checkout-cone-mode: false
+
+      - name: Require a green serving smoke on this head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/serving-smoke-verdict.py --sha "${HEAD_SHA}"
+
   required:
     # Keep the exact branch-protection context stable while both independent
     # verification paths fail closed into it. A draft run reports its light
@@ -1438,7 +1468,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_light && fromJSON('{"group":"honua-light","labels":["honua-light"]}') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1454,6 +1484,7 @@ jobs:
           CI_ROUTER_RESULT: ${{ needs.ci-router-validation.result }}
           AFFECTED_SHARDS_RESULT: ${{ needs.affected-shards.result }}
           PROTOCOL_CLIENT_RESULT: ${{ needs.protocol-client-tests.result }}
+          SERVING_SMOKE_RESULT: ${{ needs.serving-smoke-verdict.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
           # work still fails, and the lightweight Format check must succeed.
@@ -1462,7 +1493,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
@@ -1475,9 +1506,13 @@ jobs:
             echo "::error::PR Gate failed: affected-shards=${AFFECTED_SHARDS_RESULT}"
             exit 1
           fi
-          # Skipped means the diff selected no protocol client tests.
+          # Skipped means the diff selected no protocol client tests or serving smoke.
           if [[ "${PROTOCOL_CLIENT_RESULT}" != success && "${PROTOCOL_CLIENT_RESULT}" != skipped ]]; then
             echo "::error::PR Gate failed: protocol-client-tests=${PROTOCOL_CLIENT_RESULT}"
+            exit 1
+          fi
+          if [[ "${SERVING_SMOKE_RESULT}" != success && "${SERVING_SMOKE_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: protocol-serving-smoke=${SERVING_SMOKE_RESULT}"
             exit 1
           fi
           if [[ "${SERVER_PRODUCER_RESULT}" != "success" ]]; then

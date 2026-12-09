@@ -43,6 +43,21 @@ class ContainerVersionTests(unittest.TestCase):
             self.assertEqual(self.module.derive(version, 'a' * 40),
                              (version, version + '+aaaaaaa'))
 
+    def test_candidate_tag_key_carries_the_release_version(self):
+        sha = 'abcdef0' + '1' * 33
+        self.assertEqual(self.module.candidate_tag_key('2026.1.0-rc.3', sha), 'abcdef0-2026.1.0-rc.3')
+        nightly = subprocess.run(['python3', str(SCRIPT), '--release-version', '2026.1.0-rc.3', '--sha', sha],
+                                 capture_output=True, text=True, check=True)
+        self.assertIn('tag_key=abcdef0', nightly.stdout.splitlines())
+
+    def test_candidate_cli_needs_a_release_version(self):
+        sha = 'abcdef0' + '1' * 33
+        done = subprocess.run(['python3', str(SCRIPT), '--release-version', '2026.1.0-rc.3', '--sha', sha, '--candidate'],
+                              capture_output=True, text=True, check=True)
+        self.assertIn('tag_key=abcdef0-2026.1.0-rc.3', done.stdout.splitlines())
+        refused = subprocess.run(['python3', str(SCRIPT), '--sha', sha, '--candidate'], capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+
     def test_nightly_is_deterministic_and_uses_selected_commit(self):
         self.assertEqual(self.module.derive('', 'abcdef0123456789' + '0' * 24),
                          ('2026.1.0-nightly.gabcdef0', '2026.1.0-nightly.gabcdef0+abcdef0'))

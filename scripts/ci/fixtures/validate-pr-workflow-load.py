@@ -232,8 +232,8 @@ class PullRequestLoadTests(unittest.TestCase):
     def test_required_aggregate_admits_drafts_and_fails_closed_for_ready_prs(self):
         jobs = workflow("pr-gate.yml")["jobs"]
         required = jobs["required"]
-        # Protocol client tests run only when the diff selects them, so a skip is a pass.
-        optional_proofs = {"protocol-client-tests"}
+        # Protocol proofs run only when the diff selects them, so a skip is a pass.
+        optional_proofs = {"protocol-client-tests", "serving-smoke-verdict"}
         dependencies = {"pr-gate", "fast-tests", "fast-server-tests", "format", "ci-router-validation",
                         "affected-shards", *optional_proofs}
         if "server-test-producer" in jobs:

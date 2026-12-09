@@ -260,7 +260,7 @@ public sealed partial class NightlyImageCertificationTests
                      "type=raw,value=nightly-${{ needs.mirror-base-images.outputs.build_date }}",
                      "type=raw,value=nightly-lambda-aot-${{ needs.mirror-base-images.outputs.build_date }}",
                      "type=raw,value=nightly-jit-${{ needs.mirror-base-images.outputs.build_date }}",
-                     "type=raw,value=nightly-aot\n",
+                     "type=raw,value=nightly-aot,enable=${{ needs.select-candidate.outputs.candidate != 'true' }}\n",
                      "type=raw,value=nightly-lambda-aot\n",
                      $"type=raw,value=nightly-jit-{CandidateSha7}",
                  })

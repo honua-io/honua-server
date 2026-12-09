@@ -3,9 +3,11 @@ name: Protocol serving smoke
 # A protocol, layer-naming, catalog or serving change runs the serving-format
 # smoke (capabilities, maps, legends, tiles, features) against an image built
 # from the pull request: the same smoke the trailing matrix runs in Store image
-# proofs, on the JIT PostGIS image only. Image builds stay out of the required
-# lean PR Gate, so this runs beside it. The trigger paths are the paths of every
-# serving-smoke group in .github/protocol-change-proofs.json;
+# proofs, on the JIT PostGIS image only. Image builds stay out of the lean PR
+# Gate, so this runs beside it, and 'PR Gate / Protocol serving smoke verdict'
+# waits for this check run and fails PR Gate unless it succeeded. The trigger
+# paths are the paths of every serving-smoke group in
+# .github/protocol-change-proofs.json plus the smoke's own sources;
 # scripts/ci/protocol_change_proofs.test.py keeps the two in step.
 on:
   pull_request:

@@ -17,7 +17,9 @@ This module turns a changed-file list into one plan:
     rest of its selection;
   * `python_tests`: pytest paths under tests/python for 'PR Gate / Protocol
     client tests';
-  * `serving_smoke`: whether the group's paths trigger the 'Protocol serving smoke' workflow.
+  * `serving_smoke`: whether the diff triggers the 'Protocol serving smoke'
+    workflow, whose verdict PR Gate then requires: a serving-smoke group's
+    paths, the map, the smoke workflow or the smoke script changed.
 
 Usage:
   protocol_change_proofs.py [--changed-files PATH|-] [--base REV --head REV]
@@ -40,6 +42,7 @@ DEFAULT_MAP = ".github/protocol-change-proofs.json"
 SHARD_MAP = ".github/ci-shards.json"
 PYTHON_ROOT = "tests/python"
 GROUP_FIELDS = ("name", "paths", "server_shards", "python_tests", "serving_smoke")
+SERVING_SMOKE_SOURCES = (DEFAULT_MAP, ".github/workflows/protocol-serving-smoke.yml", "scripts/ci/smoke-serving-formats.sh")
 
 
 class ProofMapError(ValueError):
@@ -99,7 +102,8 @@ def plan(root: Path, proof_map: dict[str, Any], changed_files: Sequence[str]) ->
         groups=[group["name"] for group in matched],
         server_shards=shards,
         python_tests=expand_python_tests(root, (p for group in matched for p in group["python_tests"])),
-        serving_smoke=any(group["serving_smoke"] for group in matched),
+        serving_smoke=any(group["serving_smoke"] for group in matched)
+        or any(changed in SERVING_SMOKE_SOURCES for changed in changed_files),
     )
 
 
@@ -143,7 +147,7 @@ def append_github_output(proofs: ProofPlan) -> None:
 
 
 def summary(proofs: ProofPlan) -> str:
-    if not proofs.groups:
+    if not proofs.groups and not proofs.serving_smoke:
         return "### PR Gate / Protocol change proofs\n\nNo protocol, naming, catalog or serving path changed.\n"
     lines = [
         "### PR Gate / Protocol change proofs",

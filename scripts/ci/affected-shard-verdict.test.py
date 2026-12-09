@@ -604,7 +604,7 @@ class AffectedShardVerdictTests(unittest.TestCase):
                        "FAST_SERVER_RESULT": "success",
                        "FORMAT_RESULT": "success", "CI_ROUTER_RESULT": "success",
                        "SERVER_PRODUCER_RESULT": "success", "AFFECTED_SHARDS_RESULT": result,
-                       "PROTOCOL_CLIENT_RESULT": "skipped"}
+                       "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped"}
                 run = subprocess.run(["bash", "-c", command], env=env, capture_output=True)
                 self.assertEqual(run.returncode == 0, result == "success")
         env.update(GITHUB_EVENT_NAME="workflow_dispatch", AFFECTED_SHARDS_RESULT="skipped")
