@@ -58,7 +58,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // Numeric storage handles belong to one database. Managed rows remain owned by
     // the server even when a secure connection route was used to reach that database.
-    internal sealed record LayerStorageScope(Guid? ConnectionId, IReadOnlySet<int>? ManagedLayerIds = null);
+    internal sealed record LayerStorageScope(Guid? ConnectionId, IReadOnlySet<int>? ManagedLayerIds = null)
+    {
+        // A binding that names no connection belongs to the built-in imported-data connection, as its listing shows.
+        public bool MatchesUnboundBindings { get; init; }
+    }
 
     private async Task<LayerStorageScope> ResolveLayerStorageScopeAsync(
         NpgsqlConnection connection, NpgsqlTransaction? transaction, IReadOnlySet<int> layerIds,
@@ -90,6 +94,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private static bool BindingMatchesStorageScope(MetadataV2StorageBinding binding, LayerStorageScope? scope)
     {
+        if (binding.ConnectionId is null && scope?.MatchesUnboundBindings == true)
+        {
+            return true;
+        }
+
         var effectiveConnection = binding.StorageLayerId is { } id && scope?.ManagedLayerIds?.Contains(id) == true
             ? null
             : scope?.ConnectionId?.ToString("D");

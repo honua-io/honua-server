@@ -35,6 +35,10 @@ public sealed record LayerDeletionRequest
 
     public Guid? ConnectionId { get; init; }
 
+    // The built-in imported-data connection. Deleting through it also reaches layers whose storage binding names
+    // no connection (GeoServices migration and older publishes), the same layers its listing shows.
+    public Guid? ManagedConnectionId { get; init; }
+
     // Maps and apps that still name a deleted publication refuse the delete. Null only where
     // no Studio content can exist.
     public IStudioSourceReferenceIndex? StudioReferences { get; init; }
