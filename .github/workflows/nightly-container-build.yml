@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Platform SemVer (e.g. 2026.1.0-rc.2). Empty = 2026.1.0-nightly.g<sha7>.'
+        description: 'Platform SemVer (e.g. 2026.1.0-rc.2). Empty = 2026.1.0-nightly.g<sha7>. With ecs_only this is a candidate build: per-sha tags become <sha7>-<release_version> so the nightly image of the same sha never blocks it, and an existing candidate index with this version is reused, not rebuilt.'
         required: false
         default: ''
       candidate_sha:
@@ -100,7 +100,12 @@ jobs:
       contents: read
     outputs:
       sha: ${{ steps.select.outputs.sha }}
-      sha7: ${{ steps.select.outputs.sha7 }}
+      # The per-sha tag key. The name predates candidate builds, whose key is
+      # <sha7>-<release_version> (scripts/ci/container-version.py candidate_tag_key) and
+      # which move no channel or date tag;
+      # immutable-container-tags.py reads this exact output name in older commits.
+      sha7: ${{ steps.version.outputs.tag_key }}
+      candidate: ${{ steps.version.outputs.candidate }}
       version: ${{ steps.version.outputs.version }}
       imaged: ${{ steps.existing.outputs.imaged }}
       skip_publish: ${{ steps.existing.outputs.skip_publish }}
@@ -168,9 +173,14 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release_version }}
           CANDIDATE_SHA: ${{ steps.select.outputs.sha }}
+          CANDIDATE_BUILD: ${{ inputs.ecs_only && inputs.release_version != '' }}
         run: |
+          set -euo pipefail
           python3 scripts/ci/test_container_version.py
-          python3 scripts/ci/container-version.py --release-version "${RELEASE_VERSION}" --sha "${CANDIDATE_SHA}" >> "$GITHUB_OUTPUT"
+          candidate=()
+          if [ "${CANDIDATE_BUILD}" = true ]; then candidate+=(--candidate); fi
+          python3 scripts/ci/container-version.py --release-version "${RELEASE_VERSION}" --sha "${CANDIDATE_SHA}" "${candidate[@]}" >> "$GITHUB_OUTPUT"
+          echo "candidate=${CANDIDATE_BUILD}" >> "$GITHUB_OUTPUT"
 
       # Decide whether THIS run may build the selected sha. Only a trunk run whose own
       # commit is not the selected sha re-dispatches, and it re-dispatches onto a tag
@@ -204,9 +214,14 @@ jobs:
         if: inputs.ecs_only && steps.route.outputs.mode == 'redirect'
         env:
           CANDIDATE_SHA: ${{ steps.select.outputs.sha }}
+          CANDIDATE_BUILD: ${{ steps.version.outputs.candidate }}
         run: |
           if ! git grep -q -e '^      ecs_only:$' "${CANDIDATE_SHA}" -- .github/workflows/nightly-container-build.yml; then
             echo "::error::candidate ${CANDIDATE_SHA} predates ECS-only publication; choose a certified commit that supports it."
+            exit 1
+          fi
+          if [ "${CANDIDATE_BUILD}" = true ] && ! git grep -q -e "'--candidate'" "${CANDIDATE_SHA}" -- scripts/ci/container-version.py; then
+            echo "::error::candidate ${CANDIDATE_SHA} predates versioned candidate tags; its build would collide with the nightly image of that sha. Choose a newer certified commit."
             exit 1
           fi
 
@@ -226,11 +241,12 @@ jobs:
           RELEASE_VERSION: ${{ inputs.release_version }}
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
           ECS_ONLY: ${{ inputs.ecs_only }}
+          TAG_KEY: ${{ steps.version.outputs.tag_key }}
         run: |
           set -euo pipefail
           python3 scripts/ci/test_immutable_container_tags.py
           scope=()
-          if [ "$ECS_ONLY" = true ]; then scope+=(--ecs-only); fi
+          if [ "$ECS_ONLY" = true ]; then scope+=(--ecs-only --tag-key "$TAG_KEY"); fi
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then scope+=(--scheduled); fi
           state="$(python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION" --expected-version "$EXPECTED_VERSION" \
             "${scope[@]}" --already-imaged "${REGISTRY_GHCR}/${IMAGE_NAME_GHCR}" \
@@ -239,7 +255,7 @@ jobs:
             # Tags can exist before attestation and artifact upload finish. A successful
             # official run with an available archive proves those steps completed.
             tag="nightly-candidate-${CANDIDATE_SHA:0:7}"
-            artifact="honua-compose-quickstart-${CANDIDATE_SHA:0:7}"
+            artifact="honua-compose-quickstart-${TAG_KEY}"
             runs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/nightly-container-build.yml/runs?head_sha=${CANDIDATE_SHA}&status=success&per_page=100" \
               | jq -r --arg repo "$GITHUB_REPOSITORY" --arg ref "refs/tags/$tag" '
                 .workflow_runs[] | select(.head_repository.full_name == $repo and
@@ -260,6 +276,23 @@ jobs:
             fi
           fi
           printf '%s\n' "$state" >> "$GITHUB_OUTPUT"
+
+      - name: Report the existing candidate index instead of rebuilding it
+        if: steps.version.outputs.candidate == 'true' && steps.existing.outputs.imaged == '1'
+        env:
+          INDEX: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}:nightly-aot-${{ steps.version.outputs.tag_key }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          digest="$(docker buildx imagetools inspect "${INDEX}" --format '{{.Manifest.Digest}}')"
+          {
+            echo "### Candidate image already published"
+            echo
+            echo "- Index: \`${INDEX%:*}@${digest}\` (\`${INDEX##*:}\`)"
+            echo "- Version label: \`${VERSION}\`"
+            echo
+            echo "The candidate index for this sha and version exists, so nothing is rebuilt."
+          } >> "${GITHUB_STEP_SUMMARY}"
 
       # A hand-off needs the honua-release GitHub App. Its absence is a setup defect, so
       # the run fails here and names it; there is no fallback to the Actions token, which
@@ -571,10 +604,10 @@ jobs:
             ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
             docker.io/${{ env.IMAGE_NAME_DOCKERHUB }}
           tags: |
-            type=raw,value=nightly-aot
-            type=raw,value=nightly-aot-${{ needs.mirror-base-images.outputs.build_date }}
+            type=raw,value=nightly-aot,enable=${{ needs.select-candidate.outputs.candidate != 'true' }}
+            type=raw,value=nightly-aot-${{ needs.mirror-base-images.outputs.build_date }},enable=${{ needs.select-candidate.outputs.candidate != 'true' }}
             type=raw,value=nightly-aot-${{ needs.select-candidate.outputs.sha7 }}
-            type=raw,value=trunk-aot
+            type=raw,value=trunk-aot,enable=${{ needs.select-candidate.outputs.candidate != 'true' }}
           flavor: |
             suffix=-${{ matrix.arch }}
           labels: |
@@ -1171,10 +1204,10 @@ jobs:
             ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
             docker.io/${{ env.IMAGE_NAME_DOCKERHUB }}
           tags: |
-            type=raw,value=nightly-aot
-            type=raw,value=nightly-aot-${{ needs.mirror-base-images.outputs.build_date }}
+            type=raw,value=nightly-aot,enable=${{ needs.select-candidate.outputs.candidate != 'true' }}
+            type=raw,value=nightly-aot-${{ needs.mirror-base-images.outputs.build_date }},enable=${{ needs.select-candidate.outputs.candidate != 'true' }}
             type=raw,value=nightly-aot-${{ needs.select-candidate.outputs.sha7 }}
-            type=raw,value=trunk-aot
+            type=raw,value=trunk-aot,enable=${{ needs.select-candidate.outputs.candidate != 'true' }}
 
       - name: Create and push multi-arch manifests
         id: manifest
@@ -1287,12 +1320,13 @@ jobs:
           RELEASE_VERSION: ${{ needs.select-candidate.outputs.version }}
           ECS_ONLY: ${{ inputs.ecs_only }}
           REUSE_AOT: ${{ needs.select-candidate.outputs.reuse_aot }}
+          TAG_KEY: ${{ needs.select-candidate.outputs.sha7 }}
         run: |
           set -euo pipefail
           scope=()
           if [ "$ECS_ONLY" = true ]; then scope+=(--ecs-only); fi
           digest="$(python3 scripts/ci/immutable-container-tags.py --sha "$CANDIDATE_SHA" --release-version "$RELEASE_VERSION" \
-            "${scope[@]}" --tag "ghcr.io/honua-io/honua-server:nightly-compose-executor-${CANDIDATE_SHA:0:7}")"
+            "${scope[@]}" --tag "ghcr.io/honua-io/honua-server:nightly-compose-executor-${TAG_KEY}")"
           if [ "$REUSE_AOT" = 1 ]; then test -n "$digest"; fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Build executor candidate by digest from the serving candidate digest
@@ -1340,13 +1374,15 @@ jobs:
           CANDIDATE: ghcr.io/honua-io/honua-server@${{ steps.executor.outputs.digest }}
           CANDIDATE_SHA: ${{ needs.select-candidate.outputs.sha }}
           SHA7: ${{ needs.select-candidate.outputs.sha7 }}
+          CANDIDATE_BUILD: ${{ needs.select-candidate.outputs.candidate }}
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends skopeo
-          printf '%s\n' \
-            "ghcr.io/honua-io/honua-server:nightly-compose-executor-${SHA7}" \
-            "ghcr.io/honua-io/honua-server:nightly-compose-executor" \
+          # A candidate build publishes only its versioned per-sha tags; channel tags follow nightlies.
+          tags=("ghcr.io/honua-io/honua-server:nightly-compose-executor-${SHA7}")
+          if [ "${CANDIDATE_BUILD}" != true ]; then tags+=("ghcr.io/honua-io/honua-server:nightly-compose-executor"); fi
+          printf '%s\n' "${tags[@]}" \
             | python3 scripts/ci/promote-verified-image.py \
               --candidate "$CANDIDATE" \
               --staging-tag "candidate-compose-executor-${CANDIDATE_SHA}" \
@@ -1655,6 +1691,7 @@ jobs:
           IMAGE: ${{ needs.manifest-aot.outputs.image }}
           SHA: ${{ needs.select-candidate.outputs.sha }}
           SHA7: ${{ needs.select-candidate.outputs.sha7 }}
+          VERSION: ${{ needs.select-candidate.outputs.version }}
           CERTIFYING_RUN_ID: ${{ needs.select-candidate.outputs.certifying_run_id }}
         run: |
           {
@@ -1662,6 +1699,7 @@ jobs:
             echo
             echo "- Image: \`${IMAGE}\`"
             echo "- Tags: \`nightly-aot-${SHA7}\`, \`nightly-${SHA7}\`"
+            echo "- Version label: \`${VERSION}\`"
             echo "- Digest: [${IMAGE##*@}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/pkgs/container/${GITHUB_REPOSITORY#*/})"
             echo "- Source: [\`${SHA}\`](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${SHA})"
             if [ -n "${CERTIFYING_RUN_ID}" ]; then
