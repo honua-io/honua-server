@@ -51,7 +51,7 @@ internal sealed class ApiKeyAuthenticationHandler(
             return CreateSuccessfulAuthenticationResult(Scheme.Name, "dev-bypass", DevelopmentBypassActorId);
         }
 
-        var (providedApiKey, extractionFailure) = ReadPresentedApiKey();
+        var (providedApiKey, extractionFailure, explicitKey) = ReadPresentedApiKey();
         if (extractionFailure is not null)
         {
             return extractionFailure;
@@ -69,30 +69,35 @@ internal sealed class ApiKeyAuthenticationHandler(
             _dependencies,
             Logger,
             Context.RequestAborted);
+        if (explicitKey && validation.Rejection is ApiKeyRejection.InvalidKey or ApiKeyRejection.RequestNotPermitted)
+        {
+            PresentedApiKeyRejection.MarkRejected(Context);
+        }
+
         return ToAuthenticateResult(validation);
     }
 
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.
-    private (string? ApiKey, AuthenticateResult? Failure) ReadPresentedApiKey()
+    private (string? ApiKey, AuthenticateResult? Failure, bool ExplicitKey) ReadPresentedApiKey()
     {
         var providedApiKey = GetApiKeyFromHeader() ?? GetApiKeyFromAuthorizationScheme();
         if (!string.IsNullOrEmpty(providedApiKey))
         {
-            return (providedApiKey, null);
+            return (providedApiKey, null, true);
         }
 
         if (TryGetApiKeyFromBasicAuthorizationHeader(out providedApiKey, out var basicFailure))
         {
-            return (providedApiKey, null);
+            return (providedApiKey, null, false);
         }
 
         if (string.IsNullOrEmpty(basicFailure))
         {
-            return (null, null);
+            return (null, null, false);
         }
 
         Context.Items[AuthFailureMessageKey] = basicFailure;
-        return (null, AuthenticateResult.Fail(basicFailure));
+        return (null, AuthenticateResult.Fail(basicFailure), false);
     }
 
     private AuthenticateResult ToAuthenticateResult(ApiKeyValidation validation)
