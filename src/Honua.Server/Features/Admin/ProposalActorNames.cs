@@ -95,17 +95,30 @@ internal sealed partial class ProposalActorNames(IServiceProvider services, ILog
         return user is null ? null : string.IsNullOrWhiteSpace(user.Email) ? user.DisplayName : user.Email;
     }
 
+    // Listed once per request; a failed listing is remembered too, so an outage costs one call.
     private async Task<IReadOnlyDictionary<Guid, string>> ApiKeyNamesAsync()
     {
-        if (_apiKeyNames is null)
+        _apiKeyNames ??= await ListApiKeyNamesOrNoneAsync().ConfigureAwait(false);
+        return _apiKeyNames;
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, string>> ListApiKeyNamesOrNoneAsync()
+    {
+        if (services.GetService<IAdminApiKeyStore>() is not { } apiKeys)
         {
-            var keys = services.GetService<IAdminApiKeyStore>() is { } apiKeys
-                ? await apiKeys.ListAsync(cancellationToken).ConfigureAwait(false)
-                : [];
-            _apiKeyNames = keys.ToDictionary(static key => key.Id, static key => key.Name);
+            return new Dictionary<Guid, string>();
         }
 
-        return _apiKeyNames;
+        try
+        {
+            var keys = await apiKeys.ListAsync(cancellationToken).ConfigureAwait(false);
+            return keys.ToDictionary(static key => key.Id, static key => key.Name);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            LogNameUnavailable(logger);
+            return new Dictionary<Guid, string>();
+        }
     }
 
     private static (string Id, string? Issuer)? Subject(string actorId)
