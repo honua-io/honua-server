@@ -1085,8 +1085,8 @@ jobs:
             rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
           fi
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin \
-            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry"
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
+            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
 
       - name: Run affected shard
@@ -1256,8 +1256,8 @@ jobs:
             rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
           fi
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin \
-            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry"
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
+            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
           scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
 
       - name: Run affected shard

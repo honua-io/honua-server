@@ -17,7 +17,7 @@ for line in body.splitlines():
 selector = "\n".join(lines)
 assert "scripts/ci/prepare-testcontainer-images.sh" in selector
 selector = selector.replace("scripts/ci/prepare-testcontainer-images.sh", "prepare_images")
-script = 'set -euo pipefail\nprepare_images() { printf "%s\\n" "$@"; }\n' + selector
+script = 'set -euo pipefail\nprepare_images() { printf "%s\\n" "$@"; }\ndocker() { :; }\n' + selector
 contracts = json.loads((ROOT / "scripts/ci/fixtures/full-run-capacity-contracts.json").read_text())
 # Images the unsplit parent selected before its capacity split. Every child must keep them, and
 # every split parent must be listed, so a renamed child cannot silently lose its preparation.
