@@ -25,6 +25,7 @@ internal static class SharedCacheResponse
     private static readonly object PurgesReachCdnKey = new();
     private static readonly object PurgeBackedSentKey = new();
     private static readonly object CurrentGenerationKey = new();
+    private static readonly object GenerationAddressedKey = new();
 
     // Multi-operation endpoints (such as OGC KVP WMS/WMTS) declare a base class on the route
     // and select the operation-specific class here once dispatched.
@@ -39,6 +40,12 @@ internal static class SharedCacheResponse
 
     internal static void MarkCurrentGeneration(HttpContext context)
         => context.Items[CurrentGenerationKey] = true;
+
+    internal static void MarkGenerationAddressed(HttpContext context)
+        => context.Items[GenerationAddressedKey] = true;
+
+    internal static bool IsGenerationAddressed(HttpContext context)
+        => context.Items.ContainsKey(GenerationAddressedKey);
 
     internal static void UseSubject(HttpContext context, SharedCacheSubject subject)
         => context.Items[SubjectKey] = subject;

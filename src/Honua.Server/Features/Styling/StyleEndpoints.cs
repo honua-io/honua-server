@@ -79,7 +79,7 @@ internal static class StyleEndpoints
         }
 
         var visibleStyle = await VisibleStyleAsync(context, layerValidation.Resource, styleElement.Value);
-        var generation = await TileGeneration.ResolveAsync(
+        var generation = await TileGeneration.AdvertiseAsync(
             context,
             new TileGenerationTarget(layerValidation.Snapshot!, layerValidation.Publication!, storageLayerId.Value),
             cancellationToken).ConfigureAwait(false);
