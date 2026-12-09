@@ -21,6 +21,7 @@ internal sealed record GeoParquetExportRequest
     public required LimitsOptions Limits { get; init; }
     public required ILogger Logger { get; init; }
     public GeoParquetExportTarget Target { get; init; } = GeoParquetExportTarget.HttpResponse;
+    public GeoParquetOutputVersion Version { get; init; } = GeoParquetOutputVersion.V2_0;
 }
 
 internal enum GeoParquetExportTarget
@@ -75,7 +76,8 @@ internal static class GeoParquetExportWriter
                 ReturnM = false,
                 GeometryLimits = request.Limits.Geometry,
                 Logger = request.Logger,
-                EncodingLimits = encodingLimits
+                EncodingLimits = encodingLimits,
+                Version = request.Version
             },
             cancellationToken).ConfigureAwait(false);
 

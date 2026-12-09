@@ -1,0 +1,76 @@
+name: Mirror Test Images
+
+# Copies digest-pinned test images that no public mirror carries into GHCR, so CI
+# pulls them from GitHub's registry instead of a slow upstream. The bytes and the
+# digest are unchanged; scripts/ci/prepare-testcontainer-images.sh pulls the mirror
+# first and falls back to the upstream registry by the same digest.
+on:
+  push:
+    branches: [trunk]
+    paths:
+      - .github/workflows/mirror-test-images.yml
+      - scripts/ci/prepare-testcontainer-images.sh
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-test-images
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    uses: ./.github/workflows/publish-authorization.yml
+
+  mirror:
+    name: Mirror digest-pinned test images to GHCR
+    needs: authorize
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: publish-images
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Copy each pinned image unless GHCR already holds its digest
+        run: |
+          set -euo pipefail
+          tab="$(printf '\tX')"; tab="${tab%X}"
+          mirror_map="$(scripts/ci/prepare-testcontainer-images.sh --mirror-map)"
+          while IFS="${tab}" read -r mirror source digest; do
+            [ -n "${mirror}" ] || continue
+            current="$(docker buildx imagetools inspect "${mirror}" --format '{{json .Manifest}}' 2>/dev/null | jq -r '.digest // empty' || true)"
+            if [ "${current}" = "${digest}" ]; then
+              echo "already mirrored ${source}@${digest} -> ${mirror}"
+              continue
+            fi
+            copied=false
+            for attempt in 1 2 3; do
+              if timeout 20m docker buildx imagetools create --prefer-index=false --tag "${mirror}" "${source}@${digest}"; then
+                copied=true
+                break
+              fi
+              echo "::warning::mirror attempt ${attempt} failed for ${source}@${digest}"
+              sleep $((attempt * 30))
+            done
+            if [ "${copied}" != true ]; then
+              echo "::error::could not mirror ${source}@${digest} to ${mirror}"
+              exit 1
+            fi
+            current="$(docker buildx imagetools inspect "${mirror}" --format '{{json .Manifest}}' | jq -r '.digest // empty')"
+            if [ "${current}" != "${digest}" ]; then
+              echo "::error::${mirror} resolves to ${current}, not the pinned ${digest}"
+              exit 1
+            fi
+            echo "mirrored ${source}@${digest} -> ${mirror}"
+          done <<<"${mirror_map}"

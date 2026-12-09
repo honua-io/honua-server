@@ -18,9 +18,7 @@ internal sealed class OperationProposerApiKeyAuthority(TimeProvider timeProvider
     private const string Prefix = Scheme + ":api-key:";
     private const string SupportAgentKeyPrefix = Scheme + ":support-agent:";
 
-    internal static bool IsApiKeyActor(string? actor) => actor is not null
-        && (string.Equals(actor, Scheme, StringComparison.OrdinalIgnoreCase)
-            || actor.StartsWith(Scheme + ":", StringComparison.OrdinalIgnoreCase));
+    internal static bool IsApiKeyActor(string? actor) => AuthenticationExtensions.IsApiKeyActor(actor);
 
     // The bootstrap password has no persisted key record, so approval would always refuse its proposal.
     internal static bool IsBootstrapCredentialActor(string? actor) => IsApiKeyActor(actor)

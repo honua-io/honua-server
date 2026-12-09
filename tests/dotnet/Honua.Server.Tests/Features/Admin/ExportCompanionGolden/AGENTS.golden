@@ -1,6 +1,6 @@
 # County parcels: notes for agents
 
-Query `parcels.parquet` (GeoParquet 1.1). Paths below are relative to this file; replace them with the file's URL when reading remotely.
+Query `parcels.parquet` (GeoParquet 2.0). Paths below are relative to this file; replace them with the file's URL when reading remotely.
 
 ## Coordinate system
 

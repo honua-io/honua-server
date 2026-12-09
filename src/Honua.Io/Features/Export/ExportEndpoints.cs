@@ -134,7 +134,11 @@ internal static partial class ExportEndpoints
         var sw = Stopwatch.StartNew();
 
         var selectedFields = ResolveOutputFields(resource, outFields);
-        if (!TryBuildQuery(where, bbox, outSR, layerSrid, out var countQuery, out var queryError))
+        var outputSrid = outSR ?? (builtInFormat == BuiltInExportFormat.GeoParquet
+            ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(layerSrid)
+            : layerSrid);
+        var requestedOutputSrid = outputSrid == layerSrid ? outSR : outputSrid;
+        if (!TryBuildQuery(where, bbox, requestedOutputSrid, layerSrid, out var countQuery, out var queryError))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
                 StatusCodes.Status400BadRequest,
@@ -142,7 +146,6 @@ internal static partial class ExportEndpoints
                 queryError);
         }
 
-        var outputSrid = outSR ?? layerSrid;
         if (builtInFormat == BuiltInExportFormat.GeoParquet
             && GetGeoParquetCrsError(resource.Spatial, geometryType, outputSrid) is { } geoParquetCrsError)
         {
@@ -290,7 +293,8 @@ internal static partial class ExportEndpoints
                             OutputSrid = outputSrid,
                             SourceSpatial = resource.Spatial,
                             Limits = httpContext.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions(),
-                            Logger = logger
+                            Logger = logger,
+                            Version = BuiltInExportFormats.GeoParquetVersion(format)
                         }
                     }),
                 _ => ProblemDetailsHelpers.CreateAdminProblem(
@@ -319,7 +323,7 @@ internal static partial class ExportEndpoints
         var advertised = pluginFormats.AdvertisedFormats.Count > 0
             ? ", " + string.Join(", ", pluginFormats.AdvertisedFormats.Select(f => f.FormatId))
             : string.Empty;
-        return $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet{advertised}";
+        return $"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet, {BuiltInExportFormats.GeoParquet11Token}{advertised}";
     }
 
     private static async Task<IResult> WriteFeatureFormatResponseAsync(
@@ -530,6 +534,7 @@ internal static partial class ExportEndpoints
             {
                 var response = httpContext.Response;
                 response.ContentType = GeoParquetFeatureWriter.ContentType;
+                response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(export.OutputSrid);
                 response.Headers.ContentDisposition = AttachmentContentDisposition.Create(
                     $"{SanitizeExportFilename(serviceName, layerName)}.parquet");
                 if (payload.CanSeek)

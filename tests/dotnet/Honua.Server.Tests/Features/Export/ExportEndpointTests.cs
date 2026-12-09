@@ -58,7 +58,7 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("detail").GetString().Should()
-            .Be($"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet");
+            .Be($"Invalid export format '{format}'. Valid formats: csv, shapefile, gpkg, geoparquet, geoparquet-1.1");
     }
 
     [IntegrationTest]
@@ -70,7 +70,7 @@ public sealed class ExportEndpointTests(WebAppFixture fixture) : IClassFixture<W
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("detail").GetString().Should()
-            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet");
+            .Be("Invalid export format ''. Valid formats: csv, shapefile, gpkg, geoparquet, geoparquet-1.1");
     }
 
     [IntegrationTest]

@@ -1,7 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-namespace Honua.Infrastructure.Services;
+using System.Buffers.Binary;
+using System.Text;
+
+namespace Honua.Core.Features.FileImport.Services;
 
 // A Thrift compact-protocol struct read into an editable field tree and written back unchanged
 // apart from the fields a caller sets. Parquet footers are Thrift compact structs.
@@ -43,7 +46,29 @@ internal sealed class ThriftCompactStruct
     public IReadOnlyList<object> ListField(short id)
         => (Value(id) as ThriftList ?? throw new InvalidDataException($"Thrift field {id} is not a list.")).Items;
 
+    public string? StringField(short id)
+        => _fields.Find(field => field.Id == id) is { Type: Binary, Value: byte[] bytes } ? Encoding.UTF8.GetString(bytes) : null;
+
     public void SetI32(short id, int value) => Set(id, I32, (long)value);
+
+    public void SetDouble(short id, double value)
+    {
+        var bytes = new byte[sizeof(double)];
+        BinaryPrimitives.WriteDoubleLittleEndian(bytes, value);
+        Set(id, DoubleType, bytes);
+    }
+
+    public void SetString(short id, string value) => Set(id, Binary, Encoding.UTF8.GetBytes(value));
+
+    public void SetI32List(short id, IEnumerable<int> values)
+        => Set(id, ListType, new ThriftList(I32, [.. values.Select(static value => (object)(long)value)]));
+
+    public void Remove(short id) => _fields.RemoveAll(field => field.Id == id);
+
+    public bool Has(short id) => _fields.Exists(field => field.Id == id);
+
+    public long? IntegerField(short id)
+        => _fields.Find(field => field.Id == id) is { Type: I16 or I32 or I64, Value: long value } ? value : null;
 
     public void SetI64(short id, long value) => Set(id, I64, value);
 
@@ -169,10 +194,7 @@ internal sealed class ThriftCompactStruct
 
         public ThriftCompactStruct ReadStruct(int depth)
         {
-            if (depth > MaxDepth)
-            {
-                throw new InvalidDataException("Thrift struct nesting is too deep.");
-            }
+            RequireDepth(depth);
 
             var result = new ThriftCompactStruct();
             short lastId = 0;
@@ -207,6 +229,7 @@ internal sealed class ThriftCompactStruct
 
         private ThriftList ReadList(int depth)
         {
+            RequireDepth(depth);
             var header = ReadByte();
             var count = header >> 4 == 0x0F ? checked((int)ReadVarint()) : header >> 4;
             var elementType = (byte)(header & 0x0F);
@@ -217,6 +240,14 @@ internal sealed class ThriftCompactStruct
             }
 
             return new ThriftList(elementType, items);
+        }
+
+        private static void RequireDepth(int depth)
+        {
+            if (depth > MaxDepth)
+            {
+                throw new InvalidDataException("Thrift struct nesting is too deep.");
+            }
         }
 
         private byte ReadByte()

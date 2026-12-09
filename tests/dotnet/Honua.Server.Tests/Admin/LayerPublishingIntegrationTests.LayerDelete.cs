@@ -5,7 +5,9 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Infrastructure.Authentication;
@@ -55,6 +57,50 @@ public sealed partial class LayerPublishingIntegrationTests
         using var deleteConnection = await _client.DeleteAsync($"/api/v1/admin/connections/{_connectionId}");
         deleteConnection.StatusCode.Should().Be(HttpStatusCode.OK, await deleteConnection.Content.ReadAsStringAsync());
         _connectionCreated = false;
+    }
+
+    // GeoServices migration publishes with no connection on the storage binding, like older publishes; the
+    // imported-data connection lists those layers, so it must delete them too.
+    [IntegrationTest]
+    [Operation(Operations.Create, Operations.Delete)]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    public async Task DeleteLayerThenService_PublishedWithoutAConnection_DeletesThroughTheImportedDataConnection()
+    {
+        using (var connections = await _client.GetAsync("/api/v1/admin/connections"))
+        {
+            connections.StatusCode.Should().Be(HttpStatusCode.OK, await connections.Content.ReadAsStringAsync());
+        }
+
+        await using var scope = _fixture.Services.CreateAsyncScope();
+        var connectionString = await scope.ServiceProvider.GetRequiredService<ISecureConnectionResolver>()
+            .ResolveConnectionStringAsync(ManagedDataConnection.Id);
+        var layer = await scope.ServiceProvider.GetRequiredService<ILayerPublishingService>().PublishLayerAsync(
+            connectionString,
+            new LayerPublishRequest
+            {
+                Schema = _schema,
+                Table = _tableName,
+                LayerName = "Migrated layer",
+                GeometryColumn = "geom",
+                GeometryType = "Point",
+                Srid = 4326,
+                PrimaryKey = "id",
+                Fields = _idNamePopulationFields,
+                ServiceName = _serviceName,
+            });
+        _layerId = layer.StorageLayerId;
+
+        using var deleteLayer = await _client.DeleteAsync(
+            $"/api/v1/admin/connections/{ManagedDataConnection.Id}/layers/{layer.StorageLayerId}");
+        var payload = await deleteLayer.Content.ReadAsStringAsync();
+        deleteLayer.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        JsonSerializer.Deserialize<ApiResponse<LayerDeletionResult>>(payload, _jsonOptions)!.Data!
+            .DeletedStorageLayerIds.Should().Equal(layer.StorageLayerId);
+
+        using var deleteService = await _client.DeleteAsync(
+            $"/api/v1/admin/connections/{ManagedDataConnection.Id}/services/{_serviceName}");
+        deleteService.StatusCode.Should().Be(HttpStatusCode.OK, await deleteService.Content.ReadAsStringAsync());
     }
 
     [IntegrationTest]

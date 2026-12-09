@@ -15,6 +15,7 @@ public static class ImportAuditRecord
     public const string Completed = "import.completed";
     public const string Failed = "import.failed";
     public const string Cancelled = "import.cancelled";
+    public const string ApprovedByDetail = "approvedBy";
 
     public static string DatasetName(string? schema, string table)
         => string.IsNullOrWhiteSpace(schema) ? table : $"{schema}.{table}";
@@ -55,6 +56,7 @@ public static class ImportAuditRecord
         };
         AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorNameDetail, request.RequestedByName);
         AuditEvent.AddDetailIfPresent(details, AuditEvent.ActorSubjectDetail, request.RequestedBySubject);
+        AuditEvent.AddDetailIfPresent(details, ApprovedByDetail, request.ApprovedBy);
         AuditEvent.AddDetailIfPresent(details, "errorCode", report.ErrorCode);
         return details.ToJsonString();
     }

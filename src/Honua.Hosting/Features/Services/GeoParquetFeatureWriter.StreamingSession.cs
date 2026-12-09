@@ -82,9 +82,7 @@ public static partial class GeoParquetFeatureWriter
             if (!_hasWrittenRows && encoding.Scratch is null)
             {
                 DisposeWriterOnly();
-                var (emptyStream, _) = CreateEmptyGeoParquet(
-                    encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
-                    encoding.Options.OutFields, encoding.Options.OutputSrid, encoding.Limits, encoding.Options.FileMetadata);
+                var (emptyStream, _) = CreateEmptyGeoParquet(encoding.Resource, encoding.Options, encoding.Limits);
                 return emptyStream;
             }
 
@@ -93,6 +91,7 @@ public static partial class GeoParquetFeatureWriter
                 OpenWriterForCurrentSchema();
             }
             CloseWriter();
+            WriteNativeGeometryColumn(_stream!, _schema!);
             _stream!.Position = 0;
             var finished = _stream;
             _stream = null;
@@ -241,7 +240,7 @@ public static partial class GeoParquetFeatureWriter
         {
             var built = BuildSchema(
                 encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
-                encoding.Options.OutFields, encoding.Options.OutputSrid, _runtimeFields, _geometryTypes,
+                encoding.Options.OutFields, encoding.Options.OutputSrid, encoding.Options.Version, _runtimeFields, _geometryTypes,
                 includeCovering: _includeCovering);
             var schema = encoding.Options.ObjectIdAsText
                 ? WithTextObjectId(built.schema, built.objectIdFieldName)

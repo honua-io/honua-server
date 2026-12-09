@@ -218,6 +218,10 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
             includeLineage: false);
 
         AuditContextResolver.MarkAuthorizationFailureAudited(context);
+        if (status == StatusCodes.Status401Unauthorized)
+        {
+            AuditContextResolver.MarkAuthenticationFailureAudited(context);
+        }
 
         try
         {

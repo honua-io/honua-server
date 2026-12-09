@@ -123,6 +123,9 @@ public sealed record ImportRequest
 
     public string? RequestedBySubject { get; init; }
 
+    // The person whose approval let an agent's request run; the agent stays the requester.
+    public string? ApprovedBy { get; init; }
+
     public ImportReportRecorder? RowRecorder { get; init; }
 
     public void Validate()

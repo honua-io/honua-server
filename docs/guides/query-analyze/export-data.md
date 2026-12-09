@@ -52,7 +52,7 @@ Which formats are available depends on the surface: OGC API Features items serve
 
    Shapefile records use one ordinate layout for the entire file. If a later feature introduces Z or M dimensions that this layout cannot preserve, export fails explicitly; use CSV or GeoPackage for mixed ordinate layouts.
 
-   Valid formats are `csv`, `shapefile`, `gpkg`, and `geoparquet`. Small exports stream back directly; large exports return `202 Accepted` with an `operationId` and a `statusUrl` (`/api/v1/admin/operations/{id}`) to poll — the async path requires cloud storage to be configured.
+   Valid formats are `csv`, `shapefile`, `gpkg`, `geoparquet` and `geoparquet-1.1`. `geoparquet` writes GeoParquet 2.0: WKB in a native Parquet `GEOMETRY` column carrying the CRS (omitted for EPSG:4326, which is the OGC:CRS84 default; PROJJSON otherwise), per-row-group geospatial statistics (bounding box and geometry types), matching `geo` metadata and a `bbox` covering column. Choose `geoparquet-1.1` for readers that predate the Parquet geospatial types (for example PyArrow and Arrow C++ before 21). Small exports stream back directly; large exports return `202 Accepted` with an `operationId` and a `statusUrl` (`/api/v1/admin/operations/{id}`) to poll — the async path requires cloud storage to be configured.
 
    A background export is a job in the server's PostgreSQL database. It runs once, on whichever server claims it, and still runs if the server that accepted it stops. It retains the submitting identity and resolved tenant; the worker applies current row and field policies for that identity when it reads the layer. Exports queued before an upgrade to this release are not carried over; submit those exports again.
 

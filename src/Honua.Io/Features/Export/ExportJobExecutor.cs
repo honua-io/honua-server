@@ -296,7 +296,8 @@ internal sealed class ExportJobExecutor(
                             SourceSpatial = job.GeoParquetSpatial,
                             Limits = limits,
                             Logger = logger,
-                            Target = GeoParquetExportTarget.StoredArtifact
+                            Target = GeoParquetExportTarget.StoredArtifact,
+                            Version = BuiltInExportFormats.GeoParquetVersion(job.Format)
                         },
                         cancellationToken).ConfigureAwait(false);
                     return new ExportFileResult($"{basePath}.parquet", writtenCount, []);
@@ -330,7 +331,7 @@ internal sealed class ExportJobExecutor(
         "csv" => "text/csv",
         "shapefile" => "application/zip",
         "gpkg" => "application/geopackage+sqlite3",
-        "geoparquet" or "parquet" => GeoParquetFeatureWriter.ContentType,
+        "geoparquet" or "parquet" or BuiltInExportFormats.GeoParquet11Token => GeoParquetFeatureWriter.ContentType,
         _ => "application/octet-stream"
     };
 

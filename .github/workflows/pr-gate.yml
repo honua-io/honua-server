@@ -1062,6 +1062,33 @@ jobs:
       - name: Create Test Results Directory
         run: mkdir -p ./artifacts/test-results
 
+      # The trunk CI run saves this image under the same key; a hit skips the pull below.
+      - name: Restore cached GeoServer image
+        id: geoserver-cache
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/geoserver-image-cache
+          key: testcontainer-geoserver-amd64-7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b
+
+      # GeoServer comes from the cache or its GHCR mirror, with a bounded upstream fallback, before
+      # dotnet test starts: a pull inside Testcontainers has no time bound and stalled this shard to its limit.
+      - name: Prepare GeoServer test image
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" ]]; then
+            docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
+            rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
+          fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
+            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
+          scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
+
       - name: Run affected shard
         id: shard
         env:
@@ -1205,6 +1232,33 @@ jobs:
 
       - name: Create Test Results Directory
         run: mkdir -p ./artifacts/test-results
+
+      # The trunk CI run saves this image under the same key; a hit skips the pull below.
+      - name: Restore cached GeoServer image
+        id: geoserver-cache
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/geoserver-image-cache
+          key: testcontainer-geoserver-amd64-7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b
+
+      # GeoServer comes from the cache or its GHCR mirror, with a bounded upstream fallback, before
+      # dotnet test starts: a pull inside Testcontainers has no time bound and stalled this shard to its limit.
+      - name: Prepare GeoServer test image
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" ]]; then
+            docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
+            rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
+          fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
+            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
+          scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
 
       - name: Run affected shard
         id: shard
