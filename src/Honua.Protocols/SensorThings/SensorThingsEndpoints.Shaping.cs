@@ -15,19 +15,27 @@ internal static partial class SensorThingsEndpoints
 {
     private readonly record struct ShapingContext(HttpContext Http, ISensorThingsEntityStore Store, ExpansionBudget Budget);
 
-    private readonly record struct ShapingBatch(string Set, IReadOnlyList<JsonElement> Entities, StaQueryPlan Plan, int Depth);
+    private readonly record struct ShapingBatch
+    {
+        public required string Set { get; init; }
+        public required IReadOnlyList<JsonElement> Entities { get; init; }
+        public required StaQueryPlan Plan { get; init; }
+        public int Depth { get; init; }
+    }
 
     private readonly record struct ShapedParents(JsonObject[] Results, long[] Ids, string[] SelfLinks);
 
-    private readonly record struct ExpansionSlice(
-        StaExpansion Expansion,
-        SensorThingsRelationship Relationship,
-        StaQueryPlan NestedPlan,
-        IReadOnlyDictionary<long, SensorThingsEntityPage> Pages);
+    private readonly record struct ExpansionSlice
+    {
+        public required StaExpansion Expansion { get; init; }
+        public required SensorThingsRelationship Relationship { get; init; }
+        public required StaQueryPlan NestedPlan { get; init; }
+        public required IReadOnlyDictionary<long, SensorThingsEntityPage> Pages { get; init; }
+    }
 
     private static async Task<JsonObject> ShapeEntityAsync(ShapingContext ctx, (string Set, JsonElement Entity, StaQueryPlan Plan) target)
     {
-        var shaped = await ShapeEntitiesAsync(ctx, new(target.Set, [target.Entity], target.Plan, 0)).ConfigureAwait(false);
+        var shaped = await ShapeEntitiesAsync(ctx, new() { Set = target.Set, Entities = [target.Entity], Plan = target.Plan, Depth = 0 }).ConfigureAwait(false);
         return shaped[0];
     }
 
@@ -98,13 +106,24 @@ internal static partial class SensorThingsEndpoints
         {
             pages = await ctx.Store.QueryExpandedEntitiesAsync(
                 request.Relationship.Target,
-                new(request.Expansion.WhereSql, request.Expansion.WhereParameters, request.Expansion.OrderBySql, skip, fetchTop,
-                    request.Set, distinctIds, request.Expansion.Navigation, request.Expansion.Count, includeDerived,
-                    ctx.Budget.EntitiesRemaining),
+                new SensorThingsExpandedEntityQuery
+                {
+                    WhereSql = request.Expansion.WhereSql,
+                    Parameters = request.Expansion.WhereParameters,
+                    OrderBySql = request.Expansion.OrderBySql,
+                    Skip = skip,
+                    Top = fetchTop,
+                    ParentSet = request.Set,
+                    ParentIds = distinctIds,
+                    Navigation = request.Expansion.Navigation,
+                    Count = request.Expansion.Count,
+                    IncludeDerivedDatastreamIntervals = includeDerived,
+                    MaxTotalEntities = ctx.Budget.EntitiesRemaining
+                },
                 ctx.Http.RequestAborted).ConfigureAwait(false);
         }
 
-        return new(request.Expansion, request.Relationship, nestedPlan, pages);
+        return new() { Expansion = request.Expansion, Relationship = request.Relationship, NestedPlan = nestedPlan, Pages = pages };
     }
 
     private static async Task AttachExpansionAsync(
@@ -113,7 +132,7 @@ internal static partial class SensorThingsEndpoints
     {
         var (allChildren, sliceCounts, parentPages) = CollectExpansionChildren(ctx.Budget, step.Parents.Ids, step.Slice);
         var shapedChildren = allChildren.Count > 0
-            ? await ShapeEntitiesAsync(ctx, new(step.Slice.Relationship.Target, allChildren, step.Slice.NestedPlan, step.Depth + 1)).ConfigureAwait(false)
+            ? await ShapeEntitiesAsync(ctx, new() { Set = step.Slice.Relationship.Target, Entities = allChildren, Plan = step.Slice.NestedPlan, Depth = step.Depth + 1 }).ConfigureAwait(false)
             : [];
 
         AssignExpansionChildren(step.Parents, step.Slice, (shapedChildren, sliceCounts, parentPages));

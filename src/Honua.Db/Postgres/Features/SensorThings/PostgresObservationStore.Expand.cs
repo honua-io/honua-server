@@ -10,14 +10,16 @@ namespace Honua.Db.Postgres.Features.SensorThings;
 
 internal sealed partial class PostgresObservationStore
 {
-    private readonly record struct ExpandedBatchContext(
-        NpgsqlConnection Connection,
-        SensingTables Tables,
-        string EntitySet,
-        SensorThingsExpandedEntityQuery Query,
-        long[] DistinctParents,
-        string RelationSql,
-        string ExtraWhere);
+    private readonly record struct ExpandedBatchContext
+    {
+        public required NpgsqlConnection Connection { get; init; }
+        public required SensingTables Tables { get; init; }
+        public required string EntitySet { get; init; }
+        public required SensorThingsExpandedEntityQuery Query { get; init; }
+        public required long[] DistinctParents { get; init; }
+        public required string RelationSql { get; init; }
+        public required string ExtraWhere { get; init; }
+    }
 
     public async Task<IReadOnlyDictionary<long, SensorThingsEntityPage>> QueryExpandedEntitiesAsync(
         string entitySet,
@@ -37,7 +39,16 @@ internal sealed partial class PostgresObservationStore
         var whereSql = BindSensingSql(query.WhereSql, tables);
         var relationSql = RelationshipPredicate(tables, query.ParentSet, query.Navigation, "d", "p.parent_id");
         var extraWhere = string.IsNullOrWhiteSpace(whereSql) ? string.Empty : $" AND ({whereSql})";
-        var ctx = new ExpandedBatchContext(lease.Connection, tables, entitySet, query, distinctParents, relationSql, extraWhere);
+        var ctx = new ExpandedBatchContext
+        {
+            Connection = lease.Connection,
+            Tables = tables,
+            EntitySet = entitySet,
+            Query = query,
+            DistinctParents = distinctParents,
+            RelationSql = relationSql,
+            ExtraWhere = extraWhere
+        };
 
         var counts = query.Count
             ? await ReadExpandedCountsAsync(ctx, cancellationToken).ConfigureAwait(false)

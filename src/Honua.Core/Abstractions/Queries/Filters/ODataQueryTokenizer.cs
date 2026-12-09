@@ -32,8 +32,9 @@ public static class ODataQueryTokenizer
         var state = new ScanState();
         for (var i = 0; i < value.Length; i++)
         {
-            if (state.TryAdvanceQuote(value, ref i))
+            if (value[i] == '\'')
             {
+                i = state.AdvanceQuote(value, i);
                 continue;
             }
 
@@ -60,21 +61,15 @@ public static class ODataQueryTokenizer
         public bool InQuotes;
         public int Start;
 
-        public bool TryAdvanceQuote(string value, ref int index)
+        public int AdvanceQuote(string value, int index)
         {
-            if (value[index] != '\'')
-            {
-                return false;
-            }
-
             if (InQuotes && index + 1 < value.Length && value[index + 1] == '\'')
             {
-                index++;
-                return true;
+                return index + 1;
             }
 
             InQuotes = !InQuotes;
-            return true;
+            return index;
         }
 
         public string? TrySplit(string value, int index, char separator)

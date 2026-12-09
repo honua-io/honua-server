@@ -384,7 +384,7 @@ internal sealed partial class PostgresObservationStore
         await using var command = new NpgsqlCommand($"INSERT INTO {tables.EntityTable(set)} ({string.Join(",", columns)}) VALUES ({string.Join(",", values.Select((_, i) => "@v" + i.ToString(CultureInfo.InvariantCulture)))}) RETURNING id", connection, transaction);
         for (var i = 0; i < values.Count; i++) command.Parameters.AddWithValue("v" + i.ToString(CultureInfo.InvariantCulture), values[i].Type, values[i].Value);
         var id = (long)(await ExecuteCatalogScalarAsync(command, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("Entity insert did not return an identifier."));
-        await ApplyInsertCollectionsAsync(new(tables, connection, transaction, set, id, depth), body, ct).ConfigureAwait(false);
+        await ApplyInsertCollectionsAsync(new() { Tables = tables, Connection = connection, Transaction = transaction, Set = set, Id = id, Depth = depth }, body, ct).ConfigureAwait(false);
         if (set == "HistoricalLocations") await SynchronizeCurrentLocationAsync(tables, connection, transaction, id, ct).ConfigureAwait(false);
         return id;
     }
@@ -748,7 +748,7 @@ internal sealed partial class PostgresObservationStore
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 ValidateObservationResult(new JsonObject { ["result"] = JsonNode.Parse(reader.GetString(0)) }, observationType!.GetValue<string>());
         }
-        await ApplyPatchCollectionsAsync(new(tables, lease.Connection, transaction, entitySet, id, 0), patch, cancellationToken).ConfigureAwait(false);
+        await ApplyPatchCollectionsAsync(new() { Tables = tables, Connection = lease.Connection, Transaction = transaction, Set = entitySet, Id = id, Depth = 0 }, patch, cancellationToken).ConfigureAwait(false);
         if (entitySet == "Locations")
         {
             var things = new List<long>();
@@ -810,7 +810,7 @@ internal sealed partial class PostgresObservationStore
                 if (times.Count != 1) throw new SensorThingsConflictException("Observation id matches more than one row.");
                 observationPhenomenonTime = times[0];
             }
-            await CascadeDeleteDependentsAsync(new(tables, lease.Connection, transaction, entitySet, id), cancellationToken).ConfigureAwait(false);
+            await CascadeDeleteDependentsAsync(new() { Tables = tables, Connection = lease.Connection, Transaction = transaction, EntitySet = entitySet, Id = id }, cancellationToken).ConfigureAwait(false);
             await using var command = new NpgsqlCommand($"DELETE FROM {tables.EntityTable(entitySet)} WHERE id=@id{ObservationTimeClause(observationPhenomenonTime)}", lease.Connection, transaction);
             command.Parameters.AddWithValue("id", id);
             BindObservationTime(command, observationPhenomenonTime);

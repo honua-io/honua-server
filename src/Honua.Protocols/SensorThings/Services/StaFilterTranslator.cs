@@ -116,7 +116,6 @@ internal sealed class StaFilterTranslator
     public StaFilterTranslation TranslateOrderExpressions(StaEntitySchema schema, string? orderBy)
     {
         ArgumentNullException.ThrowIfNull(schema);
-
         if (_entityStore is null || string.IsNullOrWhiteSpace(orderBy))
         {
             return TranslateOrderBy(schema, orderBy);
@@ -126,26 +125,12 @@ internal sealed class StaFilterTranslator
         var parameters = new List<object?>();
         try
         {
-            foreach (var term in StaQueryPlan.SplitTopLevel(orderBy, ','))
+            foreach (var rawTerm in StaQueryPlan.SplitTopLevel(orderBy, ','))
             {
-                var expression = term.Trim();
-                var descending = expression.EndsWith(" desc", StringComparison.OrdinalIgnoreCase);
-                if (descending || expression.EndsWith(" asc", StringComparison.OrdinalIgnoreCase))
-                {
-                    expression = expression[..expression.LastIndexOf(' ')].TrimEnd();
-                }
-
-                // $orderby accepts a bare property. The shared filter parse rejects that
-                // shape because a $filter must be a boolean predicate.
-                var parsed = _filterExpressionService.ParseOrderExpression(FilterLanguage.OData, expression);
-                if (!parsed.IsSuccess || parsed.Expression is null)
-                {
-                    return StaFilterTranslation.Failure(parsed.ErrorMessage ?? "Invalid $orderby expression.");
-                }
-
-                var fragment = _entityStore.TranslateOrderExpression(schema.EntitySet, parsed.Expression);
-                terms.Add(SqlFragmentHelpers.RenumberSqlFragmentParameters(fragment.Sql, parameters.Count) + (descending ? " DESC NULLS LAST" : " ASC NULLS FIRST"));
-                parameters.AddRange(fragment.Parameters);
+                var translated = TranslateSingleOrderTerm(schema.EntitySet, rawTerm, parameters.Count);
+                if (!translated.IsSuccess || translated.Sql is null) return translated;
+                terms.Add(translated.Sql);
+                parameters.AddRange(translated.Parameters);
             }
 
             if (terms.Count == 0)
@@ -160,5 +145,28 @@ internal sealed class StaFilterTranslator
         {
             return StaFilterTranslation.Failure(ex.Message);
         }
+    }
+
+    private StaFilterTranslation TranslateSingleOrderTerm(string entitySet, string rawTerm, int parameterOffset)
+    {
+        var expression = rawTerm.Trim();
+        var descending = expression.EndsWith(" desc", StringComparison.OrdinalIgnoreCase);
+        if (descending || expression.EndsWith(" asc", StringComparison.OrdinalIgnoreCase))
+        {
+            expression = expression[..expression.LastIndexOf(' ')].TrimEnd();
+        }
+
+        // $orderby accepts a bare property. The shared filter parse rejects that
+        // shape because a $filter must be a boolean predicate.
+        var parsed = _filterExpressionService.ParseOrderExpression(FilterLanguage.OData, expression);
+        if (!parsed.IsSuccess || parsed.Expression is null)
+        {
+            return StaFilterTranslation.Failure(parsed.ErrorMessage ?? "Invalid $orderby expression.");
+        }
+
+        var fragment = _entityStore!.TranslateOrderExpression(entitySet, parsed.Expression);
+        var sql = SqlFragmentHelpers.RenumberSqlFragmentParameters(fragment.Sql, parameterOffset)
+            + (descending ? " DESC NULLS LAST" : " ASC NULLS FIRST");
+        return StaFilterTranslation.Success(sql, fragment.Parameters);
     }
 }

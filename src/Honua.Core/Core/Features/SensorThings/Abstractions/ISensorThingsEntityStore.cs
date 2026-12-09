@@ -71,9 +71,20 @@ public sealed record SensorThingsEntityQuery(string? WhereSql, IReadOnlyList<obj
     string OrderBySql, int Skip, int Top, string? ParentSet = null, long? ParentId = null, string? Navigation = null, bool Count = false,
     bool IncludeDerivedDatastreamIntervals = true);
 
-public sealed record SensorThingsExpandedEntityQuery(string? WhereSql, IReadOnlyList<object?> Parameters,
-    string OrderBySql, int Skip, int Top, string ParentSet, IReadOnlyList<long> ParentIds, string Navigation, bool Count = false,
-    bool IncludeDerivedDatastreamIntervals = true, int MaxTotalEntities = 0);
+public sealed record SensorThingsExpandedEntityQuery
+{
+    public string? WhereSql { get; init; }
+    public required IReadOnlyList<object?> Parameters { get; init; }
+    public required string OrderBySql { get; init; }
+    public int Skip { get; init; }
+    public int Top { get; init; }
+    public required string ParentSet { get; init; }
+    public required IReadOnlyList<long> ParentIds { get; init; }
+    public required string Navigation { get; init; }
+    public bool Count { get; init; }
+    public bool IncludeDerivedDatastreamIntervals { get; init; } = true;
+    public int MaxTotalEntities { get; init; }
+}
 
 public sealed record SensorThingsEntityPage(IReadOnlyList<JsonElement> Entities, long Count);
 

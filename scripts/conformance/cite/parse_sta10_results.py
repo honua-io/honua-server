@@ -119,33 +119,25 @@ def _parse_method_node(class_name: str, level: str | None, node: ET.Element) -> 
     return result, is_config
 
 
-def _read_root_tally(root: ET.Element, observed: Tally, errors: list[str]) -> Tally:
+def _read_root_tally(root: ET.Element, observed: Tally) -> tuple[Tally, str | None]:
     attrs = ("total", "passed", "failed", "skipped", "ignored")
     if not any(root.get(a) is not None for a in attrs):
-        return observed
+        return observed, None
     vals = {a: int(root.get(a, "0")) for a in attrs}
     for attr, val in vals.items():
         if val < 0:
             raise ValueError(f"TestNG root attribute {attr} cannot be negative")
-    raw = Tally(
-        total=vals["total"],
-        passed=vals["passed"],
-        failed=vals["failed"],
-        skipped=vals["skipped"] + vals["ignored"],
-    )
-    if not raw.matches(observed):
-        errors.append(
-            f"TestNG root accounting mismatch: root={asdict(raw)} vs parsed methods={asdict(observed)}"
-        )
-    return raw
+    raw = Tally(vals["total"], vals["passed"], vals["failed"], vals["skipped"] + vals["ignored"])
+    if raw.matches(observed):
+        return raw, None
+    return raw, f"TestNG root accounting mismatch: root={asdict(raw)} vs parsed methods={asdict(observed)}"
 
 
 def parse_testng(path: Path) -> ParsedSuite:
     result_file = _find_result(path)
     root = ET.parse(result_file).getroot()
     methods: list[MethodResult] = []
-    observed = Tally()
-    errors: list[str] = []
+    observed, errors = Tally(), []
 
     for class_node in root.findall(".//test/class"):
         class_name = class_node.get("name", "")
@@ -153,14 +145,15 @@ def parse_testng(path: Path) -> ParsedSuite:
         for node in class_node.findall("./test-method"):
             item, is_config = _parse_method_node(class_name, level, node)
             methods.append(item)
-            if is_config:
-                continue
-            observed.record(item.status)
-            if level is None:
-                errors.append(f"Unrecognized STA test class: {item.test_id}")
+            if not is_config:
+                observed.record(item.status)
+                if level is None:
+                    errors.append(f"Unrecognized STA test class: {item.test_id}")
 
-    raw = _read_root_tally(root, observed, errors)
-    return ParsedSuite(result_file=result_file, methods=methods, raw=raw, accounting_errors=errors)
+    raw, mismatch = _read_root_tally(root, observed)
+    if mismatch is not None:
+        errors.append(mismatch)
+    return ParsedSuite(result_file, methods, raw, errors)
 
 
 def _check_config_methods(methods: list[MethodResult], selected_levels: set[str]) -> list[str]:
@@ -177,58 +170,32 @@ def _classify_defect_item(item: MethodResult, defect: dict, acc: EvalAccumulator
     if item.status in PASS_STATUSES:
         acc.evaluated.record(item.status)
         return
-    expected_cls = defect["expectedExceptionClass"]
-    expected_msg = defect["expectedMessageContains"]
-    matched = (
-        item.status in FAIL_STATUSES
-        and item.exception_class == expected_cls
-        and expected_msg in (item.exception_message or "")
-    )
-    if matched:
-        acc.matched_defects.append(
-            {
-                "testId": item.test_id,
-                "upstreamRef": defect["upstreamRef"],
-                "reason": defect["reason"],
-                "observedException": item.exception_class,
-                "observedMessage": item.exception_message,
-            }
-        )
+    expected_cls, expected_msg = defect["expectedExceptionClass"], defect["expectedMessageContains"]
+    if item.status in FAIL_STATUSES and item.exception_class == expected_cls and expected_msg in (item.exception_message or ""):
+        acc.matched_defects.append({
+            "testId": item.test_id, "upstreamRef": defect["upstreamRef"], "reason": defect["reason"],
+            "observedException": item.exception_class, "observedMessage": item.exception_message,
+        })
         return
     acc.evaluated.record(item.status)
-    acc.unexpected_failures.append(
-        {
-            "testId": item.test_id,
-            "status": item.status,
-            "exceptionClass": item.exception_class,
-            "message": item.exception_message,
-            "note": (
-                "Known upstream defect signature did not match "
-                f"(expected {expected_cls} containing {expected_msg!r})."
-            ),
-        }
-    )
+    acc.unexpected_failures.append({
+        "testId": item.test_id, "status": item.status,
+        "exceptionClass": item.exception_class, "message": item.exception_message,
+        "note": f"Known upstream defect signature did not match (expected {expected_cls} containing {expected_msg!r}).",
+    })
 
 
-def _classify_selected(
-    selected: list[MethodResult],
-    known_defects: dict[str, dict],
-    acc: EvalAccumulator,
-) -> None:
+def _classify_selected(selected: list[MethodResult], known_defects: dict[str, dict], acc: EvalAccumulator) -> None:
     for item in selected:
         if item.test_id in known_defects:
             _classify_defect_item(item, known_defects[item.test_id], acc)
             continue
         acc.evaluated.record(item.status)
         if item.status not in PASS_STATUSES:
-            acc.unexpected_failures.append(
-                {
-                    "testId": item.test_id,
-                    "status": item.status,
-                    "exceptionClass": item.exception_class,
-                    "message": item.exception_message,
-                }
-            )
+            acc.unexpected_failures.append({
+                "testId": item.test_id, "status": item.status,
+                "exceptionClass": item.exception_class, "message": item.exception_message,
+            })
 
 
 def _tally_by_level(test_methods: list[MethodResult]) -> dict[str, dict]:
@@ -244,14 +211,7 @@ def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> 
     use_baseline = req.profile in {"default", "full", "level-3"}
     test_methods = [m for m in req.parsed.methods if not m.test_id.endswith("[config]")]
     ev = acc.evaluated
-    passed = (
-        not errors
-        and ev.total > 0
-        and ev.passed == ev.total
-        and ev.failed == 0
-        and ev.skipped == 0
-        and ev.canttell == 0
-    )
+    passed = not errors and ev.total > 0 and ev.passed == ev.total and ev.failed == ev.skipped == ev.canttell == 0
     return {
         "schema": "honua.sta10-cite-results/v1",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -277,27 +237,17 @@ def _build_report(req: EvalRequest, acc: EvalAccumulator, errors: list[str]) -> 
 def evaluate(req: EvalRequest) -> dict:
     if req.profile not in PROFILE_LEVELS:
         raise ValueError(f"Unsupported profile '{req.profile}'. Supported: {', '.join(PROFILE_LEVELS)}")
-
     selected_levels = set(PROFILE_LEVELS[req.profile])
     use_baseline = req.profile in {"default", "full", "level-3"}
     errors = list(req.parsed.accounting_errors) + _check_config_methods(req.parsed.methods, selected_levels)
-    selected = [
-        m for m in req.parsed.methods
-        if not m.test_id.endswith("[config]") and m.level in selected_levels
-    ]
-
+    selected = [m for m in req.parsed.methods if not m.test_id.endswith("[config]") and m.level in selected_levels]
     if use_baseline:
         missing = sorted(set(req.baseline.get("requiredTests", [])) - {m.test_id for m in selected})
         if missing:
             errors.append("Missing baseline required tests: " + ", ".join(missing))
-
-    known_defects = (
-        {e["testId"]: e for e in req.baseline.get("knownUpstreamDefects", [])}
-        if use_baseline
-        else {}
-    )
+    known = {e["testId"]: e for e in req.baseline.get("knownUpstreamDefects", [])} if use_baseline else {}
     acc = EvalAccumulator()
-    _classify_selected(selected, known_defects, acc)
+    _classify_selected(selected, known, acc)
     if acc.evaluated.total == 0:
         errors.append("No executable tests were evaluated for the selected profile.")
     return _build_report(req, acc, errors)

@@ -10,28 +10,34 @@ namespace Honua.Db.Postgres.Features.SensorThings;
 
 internal sealed partial class PostgresObservationStore
 {
-    private readonly record struct CollectionMutationContext(
-        SensingTables Tables,
-        NpgsqlConnection Connection,
-        NpgsqlTransaction Transaction,
-        string Set,
-        long Id,
-        int Depth);
+    private readonly record struct CollectionMutationContext
+    {
+        public required SensingTables Tables { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required string Set { get; init; }
+        public required long Id { get; init; }
+        public int Depth { get; init; }
+    }
 
-    private readonly record struct AssociationScope(
-        NpgsqlConnection Connection,
-        NpgsqlTransaction Transaction,
-        string Table,
-        string OwnColumn,
-        string OtherColumn,
-        long OwnerId);
+    private readonly record struct AssociationScope
+    {
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required string Table { get; init; }
+        public required string OwnColumn { get; init; }
+        public required string OtherColumn { get; init; }
+        public required long OwnerId { get; init; }
+    }
 
-    private readonly record struct DeleteScope(
-        SensingTables Tables,
-        NpgsqlConnection Connection,
-        NpgsqlTransaction Transaction,
-        string EntitySet,
-        long Id);
+    private readonly record struct DeleteScope
+    {
+        public required SensingTables Tables { get; init; }
+        public required NpgsqlConnection Connection { get; init; }
+        public required NpgsqlTransaction Transaction { get; init; }
+        public required string EntitySet { get; init; }
+        public required long Id { get; init; }
+    }
 
     private readonly record struct CollectionBinding(
         KeyValuePair<string, SensorThingsRelationship> Relation,
@@ -102,7 +108,15 @@ internal sealed partial class PostgresObservationStore
         var table = ctx.Tables.AssociationTable(history ? "sta_historical_location_location" : "sta_thing_location");
         var ownColumn = ctx.Set == "Locations" ? "location_id" : history ? "historical_location_id" : "thing_id";
         var otherColumn = ctx.Set == "Locations" ? history ? "historical_location_id" : "thing_id" : "location_id";
-        return new(ctx.Connection, ctx.Transaction, table, ownColumn, otherColumn, ctx.Id);
+        return new()
+        {
+            Connection = ctx.Connection,
+            Transaction = ctx.Transaction,
+            Table = table,
+            OwnColumn = ownColumn,
+            OtherColumn = otherColumn,
+            OwnerId = ctx.Id
+        };
     }
 
     private async Task ReplaceThingLocationsAsync(CollectionMutationContext ctx, JsonArray array, CancellationToken ct)

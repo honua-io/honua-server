@@ -228,61 +228,76 @@ internal static partial class SensorThingsEndpoints
             }
             var plan = planResult.Plan!;
             var budget = new ExpansionBudget();
-            if (resource.Id is { } id)
-            {
-                budget.ChargeQuery();
-                var entity = await store.GetEntityAsync(resource.Set, id, context.RequestAborted).ConfigureAwait(false);
-                if (entity is null) return StandardErrorHelpers.CreateNotFound(context, "Sensing entity was not found.");
-                var shaped = await ShapeEntityAsync(new(context, store, budget), (resource.Set, entity.Value, plan)).ConfigureAwait(false);
-                if (resource.Property is { } property)
-                {
-                    JsonNode? value = shaped;
-                    var members = property.Split('/');
-                    for (var memberIndex = 0; memberIndex < members.Length; memberIndex++)
-                    {
-                        var member = members[memberIndex];
-                        if (value is null) return Results.NoContent();
-                        if (value is not JsonObject complex || !complex.TryGetPropertyValue(member, out value))
-                            return StandardErrorHelpers.CreateNotFound(context, "Entity property was not found.");
-                    }
-                    if (value is null)
-                    {
-                        return resource.Raw
-                            ? Results.NoContent()
-                            : JsonResponse(new JsonObject { [members[^1]] = null });
-                    }
-                    return resource.Raw ? Results.Text(value is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : value.ToJsonString(), "text/plain")
-                        : JsonResponse(new JsonObject { [members[^1]] = value.DeepClone() });
-                }
-                if (resource.Reference) return JsonResponse(new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({id.ToString(CultureInfo.InvariantCulture)})" });
-                return JsonResponse(shaped);
-            }
-            budget.ChargeQuery();
-            var page = await store.QueryEntitiesAsync(resource.Set, new(plan.WhereSql, plan.WhereParameters, plan.OrderBySql, plan.Options.Skip, plan.Options.FetchTop,
-                resource.ParentSet, resource.ParentId, resource.Navigation, plan.Options.Count,
-                IncludeDerivedDatastreamIntervals(resource.Set, plan)), context.RequestAborted).ConfigureAwait(false);
-            var pageEntities = page.Entities.Take(plan.Options.Top).ToArray();
-            var valueArray = new JsonArray();
-            if (resource.Reference)
-            {
-                foreach (var entity in pageEntities)
-                {
-                    valueArray.Add((JsonNode)new JsonObject { ["@iot.selfLink"] = $"{StaBase(context)}/{resource.Set}({entity.GetProperty("@iot.id").GetInt64().ToString(CultureInfo.InvariantCulture)})" });
-                }
-            }
-            else
-            {
-                var shapedEntities = await ShapeEntitiesAsync(new(context, store, budget), new(resource.Set, pageEntities, plan, 0)).ConfigureAwait(false);
-                foreach (var shaped in shapedEntities) valueArray.Add((JsonNode)shaped);
-            }
-            var result = new JsonObject { ["value"] = valueArray };
-            if (plan.Options.Count) result["@iot.count"] = page.Count;
-            if (page.Entities.Count > plan.Options.Top && plan.Options.Top > 0 && plan.Options.NextSkip is { } skip) result["@iot.nextLink"] = Continuation(context, skip);
-            return JsonResponse(result);
+            var shaping = new ShapingContext(context, store, budget);
+            return resource.Id is { } id
+                ? await HandleSingletonReadAsync(shaping, resource, (id, plan)).ConfigureAwait(false)
+                : await HandleCollectionReadAsync(shaping, resource, plan).ConfigureAwait(false);
         }
         catch (ResourceNotFoundException) { return StandardErrorHelpers.CreateNotFound(context, "Sensing resource was not found."); }
         catch (UnsupportedQueryOptionException ex) { return StandardErrorHelpers.CreateNotImplemented(context, ex.Message); }
         catch (SensorThingsValidationException ex) { return StandardErrorHelpers.CreateBadRequest(context, ex.Message); }
+    }
+
+    private static async Task<IResult> HandleSingletonReadAsync(
+        ShapingContext shaping,
+        Resource resource,
+        (long Id, StaQueryPlan Plan) target)
+    {
+        shaping.Budget.ChargeQuery();
+        var entity = await shaping.Store.GetEntityAsync(resource.Set, target.Id, shaping.Http.RequestAborted).ConfigureAwait(false);
+        if (entity is null) return StandardErrorHelpers.CreateNotFound(shaping.Http, "Sensing entity was not found.");
+        var shaped = await ShapeEntityAsync(shaping, (resource.Set, entity.Value, target.Plan)).ConfigureAwait(false);
+        if (resource.Property is { } property) return RenderEntityProperty(shaping.Http, shaped, (property, resource.Raw));
+        if (resource.Reference) return JsonResponse(new JsonObject { ["@iot.selfLink"] = $"{StaBase(shaping.Http)}/{resource.Set}({target.Id.ToString(CultureInfo.InvariantCulture)})" });
+        return JsonResponse(shaped);
+    }
+
+    private static IResult RenderEntityProperty(HttpContext context, JsonObject shaped, (string Property, bool Raw) request)
+    {
+        JsonNode? value = shaped;
+        var members = request.Property.Split('/');
+        foreach (var member in members)
+        {
+            if (value is null) return Results.NoContent();
+            if (value is not JsonObject complex || !complex.TryGetPropertyValue(member, out value))
+                return StandardErrorHelpers.CreateNotFound(context, "Entity property was not found.");
+        }
+
+        if (value is null)
+        {
+            return request.Raw ? Results.NoContent() : JsonResponse(new JsonObject { [members[^1]] = null });
+        }
+
+        return request.Raw
+            ? Results.Text(value is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : value.ToJsonString(), "text/plain")
+            : JsonResponse(new JsonObject { [members[^1]] = value.DeepClone() });
+    }
+
+    private static async Task<IResult> HandleCollectionReadAsync(ShapingContext shaping, Resource resource, StaQueryPlan plan)
+    {
+        shaping.Budget.ChargeQuery();
+        var page = await shaping.Store.QueryEntitiesAsync(resource.Set, new(plan.WhereSql, plan.WhereParameters, plan.OrderBySql, plan.Options.Skip, plan.Options.FetchTop,
+            resource.ParentSet, resource.ParentId, resource.Navigation, plan.Options.Count,
+            IncludeDerivedDatastreamIntervals(resource.Set, plan)), shaping.Http.RequestAborted).ConfigureAwait(false);
+        var pageEntities = page.Entities.Take(plan.Options.Top).ToArray();
+        var valueArray = new JsonArray();
+        if (resource.Reference)
+        {
+            foreach (var entity in pageEntities)
+            {
+                valueArray.Add((JsonNode)new JsonObject { ["@iot.selfLink"] = $"{StaBase(shaping.Http)}/{resource.Set}({entity.GetProperty("@iot.id").GetInt64().ToString(CultureInfo.InvariantCulture)})" });
+            }
+        }
+        else
+        {
+            var shapedEntities = await ShapeEntitiesAsync(shaping, new() { Set = resource.Set, Entities = pageEntities, Plan = plan, Depth = 0 }).ConfigureAwait(false);
+            foreach (var shaped in shapedEntities) valueArray.Add((JsonNode)shaped);
+        }
+
+        var result = new JsonObject { ["value"] = valueArray };
+        if (plan.Options.Count) result["@iot.count"] = page.Count;
+        if (page.Entities.Count > plan.Options.Top && plan.Options.Top > 0 && plan.Options.NextSkip is { } skip) result["@iot.nextLink"] = Continuation(shaping.Http, skip);
+        return JsonResponse(result);
     }
 
     private static void ValidateCoreQuery(HttpRequest request, bool collection)
