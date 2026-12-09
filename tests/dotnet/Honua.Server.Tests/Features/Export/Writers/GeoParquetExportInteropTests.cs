@@ -12,6 +12,7 @@ using Honua.Io.Export;
 using Honua.Io.Export.Writers;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.Tests.ParquetUnitSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -138,7 +139,7 @@ public sealed class GeoParquetExportInteropTests
     private static void AssertEmbeddedArrowGeometryField(Stream stream, GeoParquetOutputVersion version, int srid)
     {
         stream.Position = 0;
-        using var reader = new ParquetSharp.Arrow.FileReader(stream, leaveOpen: true);
+        using var reader = ArrowParquetTestReader.OpenLeavingStreamOpen(stream);
         var metadata = reader.Schema.GetFieldByName("geometry").Metadata ?? new Dictionary<string, string>();
         stream.Position = 0;
         if (version == GeoParquetOutputVersion.V1_1)
