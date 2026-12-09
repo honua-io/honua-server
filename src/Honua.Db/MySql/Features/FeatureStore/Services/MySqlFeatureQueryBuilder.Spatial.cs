@@ -121,7 +121,7 @@ internal sealed partial class MySqlFeatureQueryBuilder
         }
 
         var wkbParam = $"@p{paramIndex++}";
-        parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry));
+        parameters.Add(FilterGeometryWkb(filter, mapping, engineFlavor));
 
         // ST_GeomFromWKB parses canonical X/Y WKB and tags the result with the layer SRID so
         // MySQL's spatial functions reject mismatched references at evaluation time. On MySQL
@@ -129,6 +129,23 @@ internal sealed partial class MySqlFeatureQueryBuilder
         // even though the SRS metadata declares latitude-first; MariaDB ignores SRS axis
         // order and is always WKB-natural.
         return MySqlSpatialSql.GeomFromWkb(wkbParam, mapping.Srid, engineFlavor);
+    }
+
+    private static byte[] FilterGeometryWkb(
+        SpatialFilter filter,
+        MySqlLayerMapping mapping,
+        MySqlEngineFlavor engineFlavor)
+    {
+        if (engineFlavor == MySqlEngineFlavor.Mysql
+            && filter.IsSimpleEnvelope
+            && filter is { EnvelopeMinX: { } minX, EnvelopeMinY: { } minY, EnvelopeMaxX: { } maxX, EnvelopeMaxY: { } maxY }
+            && MySqlGeographicEnvelope.NeedsSplit(minX, maxX)
+            && GeographicSridClassifier.IsGeographicSrid(mapping.Srid))
+        {
+            return MySqlGeographicEnvelope.SplitAtCentreMeridian(minX, minY, maxX, maxY);
+        }
+
+        return WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry);
     }
 
     private static string BuildDistanceClause(

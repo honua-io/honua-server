@@ -433,6 +433,54 @@ public class MySqlFeatureQueryBuilderTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
+    public void BuildSelectQuery_GeographicEnvelopeWiderThanHalfTheWorld_BindsTwoHalves()
+    {
+        var query = new FeatureQuery { SpatialFilter = CreateEnvelopeFilter(-180, -90, 2.8125, 90) };
+
+        var result = _builder.BuildSelectQuery(LayerId, query);
+
+        var wkb = Assert.IsType<byte[]>(Assert.Single(result.WhereParameters));
+        Assert.Equal(6u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(1)));
+        Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(wkb.AsSpan(5)));
+        Assert.Equal(new[] { -180d, -90d, -88.59375d, 90d }, RingBounds(wkb, polygonOffset: 9));
+        Assert.Equal(new[] { -88.59375d, -90d, 2.8125d, 90d }, RingBounds(wkb, polygonOffset: 9 + 93));
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_GeographicEnvelopeOfHalfTheWorld_BindsTheFilterUnchanged()
+    {
+        var filter = CreateEnvelopeFilter(-180, -90, 0, 90);
+
+        var result = _builder.BuildSelectQuery(LayerId, new FeatureQuery { SpatialFilter = filter });
+
+        Assert.Equal(filter.Geometry, Assert.IsType<byte[]>(Assert.Single(result.WhereParameters)));
+    }
+
+    private static SpatialFilter CreateEnvelopeFilter(double minX, double minY, double maxX, double maxY)
+        => SpatialFilter.Create(
+            geometry: [0x01],
+            spatialRelationship: SpatialRelationship.Intersects,
+            srid: 4326,
+            isSimpleEnvelope: true,
+            allowEnvelopeOnly: true,
+            envelopeMinX: minX,
+            envelopeMinY: minY,
+            envelopeMaxX: maxX,
+            envelopeMaxY: maxY);
+
+    private static double[] RingBounds(byte[] wkb, int polygonOffset)
+    {
+        var firstOrdinate = polygonOffset + 13;
+        var minX = BinaryPrimitives.ReadDoubleLittleEndian(wkb.AsSpan(firstOrdinate));
+        var minY = BinaryPrimitives.ReadDoubleLittleEndian(wkb.AsSpan(firstOrdinate + 8));
+        var maxX = BinaryPrimitives.ReadDoubleLittleEndian(wkb.AsSpan(firstOrdinate + 16));
+        var maxY = BinaryPrimitives.ReadDoubleLittleEndian(wkb.AsSpan(firstOrdinate + 40));
+        return [minX, minY, maxX, maxY];
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
     public void BuildSelectQuery_WithEnvelopeIntersects_UsesMbrOnly()
     {
         var query = new FeatureQuery
