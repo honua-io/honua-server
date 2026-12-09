@@ -206,16 +206,7 @@ public static partial class GeoParquetFeatureWriter
                 var arrays = BuildArrays(batchFeatures, schema, returnGeometry, geometryArray,
                     bboxArray, resolvedObjectIdFieldName, fieldsToInclude, geometryColumnName, bboxColumnName, logger);
                 using var recordBatch = new RecordBatch(schema, arrays, count);
-                if (encodingLimits.RowsPerRowGroup is null)
-                {
-                    // One row group per response batch. Artifact row groups use the buffered API
-                    // so several batches share a group sized by RowsPerRowGroup.
-                    writer.WriteRecordBatch(recordBatch, encodingLimits.MaxRowsPerBatch);
-                }
-                else
-                {
-                    writer.WriteBufferedRecordBatch(recordBatch);
-                }
+                writer.Write(recordBatch);
             }
         }, encodingLimits), ContentType);
     }
@@ -227,8 +218,9 @@ public static partial class GeoParquetFeatureWriter
     // wrapped in TypeInitializationException).
     // Translate that into a typed ParquetRuntimeUnavailableException so protocol adapters can
     // return a clean 501 capability response instead of an unhandled 500.
-    private static BoundedParquetStream WriteArrowParquet(Schema schema, Action<FileWriter>? writeBatches, GeoParquetLimits limits)
+    private static BoundedParquetStream WriteArrowParquet(Schema schema, Action<ParquetBatchWriter>? writeBatches, GeoParquetLimits limits)
     {
+        var statistics = NativeGeometryStatistics.For(schema, limits);
         BoundedParquetStream stream;
         try
         {
@@ -242,9 +234,10 @@ public static partial class GeoParquetFeatureWriter
         return WriteEncoded(new ArrowEncode
         {
             Schema = schema,
-            WriteBatches = writeBatches,
+            WriteBatches = writeBatches is null ? null : writer => writeBatches(new ParquetBatchWriter(writer, limits, statistics)),
             Stream = stream,
             Limits = limits,
+            Statistics = statistics,
         });
     }
 

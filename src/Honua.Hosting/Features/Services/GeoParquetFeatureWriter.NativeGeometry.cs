@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Apache.Arrow;
+using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.FileImport.Services;
 using NetTopologySuite.Geometries;
@@ -26,7 +27,7 @@ public static partial class GeoParquetFeatureWriter
     private const short ColumnStatistics = 12;
     private static readonly short[] ByteOrderStatisticsFields = [1, 2, 5, 6, 7, 8];
     private const short ColumnGeospatialStatistics = 17;
-    private const int GeometryReadBatchRows = 1024;
+    private const short RowGroupNumRows = 3;
     private const string ArrowExtensionNameKey = "ARROW:extension:name";
     private const string ArrowExtensionMetadataKey = "ARROW:extension:metadata";
     private const string GeoArrowWkbExtensionName = "geoarrow.wkb";
@@ -34,22 +35,22 @@ public static partial class GeoParquetFeatureWriter
 
     private sealed record NativeGeometryColumn(string Name, string? Crs);
 
-    private static void WriteNativeGeometryColumn(Stream parquet, Schema schema)
+    private static void WriteNativeGeometryColumn(Stream parquet, Schema schema, NativeGeometryStatistics? statistics)
     {
         if (NativeGeometryColumnOf(schema) is not { } column)
         {
             return;
         }
 
-        var statistics = ReadGeospatialStatistics(parquet, column.Name);
         var (metadata, footerStart) = ParquetFooter.Read(parquet);
         SetGeometryLogicalType(metadata, column);
         var rowGroups = ParquetFooter.RowGroups(metadata);
+        var rowGroupStatistics = statistics?.ForRowGroups(rowGroups.Select(group => group.IntegerField(RowGroupNumRows) ?? 0).ToList());
         for (var rowGroup = 0; rowGroup < rowGroups.Count; rowGroup++)
         {
             var chunk = ParquetFooter.ColumnMetadata(rowGroups[rowGroup], column.Name);
             RemoveByteOrderStatistics(chunk);
-            if (statistics[rowGroup].ToThrift() is { } geospatial)
+            if (rowGroupStatistics?[rowGroup].ToThrift() is { } geospatial)
             {
                 chunk.SetStruct(ColumnGeospatialStatistics, geospatial);
             }
@@ -150,44 +151,83 @@ public static partial class GeoParquetFeatureWriter
         throw new InvalidDataException($"Parquet schema has no top-level column '{name}'.");
     }
 
-    private static List<GeospatialStatistics> ReadGeospatialStatistics(Stream parquet, string columnName)
+    // Gathers geospatial statistics while batches are encoded, so the written file is never read back.
+    // Segments end wherever the encoder can start a row group: at each batch, at every RowsPerRowGroup
+    // rows of the file and at every MaxRowsPerBatch rows of a batch. They are merged per row group
+    // from the footer's row counts; a segment crossing a row group is a writer defect and fails.
+    private sealed class NativeGeometryStatistics
     {
-        parquet.Position = 0;
-        using var file = new ParquetSharp.ParquetFileReader(parquet, leaveOpen: true);
-        var columnIndex = GeometryColumnIndex(file.FileMetaData.Schema, columnName);
-        var statistics = new List<GeospatialStatistics>(file.FileMetaData.NumRowGroups);
-        var values = new byte[]?[GeometryReadBatchRows];
-        for (var rowGroup = 0; rowGroup < file.FileMetaData.NumRowGroups; rowGroup++)
+        private readonly string _column;
+        private readonly int? _rowsPerRowGroup;
+        private readonly int _rowsPerChunk;
+        private readonly List<StatisticsSegment> _segments = [];
+        private long _fileRows;
+
+        private NativeGeometryStatistics(string column, GeoParquetLimits limits)
         {
-            var rowGroupStatistics = new GeospatialStatistics();
-            using var rowGroupReader = file.RowGroup(rowGroup);
-            using var columnReader = rowGroupReader.Column(columnIndex).LogicalReader<byte[]?>();
-            while (columnReader.HasNext)
+            _column = column;
+            _rowsPerRowGroup = limits.RowsPerRowGroup;
+            _rowsPerChunk = limits.MaxRowsPerBatch;
+        }
+
+        public static NativeGeometryStatistics? For(Schema schema, GeoParquetLimits limits)
+            => NativeGeometryColumnOf(schema) is { } column ? new NativeGeometryStatistics(column.Name, limits) : null;
+
+        public void Add(RecordBatch batch)
+        {
+            var geometry = (BinaryArray)batch.Column(batch.Schema.GetFieldIndex(_column));
+            var batchStart = _fileRows;
+            for (var row = 0; row < geometry.Length; row++, _fileRows++)
             {
-                var count = columnReader.ReadBatch(values);
-                foreach (var wkb in values.AsSpan(0, count))
+                if (row == 0 || MayStartRowGroup(_fileRows - batchStart))
                 {
-                    rowGroupStatistics.Add(wkb);
+                    _segments.Add(new StatisticsSegment());
                 }
-            }
 
-            statistics.Add(rowGroupStatistics);
+                _segments[^1].Add(geometry.IsNull(row) ? null : geometry.GetBytes(row).ToArray());
+            }
         }
 
-        return statistics;
-    }
-
-    private static int GeometryColumnIndex(ParquetSharp.SchemaDescriptor schema, string columnName)
-    {
-        for (var index = 0; index < schema.NumColumns; index++)
+        public GeospatialStatistics[] ForRowGroups(IReadOnlyList<long> rowGroupRows)
         {
-            if (schema.Column(index).Path.ToDotString() == columnName)
-            {
-                return index;
-            }
+            var pending = new Queue<StatisticsSegment>(_segments);
+            var merged = rowGroupRows.Select(rows => MergeRowGroup(pending, rows)).ToArray();
+            return pending.Count == 0
+                ? merged
+                : throw new InvalidOperationException("GeoParquet geometry statistics cover more rows than were written.");
         }
 
-        throw new InvalidDataException($"Parquet file has no flat column '{columnName}'.");
+        private static GeospatialStatistics MergeRowGroup(Queue<StatisticsSegment> pending, long rowGroupRows)
+        {
+            var statistics = new GeospatialStatistics();
+            for (long rows = 0; rows < rowGroupRows;)
+            {
+                if (!pending.TryDequeue(out var segment) || (rows += segment.Rows) > rowGroupRows)
+                {
+                    throw new InvalidOperationException("GeoParquet geometry statistics do not align with the written row groups.");
+                }
+
+                statistics.Merge(segment.Statistics);
+            }
+
+            return statistics;
+        }
+
+        private bool MayStartRowGroup(long batchRow)
+            => batchRow % _rowsPerChunk == 0 || (_rowsPerRowGroup is int rowsPerRowGroup && _fileRows % rowsPerRowGroup == 0);
+
+        private sealed class StatisticsSegment
+        {
+            public long Rows { get; private set; }
+
+            public GeospatialStatistics Statistics { get; } = new();
+
+            public void Add(byte[]? wkb)
+            {
+                Statistics.Add(wkb);
+                Rows++;
+            }
+        }
     }
 
     // Parquet GeospatialStatistics: a bounding box over every coordinate and the ISO WKB type codes
@@ -231,6 +271,14 @@ public static partial class GeoParquetFeatureWriter
             var geometry = DimensionPreservingWkbReader.Read(wkb);
             _geometryTypes.Add((int)geometry.OgcGeometryType + (hasZ ? IsoZTypeOffset : 0));
             geometry.Apply(this);
+        }
+
+        public void Merge(GeospatialStatistics other)
+        {
+            _geometryTypes.UnionWith(other._geometryTypes);
+            (_xMin, _xMax) = (Math.Min(_xMin, other._xMin), Math.Max(_xMax, other._xMax));
+            (_yMin, _yMax) = (Math.Min(_yMin, other._yMin), Math.Max(_yMax, other._yMax));
+            (_zMin, _zMax) = (Math.Min(_zMin, other._zMin), Math.Max(_zMax, other._zMax));
         }
 
         public void Filter(CoordinateSequence seq, int i)

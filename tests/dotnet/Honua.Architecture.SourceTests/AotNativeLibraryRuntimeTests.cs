@@ -168,4 +168,19 @@ public sealed class AotNativeLibraryRuntimeTests
         verification.Should().Contain("__managedcode");
         verification.Should().Contain("128 * 1024 * 1024");
     }
+
+    [ArchitectureTest]
+    public void ServerSource_NeverUsesParquetSharpLogicalColumnReadersOrWriters()
+    {
+        var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
+        var offenders = Directory.EnumerateFiles(Path.Join(repositoryRoot, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .Where(file => File.ReadAllText(file) is var source
+                && (source.Contains("LogicalReader<", StringComparison.Ordinal) || source.Contains("LogicalWriter<", StringComparison.Ordinal)))
+            .Select(file => Path.GetRelativePath(repositoryRoot, file))
+            .ToArray();
+
+        offenders.Should().BeEmpty(
+            "ParquetSharp's generic logical column readers and writers report AOT warnings that fail the Native AOT publish");
+    }
 }
