@@ -5,10 +5,8 @@ using Microsoft.AspNetCore.Authentication;
 
 namespace Honua.Infrastructure.Authentication;
 
-/// <summary>
-/// Refuses a request whose explicitly presented API key did not authenticate, as an invalid bearer token is
-/// refused, so a revoked or unknown key is never treated as no key on routes that allow anonymous callers.
-/// </summary>
+// Refuses a request whose explicitly presented API key did not authenticate, as an invalid bearer token is
+// refused, so a revoked or unknown key is never treated as no key on routes that allow anonymous callers.
 public static class PresentedApiKeyRejection
 {
     private static readonly object RejectedKey = new();
@@ -19,7 +17,6 @@ public static class PresentedApiKeyRejection
             && rejected is true
             && context.User.Identity?.IsAuthenticated != true;
 
-    /// <summary>Answers a rejected API key with the API-key scheme's 401 challenge.</summary>
     public static IApplicationBuilder UsePresentedApiKeyRejection(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
