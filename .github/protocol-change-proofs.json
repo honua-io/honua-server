@@ -1,0 +1,99 @@
+{
+  "contract": "honua.protocol-change-proofs/v1",
+  "_comment": "Proofs a pull request must run before merge when it changes a protocol adapter, layer naming, the catalog or the serving path. PR Gate reads this map through scripts/ci/protocol_change_proofs.py: server_shards are selected ahead of the ranked affected shards (compute-affected-shards.py), python_tests run in 'PR Gate / Protocol client tests' (paths and globs under tests/python), and serving_smoke runs scripts/ci/smoke-serving-formats.sh against an image built from the pull request in 'PR Gate / Serving format smoke'. A path is a prefix of a changed file. Keep server_shards small: they count against AFFECTED_SHARDS_CAP. The Admin shards are listed because their tests request layers through WFS, OGC API, GeoServices, STAC and OData.",
+  "groups": [
+    {
+      "name": "ogc-classic",
+      "description": "WFS, WMS, WMTS and WCS adapters and their layer names",
+      "paths": [
+        "src/Honua.Protocols/OgcClassic/",
+        "src/Honua.Protocols/Ogc.Shared/",
+        "src/Honua.Server/Features/Protocols/Wfs20/"
+      ],
+      "server_shards": [
+        "Server Features Admin Layer Management 2",
+        "Server Features Admin Catalog and Configuration"
+      ],
+      "python_tests": [
+        "gdal_ogr/test_wfs_*.py",
+        "gdal_ogr/test_wcs_read.py",
+        "gdal_ogr/test_raster_cog_wcs_roundtrip.py"
+      ],
+      "serving_smoke": true
+    },
+    {
+      "name": "ogc-api",
+      "description": "OGC API Features, Tiles, Maps, Coverages, Styles, Records, Processes and EDR adapters",
+      "paths": [
+        "src/Honua.Protocols/OgcApi/",
+        "src/Honua.Protocols/Ogc.Shared/"
+      ],
+      "server_shards": [
+        "Server Features Admin Layer Management 2",
+        "Server Features Admin Catalog and Configuration",
+        "Server Features Admin Layer Management 1"
+      ],
+      "python_tests": [
+        "ogc_features",
+        "gdal_ogr/test_oapif_*.py"
+      ],
+      "serving_smoke": true
+    },
+    {
+      "name": "geoservices",
+      "description": "GeoServices REST FeatureServer, MapServer, ImageServer, GPServer and catalog adapters",
+      "paths": [
+        "src/Honua.Protocols/GeoServices/"
+      ],
+      "server_shards": [
+        "Server Features Admin Layer Management 2",
+        "Server Features Admin Catalog and Configuration",
+        "Server Features Admin Layer Management 1"
+      ],
+      "python_tests": [
+        "feature_server",
+        "gp_server",
+        "image_server",
+        "gdal_ogr/test_featureserver_*.py",
+        "gdal_ogr/test_mapserver_*.py"
+      ],
+      "serving_smoke": true
+    },
+    {
+      "name": "stac",
+      "description": "STAC API adapter",
+      "paths": [
+        "src/Honua.Protocols/Stac/",
+        "src/Honua.Hosting/Features/Stac/"
+      ],
+      "server_shards": [
+        "Server Features Admin Layer Management 2",
+        "Server Features Admin Catalog and Configuration"
+      ],
+      "python_tests": [
+        "stac_client"
+      ],
+      "serving_smoke": false
+    },
+    {
+      "name": "catalog-and-serving",
+      "description": "Catalog, layer metadata and the shared rendering and tile serving path every protocol reads",
+      "paths": [
+        "src/Honua.Core/Abstractions/Features/Catalog/",
+        "src/Honua.Core/Core/Features/Catalog/",
+        "src/Honua.Core/Core/Features/Metadata/Domain/V2/",
+        "src/Honua.Core/Abstractions/Features/Metadata/Domain/V2/",
+        "src/Honua.Hosting/Features/Rendering/",
+        "src/Honua.Hosting/Features/Tiles/"
+      ],
+      "server_shards": [
+        "Server Features Admin Layer Management 2",
+        "Server Features Admin Catalog and Configuration"
+      ],
+      "python_tests": [
+        "gdal_ogr"
+      ],
+      "serving_smoke": true
+    }
+  ]
+}

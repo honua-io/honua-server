@@ -232,7 +232,10 @@ class PullRequestLoadTests(unittest.TestCase):
     def test_required_aggregate_admits_drafts_and_fails_closed_for_ready_prs(self):
         jobs = workflow("pr-gate.yml")["jobs"]
         required = jobs["required"]
-        dependencies = {"pr-gate", "fast-tests", "fast-server-tests", "format", "ci-router-validation", "affected-shards"}
+        # Protocol change proofs run only when the diff selects them, so a skip is a pass.
+        optional_proofs = {"protocol-client-tests", "serving-format-smoke"}
+        dependencies = {"pr-gate", "fast-tests", "fast-server-tests", "format", "ci-router-validation",
+                        "affected-shards", *optional_proofs}
         if "server-test-producer" in jobs:
             dependencies.add("server-test-producer")
         self.assertEqual(set(required["needs"]), dependencies)
@@ -272,7 +275,10 @@ class PullRequestLoadTests(unittest.TestCase):
                 else:
                     self.assertNotEqual(run_draft_verdict(dict(draft, **{dependency: result})), 0)
                 with self.subTest(dependency=dependency, result=result):
-                    self.assertNotEqual(run_ready_verdict(dict(ready, **{dependency: result})), 0)
+                    if dependency in optional_proofs and result == "skipped":
+                        self.assertEqual(run_ready_verdict(dict(ready, **{dependency: result})), 0)
+                    else:
+                        self.assertNotEqual(run_ready_verdict(dict(ready, **{dependency: result})), 0)
 
     def test_workflow_lint_runs_once_before_fast_build_and_diff_skips(self):
         steps = workflow("pr-gate.yml")["jobs"]["fast-tests"]["steps"]
