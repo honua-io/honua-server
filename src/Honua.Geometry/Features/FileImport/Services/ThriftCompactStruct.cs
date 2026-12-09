@@ -58,6 +58,11 @@ internal sealed class ThriftCompactStruct
         Set(id, DoubleType, bytes);
     }
 
+    public double? DoubleField(short id)
+        => _fields.Find(field => field.Id == id) is { Type: DoubleType, Value: byte[] bytes }
+            ? BinaryPrimitives.ReadDoubleLittleEndian(bytes)
+            : null;
+
     public void SetString(short id, string value) => Set(id, Binary, Encoding.UTF8.GetBytes(value));
 
     public void SetI32List(short id, IEnumerable<int> values)

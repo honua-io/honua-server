@@ -25,6 +25,10 @@ namespace Honua.Server.Tests.Features.Export.Writers;
 [Protocol(TestProtocols.TestQuality)]
 public sealed class GeoParquetExportInteropTests
 {
+    private const short GeospatialStatisticsField = 17;
+    private const long OgcPointType = 1;
+    private const long OgcPolygonType = 3;
+
     private static readonly (string Name, double Lon, double Lat, double X, double Y)[] Places =
     [
         ("San Francisco", -122.4194, 37.7749, -13627665.27, 4547675.35),
@@ -99,6 +103,34 @@ public sealed class GeoParquetExportInteropTests
         }
     }
 
+    [UnitTest]
+    [Operation(Operations.Export)]
+    public async Task Export_V2_StatesEachRowGroupsBoundingBoxAndGeometryTypes()
+    {
+        var path = Path.Join(Path.GetTempPath(), $"honua-geoparquet-statistics-{Guid.NewGuid():N}.parquet");
+        var square = new Polygon(new LinearRing([new(10, 20), new(30, 20), new(30, 50), new(10, 50), new(10, 20)]));
+        var request = Request(GeoParquetOutputVersion.V2_0, 3857) with { GeometryType = ExportGeometryType.Mixed };
+        try
+        {
+            var written = await GeoParquetExportWriter.WriteAsync(
+                path, Features(new Point(-5, 7), new Point(3, -2), square), request, CancellationToken.None);
+            written.Should().Be(3);
+
+            await using var stream = File.OpenRead(path);
+            var (footer, _) = ParquetFooter.Read(stream);
+            var statistics = ParquetFooter.RowGroups(footer)
+                .Select(rowGroup => ParquetFooter.ColumnMetadata(rowGroup, "geometry").StructField(GeospatialStatisticsField))
+                .ToList();
+            statistics.Should().HaveCount(2);
+            AssertGeospatialStatistics(statistics[0], (-5, 3, -2, 7), OgcPointType);
+            AssertGeospatialStatistics(statistics[1], (10, 30, 20, 50), OgcPolygonType);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [UnitTheory]
     [InlineData("geoparquet", GeoParquetOutputVersion.V2_0)]
     [InlineData("parquet", GeoParquetOutputVersion.V2_0)]
@@ -161,6 +193,27 @@ public sealed class GeoParquetExportInteropTests
             crs.GetProperty("id").GetProperty("code").GetInt32().Should().Be(srid);
             extension.RootElement.GetProperty("crs_type").GetString().Should().Be("projjson");
         }
+    }
+
+    private static void AssertGeospatialStatistics(
+        ThriftCompactStruct statistics, (double XMin, double XMax, double YMin, double YMax) box, long geometryType)
+    {
+        var boundingBox = statistics.StructField(1);
+        (boundingBox.DoubleField(1), boundingBox.DoubleField(2), boundingBox.DoubleField(3), boundingBox.DoubleField(4))
+            .Should().Be((box.XMin, box.XMax, box.YMin, box.YMax));
+        statistics.ListField(2).Should().Equal(geometryType);
+    }
+
+    private static async IAsyncEnumerable<Feature> Features(params Geometry[] geometries)
+    {
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false);
+        for (var index = 0; index < geometries.Length; index++)
+        {
+            yield return Feature.Create(index + 1, writer.Write(geometries[index]),
+                ImmutableDictionary<string, object?>.Empty.Add("name", $"feature {index + 1}"));
+        }
+
+        await Task.CompletedTask;
     }
 
     private static GeoParquetExportRequest Request(GeoParquetOutputVersion version, int srid) => new()
