@@ -132,7 +132,7 @@ internal static partial class VectorTileServerEndpoints
                 limitsOptions.Tiles.MaxTileZoom,
                 transformService,
                 cancellationToken).ConfigureAwait(false);
-            var generation = await TileGeneration.ResolveAsync(
+            var generation = await TileGeneration.AdvertiseAsync(
                 context, GenerationTarget(snapshot, SelectPrimaryPublication(visiblePublications)), cancellationToken).ConfigureAwait(false);
             response = response with { Tiles = [TileGeneration.Address(VectorTileServerMetadataResponse.RelativeTileTemplate, generation)] };
 

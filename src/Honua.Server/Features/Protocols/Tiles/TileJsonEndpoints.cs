@@ -87,7 +87,7 @@ internal static class TileJsonEndpoints
             : new[] { (bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0, (double)minZoom };
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
-        var generation = await TileGeneration.ResolveAsync(
+        var generation = await TileGeneration.AdvertiseAsync(
             context,
             layerValidation.Snapshot is { } snapshot ? new TileGenerationTarget(snapshot, publication, extentLayerId) : null,
             cancellationToken).ConfigureAwait(false);

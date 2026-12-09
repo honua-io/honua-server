@@ -150,7 +150,7 @@ internal static partial class VectorTileServerEndpoints
 
             var tileUrl = TileGeneration.Address(
                 BuildTileTemplateUrl(context, service.Metadata.Name),
-                await TileGeneration.ResolveAsync(context, GenerationTarget(resolved.Snapshot!, primary), cancellationToken).ConfigureAwait(false));
+                await TileGeneration.AdvertiseAsync(context, GenerationTarget(resolved.Snapshot!, primary), cancellationToken).ConfigureAwait(false));
             var spriteUrl = BuildSpriteBaseUrl(context, service.Metadata.Name);
             var glyphsUrl = BuildGlyphsTemplateUrl(context, service.Metadata.Name);
             var serviceUrl = BuildServiceUrl(context, service.Metadata.Name);
