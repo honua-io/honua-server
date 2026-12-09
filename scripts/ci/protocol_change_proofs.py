@@ -17,7 +17,7 @@ This module turns a changed-file list into one plan:
     rest of its selection;
   * `python_tests`: pytest paths under tests/python for 'PR Gate / Protocol
     client tests';
-  * `serving_smoke`: whether 'PR Gate / Serving format smoke' runs.
+  * `serving_smoke`: whether the group's paths trigger the 'Protocol serving smoke' workflow.
 
 Usage:
   protocol_change_proofs.py [--changed-files PATH|-] [--base REV --head REV]

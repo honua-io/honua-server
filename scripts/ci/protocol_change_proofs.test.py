@@ -127,7 +127,6 @@ class WorkflowTests(unittest.TestCase):
     def test_selection_job_publishes_the_proof_plan(self):
         outputs = self.jobs["affected-shards-select"]["outputs"]
         self.assertIn("steps.protocol-proofs.outputs.python_tests", outputs["protocol_python_tests"])
-        self.assertIn("steps.protocol-proofs.outputs.serving_smoke", outputs["protocol_serving_smoke"])
         self.assertIn("protocol_change_proofs.py --github-output", self.steps("affected-shards-select"))
 
     def test_client_tests_run_exactly_the_selected_pytest_paths(self):
@@ -136,15 +135,23 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("protocol_python_tests != ''", job["if"])
         self.assertIn('pytest --tb=short "${selected[@]}"', self.steps("protocol-client-tests"))
 
-    def test_serving_smoke_runs_the_store_image_smoke_on_a_pull_request_image(self):
-        job = self.jobs["serving-format-smoke"]
-        self.assertIn("protocol_serving_smoke == 'true'", job["if"])
-        self.assertIn("scripts/ci/smoke-serving-formats.sh", self.steps("serving-format-smoke"))
+    def test_serving_smoke_triggers_on_every_serving_smoke_group_path(self):
+        workflow = yaml.load((ROOT / ".github/workflows/protocol-serving-smoke.yml").read_text(encoding="utf-8"),
+                             Loader=yaml.BaseLoader)
+        proof_map = MODULE.load_map(ROOT)
+        smoke_paths = {f"{path}**" for group in proof_map["groups"] if group["serving_smoke"] for path in group["paths"]}
+        triggers = set(workflow["on"]["pull_request"]["paths"])
+        self.assertEqual(triggers - {".github/protocol-change-proofs.json", ".github/workflows/protocol-serving-smoke.yml",
+                                     "scripts/ci/smoke-serving-formats.sh"}, smoke_paths)
+        steps = "\n".join(step.get("run", "") for step in workflow["jobs"]["smoke"]["steps"])
+        self.assertIn('scripts/ci/smoke-serving-formats.sh "${IMAGE}"', steps)
+
+    def test_pr_gate_builds_no_image(self):
+        self.assertNotIn("serving-format-smoke", self.jobs)
 
     def test_required_gate_fails_on_a_red_proof(self):
         required = self.jobs["required"]
         self.assertIn("protocol-client-tests", required["needs"])
-        self.assertIn("serving-format-smoke", required["needs"])
         self.assertIn("protocol-client-tests=${PROTOCOL_CLIENT_RESULT}", self.steps("required"))
 
 

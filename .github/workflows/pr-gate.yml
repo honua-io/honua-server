@@ -845,7 +845,6 @@ jobs:
       # Protocol change proofs (.github/protocol-change-proofs.json). Empty
       # unless the diff touches a protocol, naming, catalog or serving path.
       protocol_python_tests: ${{ steps.protocol-proofs.outputs.python_tests }}
-      protocol_serving_smoke: ${{ steps.protocol-proofs.outputs.serving_smoke }}
     steps:
       - *job-temp
       # Same shape as the `format` job's admission failure. `rerun-failed-jobs`
@@ -1431,70 +1430,6 @@ jobs:
             const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
             await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
 
-  serving-format-smoke:
-    # One capabilities, map, legend, tile and feature request against an image
-    # built from the pull request: the same smoke the trailing matrix runs in
-    # Store image proofs, on the JIT PostGIS image only.
-    name: PR Gate / Serving format smoke
-    if: >-
-      github.event_name == 'pull_request'
-      && !github.event.pull_request.draft
-      && needs.affected-shards-select.outputs.protocol_serving_smoke == 'true'
-    needs: [affected-shards-select]
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      IMAGE: honua-pr-serving-smoke:${{ github.run_id }}-${{ github.run_attempt }}
-    steps:
-      - *job-temp
-      - name: Await exact-head review
-        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt == 1
-        run: |
-          echo "Admission passed; exact-head review has not released the serving format smoke yet."
-          exit 1
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-
-      - name: Build the serving image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
-        with:
-          context: .
-          file: Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: ${{ env.IMAGE }}
-          build-args: |
-            HONUA_GIT_SHA=${{ github.sha }}
-            HONUA_STORE_PROFILE=postgis
-          secrets: |
-            github_actor=${{ github.actor }}
-            github_token=${{ github.token }}
-          cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-jit-amd64
-
-      - name: Smoke capabilities, maps, legends, tiles and features
-        run: bash scripts/ci/smoke-serving-formats.sh "${IMAGE}" artifacts/formats 0 0
-
-      - name: Upload serving format evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pr-gate-serving-format-smoke
-          path: artifacts/formats/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Revalidate exact-head review before success
-        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
-            await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
-
   required:
     # Keep the exact branch-protection context stable while both independent
     # verification paths fail closed into it. A draft run reports its light
@@ -1503,7 +1438,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-format-smoke]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_light && fromJSON('{"group":"honua-light","labels":["honua-light"]}') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1519,7 +1454,6 @@ jobs:
           CI_ROUTER_RESULT: ${{ needs.ci-router-validation.result }}
           AFFECTED_SHARDS_RESULT: ${{ needs.affected-shards.result }}
           PROTOCOL_CLIENT_RESULT: ${{ needs.protocol-client-tests.result }}
-          SERVING_SMOKE_RESULT: ${{ needs.serving-format-smoke.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
           # work still fails, and the lightweight Format check must succeed.
@@ -1528,7 +1462,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
@@ -1541,13 +1475,11 @@ jobs:
             echo "::error::PR Gate failed: affected-shards=${AFFECTED_SHARDS_RESULT}"
             exit 1
           fi
-          # Skipped means the diff selected no protocol change proof.
-          for proof in "protocol-client-tests=${PROTOCOL_CLIENT_RESULT}" "serving-format-smoke=${SERVING_SMOKE_RESULT}"; do
-            if [[ "${proof#*=}" != success && "${proof#*=}" != skipped ]]; then
-              echo "::error::PR Gate failed: ${proof}"
-              exit 1
-            fi
-          done
+          # Skipped means the diff selected no protocol client tests.
+          if [[ "${PROTOCOL_CLIENT_RESULT}" != success && "${PROTOCOL_CLIENT_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: protocol-client-tests=${PROTOCOL_CLIENT_RESULT}"
+            exit 1
+          fi
           if [[ "${SERVER_PRODUCER_RESULT}" != "success" ]]; then
             echo "::error::PR Gate failed: server-producer=${SERVER_PRODUCER_RESULT}"
             exit 1
