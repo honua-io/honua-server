@@ -22885,6 +22885,82 @@
         }
       }
     },
+    "/connections/{id}/tables/{schema}/{table}": {
+      "delete": {
+        "tags": [
+          "Layers"
+        ],
+        "summary": "Delete Unpublished Imported Table",
+        "description": "Drops a table that an import created and that no Layer uses, and records the deletion in the audit log. A table no import created is refused with 400. A table a Layer still reads, copies from or publishes through a per-type view is refused with 409 naming each Layer. An agent's call files a proposal that a person approves.",
+        "operationId": "deleteConnectionTable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Secure connection identifier (GUID) or configured connection name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "schema",
+            "in": "path",
+            "required": true,
+            "description": "Schema of the imported table.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "Name of the imported table.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Table deleted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedTableDeletionEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A Layer still uses the table, or an import or publish is using it now; `data.references` names each Layer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportedTableDeletionEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/connections/{id}/tables/validate": {
       "post": {
         "tags": [
@@ -58289,6 +58365,71 @@
           "timestamp": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "ImportedTableDeletionEnvelope": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "data": {
+            "type": "object",
+            "nullable": true,
+            "required": [
+              "schema",
+              "table",
+              "outcome",
+              "references"
+            ],
+            "properties": {
+              "schema": {
+                "type": "string"
+              },
+              "table": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "Deleted",
+                  "NotFound",
+                  "NotImported",
+                  "InUse",
+                  "Busy"
+                ]
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "storageLayerId",
+                    "layerName"
+                  ],
+                  "properties": {
+                    "storageLayerId": {
+                      "type": "integer"
+                    },
+                    "layerName": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },

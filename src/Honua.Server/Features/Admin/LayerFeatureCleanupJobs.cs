@@ -106,7 +106,7 @@ internal static partial class LayerFeatureCleanupDispatcher
     }
 
     internal static string StatusUrl(string operationId)
-        => $"/api/v1/admin/operations/{Uri.EscapeDataString(operationId)}";
+        => $"/api/v1/admin/jobs/{Uri.EscapeDataString(operationId)}";
 
     internal static string TargetLookupKey(Guid connectionId, LayerDeletionTarget target)
         => target.ServiceName is { } serviceName

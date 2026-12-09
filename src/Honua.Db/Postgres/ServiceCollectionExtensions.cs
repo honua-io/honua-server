@@ -611,6 +611,10 @@ internal static partial class ServiceCollectionExtensions
                 serviceProvider.GetService<ISchemaContext>(),
                 serviceProvider.GetRequiredService<Microsoft.Extensions.Options.IOptions<PostgresSessionLockConnections>>()));
 
+        services.AddScoped<IImportedTableDeletionService>(serviceProvider =>
+            new PostgresImportedTableDeletionService(
+                serviceProvider.GetRequiredService<PostgresSchemaConfiguration>(), serviceProvider.GetService<ISchemaContext>()));
+
         // Register health checker
         services.AddScoped<IDatabaseHealthChecker, PostgresDatabaseHealthChecker>();
 

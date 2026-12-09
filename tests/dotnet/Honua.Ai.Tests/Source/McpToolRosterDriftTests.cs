@@ -55,11 +55,11 @@ public sealed class McpToolRosterDriftTests
     }
 
     [UnitTest]
-    public void ConnectionDiscovery_IsInPublishingAndMetadataViews_AndRosterHas171Tools()
+    public void ConnectionDiscovery_IsInPublishingAndMetadataViews_AndRosterHas172Tools()
     {
         var roster = Generate();
         var discovery = new[] { "honua_admin_connections_list", "honua_admin_connection_tables_list" };
-        roster.Static.Concat(roster.ProjectedAdmin).Should().HaveCount(171);
+        roster.Static.Concat(roster.ProjectedAdmin).Should().HaveCount(172);
         roster.ProjectedAdmin.Should().Contain(discovery);
         roster.ProjectedAdmin.Should().Contain("honua_admin_connection_layers_list");
         roster.Views[McpWorkflowViewCatalog.MetadataViewName].Should().Contain(

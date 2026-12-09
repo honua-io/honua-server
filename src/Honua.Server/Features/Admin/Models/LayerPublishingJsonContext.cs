@@ -30,6 +30,8 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSerializable(typeof(ApiResponse<LayerDeletionResult>))]
 [JsonSerializable(typeof(LayerDeletionResult))]
 [JsonSerializable(typeof(ApiResponse<LayerDeletionConflict>))]
+[JsonSerializable(typeof(ApiResponse<ImportedTableDeletionResult>))]
+[JsonSerializable(typeof(ImportedTableDeletionResult))]
 [JsonSerializable(typeof(PublishLayerRequest))]
 [JsonSerializable(typeof(ValidateTablePublishRequest))]
 [JsonSerializable(typeof(LayerEnabledRequest))]
