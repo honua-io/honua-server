@@ -115,19 +115,19 @@ internal static partial class SensorThingsEndpoints
     private static SensorThingsExpandedEntityQuery BuildExpandedQuery(
         (string Set, long[] ParentIds, StaExpansion Expansion, SensorThingsRelationship Relationship) request,
         (long[] DistinctIds, int Skip, int FetchTop, bool IncludeDerived, int MaxTotalEntities) paging) => new()
-    {
-        WhereSql = request.Expansion.WhereSql,
-        Parameters = request.Expansion.WhereParameters,
-        OrderBySql = request.Expansion.OrderBySql,
-        Skip = paging.Skip,
-        Top = paging.FetchTop,
-        ParentSet = request.Set,
-        ParentIds = paging.DistinctIds,
-        Navigation = request.Expansion.Navigation,
-        Count = request.Expansion.Count,
-        IncludeDerivedDatastreamIntervals = paging.IncludeDerived,
-        MaxTotalEntities = paging.MaxTotalEntities
-    };
+        {
+            WhereSql = request.Expansion.WhereSql,
+            Parameters = request.Expansion.WhereParameters,
+            OrderBySql = request.Expansion.OrderBySql,
+            Skip = paging.Skip,
+            Top = paging.FetchTop,
+            ParentSet = request.Set,
+            ParentIds = paging.DistinctIds,
+            Navigation = request.Expansion.Navigation,
+            Count = request.Expansion.Count,
+            IncludeDerivedDatastreamIntervals = paging.IncludeDerived,
+            MaxTotalEntities = paging.MaxTotalEntities
+        };
 
     private static async Task AttachExpansionAsync(
         ShapingContext ctx,
