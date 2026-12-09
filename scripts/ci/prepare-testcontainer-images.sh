@@ -22,13 +22,20 @@ pull_image() {
       if (( attempt < max_attempts )); then sleep 5; fi
     done
   done
-  echo "::error::Could not pull required test image from any verified source." >&2
+  echo "::error::Could not pull required test image from any verified source within ${pull_timeout} per attempt: $*" >&2
   return 1
 }
 
 prepare_image() {
-  local target="$1" mirror="$2" upstream="$3" digest="$4"
-  pull_image 60s 2 "${mirror}@${digest}" "${upstream}@${digest}"
+  local target="$1" mirror="$2" upstream="$3" digest="$4" pull_timeout="${5:-60s}" expected_id="${6:-}"
+  if [[ -n "${expected_id}" ]]; then
+    local current_id
+    current_id="$(docker image inspect --format '{{.Id}}' "${target}" 2>/dev/null || true)"
+    if [[ "${current_id}" == "${expected_id}" ]]; then
+      return 0
+    fi
+  fi
+  pull_image "${pull_timeout}" 2 "${mirror}@${digest}" "${upstream}@${digest}"
   # Both references name the same immutable manifest; select the pulled source.
   if docker image inspect "${mirror}@${digest}" >/dev/null 2>&1; then
     docker tag "${mirror}@${digest}" "${target}"
@@ -38,22 +45,17 @@ prepare_image() {
   docker image inspect "${target}" >/dev/null
 }
 
-prepare_single_image() {
-  local target="$1" digest="$2" pull_timeout="$3" max_attempts="$4" expected_id="${5:-}"
-  local pinned="${target}@${digest}"
-  if [[ -n "${expected_id}" ]]; then
-    local current_id
-    current_id="$(docker image inspect --format '{{.Id}}' "${target}" 2>/dev/null || true)"
-    if [[ "${current_id}" == "${expected_id}" ]]; then
-      return 0
-    fi
-  fi
-  pull_image "${pull_timeout}" "${max_attempts}" "${pinned}"
-  docker tag "${pinned}" "${target}"
-  docker image inspect "${target}" >/dev/null
-}
+# Images no public mirror carries; .github/workflows/mirror-test-images.yml copies each into GHCR.
+GEOSERVER_MIRROR='ghcr.io/honua-io/test-images/geoserver:2.28.0'
+GEOSERVER_UPSTREAM='docker.osgeo.org/geoserver:2.28.0'
+GEOSERVER_DIGEST='sha256:7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b'
 
-[[ "$#" -gt 0 ]] || { echo "Usage: $0 {ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver} ..." >&2; exit 2; }
+if [[ "${1:-}" == --mirror-map ]]; then
+  printf '%s\t%s\t%s\n' "${GEOSERVER_MIRROR}" "${GEOSERVER_UPSTREAM}" "${GEOSERVER_DIGEST}"
+  exit 0
+fi
+
+[[ "$#" -gt 0 ]] || { echo "Usage: $0 {ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver} ... | --mirror-map" >&2; exit 2; }
 # Reject unknown inputs before mutating the image cache.
 for image in "$@"; do
   case "${image}" in ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver) ;; *) echo "Unknown test image: ${image}" >&2; exit 2 ;; esac
@@ -72,6 +74,8 @@ for image in "$@"; do
     postgis16) prepare_image 'postgis/postgis:16-3.4' 'mirror.gcr.io/postgis/postgis:16-3.4' 'docker.io/postgis/postgis:16-3.4' 'sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5' ;;
     mysql) prepare_image 'mysql:8.0.36' 'public.ecr.aws/docker/library/mysql:8.0.36' 'docker.io/library/mysql:8.0.36' 'sha256:65ce0889751900d2dd5fc5aa5a5fb59073d401fc43df2eae6bd6afb18e7626dd' ;;
     postgres16) prepare_image 'postgres:16-alpine' 'public.ecr.aws/docker/library/postgres:16-alpine' 'docker.io/library/postgres:16-alpine' 'sha256:1a66d744c1b459e13b05a8fca341da84cb63383e99ce262210efee5a319d4551' ;;
-    geoserver) prepare_single_image 'docker.osgeo.org/geoserver:2.28.0' 'sha256:7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b' 1800s 2 'sha256:1482183ea32978078f2a416ae7fc91f2d8387dc9da9e6393c409b750031b24f6' ;;
+    # A GHCR pull of this image takes well under a minute; the bound turns a stalled registry into a
+    # clear failure instead of a shard timeout.
+    geoserver) prepare_image "${GEOSERVER_UPSTREAM}" "${GEOSERVER_MIRROR}" "${GEOSERVER_UPSTREAM}" "${GEOSERVER_DIGEST}" 240s 'sha256:1482183ea32978078f2a416ae7fc91f2d8387dc9da9e6393c409b750031b24f6' ;;
   esac
 done
