@@ -115,7 +115,7 @@ STAC landing page: ${BASE_URL}/stac
 STAC collections: ${BASE_URL}/stac/collections
 
 Run the standalone operator dashboard from:
-https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/samples/stac-ops
+https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/samples/stac-ops
 Point it at ${BASE_URL}.
 
 Expected signals:

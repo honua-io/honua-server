@@ -43,13 +43,13 @@ functions still require the integration stack.
 dotnet run --project src/Honua.Geoprocessing/Cli -- list
 dotnet run --project src/Honua.Geoprocessing/Cli -- describe geometry.buffer
 dotnet run --project src/Honua.Geoprocessing/Cli -- run geometry.buffer \
-  --param wkb=AQEAAAAAAAAAAAAAAAAAAAAAAAAA --param srid=3857 \
+  --param wkb=AQEAAAAAAAAAAAAAAAAAAAAAAAAA --param srid=32610 \
   --param distance=500 --out /tmp/honua-buffer.geojson
 ```
 
-This buffers `POINT(0 0)` by 500 metres in EPSG:3857. The resulting bounds are
-`[-500, -500, 500, 500]`. Planar distances use the input CRS units: do not pass a
-metre distance with EPSG:4326. Reproject metric output before using it in a map
+This buffers `POINT(0 0)` by 500 metres in EPSG:32610 (UTM zone 10N). The resulting bounds are
+`[-500, -500, 500, 500]`. Planar distances use the input CRS units; EPSG:4326 and Web Mercator
+(EPSG:3857) buffer a metre distance on the WGS84 ellipsoid instead. Reproject metric output before using it in a map
 that expects WGS 84 GeoJSON.
 
 Use `plan` with the same inputs to validate parameters and inspect the execution
@@ -127,7 +127,7 @@ means registration alone has not established that the function can run here.
 
 ## Debug custom Python and .NET tools
 
-Use the [Python](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-dotnet/README.md) templates
+Use the [Python](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/templates/gp-dotnet/README.md) templates
 for filesystem inputs, fresh output directories, and VS Code breakpoints in both
 languages. This uses the production `execute(context)` / `IGeoprocessingTool`
 contracts with no cloud credentials for pure functions. The .NET harness is JIT
@@ -283,7 +283,7 @@ dotnet run --project src/Honua.Geoprocessing/Cli -- run gdal.ogr2ogr \
 
 Expect two Point features preserving XYZ coordinates `[12.25, -4.5, 7.75]` and
 `[-2, 8, 3]`, names `alpha` and `beta`, and values `17` and `42`. CSV attributes
-may remain strings. The maintained [sample](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/samples/gp-local-dev/README.md)
+may remain strings. The maintained [sample](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/samples/gp-local-dev/README.md)
 describes both the native conversion and server-side buffer paths.
 
 Inspect the saved coordinates as well as the job status. Some GDAL builds emit

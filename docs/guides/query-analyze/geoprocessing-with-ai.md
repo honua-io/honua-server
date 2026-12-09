@@ -19,7 +19,7 @@ For an agent working directly in a developer checkout, the
 are installed. A doctor result verifies only its reported checks; a successful
 `run` and inspected output are execution evidence.
 
-Custom Python/.NET tools can use the [Python](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/templates/gp-dotnet/README.md) templates.
+Custom Python/.NET tools can use the [Python](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/templates/gp-python/README.md) and [.NET](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/templates/gp-dotnet/README.md) templates.
 Their receipts and progress events remain local and unsanitized. These local tools
 do not add MCP capabilities or authorize a remote deployment. Discover the live
 MCP surface before proposing remote inspection, retries, or deployment actions.
@@ -66,7 +66,7 @@ it. A successful planning call is not evidence that GP has executed.
 ## 2. Validate a concrete plan
 
 Pass the following **tool arguments** to `honua_validate_plan`. The maintained plan is in
-honua-samples as [buffer-plan.json](https://github.com/honua-io/honua-samples/tree/4efc272e58789ec17ebec2125cec06304b2ce4e4/samples/gp-local-dev/buffer-plan.json).
+honua-samples as [buffer-plan.json](https://github.com/honua-io/honua-samples/tree/ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15/samples/gp-local-dev/buffer-plan.json).
 
 ```json
 {
@@ -79,7 +79,7 @@ honua-samples as [buffer-plan.json](https://github.com/honua-io/honua-samples/tr
         "processId": "geometry.buffer",
         "inputs": {
           "wkb": "AQEAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "srid": "3857",
+          "srid": "32610",
           "distance": "500",
           "geodesic": "false"
         },
@@ -129,7 +129,7 @@ omits a geometry type. Artifacts that exceed the preview inspection budget remai
 available in the results resource. The tool leaves out a data URI longer than 2,048
 characters unless you pass `includeUri: true`; the result resource always carries it.
 Check the geometry: this
-example should have bounds `[-500, -500, 500, 500]` in EPSG:3857 and area within
+example should have bounds `[-500, -500, 500, 500]` in EPSG:32610 and area within
 1% of `π × 500²` square metres. A job ID or a successful tool call alone does not
 prove the requested analysis completed correctly.
 
