@@ -37,6 +37,7 @@ internal static class PostgresDataSourceFactory
         limits.MinConnectionPoolSize = ReadInt(section, nameof(ConnectionLimits.MinConnectionPoolSize), limits.MinConnectionPoolSize);
         limits.ConnectionIdleLifetimeSeconds = ReadInt(section, nameof(ConnectionLimits.ConnectionIdleLifetimeSeconds), limits.ConnectionIdleLifetimeSeconds);
         limits.ConnectionPruningIntervalSeconds = ReadInt(section, nameof(ConnectionLimits.ConnectionPruningIntervalSeconds), limits.ConnectionPruningIntervalSeconds);
+        limits.CredentialUnwrapReuseSeconds = ReadInt(section, nameof(ConnectionLimits.CredentialUnwrapReuseSeconds), limits.CredentialUnwrapReuseSeconds);
         limits.ConnectionLifetimeSeconds = ReadInt(section, nameof(ConnectionLimits.ConnectionLifetimeSeconds), limits.ConnectionLifetimeSeconds);
         limits.CommandTimeoutSeconds = ReadInt(section, nameof(ConnectionLimits.CommandTimeoutSeconds), limits.CommandTimeoutSeconds);
         limits.BufferSizeBytes = ReadInt(section, nameof(ConnectionLimits.BufferSizeBytes), limits.BufferSizeBytes);

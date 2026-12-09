@@ -1852,6 +1852,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private async Task<NpgsqlConnectionLease> OpenConnectionAsync(CancellationToken cancellationToken)
     {
+        if (await TryOpenRecentlyUnwrappedAsync(cancellationToken).ConfigureAwait(false) is { } reused)
+        {
+            return reused;
+        }
+
         var connectionString = await ResolveBoundConnectionStringAsync(cancellationToken).ConfigureAwait(false);
         if (connectionString == null)
         {
@@ -1867,8 +1872,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             throw new InvalidOperationException("Managed source-bound PostGIS connections are not configured.");
         }
 
-        return await _boundConnectionProvider.OpenConnectionAsync(
-            _connection!.Id, connectionString, cancellationToken).ConfigureAwait(false);
+        return await OpenBoundConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<string?> ResolveBoundConnectionStringAsync(CancellationToken cancellationToken = default)
@@ -1898,6 +1902,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
         {
+            var unwrap = BeginUnwrap();
             var resolution = _connectionEncryptionService is IBoundReadConnectionDecryptor managed && !string.IsNullOrWhiteSpace(_connection.Id)
                 ? managed.DecryptForBoundReadAsync(_connection)
                 : _connectionEncryptionService.DecryptConnectionStringAsync(
@@ -1905,6 +1910,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             var decrypted = await resolution.ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(decrypted))
             {
+                RememberUnwrap(unwrap);
                 return _resolvedBoundConnectionString = decrypted;
             }
         }
