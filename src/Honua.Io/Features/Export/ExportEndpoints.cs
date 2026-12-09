@@ -134,7 +134,11 @@ internal static partial class ExportEndpoints
         var sw = Stopwatch.StartNew();
 
         var selectedFields = ResolveOutputFields(resource, outFields);
-        if (!TryBuildQuery(where, bbox, outSR, layerSrid, out var countQuery, out var queryError))
+        var outputSrid = outSR ?? (builtInFormat == BuiltInExportFormat.GeoParquet
+            ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(layerSrid)
+            : layerSrid);
+        var requestedOutputSrid = outputSrid == layerSrid ? outSR : outputSrid;
+        if (!TryBuildQuery(where, bbox, requestedOutputSrid, layerSrid, out var countQuery, out var queryError))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
                 StatusCodes.Status400BadRequest,
@@ -142,7 +146,6 @@ internal static partial class ExportEndpoints
                 queryError);
         }
 
-        var outputSrid = outSR ?? layerSrid;
         if (builtInFormat == BuiltInExportFormat.GeoParquet
             && GetGeoParquetCrsError(resource.Spatial, geometryType, outputSrid) is { } geoParquetCrsError)
         {
@@ -530,6 +533,7 @@ internal static partial class ExportEndpoints
             {
                 var response = httpContext.Response;
                 response.ContentType = GeoParquetFeatureWriter.ContentType;
+                response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(export.OutputSrid);
                 response.Headers.ContentDisposition = AttachmentContentDisposition.Create(
                     $"{SanitizeExportFilename(serviceName, layerName)}.parquet");
                 if (payload.CanSeek)

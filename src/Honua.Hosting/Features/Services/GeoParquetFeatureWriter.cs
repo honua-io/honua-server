@@ -513,6 +513,16 @@ public static partial class GeoParquetFeatureWriter
             $"{formatLabel} geometry output only supports EPSG:4326. Requested SRID {srid} cannot be encoded with spec-compliant CRS metadata.");
     }
 
+    // The server has no PROJ library to describe an arbitrary CRS, so a layer CRS without an embedded PROJJSON
+    // definition exports in EPSG:4326, and the response states that CRS in its Content-Crs header.
+    public static int ResolveDefaultOutputSrid(int layerSrid)
+        => layerSrid == SpatialReference.WGS84.Wkid || GeoParquetProjJsonCatalog.IsSupported(layerSrid)
+            ? layerSrid
+            : SpatialReference.WGS84.Wkid;
+
+    public static string FormatContentCrsHeader(int outputSrid)
+        => $"<{new SpatialReference { Wkid = outputSrid }.ToOgcCrsUri()}>";
+
     // EPSG:4326 omits the CRS field and means OGC:CRS84; any other SRID with no PROJJSON definition throws so the file cannot claim a CRS it cannot describe.
     public static string? ResolveGeoParquetCrsProjJson(bool includeGeometry, int srid)
     {
