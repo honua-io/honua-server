@@ -75,10 +75,10 @@ def in_quiet_window(now: dt.datetime, policy: Policy) -> bool:
 
 
 def decide(snapshot: Snapshot, policy: Policy = Policy()) -> tuple[bool, str]:
-    """(dispatch, reason) for one trunk push or catch-up tick."""
+    """(dispatch, reason) for one trunk push."""
     if in_quiet_window(snapshot.now, policy):
         return False, (f"inside the {policy.quiet_start:%H:%M}-{policy.quiet_end:%H:%M} UTC runner quiet window; "
-                       "the catch-up tick after it dispatches")
+                       "ci.yml's 13:23 UTC scheduled run catches up")
     head = snapshot.trunk_head
     full = [run for run in snapshot.runs if is_full_run(run, policy.branch)]
     at_head = [run for run in full if run.get("head_sha") == head]

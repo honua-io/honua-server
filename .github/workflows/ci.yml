@@ -3,13 +3,14 @@ run-name: "CI ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'sch
 
 on:
   schedule:
-    # Daily backstop for the full integration lane. full-ci-dispatch.yml
-    # dispatches a coalesced full run after trunk merges; this run still lands
-    # when no merge does. PR CI is selective; release workflows own
-    # packaging/publishing smoke.
+    # Backstop for the full integration lane: full-ci-dispatch.yml dispatches a
+    # coalesced full run after trunk merges, and these still land when no merge
+    # does. 13:23 UTC also catches up merges held by the 12:00-13:15 UTC quiet
+    # window. PR CI is selective; release workflows own packaging/publishing smoke.
     - cron: '23 7 * * *'
+    - cron: '23 13 * * *'
   # Per-PR verification lives in pr-gate.yml. Full CI runs on trunk after
-  # merges (full-ci-dispatch.yml), daily, or by dispatch, keeping runtime
+  # merges (full-ci-dispatch.yml), twice daily, or by dispatch, keeping runtime
   # proofs and protocol builds off the per-push critical path while preserving
   # complete integration coverage.
   workflow_dispatch:

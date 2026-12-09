@@ -290,10 +290,10 @@ class WorkflowTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/full-ci-dispatch.yml").read_text()
         self.workflow = yaml.load(text, Loader=yaml.BaseLoader)
 
-    def test_triggers_on_trunk_push_with_a_catch_up_after_the_quiet_window(self):
+    def test_triggers_on_trunk_push(self):
         on = self.workflow["on"]
         self.assertEqual(on["push"]["branches"], ["trunk"])
-        self.assertEqual(on["schedule"], [{"cron": "20 13 * * *"}])
+        self.assertNotIn("schedule", on)
         self.assertIn("workflow_dispatch", on)
 
     def test_pushes_are_debounced_before_the_decision(self):
@@ -310,7 +310,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(ci["concurrency"]["group"],
                          "ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.selective_base && '-affected' || '' }}")
         self.assertEqual(ci["concurrency"]["cancel-in-progress"], "${{ github.ref != 'refs/heads/trunk' }}")
-        self.assertEqual(ci["on"]["schedule"], [{"cron": "23 7 * * *"}])
+        # The 13:23 UTC run catches up merges held by the 12:00-13:15 UTC quiet window.
+        self.assertEqual(ci["on"]["schedule"], [{"cron": "23 7 * * *"}, {"cron": "23 13 * * *"}])
 
     def test_runs_serialized_with_least_privilege(self):
         self.assertEqual(self.workflow["permissions"], {})

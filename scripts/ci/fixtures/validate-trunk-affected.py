@@ -250,8 +250,9 @@ class CompletedBaseExecutionTests(unittest.TestCase):
     def test_missing_green_does_not_mislabel_execution_base_as_green(self):
         self.assertIn("ancestor unknown", self.run_investigation_summary(""))
 
-    def test_daily_full_backstop_schedule_remains_enabled(self):
-        self.assertEqual(workflow("ci.yml")["on"]["schedule"], [{"cron": "23 7 * * *"}])
+    def test_both_daily_full_schedules_remain_enabled(self):
+        self.assertEqual(workflow("ci.yml")["on"]["schedule"],
+                         [{"cron": "23 7 * * *"}, {"cron": "23 13 * * *"}])
 
 
 class SuspectRangeTests(unittest.TestCase):
