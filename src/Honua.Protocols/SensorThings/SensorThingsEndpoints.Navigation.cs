@@ -12,7 +12,9 @@ internal static partial class SensorThingsEndpoints
 {
 
     private static void ConfigureNavigation(RouteHandlerBuilder builder, string name) =>
-        builder.WithDisplayName($"STA {name} Navigation")
+        builder
+            .AddEndpointFilter(EnforceReadAccessAsync)
+            .WithDisplayName($"STA {name} Navigation")
             .WithName($"Sta{name}Navigation")
             .WithSummary("Get related SensorThings entities")
             .WithTags("SensorThings")

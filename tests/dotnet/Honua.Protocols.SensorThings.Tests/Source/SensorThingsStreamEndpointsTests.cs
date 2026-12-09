@@ -43,6 +43,9 @@ public sealed partial class SensorThingsStreamEndpointsTests(SensorThingsStreamE
             {
                 ["MultiTenancy:Enabled"] = "true",
                 ["MultiTenancy:MultiTenantAdminRoles:0"] = "admin",
+                // Test hosts skip migration 224_CreateRealtimeSecurityTriggers.sql, so bound
+                // the LiveStreamSecurityRegistry backstop interval to observe token revocation.
+                ["Realtime:SecurityBackstopInterval"] = "00:00:01",
             }));
     });
 

@@ -272,7 +272,6 @@ public sealed partial class CapabilityManifestEndpointTests
                  {
                      ("admin.multi-tenancy", "internal"),
                      ("realtime.feature-streams", "experimental"),
-                     ("serve.sensorthings", "preview"),
                  })
         {
             var capability = GetCapability(document.RootElement, id);
@@ -296,6 +295,7 @@ public sealed partial class CapabilityManifestEndpointTests
         using var document = await ReadDocumentAsync(response);
         foreach (var (id, lifecycle) in new[]
                  {
+                     ("serve.sensorthings", "implemented"),
                      ("serve.geoservices-imageserver", "implemented"),
                      ("serve.wmts", "preview"),
                      ("serve.ogc-api-coverages", "preview"),

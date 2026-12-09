@@ -59,12 +59,6 @@ internal sealed partial class StaQueryPlan
         Expansions.FirstOrDefault(item =>
             string.Equals(item.Navigation, navigation, StringComparison.OrdinalIgnoreCase));
 
-    public CatalogQuery CatalogQuery =>
-        new(WhereSql, WhereParameters, OrderBySql, Options.Skip, Options.FetchTop);
-
-    public ObservationQuery ObservationQuery(long? datastreamId) =>
-        new(datastreamId, WhereSql, WhereParameters, OrderBySql, Options.Skip, Options.FetchTop);
-
     public static StaQueryPlanResult Create(
         HttpRequest request,
         StaEntitySchema schema,
@@ -279,51 +273,8 @@ internal sealed partial class StaQueryPlan
         };
     }
 
-    internal static List<string> SplitTopLevel(string value, char separator)
-    {
-        var parts = new List<string>();
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return parts;
-        }
-
-        var depth = 0;
-        var inQuotes = false;
-        var start = 0;
-        for (var i = 0; i < value.Length; i++)
-        {
-            var current = value[i];
-            if (current == '\'')
-            {
-                inQuotes = !inQuotes;
-            }
-            else if (!inQuotes && current == '(')
-            {
-                depth++;
-            }
-            else if (!inQuotes && current == ')')
-            {
-                depth--;
-            }
-            else if (!inQuotes && depth == 0 && current == separator)
-            {
-                AddPart(parts, value[start..i]);
-                start = i + 1;
-            }
-        }
-
-        AddPart(parts, value[start..]);
-        return parts;
-
-        static void AddPart(List<string> parts, string part)
-        {
-            var trimmed = part.Trim();
-            if (trimmed.Length > 0)
-            {
-                parts.Add(trimmed);
-            }
-        }
-    }
+    internal static List<string> SplitTopLevel(string value, char separator) =>
+        Honua.Core.Queries.Filters.ODataQueryTokenizer.SplitTopLevel(value, separator);
 }
 
 internal readonly record struct StaQueryPlanResult(StaQueryPlan? Plan, int StatusCode, string? Error)
