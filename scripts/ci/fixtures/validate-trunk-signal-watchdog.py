@@ -110,6 +110,26 @@ class WatchdogTests(unittest.TestCase):
                                            'created_at': '2026-11-11T10:00:00Z'}] * 6)
         self.assertTrue(any(kind == 'failed' and '6 of the last 10' in value for kind, value in calls))
 
+    def test_cancellations_a_later_full_run_covers_do_not_alert(self):
+        superseded = [{'status': 'completed', 'conclusion': 'cancelled', 'display_title': 'CI affected ',
+                       'created_at': '2026-11-11T10:00:00Z'}] * 4
+        replaced = [{'status': 'completed', 'conclusion': 'cancelled', 'display_title': 'CI full ',
+                     'created_at': '2026-11-11T10:30:00Z'}] * 3
+        full = {'status': 'in_progress', 'conclusion': None, 'display_title': 'CI full ',
+                'created_at': '2026-11-11T11:00:00Z', 'updated_at': '2026-11-11T11:00:00Z'}
+        calls = self.run_watchdog([
+            {'status': 'completed', 'run_started_at': '2026-11-11T11:00:00Z'},
+        ], runs=[full, self.recent_result()] + replaced + superseded)
+        self.assertFalse(any(kind == 'failed' and 'were cancelled' in value for kind, value in calls))
+
+    def test_cancelled_full_runs_still_count_as_churn(self):
+        cancelled_full = [{'status': 'completed', 'conclusion': 'cancelled', 'display_title': 'CI full ',
+                           'created_at': '2026-11-11T10:00:00Z'}] * 6
+        calls = self.run_watchdog([
+            {'status': 'completed', 'run_started_at': '2026-11-11T11:00:00Z'},
+        ], runs=[self.recent_result()] + cancelled_full)
+        self.assertTrue(any(kind == 'failed' and '6 of the last 10' in value for kind, value in calls))
+
     def test_cancellations_older_than_window_do_not_alert(self):
         # Trunk CI is sparse; ten runs can span a day. Churn that stopped hours ago must not keep
         # the watchdog red after later runs produced results.

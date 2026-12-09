@@ -336,7 +336,7 @@ jobs:
             echo "## Commits this full run covers"
             echo
             if [ -n "${base}" ]; then
-              scripts/ci/trunk-suspect-range.sh "${base}" "${GITHUB_SHA}"
+              scripts/ci/trunk-suspect-range.sh "${base}" "${GITHUB_SHA}" | sed '/^## Suspect merge range$/d'
             else
               echo "No earlier finished full run on trunk in the last three days; the range starts before it."
             fi

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Dispatch the full ci.yml matrix on trunk after merges, coalesced to one running and one queued run.
 
-full-ci-dispatch.yml calls this on every trunk push after a short debounce, and once after the
-runner quiet window. It dispatches a full run (`full_ci=true`, the same scope as the scheduled
+full-ci-dispatch.yml calls this on every trunk push after a short debounce. It dispatches a full run (`full_ci=true`, the same scope as the scheduled
 run) unless trunk head already has an active or finished full run, or the time is inside the
 12:00-13:15 UTC runner quiet window.
 
@@ -56,7 +55,7 @@ def is_full_run(run: dict, branch: str) -> bool:
 
 @dataclass(frozen=True)
 class Policy:
-    """The UTC runner quiet window in which no full run starts."""
+    """The UTC runner quiet window in which nothing dispatches a full run."""
     branch: str = "trunk"
     quiet_start: dt.time = dt.time(12, 0)
     quiet_end: dt.time = dt.time(13, 15)
