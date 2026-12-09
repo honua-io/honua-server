@@ -216,7 +216,7 @@ if len(names) != 1:
 print(names[0])
 PYLAYER
 )" || fail "WMS capabilities do not name the CNG layer"
-path="/rest/services/cng-map/MapServer/WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER=${legend_layer}&FORMAT=image/png&WIDTH=24&HEIGHT=24&TRANSPARENT=TRUE"
+path="/rest/services/cng-map/MapServer/WMS?SERVICE=WMS&REQUEST=GetLegendGraphic&VERSION=1.3.0&LAYER=missing-${legend_layer}&FORMAT=image/png&WIDTH=24&HEIGHT=24&TRANSPARENT=TRUE"
 code="$(curl -sS --max-time 120 -o "$OUT/legend.png" -w '%{http_code}' "http://127.0.0.1:${PORT}${path}")" \
   || fail "legend request failed"
 [[ "$code" == 200 ]] || fail "legend answered HTTP ${code}"
