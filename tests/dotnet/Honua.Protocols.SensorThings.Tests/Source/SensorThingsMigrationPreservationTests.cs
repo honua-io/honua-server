@@ -105,6 +105,54 @@ public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
         finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task FreshInstall_RemovesTheMigrationDemoStation_ButKeepsEntitiesACustomerDatastreamUses()
+    {
+        var schema = "sta_demo_" + Guid.NewGuid().ToString("N");
+        await _postgres.CreateSchemaUnderLockAsync(schema);
+        try
+        {
+            foreach (var script in new[] { "059_CreateSensorThings.sql", "116_AddSensorThingsIdSequences.sql", "127_CompleteSensorThingsSensing.sql" })
+                await ApplyAsync(schema, script);
+            await using var connection = await _postgres.GetConnectionAsync(schema);
+            (await CountAsync(connection, "sta_observation")).Should().Be(48, "migration 059 seeds the demo series");
+
+            await ApplyAsync(schema, "261_RemoveSensorThingsDemoSeed.sql");
+
+            foreach (var table in new[] { "sta_observation", "sta_datastream", "sta_thing", "sta_sensor", "sta_observed_property" })
+                (await CountAsync(connection, table)).Should().Be(0, "a fresh install serves no SensorThings demo data ({0})", table);
+        }
+        finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
+
+        schema = "sta_demo_kept_" + Guid.NewGuid().ToString("N");
+        await _postgres.CreateSchemaUnderLockAsync(schema);
+        try
+        {
+            foreach (var script in new[] { "059_CreateSensorThings.sql", "116_AddSensorThingsIdSequences.sql", "127_CompleteSensorThingsSensing.sql" })
+                await ApplyAsync(schema, script);
+            await _postgres.ExecuteAsync("""
+                INSERT INTO sta_datastream(id,name,description,observation_type,unit_name,unit_symbol,unit_definition,thing_id,sensor_id,observed_property_id)
+                    VALUES (9001,'Customer datastream','Real','http://www.opengis.net/def/observationType/OGC-OM/2.0/OM_TruthObservation',NULL,NULL,NULL,1,1,1);
+                """, schema);
+
+            await ApplyAsync(schema, "261_RemoveSensorThingsDemoSeed.sql");
+
+            await using var connection = await _postgres.GetConnectionAsync(schema);
+            (await CountAsync(connection, "sta_observation")).Should().Be(0);
+            (await CountAsync(connection, "sta_datastream")).Should().Be(1, "only the demo datastream goes");
+            foreach (var table in new[] { "sta_thing", "sta_sensor", "sta_observed_property" })
+                (await CountAsync(connection, table)).Should().Be(1, "{0} row 1 is still used by the customer datastream", table);
+        }
+        finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
+    }
+
+    private static async Task<long> CountAsync(NpgsqlConnection connection, string table)
+    {
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table}", connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
     private async Task ApplyAsync(string schema, string filename)
     {
         var assembly = typeof(Program).Assembly;

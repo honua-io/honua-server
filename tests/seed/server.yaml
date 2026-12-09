@@ -11,7 +11,8 @@ sql:
   - "CREATE SCHEMA IF NOT EXISTS honua_data;"
   # OGC SensorThings API (STA v1.1) Phase 1 storage (#1747). Keep the migration-
   # skipping server fixture aligned with migration 059 so protocol tests have the
-  # same catalog that a migrated server exposes.
+  # same catalog that a migrated server exposes. The demo station below is test data
+  # only: migration 261 removes 059's copy from installed databases.
   - |
       CREATE TABLE IF NOT EXISTS sta_thing (
           id          bigint NOT NULL,
