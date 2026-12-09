@@ -51,7 +51,7 @@ internal sealed class ApiKeyAuthenticationHandler(
             return CreateSuccessfulAuthenticationResult(Scheme.Name, "dev-bypass", DevelopmentBypassActorId);
         }
 
-        var (providedApiKey, extractionFailure, explicitKey) = ReadPresentedApiKey();
+        var (providedApiKey, extractionFailure) = ReadPresentedApiKey();
         if (extractionFailure is not null)
         {
             return extractionFailure;
@@ -69,35 +69,30 @@ internal sealed class ApiKeyAuthenticationHandler(
             _dependencies,
             Logger,
             Context.RequestAborted);
-        if (explicitKey && validation.Rejection is not ApiKeyRejection.None)
-        {
-            PresentedApiKeyRejection.MarkRejected(Context);
-        }
-
         return ToAuthenticateResult(validation);
     }
 
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.
-    private (string? ApiKey, AuthenticateResult? Failure, bool ExplicitKey) ReadPresentedApiKey()
+    private (string? ApiKey, AuthenticateResult? Failure) ReadPresentedApiKey()
     {
         var providedApiKey = GetApiKeyFromHeader() ?? GetApiKeyFromAuthorizationScheme();
         if (!string.IsNullOrEmpty(providedApiKey))
         {
-            return (providedApiKey, null, true);
+            return (providedApiKey, null);
         }
 
         if (TryGetApiKeyFromBasicAuthorizationHeader(out providedApiKey, out var basicFailure))
         {
-            return (providedApiKey, null, false);
+            return (providedApiKey, null);
         }
 
         if (string.IsNullOrEmpty(basicFailure))
         {
-            return (null, null, false);
+            return (null, null);
         }
 
         Context.Items[AuthFailureMessageKey] = basicFailure;
-        return (null, AuthenticateResult.Fail(basicFailure), false);
+        return (null, AuthenticateResult.Fail(basicFailure));
     }
 
     private AuthenticateResult ToAuthenticateResult(ApiKeyValidation validation)
