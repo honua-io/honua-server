@@ -16,6 +16,9 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 [Protocol(TestProtocols.SensorThings)]
 public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
 {
+    private static readonly string[] DemoSeedTables = ["sta_observation", "sta_datastream", "sta_thing", "sta_sensor", "sta_observed_property"];
+    private static readonly string[] SharedDemoEntityTables = ["sta_thing", "sta_sensor", "sta_observed_property"];
+    private static readonly string[] CustomerStationTables = ["sta_datastream", "sta_thing", "sta_thing_location"];
     private readonly PostgresFixture _postgres = new();
     public Task InitializeAsync() => _postgres.InitializeAsync();
     public Task DisposeAsync() => _postgres.DisposeAsync();
@@ -103,6 +106,80 @@ public sealed class SensorThingsMigrationPreservationTests : IAsyncLifetime
             (await SnapshotAsync(connection)).Should().Be(before);
         }
         finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task DemoSeedRemoval_FreshInstall_LeavesNoSensorThingsData()
+    {
+        await WithSeededSchemaAsync("sta_demo_", null, async connection =>
+        {
+            foreach (var table in DemoSeedTables)
+                (await CountAsync(connection, table)).Should().Be(0, "a fresh install serves no SensorThings demo data ({0})", table);
+        });
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task DemoSeedRemoval_CustomerDatastreamOnDemoEntities_KeepsThem()
+    {
+        const string customerDatastream = """
+            INSERT INTO sta_datastream(id,name,description,observation_type,unit_name,unit_symbol,unit_definition,thing_id,sensor_id,observed_property_id)
+                VALUES (9001,'Customer datastream','Real','http://www.opengis.net/def/observationType/OGC-OM/2.0/OM_TruthObservation',NULL,NULL,NULL,1,1,1);
+            """;
+        await WithSeededSchemaAsync("sta_demo_kept_", customerDatastream, async connection =>
+        {
+            (await CountAsync(connection, "sta_observation")).Should().Be(0);
+            (await CountAsync(connection, "sta_datastream")).Should().Be(1, "only the demo datastream goes");
+            foreach (var table in SharedDemoEntityTables)
+                (await CountAsync(connection, table)).Should().Be(1, "{0} row 1 is still used by the customer datastream", table);
+        });
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task DemoSeedRemoval_CustomerObservationAndLocationOnDemoStation_KeepsThem()
+    {
+        const string customerPosts = """
+            INSERT INTO sta_observation(id,datastream_id,phenomenon_time,result_time,result) VALUES (1001,1,now(),now(),99);
+            INSERT INTO sta_location(name,description,encoding_type,location) VALUES ('Roof','Customer site','application/geo+json','{"type":"Point","coordinates":[0,0]}');
+            INSERT INTO sta_thing_location(thing_id,location_id) SELECT 1, max(id) FROM sta_location;
+            """;
+        await WithSeededSchemaAsync("sta_demo_posted_", customerPosts, async connection =>
+        {
+            (await CountAsync(connection, "sta_observation")).Should().Be(1, "only the 48 seeded observations go");
+            foreach (var table in CustomerStationTables)
+                (await CountAsync(connection, table)).Should().Be(1, "{0} still holds data a customer posted", table);
+        });
+    }
+
+    // Migrates a new schema to the 059 demo seed, applies the customer SQL, then removes the seed with 261.
+    private async Task WithSeededSchemaAsync(string prefix, string? customerSql, Func<NpgsqlConnection, Task> assert)
+    {
+        var schema = prefix + Guid.NewGuid().ToString("N");
+        await _postgres.CreateSchemaUnderLockAsync(schema);
+        try
+        {
+            foreach (var script in new[] { "059_CreateSensorThings.sql", "116_AddSensorThingsIdSequences.sql", "127_CompleteSensorThingsSensing.sql" })
+                await ApplyAsync(schema, script);
+            await using var connection = await _postgres.GetConnectionAsync(schema);
+            (await CountAsync(connection, "sta_observation")).Should().Be(48, "migration 059 seeds the demo series");
+            if (customerSql is not null)
+            {
+                await _postgres.ExecuteAsync(customerSql, schema);
+            }
+
+            await ApplyAsync(schema, "261_RemoveSensorThingsDemoSeed.sql");
+
+            await assert(connection);
+        }
+        finally { await _postgres.ExecuteDdlUnderLockAsync($"DROP SCHEMA {schema} CASCADE"); }
+    }
+
+    private static async Task<long> CountAsync(NpgsqlConnection connection, string table)
+    {
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table}", connection);
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
     private async Task ApplyAsync(string schema, string filename)
