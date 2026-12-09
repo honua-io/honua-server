@@ -78,19 +78,23 @@ def render_status(page: str, summary: dict[str, Any], run: EvidenceRun) -> str:
     suites = {suite["name"]: suite for suite in summary["suites"]}
     reported: set[str] = set()
 
+    def suite_row(name: str, profile: str, suite: dict[str, Any]) -> str:
+        rate = round(100 * suite["passed"] / suite["totalTests"])
+        return (f"| {name} | {profile} | {suite['passed']} / {suite['totalTests']} | "
+                f"{rate}% | [{run.date}]({run.run_url}) |")
+
     def row(match: re.Match[str]) -> str:
         suite = page_suite(match.group("name"), suites)
         if suite is None:
             raise OutcomeError(f"page row {match.group('name')!r} has no suite in the conformance summary")
         reported.add(suite["name"])
-        rate = round(100 * suite["passed"] / suite["totalTests"])
-        return (f"| {match.group('name')} | {match.group('profile')} | {suite['passed']} / {suite['totalTests']} | "
-                f"{rate}% | [{run.date}]({run.run_url}) |")
+        return suite_row(match.group("name"), match.group("profile"), suite)
 
     page = SUITE_ROW.sub(row, page)
-    unreported = sorted(set(suites) - reported)
-    if unreported:
-        raise OutcomeError(f"summary suites without a page row: {', '.join(unreported)}")
+    added = [suite_row(name, "`default`", suites[name]) for name in sorted(set(suites) - reported)]
+    if added:
+        last_row = list(SUITE_ROW.finditer(page))[-1]
+        page = page[:last_row.end()] + "".join(f"\n{line}" for line in added) + page[last_row.end():]
 
     page = EVIDENCE_PARAGRAPH.sub(lambda _: "\n".join([
         "Every row is backed by",

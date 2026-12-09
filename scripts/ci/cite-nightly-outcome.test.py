@@ -91,12 +91,18 @@ class RenderStatusTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.OutcomeError, "not fully green"):
             MODULE.render_status(PAGE, summary, RUN)
 
-    def test_refuses_a_suite_without_a_page_row(self):
+    def test_a_suite_new_to_the_page_gets_a_row_after_the_last_one(self):
         summary = green_summary()
-        summary["suites"].append({"id": "new", "name": "Brand New Suite", "status": "passed", "totalTests": 1,
-                                  "passed": 1, "failed": 0, "skipped": 0, "cantTell": 0})
-        with self.assertRaisesRegex(MODULE.OutcomeError, "Brand New Suite"):
-            MODULE.render_status(PAGE, summary, RUN)
+        summary["suites"].append({"id": "sta10", "name": "SensorThings API 1.0", "status": "passed",
+                                  "totalTests": 40, "passed": 40, "failed": 0, "skipped": 0, "cantTell": 0})
+        summary["totals"].update(suites=15, totalTests=1182, passed=1182)
+        rendered = MODULE.render_status(PAGE, summary, RUN)
+        rows = MODULE.SUITE_ROW.findall(rendered)
+        self.assertEqual(len(rows), len(SUITES) + 1)
+        self.assertEqual(rows[-1][0], "SensorThings API 1.0")
+        self.assertIn(f"| SensorThings API 1.0 | `default` | 40 / 40 | 100% | [2026-12-10]({RUN.run_url}) |", rendered)
+        self.assertIn("across 15 suites", rendered)
+        self.assertEqual(MODULE.render_status(rendered, summary, RUN), rendered)
 
     def test_refuses_a_page_row_without_a_suite(self):
         summary = green_summary()
