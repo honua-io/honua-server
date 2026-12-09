@@ -4,6 +4,7 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Npgsql;
 
@@ -15,6 +16,13 @@ public sealed partial class LayerPublishingIntegrationTests
         {"type":"FeatureCollection","features":[
           {"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"name":"Alpha"}},
           {"type":"Feature","geometry":{"type":"Point","coordinates":[1,1]},"properties":{"name":"Bravo"}}
+        ]}
+        """;
+
+    private const string MixedGeometrySource = """
+        {"type":"FeatureCollection","features":[
+          {"type":"Feature","geometry":{"type":"Point","coordinates":[0,0]},"properties":{"name":"Alpha"}},
+          {"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]},"properties":{"name":"Bravo"}}
         ]}
         """;
 
@@ -62,6 +70,76 @@ public sealed partial class LayerPublishingIntegrationTests
         data.GetProperty("references").EnumerateArray().Select(reference => reference.GetProperty("layerName").GetString())
             .Should().Equal("Imported attributes");
         (await TableExistsAsync(_importedTableSchema!, _importedTableName!)).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin)]
+    [Operation(Operations.Import)]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/tables/{schema}/{table}")]
+    public async Task DeleteImportedTable_MixedGeometryPublishedAsPointThenServiceDeleted_DropsTableAndItsFamilyView()
+    {
+        var imported = await ImportIntoSecureConnectionAsync(MixedGeometrySource, "mixed.geojson");
+        var layer = await PublishLayerAsync(new PublishLayerRequest
+        {
+            Schema = imported.Schema,
+            Table = imported.PhysicalTableName,
+            LayerName = "Mixed points",
+            GeometryColumn = "geometry",
+            GeometryType = "Point",
+            PrimaryKey = "id",
+            Fields = ["id", "name"],
+            ServiceName = _serviceName,
+            Enabled = true
+        });
+        _layerId = layer.StorageLayerId;
+        var familyView = $"{imported.PhysicalTableName}__honua_pt";
+        (await TableExistsAsync(imported.Schema, familyView)).Should().BeTrue("publishing one geometry type of a mixed table reads a view");
+
+        using (var deleteService = await _client.DeleteAsync($"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}"))
+        {
+            deleteService.StatusCode.Should().Be(HttpStatusCode.OK, await deleteService.Content.ReadAsStringAsync());
+        }
+
+        using var response = await DeleteConnectionTableAsync(imported.Schema, imported.PhysicalTableName);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        (await TableExistsAsync(imported.Schema, imported.PhysicalTableName)).Should().BeFalse();
+        (await TableExistsAsync(imported.Schema, familyView)).Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.Admin)]
+    [Operation(Operations.Import)]
+    [Operation(Operations.Delete)]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/tables/{schema}/{table}")]
+    public async Task DeleteImportedTable_ViewOutsideHonua_RefusedNamingTheView()
+    {
+        var imported = await ImportIntoSecureConnectionAsync(TwoPointSource, "viewed.geojson");
+        var view = $"report_{Guid.NewGuid():N}";
+        await _fixture.Postgres.ExecuteDdlUnderLockAsync(
+            $"CREATE VIEW \"{imported.Schema}\".\"{view}\" AS SELECT * FROM \"{imported.Schema}\".\"{imported.PhysicalTableName}\";");
+        try
+        {
+            using var response = await DeleteConnectionTableAsync(imported.Schema, imported.PhysicalTableName);
+
+            var payload = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
+            using var body = JsonDocument.Parse(payload);
+            body.RootElement.GetProperty("message").GetString().Should().Contain(view);
+            body.RootElement.GetProperty("data").GetProperty("dependentObjects").EnumerateArray()
+                .Select(static name => name.GetString()).Should().ContainSingle().Which.Should().EndWith(view);
+            (await TableExistsAsync(imported.Schema, imported.PhysicalTableName)).Should().BeTrue();
+        }
+        finally
+        {
+            await _fixture.Postgres.ExecuteDdlUnderLockAsync($"DROP VIEW IF EXISTS \"{imported.Schema}\".\"{view}\";");
+        }
     }
 
     [IntegrationTest]

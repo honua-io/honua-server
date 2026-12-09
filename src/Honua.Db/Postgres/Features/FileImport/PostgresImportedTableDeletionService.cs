@@ -64,9 +64,25 @@ internal sealed class PostgresImportedTableDeletionService(
         }
 
         var references = await ReadReferencesAsync(transaction, table, cancellationToken).ConfigureAwait(false);
-        if (references.Count > 0 || !await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        if (references.Count > 0)
         {
             return target with { Outcome = ImportedTableDeletionOutcome.InUse, References = references };
+        }
+
+        // No Layer reads them any more, so the per-geometry-type views Honua created over the table go with it.
+        await GeometryFamilyViews.DetachAsync(
+            new GeometryFamilyViews.TableScope
+            {
+                Connection = transaction.Connection!,
+                Transaction = transaction,
+                Schema = table.Schema,
+                Table = table.Table,
+            },
+            cancellationToken).ConfigureAwait(false);
+        var dependents = await ReadDependentObjectsAsync(transaction, table, cancellationToken).ConfigureAwait(false);
+        if (dependents.Count > 0 || !await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        {
+            return target with { Outcome = ImportedTableDeletionOutcome.InUse, DependentObjects = dependents };
         }
 
         await ImportedDatasetSpatialMetadata.DeleteAsync(transaction, (MetadataSchema, target.Schema, target.Table), cancellationToken)
@@ -137,6 +153,40 @@ internal sealed class PostgresImportedTableDeletionService(
             """, transaction.Connection, transaction);
         AddTable(command, table);
         return await ReadReferenceRowsAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Views over the table and tables whose foreign keys reference it; DROP ... RESTRICT refuses either.
+    private static async Task<IReadOnlyList<string>> ReadDependentObjectsAsync(
+        NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT format('%I.%I', dependent_schema.nspname, dependent.relname) AS name
+            FROM pg_catalog.pg_depend dependency
+            JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+            JOIN pg_catalog.pg_class dependent ON dependent.oid = rewrite.ev_class
+            JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
+            WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+              AND dependency.refobjid = @oid
+              AND dependent.oid <> @oid
+            UNION
+            SELECT format('%I.%I', dependent_schema.nspname, dependent.relname)
+            FROM pg_catalog.pg_constraint foreign_key
+            JOIN pg_catalog.pg_class dependent ON dependent.oid = foreign_key.conrelid
+            JOIN pg_catalog.pg_namespace dependent_schema ON dependent_schema.oid = dependent.relnamespace
+            WHERE foreign_key.contype = 'f'
+              AND foreign_key.confrelid = @oid
+              AND foreign_key.conrelid <> @oid
+            ORDER BY name
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("oid", NpgsqlTypes.NpgsqlDbType.Oid, table.Oid);
+        var names = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            names.Add(reader.GetString(0));
+        }
+
+        return names;
     }
 
     private static async Task<IReadOnlyList<ImportedTableReference>> ReadReferenceRowsAsync(
