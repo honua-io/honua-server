@@ -239,7 +239,7 @@ def test_invalid_or_unrelated_wfs_identity_is_refused(identifier):
         identity({"id": identifier, "properties": {}}, "fixture:points")
 
 
-@pytest.mark.parametrize("identifier", [1, "1", "points.1", "fixture:points.1"])
+@pytest.mark.parametrize("identifier", [1, "1", "points.1", "fixture:points.1", "fixture.points.1"])
 def test_documented_wfs_fid_forms_retain_one_identity(identifier):
     assert identity({"id": identifier, "properties": {"objectid": 1}}, "fixture:points") == 1
 

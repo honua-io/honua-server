@@ -1,0 +1,51 @@
+name: OGC SensorThings API 1.0 CITE Conformance Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'CITE test profile'
+        required: false
+        default: 'default'
+        type: choice
+        options:
+          - default
+          - core
+          - cud
+          - full
+          - strict
+
+  workflow_call:
+    inputs:
+      profile:
+        required: false
+        type: string
+        default: default
+      server_image:
+        required: false
+        type: string
+        default: ''
+      source_sha:
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cite:
+    uses: ./.github/workflows/cite-conformance-common.yml
+    with:
+      honua-image: ${{ inputs.server_image || '' }}
+      tested-honua-git-sha: ${{ inputs.server_image != '' && inputs.source_sha || github.sha }}
+      suite: sta10
+      display-name: OGC SensorThings API 1.0
+      runner-script: ./scripts/conformance/cite/run-cite-sta10-tests.sh
+      results-dir: cite-sta10-results
+      summary-file: cite-sta10-summary.md
+      timeout-seconds: 2400
+      job-timeout-minutes: 45
+      cite-profile: ${{ inputs.profile || 'default' }}
+      extra-artifact-paths: docker/cite/sta10/config/

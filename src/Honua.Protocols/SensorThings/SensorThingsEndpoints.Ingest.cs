@@ -32,9 +32,7 @@ internal static partial class SensorThingsIngestEndpoints
             .WithTags("SensorThings")
             .Accepts<StaObservationCreate>("application/json")
             .Produces<StaObservation>(201, "application/json")
-            .Produces<StaObservationBulkResult>(201, "application/json")
-            .Produces(400)
-            .Produces(404), allowAnonymousWrites);
+            .Produces<StaObservationBulkResult>(201, "application/json"), allowAnonymousWrites);
 
         ConfigureWriteAuthorization(endpoints.MapPost("/sta/v1.1/Datastreams({id:long})/Observations", SensorThingsEndpoints.HandleCoreWrite)
             .WithDisplayName("STA Create Datastream Observation")
@@ -42,9 +40,7 @@ internal static partial class SensorThingsIngestEndpoints
             .WithSummary("Ingest an Observation into a Datastream (sensor.ingest)")
             .WithTags("SensorThings")
             .Accepts<StaObservationCreate>("application/json")
-            .Produces<StaObservation>(201, "application/json")
-            .Produces(400)
-            .Produces(404), allowAnonymousWrites);
+            .Produces<StaObservation>(201, "application/json"), allowAnonymousWrites);
 
         ConfigureWriteAuthorization(endpoints.MapPost("/sta/v1.1/Datastreams", SensorThingsEndpoints.HandleCoreWrite)
             .WithDisplayName("STA Create Datastream")
@@ -52,8 +48,7 @@ internal static partial class SensorThingsIngestEndpoints
             .WithSummary("Create a Datastream (datastream.create)")
             .WithTags("SensorThings")
             .Accepts<StaDatastreamCreate>("application/json")
-            .Produces<StaDatastream>(201, "application/json")
-            .Produces(400), allowAnonymousWrites);
+            .Produces<StaDatastream>(201, "application/json"), allowAnonymousWrites);
 
         return endpoints;
     }
@@ -62,6 +57,7 @@ internal static partial class SensorThingsIngestEndpoints
         RouteHandlerBuilder builder,
         bool allowAnonymousWrites)
     {
+        builder.Produces(400).Produces(401).Produces(403).Produces(404).Produces(409);
         return allowAnonymousWrites
             ? builder.AllowAnonymous()
             : builder.RequireAdminAuthorization();

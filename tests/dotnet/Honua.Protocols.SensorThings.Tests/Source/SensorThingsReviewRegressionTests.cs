@@ -111,21 +111,25 @@ public sealed class SensorThingsReviewRegressionTests : IAsyncLifetime
         propertyResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var propertyId = Id(JsonNode.Parse(await propertyResponse.Content.ReadAsStringAsync())!.AsObject());
 
+        // Per OGC STA 1.0 §10.4 (Table 23) and 1.1 §10.4, deleting a Thing, Sensor, or
+        // ObservedProperty cascades to dependent Datastreams (and their Observations)
+        // while keeping unrelated sibling catalog entities intact.
         using var deleteThing = await admin.DeleteAsync($"/sta/v1.1/Things({thingId})");
-        deleteThing.StatusCode.Should().Be(HttpStatusCode.Conflict, await deleteThing.Content.ReadAsStringAsync());
-        using var deleteSensor = await admin.DeleteAsync($"/sta/v1.1/Sensors({sensorId})");
-        deleteSensor.StatusCode.Should().Be(HttpStatusCode.Conflict, await deleteSensor.Content.ReadAsStringAsync());
-        using var deleteProperty = await admin.DeleteAsync($"/sta/v1.1/ObservedProperties({propertyId})");
-        deleteProperty.StatusCode.Should().Be(HttpStatusCode.Conflict, await deleteProperty.Content.ReadAsStringAsync());
+        deleteThing.StatusCode.Should().Be(HttpStatusCode.OK, await deleteThing.Content.ReadAsStringAsync());
 
-        using var thingStillThere = await _fixture.Client.GetAsync($"/sta/v1.1/Things({thingId})");
-        thingStillThere.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var thingGone = await _fixture.Client.GetAsync($"/sta/v1.1/Things({thingId})");
+        thingGone.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        using var streamGone = await _fixture.Client.GetAsync($"/sta/v1.1/Datastreams({streamId})");
+        streamGone.StatusCode.Should().Be(HttpStatusCode.NotFound);
         using var sensorStillThere = await _fixture.Client.GetAsync($"/sta/v1.1/Sensors({sensorId})");
         sensorStillThere.StatusCode.Should().Be(HttpStatusCode.OK);
         using var propertyStillThere = await _fixture.Client.GetAsync($"/sta/v1.1/ObservedProperties({propertyId})");
         propertyStillThere.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var streamStillThere = await _fixture.Client.GetAsync($"/sta/v1.1/Datastreams({streamId})");
-        streamStillThere.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var deleteSensor = await admin.DeleteAsync($"/sta/v1.1/Sensors({sensorId})");
+        deleteSensor.StatusCode.Should().Be(HttpStatusCode.OK, await deleteSensor.Content.ReadAsStringAsync());
+        using var deleteProperty = await admin.DeleteAsync($"/sta/v1.1/ObservedProperties({propertyId})");
+        deleteProperty.StatusCode.Should().Be(HttpStatusCode.OK, await deleteProperty.Content.ReadAsStringAsync());
 
         using var unreferenced = await admin.PostAsync("/sta/v1.1/Things", Json(new JsonObject
         {
@@ -134,7 +138,7 @@ public sealed class SensorThingsReviewRegressionTests : IAsyncLifetime
         }));
         var unreferencedId = Id(await CreatedAsync(unreferenced));
         using var deleteUnreferenced = await admin.DeleteAsync($"/sta/v1.1/Things({unreferencedId})");
-        deleteUnreferenced.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        deleteUnreferenced.StatusCode.Should().Be(HttpStatusCode.OK);
         using var missingThing = await _fixture.Client.GetAsync($"/sta/v1.1/Things({unreferencedId})");
         missingThing.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
@@ -347,7 +351,7 @@ public sealed class SensorThingsReviewRegressionTests : IAsyncLifetime
         }
         else valid["result"] = 9.5;
         using var accepted = await admin.PatchAsync($"/sta/v1.1/Observations({observationId})", Json(valid));
-        accepted.StatusCode.Should().Be(HttpStatusCode.NoContent, await accepted.Content.ReadAsStringAsync());
+        accepted.StatusCode.Should().Be(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
         using var updated = await _fixture.Client.GetAsync($"/sta/v1.1/Observations({observationId})");
         updated.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = JsonNode.Parse(await updated.Content.ReadAsStringAsync())!.AsObject();
@@ -399,12 +403,12 @@ public sealed class SensorThingsReviewRegressionTests : IAsyncLifetime
         using var uniquePatch = await admin.PatchAsync(
             $"/sta/v1.1/Observations({uniqueId})",
             Json(new JsonObject { ["result"] = 9.5 }));
-        uniquePatch.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        uniquePatch.StatusCode.Should().Be(HttpStatusCode.OK);
         using var updated = await _fixture.Client.GetAsync($"/sta/v1.1/Observations({uniqueId})");
         updated.StatusCode.Should().Be(HttpStatusCode.OK);
         JsonNode.Parse(await updated.Content.ReadAsStringAsync())!["result"]!.GetValue<double>().Should().Be(9.5);
         using var uniqueDelete = await admin.DeleteAsync($"/sta/v1.1/Observations({uniqueId})");
-        uniqueDelete.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        uniqueDelete.StatusCode.Should().Be(HttpStatusCode.OK);
         using var missing = await _fixture.Client.GetAsync($"/sta/v1.1/Observations({uniqueId})");
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await ObservationResultsAsync(DuplicateObservationId)).Should().Equal(11d, 22d);

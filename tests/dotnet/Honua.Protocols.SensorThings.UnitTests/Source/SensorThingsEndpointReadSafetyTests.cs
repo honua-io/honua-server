@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.SensorThings.Abstractions;
@@ -111,8 +112,8 @@ public sealed class SensorThingsEndpointReadSafetyTests
             + "&access_token=private-token&api_key=private-key&custom=private-value");
         var result = await SensorThingsEndpoints.HandleCoreRead(context, store, Translator());
         Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
-        var body = Assert.IsType<JsonElement>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
-        var link = body.GetProperty("@iot.nextLink").GetString()!;
+        var body = Assert.IsType<JsonObject>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
+        var link = body["@iot.nextLink"]!.GetValue<string>();
         var query = QueryHelpers.ParseQuery(new Uri(link).Query);
         Assert.Equal(5, query.Count);
         Assert.Equal("1", query["$top"].ToString());
@@ -123,8 +124,8 @@ public sealed class SensorThingsEndpointReadSafetyTests
         Assert.DoesNotContain("private", link, StringComparison.Ordinal);
         Assert.All(store.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ISensorThingsEntityStore.QueryEntitiesAsync)),
             call => Assert.Equal(count, ((SensorThingsEntityQuery)call.GetArguments()[1]!).Count));
-        Assert.Equal(count, body.TryGetProperty("@iot.count", out _));
-        Assert.Equal(count, body.GetProperty("value")[0].TryGetProperty("Datastreams@iot.count", out _));
+        Assert.Equal(count, body.ContainsKey("@iot.count"));
+        Assert.Equal(count, body["value"]![0]!.AsObject().ContainsKey("Datastreams@iot.count"));
     }
 
     [UnitTheory]

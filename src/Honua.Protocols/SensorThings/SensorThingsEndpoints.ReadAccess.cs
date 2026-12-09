@@ -9,6 +9,21 @@ namespace Honua.Protocols.SensorThings;
 
 internal static partial class SensorThingsEndpoints
 {
+    // Declarative endpoint filter applied to all SensorThings read routes so read
+    // authorization and tenant schema isolation are enforced by the routing pipeline
+    // rather than by per-handler caller discipline alone.
+    private static ValueTask<object?> EnforceReadAccessAsync(
+        EndpointFilterInvocationContext invocation,
+        EndpointFilterDelegate next)
+    {
+        if (RequireReadAccess(invocation.HttpContext) is { } denied)
+        {
+            return ValueTask.FromResult<object?>(denied);
+        }
+
+        return next(invocation);
+    }
+
     // Sensing entities carry no access policy of their own, so a read is admitted the way an
     // observation subscription is: a signed-in caller inside a resolved tenant scope. A deployment
     // that publishes its sensing data openly opts in explicitly.

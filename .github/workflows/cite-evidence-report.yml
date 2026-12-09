@@ -213,6 +213,7 @@ jobs:
           run_suite "GML 3.2" ./scripts/conformance/cite/run-cite-gml32-tests.sh applicable
           run_suite "GeoPackage 1.2" ./scripts/conformance/cite/run-cite-gpkg12-tests.sh applicable
           run_suite "KML 2.2" ./scripts/conformance/cite/run-cite-kml22-tests.sh applicable
+          run_suite "SensorThings API 1.0" ./scripts/conformance/cite/run-cite-sta10-tests.sh default
 
           {
             echo 'exit_codes<<EOF'

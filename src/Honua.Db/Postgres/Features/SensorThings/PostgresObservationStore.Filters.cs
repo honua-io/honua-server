@@ -23,7 +23,7 @@ internal sealed partial class PostgresObservationStore
 
     public SqlFragment TranslateOrderExpression(string entitySet, FilterExpression expression)
     {
-        if (expression is PropertyReference { PropertyName: "unitOfMeasurement" or "properties" or "parameters" or "location" or "feature" or "observedArea" or "resultQuality" })
+        if (expression is PropertyReference { PropertyName: "unitOfMeasurement" or "properties" or "parameters" or "observedArea" or "resultQuality" })
             throw new SensorThingsValidationException("$orderby requires a primitive property or expression.");
         var context = FilterTranslationContext.FromColumns([], "id", "location", 4326, GeometryType.GeometryCollection, entitySet, true);
         return new SensingFilterVisitor(PlanningSensingTables, expression is PropertyReference).Translate(expression, context);
@@ -80,6 +80,10 @@ internal sealed partial class PostgresObservationStore
                 if (column.Type == NpgsqlDbType.Jsonb && column.Name is not ("location" or "feature" or "observedArea")) return rawJsonProperties ? $"NULLIF({sql},'null'::jsonb)" : JsonScalar(sql, null);
                 if (column.Name is "location" or "feature" or "observedArea")
                 {
+                    if (rawJsonProperties && column.Name is "location" or "feature")
+                    {
+                        return sql + "::text";
+                    }
                     return GeoJsonGeometrySql(sql, column.Name is "location" or "feature" ? alias + ".encoding_type" : null);
                 }
                 return sql;
@@ -245,25 +249,70 @@ internal sealed partial class PostgresObservationStore
             var literal = binary.Right as Literal ?? binary.Left as Literal;
             if (property is not null && literal is not null)
             {
-                var reference = Reference(property, context);
-                var column = LeafColumn(reference.Set, reference.Path);
-                if (column?.Type == NpgsqlDbType.TimestampTz && literal.Value is string text)
+                var literalCtx = new BinaryLiteralContext(property, literal, context);
+                binary = ValidateAndCoerceBinaryLiteral(binary, literalCtx);
+                if (TryTranslateJsonScalarLiteral(binary, literalCtx) is { } jsonComparison)
                 {
-                    if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant)) throw new SensorThingsValidationException("Time filter requires an ISO 8601 instant.");
-                    binary = binary.Left is Literal ? binary with { Left = new Literal(instant, LiteralType.DateTime) } : binary with { Right = new Literal(instant, LiteralType.DateTime) };
-                }
-                if (column?.Type == NpgsqlDbType.Text && literal.Type != LiteralType.Text && literal.Type != LiteralType.Null) throw new SensorThingsValidationException("Text property comparisons require a quoted string.");
-                if (reference.Path is "id" or "@iot.id" && literal.Type != LiteralType.Number) throw new SensorThingsValidationException("Identifier comparisons require an integer.");
-                if (IsJsonProperty(reference.Set, reference.Path) && literal.Type is LiteralType.Text or LiteralType.Boolean)
-                {
-                    var json = ResolveReference(property, context, true);
-                    var result = JsonScalar(json, literal.Type);
-                    var bound = TranslateExpression(literal, context);
-                    var op = binary.Operator switch { BinaryOperator.Equal => "=", BinaryOperator.NotEqual => "<>", BinaryOperator.LessThan => "<", BinaryOperator.LessThanOrEqual => "<=", BinaryOperator.GreaterThan => ">", BinaryOperator.GreaterThanOrEqual => ">=", _ => throw new SensorThingsValidationException("Invalid result comparison.") };
-                    return binary.Left is PropertyReference ? $"({result} {op} {bound})" : $"({bound} {op} {result})";
+                    return jsonComparison;
                 }
             }
             return base.TranslateBinary(binary, context);
+        }
+
+        private readonly record struct BinaryLiteralContext(PropertyReference Property, Literal Literal, FilterTranslationContext Translation);
+
+        private BinaryExpression ValidateAndCoerceBinaryLiteral(BinaryExpression binary, BinaryLiteralContext ctx)
+        {
+            var reference = Reference(ctx.Property, ctx.Translation);
+            var column = LeafColumn(reference.Set, reference.Path);
+            if (column?.Type == NpgsqlDbType.TimestampTz && ctx.Literal.Type != LiteralType.Null)
+            {
+                if (ctx.Literal.Value is string text)
+                {
+                    if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var instant))
+                        throw new SensorThingsValidationException("Time filter requires an ISO 8601 instant.");
+                    binary = binary.Left is Literal ? binary with { Left = new Literal(instant, LiteralType.DateTime) } : binary with { Right = new Literal(instant, LiteralType.DateTime) };
+                }
+                else if (ctx.Literal.Type != LiteralType.DateTime)
+                {
+                    throw new SensorThingsValidationException("Time filter requires an ISO 8601 instant.");
+                }
+            }
+
+            if (column?.Type == NpgsqlDbType.Text && ctx.Literal.Type != LiteralType.Text && ctx.Literal.Type != LiteralType.Null)
+                throw new SensorThingsValidationException("Text property comparisons require a quoted string.");
+            var leafPath = reference.Path.LastIndexOf('/') is var slashIndex and >= 0 ? reference.Path[(slashIndex + 1)..] : reference.Path;
+            if (leafPath is "id" or "@iot.id" && ctx.Literal.Type != LiteralType.Number && ctx.Literal.Type != LiteralType.Null)
+                throw new SensorThingsValidationException("Identifier comparisons require an integer.");
+            return binary;
+        }
+
+        private string? TryTranslateJsonScalarLiteral(BinaryExpression binary, BinaryLiteralContext ctx)
+        {
+            var reference = Reference(ctx.Property, ctx.Translation);
+            if (!IsJsonProperty(reference.Set, reference.Path) || ctx.Literal.Type is not (LiteralType.Text or LiteralType.Boolean))
+                return null;
+
+            var json = ResolveReference(ctx.Property, ctx.Translation, true);
+            // Observation.result is typed as Any in STA 1.0/1.1; ets-sta10 filters numeric results
+            // against string literals (e.g. "result gt '3'"), so project scalar results as text.
+            var result = ctx.Literal.Type == LiteralType.Text
+                && reference.Set == "Observations"
+                && reference.Path.Equals("result", StringComparison.OrdinalIgnoreCase)
+                ? $"CASE WHEN jsonb_typeof({json}) IN ('string','number','boolean') THEN {json} #>> '{{}}' END"
+                : JsonScalar(json, ctx.Literal.Type);
+            var bound = TranslateExpression(ctx.Literal, ctx.Translation);
+            var op = binary.Operator switch
+            {
+                BinaryOperator.Equal => "=",
+                BinaryOperator.NotEqual => "<>",
+                BinaryOperator.LessThan => "<",
+                BinaryOperator.LessThanOrEqual => "<=",
+                BinaryOperator.GreaterThan => ">",
+                BinaryOperator.GreaterThanOrEqual => ">=",
+                _ => throw new SensorThingsValidationException("Invalid result comparison.")
+            };
+            return binary.Left is PropertyReference ? $"({result} {op} {bound})" : $"({bound} {op} {result})";
         }
 
         protected override string TranslateFunction(FunctionCall function, FilterTranslationContext context)
