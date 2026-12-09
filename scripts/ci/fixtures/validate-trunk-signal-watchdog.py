@@ -122,6 +122,16 @@ class WatchdogTests(unittest.TestCase):
         ], runs=[full, self.recent_result()] + replaced + superseded)
         self.assertFalse(any(kind == 'failed' and 'were cancelled' in value for kind, value in calls))
 
+    def test_a_later_full_run_without_a_result_covers_nothing(self):
+        cancelled = [{'status': 'completed', 'conclusion': 'cancelled', 'display_title': 'CI affected ',
+                      'created_at': '2026-11-11T10:00:00Z'}] * 6
+        timed_out = {'status': 'completed', 'conclusion': 'timed_out', 'display_title': 'CI full ',
+                     'created_at': '2026-11-11T11:00:00Z'}
+        calls = self.run_watchdog([
+            {'status': 'completed', 'run_started_at': '2026-11-11T11:00:00Z'},
+        ], runs=[timed_out, self.recent_result()] + cancelled)
+        self.assertTrue(any(kind == 'failed' and '6 of the last 10' in value for kind, value in calls))
+
     def test_cancelled_full_runs_still_count_as_churn(self):
         cancelled_full = [{'status': 'completed', 'conclusion': 'cancelled', 'display_title': 'CI full ',
                            'created_at': '2026-11-11T10:00:00Z'}] * 6
