@@ -14,6 +14,7 @@ using Honua.Geocoding.Features.Geocoding.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Licensing;
+using Honua.Infrastructure.Middleware;
 using Honua.Ai.Protocols.Mcp.Location;
 using Honua.Ai.Protocols.Mcp.Models;
 
@@ -131,7 +132,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
         ImportResult importResult;
         using (var dataStream = new MemoryStream(Encoding.UTF8.GetBytes(validated.Data), writable: false))
         {
-            var importRequest = new ImportRequest
+            var importRequest = AttributeRequester(httpContext, new ImportRequest
             {
                 FileStream = dataStream,
                 FileName = $"{validated.DatasetName}.{validated.Format}",
@@ -141,7 +142,7 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
                 TargetSrid = validated.TargetSrid,
                 LoadMode = loadMode,
                 CsvOptions = csvOptions
-            };
+            });
 
             importResult = await importService.ImportFileAsync(importRequest, cancellationToken).ConfigureAwait(false);
         }
@@ -182,6 +183,11 @@ internal sealed partial class IngestDatasetTool : IMcpApprovedReplayTool
             },
             cancellationToken).ConfigureAwait(false);
     }
+
+    private static ImportRequest AttributeRequester(HttpContext httpContext, ImportRequest request)
+        => McpApprovedToolCall.ReplayedProposer(httpContext) is { } agentActorId
+            ? ImportRequestActor.StampApprovedAgentRequester(request, agentActorId, httpContext.User)
+            : ImportRequestActor.StampRequester(request, httpContext.User);
 
     private static McpToolsCallResult IngestResult(McpIngestDatasetOutput output)
     {

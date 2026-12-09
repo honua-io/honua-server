@@ -1561,9 +1561,8 @@ internal sealed partial class FeatureServerQueryHandler(
             && string.IsNullOrWhiteSpace(validatedParams.OutStatistics);
         if (requiresCloudNativeGeometry)
         {
-            var formatLabel = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase)
-                ? "GeoParquet"
-                : "GeoArrow";
+            var isParquet = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase);
+            var formatLabel = isParquet ? "GeoParquet" : "GeoArrow";
 
             if (validatedParams.ReturnM)
             {
@@ -1578,7 +1577,6 @@ internal sealed partial class FeatureServerQueryHandler(
                 // GeoArrow does not yet carry non-4326 CRS metadata. Reject a
                 // non-resolvable GeoParquet SRID up-front with a precise error rather than
                 // letting the shared writer throw deeper in the pipeline.
-                var isParquet = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase);
                 if (!isParquet)
                 {
                     return (null, null, StandardErrorHelpers.CreateBadRequest(context,
@@ -1592,7 +1590,13 @@ internal sealed partial class FeatureServerQueryHandler(
                 }
             }
 
-            outputSrid ??= wgs84Srid;
+            outputSrid ??= isParquet
+                ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(resource.ReadSrid() ?? wgs84Srid)
+                : wgs84Srid;
+            if (isParquet)
+            {
+                context.Response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(outputSrid.Value);
+            }
         }
 
         outputSrid ??= mapSpatialReference;

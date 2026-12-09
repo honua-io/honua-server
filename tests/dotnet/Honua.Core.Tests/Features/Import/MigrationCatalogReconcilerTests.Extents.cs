@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.Migration.Services;
 
@@ -34,5 +35,57 @@ public sealed partial class MigrationCatalogReconcilerTests
         outcome.Findings.Should().NotContain(finding =>
             finding.Code == MigrationCatalogReconciliationCodes.ExtentMismatch ||
             finding.Code == MigrationCatalogReconciliationCodes.ExtentMissing);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(102100, 3857)]
+    [InlineData(900913, 3857)]
+    [InlineData(3857, 102100)]
+    public void Reconcile_EsriWebMercatorAliasAgainstEpsg3857_DoesNotReportSridMismatch(int inventorySrid, int publishedSrid)
+    {
+        var inventory = BuildInventoryResource() with
+        {
+            SpatialReferences =
+            [
+                new MigrationSpatialReferenceInfo { Role = "declared", SourceValue = "WGS_1984_Web_Mercator_Auxiliary_Sphere", Srid = inventorySrid }
+            ]
+        };
+        var published = BuildPublishedResource() with
+        {
+            Spatial = BuildPublishedResource().Spatial! with
+            {
+                SpatialReference = new MetadataV2SpatialReference { Srid = publishedSrid, Crs = $"EPSG:{publishedSrid}" }
+            }
+        };
+
+        var outcome = MigrationCatalogReconciler.ReconcileResource(inventory, published);
+
+        outcome.Findings.Should().NotContain(finding => finding.Code == MigrationCatalogReconciliationCodes.SridMismatch);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public void Reconcile_PlannedEsriWebMercatorTargetPublishedAs3857_DoesNotReportSridMismatch()
+    {
+        var published = BuildPublishedResource() with
+        {
+            Spatial = BuildPublishedResource().Spatial! with
+            {
+                SpatialReference = new MetadataV2SpatialReference { Srid = 3857, Crs = "EPSG:3857" }
+            }
+        };
+
+        var report = MigrationCatalogReconciler.BuildReport("run-web-mercator", "geoservices-rest",
+        [
+            new MigrationCatalogReconciliationInput
+            {
+                Resource = BuildInventoryResource(),
+                PublishedResource = published,
+                PlannedTargetSrid = 102100
+            }
+        ]);
+
+        report.Resources.Single().Findings.Should().NotContain(finding => finding.Code == MigrationCatalogReconciliationCodes.SridMismatch);
     }
 }

@@ -57,6 +57,7 @@ internal static class LayerPublishingEndpoints
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .Produces<ApiResponse<object>>(StatusCodes.Status404NotFound)
             .Produces<ApiResponse<object>>(StatusCodes.Status409Conflict)
+            .Produces<ApiResponse<object>>(StatusCodes.Status422UnprocessableEntity)
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AddAgentApprovalFilter(AgentApprovalFilter.Publish);
@@ -337,6 +338,11 @@ internal static class LayerPublishingEndpoints
         {
             LayerPublishingLog.LayerPublishNotFound(logger, ex);
             return TypedResults.NotFound(ApiResponse<object>.Failure(GetSafeLayerPublishingMessage(ex)));
+        }
+        catch (LayerPublishingException ex) when (ex.ErrorKind == LayerPublishingErrorKind.Unprocessable)
+        {
+            LayerPublishingLog.LayerPublishValidationFailed(logger, ex);
+            return TypedResults.UnprocessableEntity(ApiResponse<object>.Failure(GetSafeLayerPublishingMessage(ex)));
         }
         catch (LayerPublishingException ex)
         {

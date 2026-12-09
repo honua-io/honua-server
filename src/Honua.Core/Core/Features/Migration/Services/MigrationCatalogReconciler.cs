@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.Migration.Services;
 
@@ -300,9 +301,10 @@ public static class MigrationCatalogReconciler
             }
         }
 
-        var sourceSrid = ResolveInventorySrid(resource.SpatialReferences);
-        var expectedSrid = hasInventoryGeometry ? plannedTargetSrid ?? sourceSrid : sourceSrid;
-        var publishedSrid = published.Spatial?.SpatialReference?.ResolveSrid();
+        var targetSrid = NormalizeSrid(plannedTargetSrid);
+        var sourceSrid = NormalizeSrid(ResolveInventorySrid(resource.SpatialReferences));
+        var expectedSrid = hasInventoryGeometry ? targetSrid ?? sourceSrid : sourceSrid;
+        var publishedSrid = NormalizeSrid(published.Spatial?.SpatialReference?.ResolveSrid());
         if (expectedSrid.HasValue && expectedSrid != publishedSrid)
         {
             findings.Add(new MigrationCatalogReconciliationFinding
@@ -319,11 +321,11 @@ public static class MigrationCatalogReconciler
         }
 
         var normalizedSourceBbox = MigrationBoundingBoxes.Normalize(sourceBbox);
-        if (normalizedSourceBbox is not null && plannedTargetSrid is not null && sourceSrid != plannedTargetSrid)
+        if (normalizedSourceBbox is not null && targetSrid is not null && sourceSrid != targetSrid)
         {
             // Do not compare meter-valued inventory bounds with degree-valued catalog bounds.
             // The data gate separately proves source-to-target parity in the source CRS.
-            if (observedTargetExtent is not { } observed || observed.Srid != plannedTargetSrid ||
+            if (observedTargetExtent is not { } observed || NormalizeSrid(observed.Srid) != targetSrid ||
                 !double.IsFinite(observed.MinX) || !double.IsFinite(observed.MinY) ||
                 !double.IsFinite(observed.MaxX) || !double.IsFinite(observed.MaxY))
             {
@@ -872,6 +874,9 @@ public static class MigrationCatalogReconciler
             _ => MetadataV2GeometryType.None
         };
     }
+
+    private static int? NormalizeSrid(int? srid)
+        => srid is { } value ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(value) : null;
 
     private static int? ResolveInventorySrid(MigrationSpatialReferenceInfo[] references)
     {

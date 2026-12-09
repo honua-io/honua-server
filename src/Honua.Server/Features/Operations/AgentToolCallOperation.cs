@@ -106,7 +106,10 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         var httpContext = services.GetService<IHttpContextAccessor>()?.HttpContext
             ?? throw new GeoprocessingPreconditionFailedException("An approved tool call needs the approving request to run.");
         var call = new ApprovedToolCall(tool, arguments, new OperationApprovalCoverage(
-            context.ApprovedProposalId, context.OperationInstanceId ?? string.Empty, context.ApprovedPlanHash ?? string.Empty));
+            context.ApprovedProposalId, context.OperationInstanceId ?? string.Empty, context.ApprovedPlanHash ?? string.Empty))
+        {
+            ProposerActorId = context.PrincipalId,
+        };
         AgentToolCallOutcome outcome;
         try
         {
@@ -128,7 +131,7 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         var tool = call.Tool;
         using var document = JsonDocument.Parse(call.Arguments);
         McpToolsCallResult result;
-        using (McpApprovedToolCall.BeginApprovedReplay(httpContext, call.Approval))
+        using (McpApprovedToolCall.BeginApprovedReplay(httpContext, call.Approval, call.ProposerActorId))
         {
             result = await tool.InvokeAsync(httpContext, document.RootElement.Clone(), cancellationToken).ConfigureAwait(false);
         }
@@ -184,7 +187,10 @@ internal sealed class AgentToolCallExecutor(IServiceProvider services)
         });
 }
 
-internal sealed record ApprovedToolCall(IMcpApprovedReplayTool Tool, string Arguments, OperationApprovalCoverage Approval);
+internal sealed record ApprovedToolCall(IMcpApprovedReplayTool Tool, string Arguments, OperationApprovalCoverage Approval)
+{
+    public string? ProposerActorId { get; init; }
+}
 
 // The tool's structured result, flattened to its scalar fields, is what the agent reads back.
 internal sealed record AgentToolCallOutcome(IReadOnlyDictionary<string, string> Values, string? Message)

@@ -16,6 +16,10 @@ public static class AuthenticationExtensions
 {
     public const string ApiKeyScheme = "ApiKey";
 
+    public static bool IsApiKeyActor(string? actor) => actor is not null
+        && (string.Equals(actor, ApiKeyScheme, StringComparison.OrdinalIgnoreCase)
+            || actor.StartsWith(ApiKeyScheme + ":", StringComparison.OrdinalIgnoreCase));
+
     public const string AdminPolicy = "Admin";
 
     public const string AdminPolicyAlias = "AdminPolicy";

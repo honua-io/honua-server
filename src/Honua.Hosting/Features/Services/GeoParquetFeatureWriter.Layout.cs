@@ -55,6 +55,7 @@ public static partial class GeoParquetFeatureWriter
         try
         {
             EncodeArrowParquet(encode);
+            WriteNativeGeometryColumn(stream, encode.Schema);
             stream.Position = 0;
             return stream;
         }
