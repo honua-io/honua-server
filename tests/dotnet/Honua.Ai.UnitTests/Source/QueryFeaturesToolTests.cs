@@ -35,8 +35,6 @@ public sealed class QueryFeaturesToolTests
     private const string HiddenValue = "secret-salary";
     private const int StorageLayerId = 42;
 
-    private readonly IGeoprocessingJobService _jobService = Substitute.For<IGeoprocessingJobService>();
-
     [Theory]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
@@ -236,8 +234,8 @@ public sealed class QueryFeaturesToolTests
     {
         var surface = new McpDataAccessSurface(
             [
-                new QueryFeaturesTool(_jobService, NullLogger<QueryFeaturesTool>.Instance),
-                new DescribeLayerTool(_jobService, NullLogger<DescribeLayerTool>.Instance)
+                new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance),
+                new DescribeLayerTool(NullLogger<DescribeLayerTool>.Instance)
             ],
             [],
             NullLogger<McpDataAccessSurface>.Instance);
@@ -412,7 +410,7 @@ public sealed class QueryFeaturesToolTests
         reader.QueryAsync(StorageLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(BuildWideFeaturesResult(count: 30, valueLength: 120));
 
-        var tool = new QueryFeaturesTool(_jobService, NullLogger<QueryFeaturesTool>.Instance) { MaxPayloadBytes = 2500 };
+        var tool = new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance) { MaxPayloadBytes = 2500 };
         var response = await DispatchToolAsync(
             tool,
             reader,
@@ -501,7 +499,7 @@ public sealed class QueryFeaturesToolTests
         IFeatureReader reader,
         IGeometryService geometryService)
     {
-        var tool = new QueryFeaturesTool(Substitute.For<IGeoprocessingJobService>(), NullLogger<QueryFeaturesTool>.Instance);
+        var tool = new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance);
         var surface = new McpDataAccessSurface([tool], [], NullLogger<McpDataAccessSurface>.Instance);
         var context = McpTestFactory.AuthenticatedHttpContext();
         context.RequestServices = BuildServices(reader, geometryService);

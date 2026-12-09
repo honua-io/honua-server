@@ -23,6 +23,9 @@ internal sealed partial class StreamingFileImportService
         public Func<int>? SkippedRows { get; init; }
 
         public CoordinateScan? UndeclaredScan { get; init; }
+
+        // Published names of the columns that keep a row's raw geometry value when it cannot be read.
+        public Func<IEnumerable<string>>? UnreadableGeometryColumns { get; init; }
     }
 
     private readonly record struct RowRejection(GateIssue Issue, string? Field);
@@ -104,6 +107,7 @@ internal sealed partial class StreamingFileImportService
             }
 
             _held = null;
+            inference.KeepUnreadableGeometryAsText(source.UnreadableGeometryColumns?.Invoke() ?? []);
             inference.DecideSample();
             return held;
         }

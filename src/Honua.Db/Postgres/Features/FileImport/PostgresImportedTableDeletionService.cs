@@ -1,0 +1,193 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Db.Postgres.Features.Admin;
+using Honua.Db.Postgres.Features.Infrastructure;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.FileImport;
+
+// A table counts as imported while the import registry records it under its current relation, so a table that only
+// shares the name of an earlier import is never dropped. The importer's session lock, which imports and publishes
+// also take, keeps either from running while the table is checked and dropped. A schema publishing would refuse is
+// treated as absent.
+internal sealed class PostgresImportedTableDeletionService(
+    PostgresSchemaConfiguration schemaConfiguration, ISchemaContext? schemaContext) : IImportedTableDeletionService
+{
+    private sealed record ImportedTable(string Schema, string Table, uint Oid);
+
+    private string MetadataSchema => schemaConfiguration.MetadataSchema;
+
+    public async Task<ImportedTableDeletionResult> DeleteAsync(
+        ImportedTableDeletionRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ConnectionString);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Schema);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
+        var target = new ImportedTableDeletionResult
+        {
+            Schema = request.Schema,
+            Table = request.Table,
+            Outcome = ImportedTableDeletionOutcome.NotFound,
+        };
+        if (!CommittedSinkSchemaGate.Allows(schemaConfiguration, schemaContext?.CurrentSchema, request.Schema))
+        {
+            return target;
+        }
+
+        await using var connection = new NpgsqlConnection(request.ConnectionString);
+        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var importLock = await ImportedDatasetSpatialMetadata
+            .TryAcquireSessionLockAsync(connection, (request.Schema, request.Table), cancellationToken).ConfigureAwait(false);
+        return importLock is null
+            ? target with { Outcome = ImportedTableDeletionOutcome.Busy }
+            : await DeleteUnderImportLockAsync(connection, target, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ImportedTableDeletionResult> DeleteUnderImportLockAsync(
+        NpgsqlConnection connection, ImportedTableDeletionResult target, CancellationToken cancellationToken)
+    {
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (await ReadTableOidAsync(transaction, target, cancellationToken).ConfigureAwait(false) is not { } tableOid)
+        {
+            return target;
+        }
+
+        var table = new ImportedTable(target.Schema, target.Table, tableOid);
+        if (!await IsRegisteredImportAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        {
+            return target with { Outcome = ImportedTableDeletionOutcome.NotImported };
+        }
+
+        var references = await ReadReferencesAsync(transaction, table, cancellationToken).ConfigureAwait(false);
+        if (references.Count > 0 || !await TryDropTableAsync(transaction, table, cancellationToken).ConfigureAwait(false))
+        {
+            return target with { Outcome = ImportedTableDeletionOutcome.InUse, References = references };
+        }
+
+        await ImportedDatasetSpatialMetadata.DeleteAsync(transaction, (MetadataSchema, target.Schema, target.Table), cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
+        return target with { Outcome = ImportedTableDeletionOutcome.Deleted };
+    }
+
+    private static async Task<uint?> ReadTableOidAsync(
+        NpgsqlTransaction transaction, ImportedTableDeletionResult target, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("""
+            SELECT c.oid
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = @schema AND c.relname = @table AND c.relkind IN ('r', 'p')
+            """, transaction.Connection, transaction);
+        command.Parameters.AddWithValue("schema", target.Schema);
+        command.Parameters.AddWithValue("table", target.Table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is uint oid ? oid : null;
+    }
+
+    private async Task<bool> IsRegisteredImportAsync(
+        NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
+    {
+        if (!await ImportedDatasetSpatialMetadata.IsAvailableAsync(transaction.Connection!, transaction, MetadataSchema, cancellationToken)
+                .ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        await using var command = new NpgsqlCommand($"""
+            SELECT EXISTS (
+                SELECT 1 FROM {ImportedDatasetSpatialMetadata.RegistryTable(MetadataSchema)}
+                WHERE schema_name = @schema AND table_name = @table AND relation_oid = @oid)
+            """, transaction.Connection, transaction);
+        AddTable(command, table);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
+    // A source-backed Layer names the table, a managed copy records it as its source, and a Layer of one geometry
+    // type reads a view over it.
+    private async Task<IReadOnlyList<ImportedTableReference>> ReadReferencesAsync(
+        NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
+    {
+        var layersTable = SchemaSearchPath.QualifyTable("layers", MetadataSchema);
+        if (!await RelationExistsAsync(transaction, layersTable, cancellationToken).ConfigureAwait(false))
+        {
+            return [];
+        }
+
+        await using var command = new NpgsqlCommand($"""
+            SELECT layer.layer_id, layer.layer_name
+            FROM {layersTable} AS layer
+            WHERE (layer.table_schema = @schema AND layer.table_name = @table)
+               OR (layer.storage_options->>'sourceSchema' = @schema AND layer.storage_options->>'sourceTable' = @table)
+               OR EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_depend dependency
+                    JOIN pg_catalog.pg_rewrite rewrite ON rewrite.oid = dependency.objid
+                    JOIN pg_catalog.pg_class view_class ON view_class.oid = rewrite.ev_class
+                    JOIN pg_catalog.pg_namespace view_schema ON view_schema.oid = view_class.relnamespace
+                    WHERE dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+                      AND dependency.refobjid = @oid
+                      AND view_schema.nspname = layer.table_schema
+                      AND view_class.relname = layer.table_name)
+            ORDER BY layer.layer_id
+            """, transaction.Connection, transaction);
+        AddTable(command, table);
+        return await ReadReferenceRowsAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<ImportedTableReference>> ReadReferenceRowsAsync(
+        NpgsqlCommand command, CancellationToken cancellationToken)
+    {
+        var references = new List<ImportedTableReference>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            references.Add(new ImportedTableReference(reader.GetInt32(0), reader.GetString(1)));
+        }
+
+        return references;
+    }
+
+    private static async Task<bool> RelationExistsAsync(
+        NpgsqlTransaction transaction, string qualifiedName, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand("SELECT to_regclass(@relation) IS NOT NULL", transaction.Connection, transaction);
+        command.Parameters.AddWithValue("relation", qualifiedName);
+        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
+    }
+
+    // The table is named by its relation id, so the statement carries the catalog's own quoted name. RESTRICT refuses
+    // a table any other database object still depends on.
+    private static async Task<bool> TryDropTableAsync(
+        NpgsqlTransaction transaction, ImportedTable table, CancellationToken cancellationToken)
+    {
+        string catalogName;
+        await using (var name = new NpgsqlCommand("SELECT @oid::regclass::text", transaction.Connection, transaction))
+        {
+            name.Parameters.AddWithValue("oid", NpgsqlTypes.NpgsqlDbType.Oid, table.Oid);
+            catalogName = (string)(await name.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+        }
+
+        try
+        {
+            await using var drop = new NpgsqlCommand("DROP TABLE " + catalogName + " RESTRICT", transaction.Connection, transaction);
+            await drop.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DependentObjectsStillExist)
+        {
+            return false;
+        }
+    }
+
+    private static void AddTable(NpgsqlCommand command, ImportedTable table)
+    {
+        command.Parameters.AddWithValue("schema", table.Schema);
+        command.Parameters.AddWithValue("table", table.Table);
+        command.Parameters.AddWithValue("oid", NpgsqlTypes.NpgsqlDbType.Oid, table.Oid);
+    }
+}

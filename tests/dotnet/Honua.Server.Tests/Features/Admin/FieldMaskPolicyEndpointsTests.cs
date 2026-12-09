@@ -33,8 +33,8 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     private const string ObjectIdField = "objectid";
     private const string LayerName = "Test Layer";
     private const string RelatedLayerName = "Related Test Layer 1";
-    private const string LayerTypeName = "pub-layer-0";
-    private const string RelatedLayerTypeName = "pub-layer-1";
+    private const string LayerTypeName = WebAppFixture.TestOgcLayerLocalName;
+    private const string RelatedLayerTypeName = "Related_Test_Layer_1";
 
     private readonly WebAppFixture _fixture = new WebAppFixture()
         .ConfigureWebHost(builder =>
@@ -317,7 +317,7 @@ public sealed class FieldMaskPolicyEndpointsTests : IAsyncLifetime
     [InlineData("/stac/collections/1/queryables")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}")]
-    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::GetFeatureById&ID={RelatedLayerTypeName}.1")]
+    [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&STOREDQUERY_ID=urn:ogc:def:query:OGC-WFS::GetFeatureById&ID={WebAppFixture.TestServiceId}.{RelatedLayerTypeName}.1")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=GetPropertyValue&VERSION=2.0.0&TYPENAMES={RelatedLayerTypeName}&VALUEREFERENCE={MaskedAttribute}")]
     [InlineData($"/wfs?SERVICE=WFS&REQUEST=DescribeFeatureType&VERSION=1.1.0&TYPENAME={RelatedLayerTypeName}")]
     public async Task StoredObjectIdMaskOnOneLayer_ARequestNamingThatLayerIsForbidden(string request)

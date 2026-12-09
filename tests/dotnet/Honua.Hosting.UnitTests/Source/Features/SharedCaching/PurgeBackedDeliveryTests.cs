@@ -33,13 +33,13 @@ public sealed class PurgeBackedDeliveryTests
     }
 
     [UnitTest]
-    public async Task FailedEditPurge_WithoutPurgeBackedLayers_KeepsTheLifetimeAsTheBackstop()
+    public async Task FailedEditPurge_WithoutCacheTags_KeepsTheLifetimeAsTheBackstop()
     {
         var cdn = new FlakyInvalidator(failures: 1);
         var service = new CdnInvalidationService(
             cdn,
             NullLogger<CdnInvalidationService>.Instance,
-            new CdnPurgeCoordination { TimeProvider = _time, Options = new StaticOptions(Options(monthlyLimit: 0, layers: [])) });
+            new CdnPurgeCoordination { TimeProvider = _time, Options = new StaticOptions(Options(tagHeader: null, monthlyLimit: 0, layers: [])) });
 
         await service.InvalidateAfterEditAsync(["#honua-layer:3"], CancellationToken.None);
 
@@ -66,6 +66,7 @@ public sealed class PurgeBackedDeliveryTests
             purgeBacked.Tile = new SharedCacheLifetime { SharedMaxAgeSeconds = 600 };
             purgeBacked.FeatureQuery = new SharedCacheLifetime { SharedMaxAgeSeconds = 60 };
         });
+        options.GenerationTile = new SharedCacheLifetime { SharedMaxAgeSeconds = 600 };
         var logger = new RecordingLogger();
         var service = new CdnInvalidationService(
             cdn, logger, new CdnPurgeCoordination { TimeProvider = _time, Options = new StaticOptions(options) });

@@ -238,6 +238,41 @@ public sealed class PostgresChangeTrackerTests : IClassFixture<WebAppFixture>
 
     [IntegrationTest]
     [Operation(Operations.ExtractChanges)]
+    public async Task GetLayerGeneration_AfterAnEditToOneLayer_AdvancesOnlyThatLayer()
+    {
+        var schemaContext = (Honua.Infrastructure.Middleware.SchemaContext)_fixture
+            .GetService<Honua.Core.Features.Infrastructure.Abstractions.ISchemaContext>();
+        var previousSchema = schemaContext.CurrentSchema;
+        schemaContext.CurrentSchema = _fixture.CurrentSchema;
+        try
+        {
+            var tracker = _fixture.GetService<IChangeTracker>();
+            var editedBefore = await tracker.GetLayerGenerationAsync(0);
+            var untouchedBefore = await tracker.GetLayerGenerationAsync(99999);
+
+            var created = await _fixture.GetService<IFeatureWriter>().ApplyEditsAsync(0, new FeatureEditBatch
+            {
+                Creates =
+                [
+                    Feature.Create(0,
+                        new NetTopologySuite.IO.WKBWriter().Write(new NetTopologySuite.Geometries.Point(-157.8, 21.3) { SRID = 4326 }),
+                        System.Collections.Immutable.ImmutableDictionary<string, object?>.Empty.Add("name", "layer-generation")),
+                ],
+                RollbackOnFailure = false
+            });
+
+            created.CreatedCount.Should().Be(1);
+            (await tracker.GetLayerGenerationAsync(0)).Should().BeGreaterThan(editedBefore!.Value);
+            (await tracker.GetLayerGenerationAsync(99999)).Should().Be(untouchedBefore);
+        }
+        finally
+        {
+            schemaContext.CurrentSchema = previousSchema;
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
     public async Task GetChangesSince_EmptyLayerIds_ReturnsEmpty()
     {
         var tracker = _fixture.GetService<IChangeTracker>();

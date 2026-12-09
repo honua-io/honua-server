@@ -462,6 +462,28 @@ internal sealed partial class FeatureDataAccess
             cancellationToken).ConfigureAwait(false);
     }
 
+    internal async Task<long> CountMvtTilePointsAsync(CoreParameterizedQuery query, CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var readRequest = CreateReadRequest(
+            connection,
+            query.Sql,
+            cmd =>
+            {
+                foreach (var param in query.WhereParameters)
+                {
+                    cmd.Parameters.AddWithValue(NormalizeParameterValue(param));
+                }
+            }) with
+        {
+            CommandTimeoutSeconds = _tileTimeoutSeconds,
+            Operation = "mvt_point_density"
+        };
+
+        var result = await ExecuteScalarWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+        return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+    }
+
     internal static DateTimeOffset? ReadTemporalValue(NpgsqlDataReader reader, int ordinal)
     {
         if (reader.IsDBNull(ordinal))

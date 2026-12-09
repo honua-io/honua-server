@@ -296,9 +296,8 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             // Realtime is opt-in Experimental. Streams deliver from the PostgreSQL event log;
             // several nodes need the cross-node provider (Realtime:Provider=postgres, or auto with MultiNode).
             ("realtime.feature-streams", "realtime", "streaming.feature-subscriptions", CapabilityKind.Feature, null, CapabilityMaturity.Experimental),
-            // SensorThings uses the same canonical opt-in gate as its route registration;
-            // it must never be present at runtime while absent from capability discovery.
-            ("serve.sensorthings", "realtime", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Preview),
+            // SensorThings API is GA (Implemented), backed by the OGC STA 1.0 CITE suite.
+            ("serve.sensorthings", "realtime", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Implemented),
             // ImageServer is GA (Implemented) in 2026.1 by operator ruling.
             // WMTS and OGC API Coverages are Preview in 2026.1.
             ("serve.geoservices-imageserver", "raster", null, CapabilityKind.ProtocolOperation, null, CapabilityMaturity.Implemented),
@@ -379,7 +378,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
                 ImplementationStatus = maturity == CapabilityMaturity.Planned
                     ? CapabilityImplementationStatus.KnownGap
                     : CapabilityImplementationStatus.Served,
-                RequiresOptIn = id is not ("serve.geoservices-imageserver" or "serve.wmts" or "serve.ogc-api-coverages"),
+                RequiresOptIn = id is not ("serve.sensorthings" or "serve.geoservices-imageserver" or "serve.wmts" or "serve.ogc-api-coverages"),
                 EntitlementKey = entitlementKey,
                 MinimumEdition = ResolveMinimumEdition(entitlementKey),
                 PackageSchemaVersion = packageSchemaVersion,

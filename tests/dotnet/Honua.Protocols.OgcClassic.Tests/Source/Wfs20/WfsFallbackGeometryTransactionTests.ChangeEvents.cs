@@ -22,11 +22,11 @@ public sealed partial class WfsFallbackGeometryTransactionTests
     public async Task Transaction_CreateUpdateDelete_PublishesCommittedChanges()
     {
         var inserted = await SendAsync(LegacyTransaction("""
-            <Insert><honua:native_rich_edits_wfs>
-              <honua:name>Field observation</honua:name><honua:rank>1</honua:rank>
-              <honua:score>1.5</honua:score><honua:active>false</honua:active>
-              <honua:cert_owner>field-client-events</honua:cert_owner>
-            </honua:native_rich_edits_wfs></Insert>
+            <Insert><native_edits:native_rich_edits_wfs>
+              <native_edits:name>Field observation</native_edits:name><native_edits:rank>1</native_edits:rank>
+              <native_edits:score>1.5</native_edits:score><native_edits:active>false</native_edits:active>
+              <native_edits:cert_owner>field-client-events</native_edits:cert_owner>
+            </native_edits:native_rich_edits_wfs></Insert>
             """), HttpStatusCode.OK);
         XNamespace ogc = "http://www.opengis.net/ogc";
         var fid = XDocument.Parse(inserted).Descendants(ogc + "FeatureId").Single().Attribute("fid")!.Value;
@@ -35,7 +35,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests
         using var current = await ReadStoredAsync(id);
         current.RootElement.GetProperty("attributes").GetProperty("name").GetString().Should().Be("Updated observation");
         var deleted = await SendAsync(LegacyTransaction($"""
-            <Delete typeName="honua:{TypeName}"><Filter xmlns="http://www.opengis.net/ogc">
+            <Delete typeName="native_edits:{TypeName}"><Filter xmlns="http://www.opengis.net/ogc">
               <FeatureId fid="{fid}" /></Filter></Delete>
             """), HttpStatusCode.OK);
         XNamespace wfs = "http://www.opengis.net/wfs";

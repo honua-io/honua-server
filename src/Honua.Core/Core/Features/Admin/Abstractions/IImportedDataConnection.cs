@@ -7,5 +7,5 @@ namespace Honua.Core.Features.Admin.Abstractions;
 public interface IImportedDataConnection
 {
     // Creates the connection when it is missing. Null when this server's database cannot be represented.
-    Task<string?> EnsureNameAsync(CancellationToken cancellationToken);
+    Task<Guid?> EnsureConnectionIdAsync(CancellationToken cancellationToken);
 }

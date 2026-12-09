@@ -167,8 +167,14 @@ jobs:
               if (problem) problems.push(problem);
             }
             const cancellationWindowMs = Number(process.env.CANCELLATION_WINDOW_HOURS) * 3600 * 1000;
+            // A full run that is still going or produced a result covers the runs before it: the affected
+            // runs it supersedes and the pending full runs a newer dispatch replaced are not lost signal.
+            const coveredByLaterFullRun = run => runs.some(later =>
+              (later.display_title || '').startsWith('CI full') && [null, 'success', 'failure'].includes(later.conclusion)
+              && Date.parse(later.created_at) > Date.parse(run.created_at));
             const cancelled = runs.slice(0, 10)
               .filter(run => run.conclusion === 'cancelled' && now - Date.parse(run.created_at) <= cancellationWindowMs)
+              .filter(run => !coveredByLaterFullRun(run))
               .length;
             if (cancelled >= 6) {
               problems.push(`${cancelled} of the last 10 trunk CI runs were cancelled in the last ${process.env.CANCELLATION_WINDOW_HOURS} h.`);

@@ -106,9 +106,8 @@ public sealed class McpQueryWildcardPostgresIntegrationTests(DatabaseFixtureAdap
             User = new ClaimsPrincipal(new ClaimsIdentity(
                 [new Claim(ClaimTypes.Name, "wildcard-reader")], "Test"))
         };
-        var jobService = Substitute.For<IGeoprocessingJobService>();
         var surface = new McpDataAccessSurface(
-            [new QueryFeaturesTool(jobService, NullLogger<QueryFeaturesTool>.Instance)],
+            [new QueryFeaturesTool(NullLogger<QueryFeaturesTool>.Instance)],
             [],
             NullLogger<McpDataAccessSurface>.Instance);
         using var parameters = JsonDocument.Parse("""

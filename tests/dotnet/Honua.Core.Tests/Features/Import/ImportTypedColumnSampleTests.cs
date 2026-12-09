@@ -54,6 +54,23 @@ public sealed class ImportTypedColumnSampleTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public void ValueWarnings_UnreadableGeometryColumn_TextWithoutAColumnWarning()
+    {
+        var inference = new ImportTypedColumnInference();
+        inference.Sample("longitude", "-157.8", 4);
+        inference.Sample("longitude", "abc", 9);
+        inference.KeepUnreadableGeometryAsText(["Longitude"]);
+        inference.DecideSample();
+        Observe(inference, "longitude", "-157.8", "abc", "-155.1");
+
+        inference.Mismatch("longitude", "west").Should().BeNull();
+        var columns = inference.Resolve();
+        columns.Should().ContainSingle().Which.PostgresType.Should().Be("text");
+        inference.ValueWarnings(columns).Should().BeEmpty();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public void Mismatch_LeadingZeroCodesInTheSample_ColumnStaysTextWithoutRejections()
     {
         var inference = Sampled("zip", "96813", "02134", "96720", "96740", "96815");

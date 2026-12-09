@@ -321,7 +321,7 @@ internal sealed partial class Wfs20Handler
         var orderBy = ParseSortBy(descriptor.Resource, sortBy);
         var spatialFilter = await ParseBboxFilterForResourceAsync(new BboxQuery(bbox, descriptor.Resource, WfsVersion: null), cancellationToken).ConfigureAwait(false);
         await EnsureServableBboxCrsAsync(spatialFilter, descriptor.Resource, cancellationToken).ConfigureAwait(false);
-        var resourceIds = ParseResourceIds(normalizedResourceId, descriptor.LocalName, enforceResourceIdTypeMatch, requireResourceIdQualifier);
+        var resourceIds = ParseResourceIds(normalizedResourceId, descriptor, enforceResourceIdTypeMatch, requireResourceIdQualifier);
         sqlFilter = resourceIds.MatchesNothing
             ? SqlFragmentHelpers.CombineSqlFilters(sqlFilter, FalseSqlFilter)
             : sqlFilter;
@@ -624,7 +624,7 @@ internal sealed partial class Wfs20Handler
         int offset,
         int count)
     {
-        var typeNames = selectedTypes.Select(descriptor => descriptor.LocalName).ToArray();
+        var typeNames = selectedTypes.Select(descriptor => descriptor.QualifiedName).ToArray();
         var queryParts = new List<string>
         {
             $"SERVICE={Uri.EscapeDataString(Wfs20Utilities.ServiceType)}",

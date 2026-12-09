@@ -140,6 +140,35 @@ public sealed class ReplaceCompletenessParserSkipTests : IAsyncLifetime
         ((int)(await command.ExecuteScalarAsync())!).Should().Be(1);
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/upload")]
+    public async Task Upload_CsvWithUnreadableCoordinates_ReportsGeometryRowsWithoutAColumnCountWarning()
+    {
+        var result = await UploadAsync(
+            """
+            name,longitude,latitude
+            a,-157.81,21.30
+            b,-157.82,21.31
+            c,-157.83,21.32
+            d,-157.84,
+            e,-157.85,21.34
+            f,-157.86,21.35
+            g,-157.87,21.36
+            h,-157.88,21.37
+            i,west,21.38
+
+            """,
+            fileName: "points.csv");
+
+        using (new AssertionScope())
+        {
+            result.Success.Should().BeTrue(result.ErrorMessage);
+            result.FeatureCount.Should().Be(9);
+            result.Warnings.Should().Contain(warning => warning.StartsWith("2 row(s) had a geometry value", StringComparison.Ordinal));
+            result.Warnings.Should().NotContain(warning => warning.Contains("kept as text", StringComparison.Ordinal));
+        }
+    }
+
     private async Task<ImportResult> UploadAsync(string source, string loadMode = "Replace", string fileName = "records.wkt")
     {
         using var response = await PostUploadAsync(source, loadMode, fileName);

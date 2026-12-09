@@ -92,24 +92,26 @@ def ogc(operations):
 
 def wfs(operations):
     typename = os.environ["HONUA_RDS_WFS_TYPE"]
+    prefix = os.environ["HONUA_RDS_SERVICE"]
     require(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]*", typename), "invalid WFS local name")
+    require(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_.-]*", prefix), "invalid WFS namespace prefix")
     xml = ET.Element("wfs:Transaction", {"service": "WFS", "version": "2.0.0", "rollbackOnFailure": "true",
                      "xmlns:wfs": "http://www.opengis.net/wfs/2.0", "xmlns:fes": "http://www.opengis.net/fes/2.0",
-                     "xmlns:honua": "http://honua.io/wfs"})
+                     f"xmlns:{prefix}": f"http://honua.io/wfs/{prefix}"})
     counts = {"create": 0, "update": 0, "delete": 0}
     for kind, oid, properties in operations:
         counts[kind] += 1
         if kind == "create":
-            feature = ET.SubElement(ET.SubElement(xml, "wfs:Insert"), "honua:" + typename)
+            feature = ET.SubElement(ET.SubElement(xml, "wfs:Insert"), f"{prefix}:{typename}")
             for field, value in properties.items():
-                ET.SubElement(feature, "honua:" + field).text = value
+                ET.SubElement(feature, f"{prefix}:{field}").text = value
         else:
-            action = ET.SubElement(xml, "wfs:" + kind.capitalize(), {"typeName": "honua:" + typename})
+            action = ET.SubElement(xml, "wfs:" + kind.capitalize(), {"typeName": f"{prefix}:{typename}"})
             for field, value in properties.items():
                 prop = ET.SubElement(action, "wfs:Property")
                 ET.SubElement(prop, "wfs:ValueReference").text = field
                 ET.SubElement(prop, "wfs:Value").text = value
-            ET.SubElement(ET.SubElement(action, "fes:Filter"), "fes:ResourceId", {"rid": f"{typename}.{oid}"})
+            ET.SubElement(ET.SubElement(action, "fes:Filter"), "fes:ResourceId", {"rid": f"{prefix}.{typename}.{oid}"})
     status, body = request("/wfs", ET.tostring(xml), "application/xml")
     assert_redacted(body)
     root = ET.fromstring(body)

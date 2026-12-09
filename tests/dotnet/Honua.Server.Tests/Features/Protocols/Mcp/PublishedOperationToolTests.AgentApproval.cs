@@ -45,6 +45,7 @@ public sealed partial class PublishedOperationToolTests
     [InlineData("admin.connections.create")]
     [InlineData("admin.connections.update")]
     [InlineData("admin.connections.delete")]
+    [InlineData("admin.connections.tables.delete")]
     [InlineData("admin.import.upload-object")]
     public void ConnectionChanges_ByAnAgent_FileAProposal(string operationId)
     {

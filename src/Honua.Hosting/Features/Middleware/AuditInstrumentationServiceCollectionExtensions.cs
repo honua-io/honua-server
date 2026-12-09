@@ -21,6 +21,7 @@ public static class AuditInstrumentationServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         services.AddHttpContextAccessor();
         services.TryAddSingleton<IAuditActionResolver, DefaultAuditActionResolver>();
+        services.TryAddScoped<RequestAuditRecords>();
         return services;
     }
 

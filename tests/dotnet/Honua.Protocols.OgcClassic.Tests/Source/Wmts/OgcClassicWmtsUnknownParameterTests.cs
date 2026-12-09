@@ -36,7 +36,7 @@ public sealed class OgcClassicWmtsUnknownParameterTests : IAsyncLifetime
             $"/ogc/services/{WebAppFixture.TestServiceId}/wmts"
         })
         {
-            var url = prefix + $"?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={WebAppFixture.TestLayerId}" +
+            var url = prefix + $"?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER={WebAppFixture.TestOgcLayerName}" +
                 "&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0";
             var baseline = await _fixture.Client.GetAsync(url);
             baseline.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -63,7 +63,7 @@ public sealed class OgcClassicWmtsUnknownParameterTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wmts10, "GetFeatureInfo")]
     public async Task Wmts_GetFeatureInfo_UnknownParameters_PreservesResponse()
     {
-        var url = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0&LAYER={WebAppFixture.TestLayerId}" +
+        var url = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMTS?SERVICE=WMTS&REQUEST=GetFeatureInfo&VERSION=1.0.0&LAYER={WebAppFixture.TestOgcLayerName}" +
             "&STYLE=default&FORMAT=image/png&TILEMATRIXSET=WebMercatorQuad&TILEMATRIX=0&TILEROW=0&TILECOL=0&I=128&J=128&INFOFORMAT=application/json";
         var baseline = await _fixture.Client.GetAsync(url);
         baseline.StatusCode.Should().Be(HttpStatusCode.OK);

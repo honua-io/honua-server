@@ -27,6 +27,9 @@ internal sealed class OperatorJourneyMcpProjection : IAuditedAdminMcpProjection
             "admin.import.preview-url",
             "admin.connections.tables.validate",
 
+            // An agent's request to drop an unpublished imported table always files a proposal (AgentApprovalRule).
+            "admin.connections.tables.delete",
+
             // Data handoff: an agent exports a Layer as files and reads the Export without leaving MCP.
             // create and delete always file a proposal for an agent (AgentApprovalRule).
             "admin.exports.list",

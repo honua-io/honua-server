@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
+using Honua.Core.Features.Infrastructure.Monitoring;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Caching;
@@ -72,6 +73,26 @@ public sealed class OutputCacheStatusTests
     }
 
     [Fact]
+    public async Task HitRatio_CdnSharedRoute_NotCountedAndUnsharedRouteCountsMissThenHit()
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+        var monitor = app.Services.GetRequiredService<IPerformanceMonitor>();
+
+        using var sharedFirst = await client.GetAsync("/ogc/collections/parcels/tiles/0/0/0");
+        using var sharedSecond = await client.GetAsync("/ogc/collections/parcels/tiles/0/0/0");
+        monitor.DidNotReceive().RecordCacheMetrics("output-cache", Arg.Any<string>());
+
+        using var unsharedFirst = await client.GetAsync("/unshared");
+        using var unsharedSecond = await client.GetAsync("/unshared");
+        Received.InOrder(() =>
+        {
+            monitor.RecordCacheMetrics("output-cache", "miss");
+            monitor.RecordCacheMetrics("output-cache", "hit");
+        });
+    }
+
+    [Fact]
     public async Task UncachedRoute_HasNoCacheStatus()
     {
         await using var app = await StartAsync();
@@ -102,6 +123,7 @@ public sealed class OutputCacheStatusTests
         provider.GetCurrentAsync(Arg.Any<CancellationToken>())
             .Returns(new MetadataV2GraphSnapshot(new MetadataV2Graph(), "revision-one", DateTimeOffset.UnixEpoch));
         builder.Services.AddSingleton(provider);
+        builder.Services.AddSingleton(Substitute.For<IPerformanceMonitor>());
         var app = builder.Build();
         app.UseMiddleware<AuthenticationResponseCacheMiddleware>();
         app.UseOutputCache();
@@ -111,6 +133,8 @@ public sealed class OutputCacheStatusTests
                 return Results.Text("tile");
             })
             .WithSharedCacheClass(ResponseCacheClass.Tile)
+            .CacheOutput(policy => policy.Expire(TimeSpan.FromHours(1)));
+        app.MapGet("/unshared", () => Results.Text("unshared"))
             .CacheOutput(policy => policy.Expire(TimeSpan.FromHours(1)));
         app.MapGet("/plain", () => Results.Text("plain"));
         await app.StartAsync();

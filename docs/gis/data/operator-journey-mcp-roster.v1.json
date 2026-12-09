@@ -258,6 +258,16 @@
       ]
     },
     {
+      "toolName": "honua_admin_connections_tables_delete",
+      "operationId": "admin.connections.tables.delete",
+      "mode": "execute",
+      "inputFields": [
+        "id",
+        "schema",
+        "table"
+      ]
+    },
+    {
       "toolName": "honua_admin_exports_list",
       "operationId": "admin.exports.list",
       "mode": "read",

@@ -974,8 +974,7 @@ internal sealed partial class McpDataAccessSurface
         }
         catch (JsonException ex)
         {
-            throw new GeoprocessingValidationException(
-                $"JSON-RPC params are not valid: {ex.Message}");
+            throw new GeoprocessingValidationException(McpArgumentErrors.Describe(ex, "JSON-RPC params are not valid"));
         }
     }
 

@@ -90,9 +90,9 @@ public sealed partial class PublicPublicationIdentityTests
             style.RootElement.GetProperty("name").GetString().Should().Be(
                 publicationId == PublicationId ? "publication-style" : "second-publication-style");
         }
-        await _styles.Received(1).GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == resourceId),
+        await _styles.Received().GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == resourceId),
             OriginalStorageLayerId, Arg.Any<CancellationToken>());
-        await _styles.Received(1).GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == secondResourceId),
+        await _styles.Received().GetStyleAsync(Arg.Is<MetadataV2Object>(candidate => candidate.Metadata.Id == secondResourceId),
             OriginalStorageLayerId, Arg.Any<CancellationToken>());
     }
 

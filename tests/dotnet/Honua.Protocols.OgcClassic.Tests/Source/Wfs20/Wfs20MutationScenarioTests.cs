@@ -4,7 +4,6 @@
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using FluentAssertions;
@@ -20,7 +19,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 [Protocol(TestProtocols.Wfs20)]
 public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
 {
-    private string _typeName = "pub-layer-0";
+    private string _typeName = WebAppFixture.TestOgcLayerLocalName;
     private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Community);
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
@@ -28,29 +27,29 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [IntegrationTheory]
-    [InlineData("pub-layer-0")]
-    [InlineData("roads:primary")]
-    [InlineData("roads.v2")]
+    [InlineData("Test Layer", "Test_Layer")]
+    [InlineData("roads:primary", "primary")]
+    [InlineData("roads.v2", "roads.v2")]
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
-    public async Task Transaction_InsertUpdateReplaceDelete_RoundTripsEachState(string publicationId)
+    public async Task Transaction_InsertUpdateReplaceDelete_RoundTripsEachState(string layerName, string typeName)
     {
-        ConfigurePublicationIdentity(publicationId);
+        ConfigureLayerName(layerName, typeName);
         var insert = $$"""
             <wfs:Transaction service="WFS" version="2.0.0"
                 xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:gml="http://www.opengis.net/gml/3.2"
-                xmlns:honua="http://honua.io/wfs">
+                xmlns:test="http://honua.io/wfs/test">
               <wfs:Insert handle="mutation-insert">
-                <honua:{{_typeName}}>
-                  <honua:name>wfs-mutation-created</honua:name>
-                  <honua:shape>
+                <test:{{_typeName}}>
+                  <test:name>wfs-mutation-created</test:name>
+                  <test:shape>
                     <gml:Point srsName="urn:ogc:def:crs:EPSG::4326">
                       <gml:pos>37.77 -122.41</gml:pos>
                     </gml:Point>
-                  </honua:shape>
-                </honua:{{_typeName}}>
+                  </test:shape>
+                </test:{{_typeName}}>
               </wfs:Insert>
             </wfs:Transaction>
             """;
@@ -59,7 +58,7 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
         insertBody.Should().Contain("<wfs:totalInserted>1</wfs:totalInserted>");
         var resourceMatch = Regex.Match(
             insertBody,
-            $"rid=\"(?<rid>{Regex.Escape(_typeName)}\\.\\d+)\"",
+            $"rid=\"(?<rid>{Regex.Escape(WebAppFixture.TestServiceId + "." + _typeName)}\\.\\d+)\"",
             RegexOptions.CultureInvariant);
         resourceMatch.Success.Should().BeTrue(insertBody);
         var resourceId = resourceMatch.Groups["rid"].Value;
@@ -88,12 +87,12 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
                 xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:fes="http://www.opengis.net/fes/2.0"
                 xmlns:gml="http://www.opengis.net/gml/3.2"
-                xmlns:honua="http://honua.io/wfs">
+                xmlns:test="http://honua.io/wfs/test">
               <wfs:Replace>
-                <honua:{{_typeName}} gml:id="{{resourceId}}">
+                <test:{{_typeName}} gml:id="{{resourceId}}">
                   <gml:name>wfs-mutation-replaced</gml:name>
-                  <honua:name>wfs-mutation-replaced</honua:name>
-                </honua:{{_typeName}}>
+                  <test:name>wfs-mutation-replaced</test:name>
+                </test:{{_typeName}}>
                 <fes:Filter><fes:ResourceId rid="{{resourceId}}" /></fes:Filter>
               </wfs:Replace>
             </wfs:Transaction>
@@ -134,14 +133,14 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
             <wfs:Transaction service="WFS" version="2.0.0"
                 xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:gml="http://www.opengis.net/gml/3.2"
-                xmlns:honua="http://honua.io/wfs">
+                xmlns:test="http://honua.io/wfs/test">
               <wfs:Insert>
-                <honua:pub-layer-0>
-                  <honua:name>wfs-invalid-insert</honua:name>
-                  <honua:shape>
+                <test:Test_Layer>
+                  <test:name>wfs-invalid-insert</test:name>
+                  <test:shape>
                     <gml:Point srsName="not-a-crs"><gml:pos>37 -122</gml:pos></gml:Point>
-                  </honua:shape>
-                </honua:pub-layer-0>
+                  </test:shape>
+                </test:Test_Layer>
               </wfs:Insert>
             </wfs:Transaction>
             """;
@@ -153,27 +152,27 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
             <wfs:Transaction service="WFS" version="2.0.0"
                 xmlns:wfs="http://www.opengis.net/wfs/2.0"
                 xmlns:fes="http://www.opengis.net/fes/2.0">
-              <wfs:Delete typeName="pub-layer-0"><fes:Filter/></wfs:Delete>
+              <wfs:Delete typeName="Test_Layer"><fes:Filter/></wfs:Delete>
             </wfs:Transaction>
             """;
         (await SendTransactionAsync(invalidDelete, HttpStatusCode.BadRequest))
             .Should().Contain("ExceptionReport");
-        (await ReadFeatureAsync($"pub-layer-0.{existingId}"))
+        (await ReadFeatureAsync($"test.Test_Layer.{existingId}"))
             .Should().Contain("wfs-mutation-original");
     }
 
-    private void ConfigurePublicationIdentity(string publicationId)
+    private void ConfigureLayerName(string layerName, string typeName)
     {
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
         var publication = graph.Publications.Single(candidate => candidate.Metadata.Id == "pub-layer-0");
         _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>().SetGraph(graph with
         {
             Revision = graph.Revision + 1,
-            Publications = graph.Publications.Select(candidate => candidate == publication
-                ? candidate with { Metadata = candidate.Metadata with { Id = publicationId, Name = publicationId } }
+            Resources = graph.Resources.Select(candidate => candidate.Metadata.Id == publication.ResourceId
+                ? candidate with { Metadata = candidate.Metadata with { Name = layerName } }
                 : candidate).ToArray(),
         }, schema: _fixture.CurrentSchema);
-        _typeName = XmlConvert.EncodeLocalName(publicationId);
+        _typeName = typeName;
     }
 
     private async Task AssertStoredQueryIdentityAsync(string resourceId)
@@ -209,7 +208,7 @@ public sealed class Wfs20MutationScenarioTests : IAsyncLifetime
     private async Task<string> ReadAllFeaturesAsync()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0");
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return body;

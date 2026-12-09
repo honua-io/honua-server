@@ -46,7 +46,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_BboxWithUnknownCrs_ReturnsInvalidParameterValue(string operation)
     {
         var response = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST={operation}&VERSION=2.0.0&TYPENAMES=pub-layer-0&VALUEREFERENCE=name&BBOX=0,0,1,1,EPSG:999999");
+            $"/wfs?SERVICE=WFS&REQUEST={operation}&VERSION=2.0.0&TYPENAMES=Test_Layer&VALUEREFERENCE=name&BBOX=0,0,1,1,EPSG:999999");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -64,7 +64,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_MalformedBbox_NamesTheBboxLocator(string bbox)
     {
         var response = await _fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&BBOX={Uri.EscapeDataString(bbox)}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&BBOX={Uri.EscapeDataString(bbox)}");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
@@ -79,7 +79,7 @@ public sealed partial class Wfs20EndpointsTests
     public async Task Wfs_GetFeature_BboxInWebMercator_ReturnsFeatures()
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&COUNT=1" +
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&COUNT=1" +
             "&BBOX=-20037508,-20037508,20037508,20037508,EPSG:3857");
 
         var content = await response.Content.ReadAsStringAsync();

@@ -32,6 +32,9 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     private const string RasterLayerName = "ortho_imagery";
     private const string NonSpatialTableName = "lookup_table";
     private const string ProtectedRasterLayerName = "private_imagery";
+    private const string RasterWmsLayerName = $"{WebAppFixture.TestServiceId}:{RasterLayerName}";
+    private const string NonSpatialWmsLayerName = $"{WebAppFixture.TestServiceId}:{NonSpatialTableName}";
+    private const string ProtectedRasterWmsLayerName = $"{WebAppFixture.TestServiceId}:{ProtectedRasterLayerName}";
 
     private readonly WebAppFixture _fixture = new();
 
@@ -66,10 +69,10 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
                 .Where(el => el.Element(wms + "Name") is not null)
                 .ToDictionary(el => el.Element(wms + "Name")!.Value, el => el, StringComparer.Ordinal);
 
-            namedLayers.Should().ContainKey(RasterLayerName);
-            namedLayers.Should().NotContainKey(NonSpatialTableName);
+            namedLayers.Should().ContainKey(RasterWmsLayerName);
+            namedLayers.Should().NotContainKey(NonSpatialWmsLayerName);
 
-            var rasterLayer = namedLayers[RasterLayerName];
+            var rasterLayer = namedLayers[RasterWmsLayerName];
             rasterLayer.Attribute("queryable")?.Value.Should().Be("0");
             rasterLayer.Descendants(wms + "LegendURL").Should().BeEmpty();
 
@@ -115,8 +118,8 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .ToArray();
 
-            layerNames.Should().Contain(RasterLayerName);
-            layerNames.Should().NotContain(ProtectedRasterLayerName);
+            layerNames.Should().Contain(RasterWmsLayerName);
+            layerNames.Should().NotContain(ProtectedRasterWmsLayerName);
         }
         finally
         {
@@ -137,7 +140,7 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
         {
             using var response = await _fixture.Client.GetAsync(
                 $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-                $"&LAYERS={RasterLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
+                $"&LAYERS={RasterWmsLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
             response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
 
@@ -204,7 +207,7 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     {
         using var response = await client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-            $"&LAYERS={RasterLayerName}&STYLES=&CRS={crs}&BBOX={bbox}&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
+            $"&LAYERS={RasterWmsLayerName}&STYLES=&CRS={crs}&BBOX={bbox}&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
         response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         using var bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
         bitmap.Should().NotBeNull();
@@ -220,7 +223,7 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     public async Task GetMap_VectorLayer_IsUnchangedWhenRasterLayerExistsInService()
     {
         var query = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-            "&LAYERS=0&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE";
+            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE";
 
         using var beforeResponse = await _fixture.Client.GetAsync(query);
         beforeResponse.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -253,10 +256,10 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
         try
         {
             var baseUrl = $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0";
-            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetMap&LAYERS={NonSpatialTableName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=32&HEIGHT=32&FORMAT=image/png", "LayerNotDefined");
-            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetMap&LAYERS={RasterLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=32&HEIGHT=32&FORMAT=image/png&FILTER={Uri.EscapeDataString("<Filter><PropertyIsEqualTo><ValueReference>code</ValueReference><Literal>1</Literal></PropertyIsEqualTo></Filter>")}", "InvalidParameterValue");
-            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetFeatureInfo&LAYERS={RasterLayerName}&QUERY_LAYERS={RasterLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=32&HEIGHT=32&I=16&J=16&INFO_FORMAT=application/json", "LayerNotQueryable");
-            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetLegendGraphic&LAYER={RasterLayerName}&FORMAT=image/png", "OperationNotSupported");
+            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetMap&LAYERS={NonSpatialWmsLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=32&HEIGHT=32&FORMAT=image/png", "LayerNotDefined");
+            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetMap&LAYERS={RasterWmsLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=32&HEIGHT=32&FORMAT=image/png&FILTER={Uri.EscapeDataString("<Filter><PropertyIsEqualTo><ValueReference>code</ValueReference><Literal>1</Literal></PropertyIsEqualTo></Filter>")}", "InvalidParameterValue");
+            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetFeatureInfo&LAYERS={RasterWmsLayerName}&QUERY_LAYERS={RasterWmsLayerName}&STYLES=&CRS=EPSG:4326&BBOX=37.7,-122.5,37.9,-122.3&WIDTH=32&HEIGHT=32&I=16&J=16&INFO_FORMAT=application/json", "LayerNotQueryable");
+            await AssertWmsBadRequestAsync($"{baseUrl}&REQUEST=GetLegendGraphic&LAYER={RasterWmsLayerName}&FORMAT=image/png", "OperationNotSupported");
         }
         finally
         {

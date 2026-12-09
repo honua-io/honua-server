@@ -390,7 +390,7 @@ public sealed class MvtTileBudgetTests
     }
 
     [Fact]
-    public async Task ReadAsync_DensePointTile_SwitchesToPointThinningLadderInsteadOfThrowingAtStepOne()
+    public async Task ReadAsync_SparsePointTileOverBudget_SwitchesToPointThinningLadderInsteadOfThrowingAtStepOne()
     {
         var seen = new List<(int Index, int? Cap, int? Grid)>();
         var tile = await MvtTileBudgetFitter.ReadBytesAsync(
@@ -405,7 +405,7 @@ public sealed class MvtTileBudgetTests
                     ? throw new TileSizeLimitExceededException(100, max)
                     : Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1, 2, 3])))
             {
-                HasPointTypmod = _ => Task.FromResult(true)
+                ProbePointTile = _ => Task.FromResult(PointTileDensity.Sparse)
             },
             CancellationToken.None);
 
@@ -418,13 +418,149 @@ public sealed class MvtTileBudgetTests
     }
 
     [Fact]
-    public void BuildMvtTileQuery_PointThinningStep_AppliesGridDeduplicationAndFeatureCap()
+    public async Task ReadAsync_DensePointTile_StartsAtTheDensePointPassWithoutEncodingEveryPoint()
     {
-        var builder = CreateBuilder();
-        var step = MvtTileBudgetStep.Full.NextPointStep()!.Value.NextPointStep()!.Value;
-        var result = builder.BuildMvtTileQuery(
+        var seen = new List<MvtTileBudgetStep>();
+        using var tile = await MvtTileBudgetFitter.ReadPooledAsync(
+            new MvtTileBudgetRead<MvtTileBudgetStep>(
+                10,
+                step =>
+                {
+                    seen.Add(step);
+                    return step;
+                },
+                (_, _, _) => Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1, 2, 3])))
+            {
+                ProbePointTile = _ => Task.FromResult(PointTileDensity.Dense)
+            },
+            CancellationToken.None);
+
+        seen.Should().Equal(MvtTileBudgetStep.DensePoint);
+        tile!.EncodingStrategy.Should().Be("point-grid-64");
+    }
+
+    [Fact]
+    public async Task ReadAsync_DensePointTileAtTheDeepestZoom_TriesEveryPointFirst()
+    {
+        var seen = new List<MvtTileBudgetStep>();
+        using var tile = await MvtTileBudgetFitter.ReadPooledAsync(
+            new MvtTileBudgetRead<MvtTileBudgetStep>(
+                10,
+                step =>
+                {
+                    seen.Add(step);
+                    return step;
+                },
+                (_, _, _) => Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1, 2, 3])))
+            {
+                ProbePointTile = _ => Task.FromResult(PointTileDensity.Dense),
+                AtDeepestZoom = true,
+            },
+            CancellationToken.None);
+
+        seen.Should().Equal(MvtTileBudgetStep.Full);
+        tile!.EncodingStrategy.Should().Be("full");
+    }
+
+    [Fact]
+    public async Task ReadAsync_DensePointPassOverBudget_ContinuesWithCoarserGrids()
+    {
+        var grids = new List<int?>();
+        var tile = await MvtTileBudgetFitter.ReadBytesAsync(
+            new MvtTileBudgetRead<MvtTileBudgetStep>(
+                10,
+                step =>
+                {
+                    grids.Add(step.PointGridCells);
+                    return step;
+                },
+                (step, max, _) => step.PointGridCells > 16
+                    ? throw new TileSizeLimitExceededException(100, max)
+                    : Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1])))
+            {
+                ProbePointTile = _ => Task.FromResult(PointTileDensity.Dense)
+            },
+            CancellationToken.None);
+
+        grids.Should().Equal(64, 32, 16);
+        tile.Should().Equal(new byte[] { 1 });
+    }
+
+    [Theory]
+    [InlineData(0, "full")]
+    [InlineData(1, "attributes-omitted")]
+    [InlineData(2, "simplified-4")]
+    public async Task ReadAsync_FittingPass_RecordsItsStrategy(int fittingIndex, string strategy)
+    {
+        using var tile = await MvtTileBudgetFitter.ReadPooledAsync(
+            new MvtTileBudgetRead<MvtTileBudgetStep>(
+                10,
+                step => step,
+                (step, max, _) => step.Index < fittingIndex
+                    ? throw new TileSizeLimitExceededException(100, max)
+                    : Task.FromResult<PooledTileData?>(PooledTileData.FromOwnedArray([1]))),
+            CancellationToken.None);
+
+        tile!.EncodingStrategy.Should().Be(strategy);
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointThinningStepOnIndexedGeometry_SamplesOnePointPerCell()
+    {
+        var result = CreateBuilder().BuildMvtTileQuery(
             1, 0, 0, 9,
             new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 50_000 },
+            CoreGeometryStorageType.Geometry,
+            gridGeometry: null,
+            MvtTileBudgetStep.DensePoint);
+
+        result.Sql.Should().Contain("generate_series(0, 63)");
+        result.Sql.Should().Contain("CROSS JOIN LATERAL");
+        result.Sql.Should().Contain("<-> ST_Centroid(_cell.cell) LIMIT 1");
+        result.Sql.Should().NotContain("hashint8", "a nearest-point probe per cell replaces sorting every point in the tile");
+        result.Sql.Should().NotContain(DatabaseSchema.AttributesColumn);
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointSampleUnderALowerFeatureLimit_ShrinksTheGridToFitTheLimit()
+    {
+        var result = CreateBuilder().BuildMvtTileQuery(
+            1, 0, 0, 9,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 1_000 },
+            CoreGeometryStorageType.Geometry,
+            gridGeometry: null,
+            MvtTileBudgetStep.DensePoint);
+
+        result.Sql.Should().Contain("generate_series(0, 30)", "31 x 31 cells is the largest grid within 1,000 features");
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointThinningStepOnGeographyStorage_ScansInsteadOfProbingAnIndexThatCannotServeIt()
+    {
+        var result = CreateBuilder().BuildMvtTileQuery(
+            1, 0, 0, 9,
+            new FeatureQuery { SpatialReferenceSrid = 3857 },
+            new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
+            new TileLimits { MaxFeaturesPerTile = 50_000 },
+            CoreGeometryStorageType.Geography,
+            gridGeometry: null,
+            MvtTileBudgetStep.DensePoint);
+
+        result.Sql.Should().NotContain("CROSS JOIN LATERAL");
+        result.Sql.Should().Contain("DISTINCT ON");
+    }
+
+    [Fact]
+    public void BuildMvtTileQuery_PointThinningStepOnReprojectedFilter_DeduplicatesByGridWithFeatureCap()
+    {
+        var step = MvtTileBudgetStep.Full.NextPointStep()!.Value.NextPointStep()!.Value;
+        var result = CreateBuilder().BuildMvtTileQuery(
+            1, 0, 0, 9,
+            new FeatureQuery(),
             new TileOptions { SimplifyZoom = 12, TileBuffer = 0, TileExtent = 4096 },
             new TileLimits { MaxFeaturesPerTile = 50_000 },
             CoreGeometryStorageType.Geometry,
@@ -433,10 +569,25 @@ public sealed class MvtTileBudgetTests
 
         result.Sql.Should().Contain("DISTINCT ON");
         result.Sql.Should().Contain("ST_XMin");
-        result.Sql.Should().Contain("ST_YMin");
-        result.Sql.Should().Contain("LIMIT");
+        result.Sql.Should().NotContain("CROSS JOIN LATERAL");
         result.Sql.Should().NotContain(DatabaseSchema.AttributesColumn);
         result.WhereParameters.Should().Contain(16_384);
+    }
+
+    [Fact]
+    public void BuildMvtPointDensityQuery_CountsOnePastTheDenseThresholdWithoutEncoding()
+    {
+        var result = CreateBuilder().BuildMvtPointDensityQuery(
+            1,
+            (0, 0, 5),
+            new FeatureQuery { SpatialReferenceSrid = 4326 },
+            new TileOptions { TileBuffer = 64, TileExtent = 4096 },
+            CoreGeometryStorageType.Geometry,
+            gridGeometry: null);
+
+        result.Sql.Should().Contain("SELECT count(*)");
+        result.Sql.Should().NotContain("ST_AsMVT");
+        result.WhereParameters.Should().Contain(MvtTileBudgetStep.DensePointThreshold + 1);
     }
 
     private static FeatureQueryBuilder CreateBuilder()

@@ -108,7 +108,7 @@ internal static class McpApprovedToolCall
         return McpApprovalProposals.Result(new McpProposalReceipt
         {
             ProposalId = handle.ProposalId,
-            Summary = Describe(proposal.Tool.Name, arguments),
+            Summary = Describe(proposal.Tool, arguments).Summary,
             NextStep = proposal.NextStep + " " + McpApprovalProposals.Unresolved,
         });
     }
@@ -141,8 +141,11 @@ internal static class McpApprovedToolCall
         }
     }
 
-    public static string Describe(string toolName, string canonicalArguments)
-        => $"Run {toolName} with arguments {PreviewArguments(canonicalArguments)}.";
+    public static McpProposalDescription Describe(IMcpApprovedReplayTool tool, string canonicalArguments)
+    {
+        using var document = JsonDocument.Parse(canonicalArguments);
+        return tool.DescribeProposal(document.RootElement);
+    }
 
     // Status reads and receipts show a bounded preview; the digest names the exact arguments that replay.
     public static string PreviewArguments(string canonicalArguments)

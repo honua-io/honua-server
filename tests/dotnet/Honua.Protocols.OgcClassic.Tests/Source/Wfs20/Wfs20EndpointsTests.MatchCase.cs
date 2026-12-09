@@ -37,7 +37,7 @@ public sealed partial class Wfs20EndpointsTests
     {
         var filter = $"<fes:Filter xmlns:fes=\"http://www.opengis.net/fes/2.0\">{comparison}</fes:Filter>";
         var response = await fixture.Client.GetAsync(
-            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=pub-layer-0&FILTER={Uri.EscapeDataString(filter)}");
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&FILTER={Uri.EscapeDataString(filter)}");
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return System.Xml.Linq.XDocument.Parse(body).Root?.Attribute("numberMatched")?.Value;

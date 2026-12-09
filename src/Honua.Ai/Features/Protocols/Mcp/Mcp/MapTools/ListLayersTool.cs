@@ -16,12 +16,10 @@ internal sealed class ListLayersTool : IMcpTool
 {
     public const string ToolName = "honua_list_layers";
 
-    private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<ListLayersTool> _logger;
 
-    public ListLayersTool(IGeoprocessingJobService jobService, ILogger<ListLayersTool> logger)
+    public ListLayersTool(ILogger<ListLayersTool> logger)
     {
-        _jobService = jobService;
         _logger = logger;
     }
 
@@ -50,10 +48,7 @@ internal sealed class ListLayersTool : IMcpTool
         McpTelemetry.EnrichActivity("ListLayers");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await _jobService
-            .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
+        McpAuthorizationHelper.EnsureScopePermits(httpContext, OperatorOperation.Discover);
 
         string? filter = null;
         var limit = MapToolSchemas.DefaultLayerLimit;

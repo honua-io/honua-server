@@ -71,7 +71,7 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
             }
 
             // codeql[cs/linq/missed-select]: asserts each opt-in preview capability stayed disabled
-            foreach (var previewId in new[] { "alerts.geofence", "sync.offline", "serve.sensorthings", "serve.ogc-api-edr" })
+            foreach (var previewId in new[] { "alerts.geofence", "sync.offline", "serve.ogc-api-edr" })
             {
                 var preview = GetCapability(root, previewId);
                 preview.GetProperty("lifecycle").GetString().Should().Be("preview");
@@ -90,13 +90,15 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
                 AssertNotLifecycleDisabled(preview);
             }
 
-            // ImageServer is GA in 2026.1 (2026-10-24 operator ruling): same default availability,
-            // no opt-in, now reported as implemented.
-            var imageServer = GetCapability(root, "serve.geoservices-imageserver");
-            imageServer.GetProperty("lifecycle").GetString().Should().Be("implemented");
-            imageServer.GetProperty("optInRequired").GetBoolean().Should().BeFalse();
-            imageServer.GetProperty("available").GetBoolean().Should().BeTrue();
-            AssertNotLifecycleDisabled(imageServer);
+            // ImageServer and SensorThings are GA: default available, no opt-in, reported as implemented.
+            foreach (var gaId in new[] { "serve.geoservices-imageserver", "serve.sensorthings" })
+            {
+                var ga = GetCapability(root, gaId);
+                ga.GetProperty("lifecycle").GetString().Should().Be("implemented");
+                ga.GetProperty("optInRequired").GetBoolean().Should().BeFalse();
+                ga.GetProperty("available").GetBoolean().Should().BeTrue();
+                AssertNotLifecycleDisabled(ga);
+            }
 
             // In-release capabilities are unaffected by the flip — still served.
             HasCapability(root, "query.features").Should().BeTrue();
@@ -171,12 +173,12 @@ public sealed class ExperimentalCapabilityGatingIntegrationTests(
                     .Single(item => item.GetProperty("id").GetString() == id);
                 capability.GetProperty("lifecycle").GetString().Should().Be(id switch
                 {
-                    "serve.geoservices-imageserver" => "implemented",
+                    "serve.geoservices-imageserver" or "serve.sensorthings" => "implemented",
                     "realtime.feature-streams" => "experimental",
                     _ => "preview",
                 });
                 capability.GetProperty("optInRequired").GetBoolean().Should().Be(
-                    id is not ("serve.geoservices-imageserver" or "serve.wmts" or "serve.ogc-api-coverages"));
+                    id is not ("serve.geoservices-imageserver" or "serve.sensorthings" or "serve.wmts" or "serve.ogc-api-coverages"));
             }
         }
         finally

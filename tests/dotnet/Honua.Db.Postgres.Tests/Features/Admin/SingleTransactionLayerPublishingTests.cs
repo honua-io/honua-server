@@ -22,6 +22,7 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
 {
     private readonly string _environment = $"single_tx_{Guid.NewGuid():N}";
     private readonly string _serviceName = $"single_tx_svc_{Guid.NewGuid():N}";
+    private readonly string _otherServiceName = $"single_tx_other_{Guid.NewGuid():N}";
     private string _schema = null!;
 
     public async Task InitializeAsync()
@@ -46,16 +47,17 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
     {
         await fixture.ApplyGlobalSeedSqlAsync("""
             DELETE FROM honua.layer_fields
-            WHERE layer_id IN (SELECT layer_id FROM honua.service_layers WHERE service_name = @serviceName);
-            DELETE FROM honua.service_layers WHERE service_name = @serviceName;
+            WHERE layer_id IN (SELECT layer_id FROM honua.service_layers WHERE service_name IN (@serviceName, @otherServiceName));
+            DELETE FROM honua.service_layers WHERE service_name IN (@serviceName, @otherServiceName);
             DELETE FROM honua.layers
             WHERE table_schema = @schema;
-            DELETE FROM honua.services WHERE service_name = @serviceName;
+            DELETE FROM honua.services WHERE service_name IN (@serviceName, @otherServiceName);
             DELETE FROM honua.metadata_v2_current WHERE environment = @environment;
             DELETE FROM honua.metadata_v2_snapshots WHERE environment = @environment;
             """, command =>
         {
             command.Parameters.AddWithValue("serviceName", _serviceName);
+            command.Parameters.AddWithValue("otherServiceName", _otherServiceName);
             command.Parameters.AddWithValue("schema", _schema);
             command.Parameters.AddWithValue("environment", _environment);
         });
@@ -133,6 +135,7 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
     {
         var (publisher, _) = CreatePublisher();
         var generationBefore = await ReadConfigurationGenerationAsync();
+        var lastLayerId = await ReadScalarLongAsync("SELECT last_value FROM honua.layers_layer_id_seq", _ => { });
         var trigger = $"reject_commit_{Guid.NewGuid():N}";
         await fixture.ApplyGlobalSeedSqlAsync($"""
             CREATE FUNCTION honua.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -161,6 +164,44 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
         }
 
         await AssertNothingPublishedAsync(generationBefore);
+        (await ReadScalarLongAsync(
+            "SELECT COUNT(*) FROM honua.features WHERE layer_id > @lastLayerId",
+            command => command.Parameters.AddWithValue("lastLayerId", lastLayerId))).Should().Be(0, "the copied rows are removed");
+    }
+
+    [IntegrationTest]
+    public async Task PublishLayerAsync_CatalogChangesWhileRowsCopy_CopiesOnceAndPublishes()
+    {
+        var (publisher, _) = CreatePublisher();
+        await fixture.ExecuteAsync($"""
+            CREATE TABLE "{_schema}".landmarks (id integer PRIMARY KEY, name text NOT NULL, geom geometry(Point, 4326));
+            INSERT INTO "{_schema}".landmarks VALUES (1, 'Landmark', ST_SetSRID(ST_MakePoint(-157.86, 21.30), 4326));
+            """);
+        var other = await publisher.PublishLayerAsync(ConnectionString(), new LayerPublishRequest
+        {
+            Schema = _schema,
+            Table = "landmarks",
+            LayerName = "Landmarks",
+            ServiceName = _otherServiceName,
+            PrimaryKey = "id",
+            GeometryColumn = "geom",
+            GeometryType = "Point",
+            Srid = 4326,
+            Enabled = true
+        });
+        var progress = new CatalogChangingProgress(enabled => publisher.SetLayerEnabledAsync(
+            ConnectionString(), other.StorageLayerId, _otherServiceName, enabled));
+
+        PublishedLayerSummary published;
+        using (LayerSnapshotProgressScope.Begin(progress))
+        {
+            published = await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest());
+        }
+
+        progress.CatalogChanges.Should().BeGreaterThan(0, "another layer was toggled while the rows were copied");
+        progress.RowsMaterialized.Should().BeInAscendingOrder().And.HaveElementAt(progress.RowsMaterialized.Count - 1, 2);
+        published.StorageLayerId.Should().Be(other.StorageLayerId + 1, "the rows were copied under one reserved layer id");
+        (await CountFeatureRowsAsync(published.StorageLayerId)).Should().Be(2);
     }
 
     [IntegrationTest]
@@ -214,6 +255,27 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
         (await LayerTransactionAsync(layerRow, layerId)).Should().Be(layerTransactionBefore);
         (await CatalogTransactionAsync()).Should().Be(catalogTransactionBefore);
         (await ReadConfigurationGenerationAsync()).Should().Be(generationBefore);
+    }
+
+    private Task<long> CountFeatureRowsAsync(int layerId)
+        => ReadScalarLongAsync(
+            "SELECT COUNT(*) FROM honua.features WHERE layer_id = @layerId",
+            command => command.Parameters.AddWithValue("layerId", layerId));
+
+    // Commits a catalog change on another connection each time the publish reports copied rows.
+    private sealed class CatalogChangingProgress(Func<bool, Task<PublishedLayerSummary?>> setOtherLayerEnabled)
+        : ILayerSnapshotProgress
+    {
+        public List<long> RowsMaterialized { get; } = [];
+
+        public int CatalogChanges { get; private set; }
+
+        public async Task ReportAsync(long rowsMaterialized, long rowsTotal, CancellationToken cancellationToken)
+        {
+            RowsMaterialized.Add(rowsMaterialized);
+            CatalogChanges++;
+            await setOtherLayerEnabled(CatalogChanges % 2 == 0);
+        }
     }
 
     private Task AddParcelOutsideTheExtentAsync()

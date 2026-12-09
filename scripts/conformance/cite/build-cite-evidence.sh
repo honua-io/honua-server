@@ -86,6 +86,7 @@ SUITES=(
     "gml32|GML 3.2|cite-gml32-results|cite-gml32-summary.md"
     "gpkg12|GeoPackage 1.2|cite-gpkg12-results|cite-gpkg12-summary.md"
     "kml22|KML 2.2|cite-kml22-results|cite-kml22-summary.md"
+    "sta10|SensorThings API 1.0|cite-sta10-results|cite-sta10-summary.md"
 )
 
 rm -rf "$OUTPUT_DIR"

@@ -16,6 +16,7 @@ A response is public only when the route is a read of public content, the reques
 | Response | Browser keeps it | CDN keeps it | Notes |
 | --- | --- | --- | --- |
 | Tile of a public layer | 60 s | 300 s | May be served stale for 60 s while it is refreshed, and for a day if the service is unreachable |
+| Tile of a public layer requested at its current generation | 60 s | 1 day | See [Generation-addressed tiles](#generation-addressed-tiles) |
 | Feature query on a public layer | 0 s (revalidates) | 30 s | May be served stale for 30 s while it is refreshed, and for a day if the service is unreachable |
 | Capabilities and metadata documents, TileJSON, publication styles (`/api/styles/{publicationId}.json`), VectorTileServer style, sprites, glyphs and tilemap | 30 s | 60 s | OGC API Styles (`/ogc/styles/*`) are not shared |
 | Scene assets of a public scene | 60 s | 300 s | The scene's own cache setting replaces these values |
@@ -44,9 +45,17 @@ Edit purges also share one monthly counter in the database (`SharedCache__PurgeB
 
 CloudFront limits how many invalidations may be in progress. When it is busy the service retries for up to 17 seconds; when many layers are edited in the same 30 seconds it invalidates everything once instead of naming each layer.
 
-An admin request that told the CDN carries the response header `Honua-Cdn-Invalidation: submitted`, or `failed` when CloudFront refused. An edit request whose purge was paused by the monthly cap carries `budget`. A failure never undoes the change and never blocks a rollback; a release operation records it in the operation's warnings. Until the invalidation is repeated, cached responses expire with their lifetime; while purge-backed lifetimes are configured, a failed edit purge is retried (see below).
+An admin request that told the CDN carries the response header `Honua-Cdn-Invalidation: submitted`, or `failed` when CloudFront refused. An edit request whose purge was paused by the monthly cap carries `budget`. A failure never undoes the change and never blocks a rollback; a release operation records it in the operation's warnings. Until the invalidation is repeated, cached responses expire with their lifetime; while cache tags are on, a failed edit purge is retried (see below).
 
 Every invalidation is logged once as a purge record (event 10311): the reason (`admin`, `edit`, `release` or `operation`), the change it belongs to, the task that sent it, the CloudFront outcome and invalidation id, and the paths. For an admin change, the change is the `X-Correlation-ID` returned to the admin request, so you can find the purge a given change caused.
+
+## Generation-addressed tiles
+
+The tile addresses Honua advertises for a layer stored in Honua's managed feature table carry the layer's generation as a `g` query parameter: the VectorTileServer service document (`tiles`), its style (`resources/styles/root.json`), the layer's TileJSON (`/tiles/{layerId}/tile.json`) and the layer's style (`/api/styles/{publicationId}.json`). The generation is the catalog revision and the layer's latest change, so an edit through Honua, or any catalog change, gives clients new tile addresses as soon as they reload the document; tiles stored under the old addresses are never served for the new ones, whether or not a purge has reached the CDN yet.
+
+With cache tags on, a tile requested at the layer's current generation is a purge-backed response: under the conditions listed in [Longer lifetimes for layers written only through Honua](#longer-lifetimes-for-layers-written-only-through-honua), whether or not the layer is listed there, the CDN keeps it for a day (`SharedCache__GenerationTile__SharedMaxAgeSeconds`, default 86400; `SharedCache__GenerationTile__MaxAgeSeconds` keeps the browser lifetime at 60 s). A map that is already open keeps requesting the addresses it loaded, so the purge, not the new address, is what refreshes it. A tile requested at any other generation, or with none, or while purges do not reach the CDN, keeps the ordinary tile lifetime, and no in-process cache stores a tile sent with the long lifetime.
+
+Layers published from a source table have no complete change history (other software can write the table), so their tile addresses carry no generation and keep the ordinary lifetimes. Per-layer, per-tileset and emergency lifetimes win over the generation lifetime.
 
 ## Longer lifetimes for layers written only through Honua
 
@@ -71,10 +80,10 @@ A response gets the longer lifetime only while an edit would reach the CDN:
 
 Each task reads the shared budget and failure state at most once a minute; if it cannot, or its last reading is more than 3 minutes old, responses get the ordinary lifetime from the table above. A response with the longer lifetime is not stored in the task's output cache, because another task's edit cannot reach that copy and replaying it after the purge would put the old response back in the CDN for the whole lifetime. A feature query may still be kept in a task's query cache, but a reply from that cache leaves with the ordinary lifetime.
 
-Purges carry more weight with these lifetimes, so for as long as any layer is listed and cache tags are on:
+Purges carry more weight with these lifetimes, and generation-addressed tiles get them whenever cache tags are on, so while cache tags are on:
 
 - a failed edit purge is sent again after 5, 10, 20 and 40 minutes, then hourly, until every copy it should have removed has expired (counted from the latest edit of that layer); each attempt counts against the monthly budget;
-- every sent purge, including an operator invalidation, is repeated once a minute later, for a response rendered from the state before the change that reached the CDN after the first purge. Edit purge tags cover whole scopes, so listing even one layer roughly doubles the edit purges counted against the monthly budget for every layer;
+- every sent purge, including an operator invalidation, is repeated once a minute later, for a response rendered from the state before the change that reached the CDN after the first purge. Edit purge tags cover whole scopes, so this roughly doubles the edit purges counted against the monthly budget;
 - a task that stops sends the purges it is still holding, within 10 seconds (event 10319 names any it could not send). A task that crashes cannot: after an unplanned task loss, invalidate the affected layers' caches.
 
 An operator invalidation that answers `Honua-Cdn-Invalidation: failed` is not retried: repeat it.
@@ -156,7 +165,7 @@ SharedCache__Emergency__Layers__0=parcels/3
 SharedCache__Emergency__Layers__1=roads/1
 ```
 
-5. Invalidate edits by cache tag. Name the same header here and in the distribution's cache-tag configuration (CloudFront reads `x-amz-meta-cache-tag` from objects in S3, so one name serves both). Public responses then carry tags such as `honua-service:parcels`, `honua-layer:parcels/3` and `honua-scope:rest/services/parcels`, and an edit invalidates the scope tags instead of wildcard paths: the same responses, whatever the spelling of the address, without counting toward CloudFront's limit of 15 wildcard paths in progress.
+5. Invalidate edits by cache tag. The AWS installer turns this on: it sets the header below on the service and names the same header in the CloudFront distribution's cache-tag configuration. On another deployment, set both yourself; tags only work when the distribution reads the header the service sends. Public responses then carry tags such as `honua-service:parcels`, `honua-layer:parcels/3` and `honua-scope:rest/services/parcels`, and an edit invalidates the scope tags instead of wildcard paths: the same responses, whatever the spelling of the address, without CloudFront's limit on wildcard invalidations.
 
 Responses the CDN stored before tags were turned on carry none, and edits no longer reach them by path. After every task runs with the setting, invalidate everything once (the operator cache purge does this).
 
@@ -170,6 +179,7 @@ SharedCache__CacheTagHeader=x-amz-meta-cache-tag
 - Request the same tile with an API key and check that `Cache-Control` is `private, no-store`.
 - Secure a layer, then request it anonymously through the CDN: the request is refused.
 - With cache tags on, check that a public tile carries the tag header and that a request with an API key does not.
+- Edit a feature of a managed layer, reload its TileJSON, and check that the `g` value in `tiles` changed and that a tile at the new value has `s-maxage=86400`.
 - Request a public tile twice from the same task and check that `Cache-Status` goes from `Honua; fwd=miss` to `Honua; hit`.
 
 ## Troubleshoot

@@ -78,6 +78,7 @@ public static partial class EndpointRegistry
         new("DELETE", "/api/v1/admin/connections/{id}/tables"),
         new("PATCH", "/api/v1/admin/connections/{id}/tables"),
         new("POST", "/api/v1/admin/connections/{id}/tables/validate"),
+        new("DELETE", "/api/v1/admin/connections/{id}/tables/{schema}/{table}"),
         new("GET", "/api/v1/admin/connections/tables"),
         new("GET", "/api/v1/admin/connections/{*path}"),
         new("POST", "/api/v1/admin/external-services/discover"),

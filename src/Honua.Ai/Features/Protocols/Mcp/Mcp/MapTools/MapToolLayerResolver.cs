@@ -116,9 +116,17 @@ internal static class MapToolLayerResolver
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             httpContext, layer.Resource, layer.Service, operation, cancellationToken)
             .ConfigureAwait(false);
+        if (decision.RequiresAuthentication)
+        {
+            throw new GeoprocessingAuthorizationException(requiresAuthentication: true);
+        }
+
         if (!decision.IsAllowed)
         {
-            throw new GeoprocessingAuthorizationException(decision.RequiresAuthentication);
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                $"You do not have read access to layer {layer.Publication.LayerIndex} of service '{layer.Service.Metadata.Name}'. "
+                + "Ask an administrator for read access to that service.");
         }
     }
 

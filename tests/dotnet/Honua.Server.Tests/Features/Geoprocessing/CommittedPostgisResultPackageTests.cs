@@ -170,7 +170,7 @@ public sealed class CommittedPostgisResultPackageTests
         jobs.GetAsync(sourceJob.OperationId, Arg.Any<CancellationToken>()).Returns(sourceJob);
         var executor = new ServicePublishExecutor(
             Substitute.For<ILayerPublishingService>(),
-            Substitute.For<ISecureConnectionResolver>(),
+            new ServicePublishConnections(Substitute.For<ISecureConnectionResolver>()),
             Substitute.For<IMetadataV2GraphProvider>(),
             TimeProvider.System,
             sourceProof: new CommittedSinkPublicationSources(jobs, Substitute.For<IProcessCatalog>()));

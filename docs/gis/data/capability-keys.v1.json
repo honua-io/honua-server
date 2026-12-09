@@ -732,8 +732,7 @@
       "displayName": "OGC SensorThings API",
       "category": "Serve",
       "edition": "Community",
-      "description": "Query sensor observation data through OGC SensorThings API v1.1.",
-      "status": "preview"
+      "description": "Query sensor observation data through OGC SensorThings API v1.1."
     },
     {
       "key": "serve.stac",

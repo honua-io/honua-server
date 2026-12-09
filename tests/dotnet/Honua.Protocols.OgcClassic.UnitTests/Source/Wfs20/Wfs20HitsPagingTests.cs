@@ -34,7 +34,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 [Protocol(TestProtocols.Wfs20)]
 public sealed class Wfs20HitsPagingTests
 {
-    private const string FeatureTypeName = "honua:svc-alpha-layer-1";
+    private const string FeatureTypeName = "alpha:Layer1";
 
     private sealed record HitsPagingQuery(
         string? Count = null,

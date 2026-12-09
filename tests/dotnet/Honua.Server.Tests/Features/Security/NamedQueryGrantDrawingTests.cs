@@ -36,7 +36,7 @@ public sealed class NamedQueryGrantDrawingTests(NamedQueryGrantDrawingFixture fi
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     [InlineData($"{Map}/export?bbox={Extent}&bboxSR=4326&size=64,64&format=png&transparent=false&layers=show:0&f=image")]
     [InlineData($"{Map}/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=CRS:84&BBOX={Extent}"
-        + "&WIDTH=64&HEIGHT=64&LAYERS=0&STYLES=&FORMAT=image/png")]
+        + $"&WIDTH=64&HEIGHT=64&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png")]
     public async Task MapImage_DrawsTheGrantedRowOnly(string url)
     {
         using var image = await GetImageAsync(url);
@@ -98,7 +98,7 @@ public sealed class NamedQueryGrantDrawingTests(NamedQueryGrantDrawingFixture fi
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     [InlineData($"{Map}/export?bbox={Extent}&bboxSR=4326&size=64,64&format=png&layers=show:1&f=image")]
     [InlineData($"{Map}/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=CRS:84&BBOX={Extent}"
-        + "&WIDTH=64&HEIGHT=64&LAYERS=1&STYLES=&FORMAT=image/png")]
+        + $"&WIDTH=64&HEIGHT=64&LAYERS={WebAppFixture.TestServiceId}:Related_Test_Layer_1&STYLES=&FORMAT=image/png")]
     [InlineData("/tiles/1/4/2/6.mvt")]
     public async Task OtherLayer_IsRefused(string url)
     {

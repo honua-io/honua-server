@@ -84,7 +84,7 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests
             $$"""
             CREATE TABLE {{q}}.features (
                 objectid BIGSERIAL PRIMARY KEY,
-                layer_id INTEGER NOT NULL REFERENCES {{q}}.layers(layer_id) ON DELETE CASCADE,
+                layer_id INTEGER NOT NULL,
                 global_id UUID DEFAULT gen_random_uuid(),
                 attributes JSONB NOT NULL DEFAULT '{}'::jsonb,
                 geometry geometry,

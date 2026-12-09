@@ -1786,6 +1786,7 @@ app.MapAdminLive();
 // Configure layer publishing endpoints
 app.MapLayerPublishingEndpoints();
 app.MapLayerDeletionEndpoints();
+app.MapImportedTableDeletionEndpoints();
 
 // Configure service settings endpoints (protocol toggles + MapServer config)
 app.MapServiceSettingsEndpoints();
@@ -1840,7 +1841,7 @@ app.MapAdminStyleSuggestionEndpoints();
 app.MapAdminSldStyleEndpoints();
 
 // Configure admin alerting zone/rule endpoints
-var geofenceAlertsEnabled = CapabilityFlagOptions.IsExperimentalEnabled(builder.Configuration, "alerts.geofence");
+var geofenceAlertsEnabled = Honua.Alerts.GeofenceAlertsCapability.IsEnabled(builder.Configuration);
 if (geofenceAlertsEnabled)
 {
     app.MapAlertAdminEndpoints();

@@ -179,6 +179,7 @@ internal static class CsvFormatReader
                 // pipe files are as often written where ',' groups thousands, so only ';' files read a decimal comma.
                 mapping = BuildMapping(headers, options) with { DecimalComma = delimiter == ';' };
                 diagnostics?.RecordHeader(headers);
+                diagnostics?.RecordGeometrySourceColumns(GeometrySourceColumns(headers, mapping));
                 if (HasGeometrySource(mapping, options))
                 {
                     diagnostics?.RecordGeometrySource();
@@ -507,6 +508,13 @@ internal static class CsvFormatReader
         var suffix = headers.Length > maxListed ? ", …" : string.Empty;
         return $"Available columns: {string.Join(", ", listed)}{suffix}.";
     }
+
+    private static string[] GeometrySourceColumns(string[] headers, CsvColumnMapping mapping)
+        => new[] { mapping.WktIndex, mapping.LongitudeIndex, mapping.LatitudeIndex }
+            .OfType<int>()
+            .Where(index => index < headers.Length)
+            .Select(index => headers[index])
+            .ToArray();
 
     private static bool IsGeometrySourceColumn(int index, CsvColumnMapping mapping)
         => mapping.WktIndex == index || mapping.LongitudeIndex == index || mapping.LatitudeIndex == index;
@@ -939,6 +947,12 @@ internal sealed class CsvGeometryDiagnostics
     public int ExtraFieldRows { get; private set; }
 
     public void RecordHeader(IReadOnlyList<string> headers) => Headers = headers;
+
+    // Headers of the columns read as the row's geometry. A row whose geometry cannot be read keeps their raw values
+    // as attributes under these names.
+    public IReadOnlyList<string> GeometrySourceColumns { get; private set; } = [];
+
+    public void RecordGeometrySourceColumns(IReadOnlyList<string> columns) => GeometrySourceColumns = columns;
 
     public void RecordGeometrySource() => GeometrySourceMapped = true;
 

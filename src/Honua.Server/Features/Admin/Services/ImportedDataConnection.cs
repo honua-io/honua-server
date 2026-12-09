@@ -9,7 +9,7 @@ namespace Honua.Server.Features.Admin.Services;
 
 internal sealed class ImportedDataConnection(IServiceProvider services) : IImportedDataConnection
 {
-    public async Task<string?> EnsureNameAsync(CancellationToken cancellationToken)
+    public async Task<Guid?> EnsureConnectionIdAsync(CancellationToken cancellationToken)
     {
         await ManagedImportConnection.EnsureAsync(services, cancellationToken).ConfigureAwait(false);
         if (await ManagedImportConnection.ResolveOwnerAsync(services, cancellationToken).ConfigureAwait(false) is not { } owner)
@@ -19,6 +19,6 @@ internal sealed class ImportedDataConnection(IServiceProvider services) : IImpor
 
         var connection = await services.GetRequiredService<ISecureConnectionRegistry>()
             .GetConnectionAsync(owner, cancellationToken).ConfigureAwait(false);
-        return connection is { IsActive: true } ? connection.Name : null;
+        return connection is { IsActive: true } ? connection.ConnectionId : null;
     }
 }

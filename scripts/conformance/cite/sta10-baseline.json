@@ -1,0 +1,44 @@
+{
+  "schema": "honua.sta10-cite-baseline/v1",
+  "suite": "ets-sta10",
+  "suiteVersion": "1.5",
+  "suiteImage": "ogccite/ets-sta10:1.5-teamengine-6.0.0-RC2",
+  "requiredTests": [
+    "org.opengis.cite.sta10.sensingCore.Capability1Tests#checkResourcePaths",
+    "org.opengis.cite.sta10.sensingCore.Capability1Tests#checkServiceRootUri",
+    "org.opengis.cite.sta10.sensingCore.Capability1Tests#readEntitiesAndCheckResponse",
+    "org.opengis.cite.sta10.sensingCore.Capability1Tests#readEntityAndCheckResponse",
+    "org.opengis.cite.sta10.sensingCore.Capability1Tests#readNonexistentEntity",
+    "org.opengis.cite.sta10.sensingCore.Capability1Tests#readPropertyOfEntityAndCheckResponse",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#createEntities",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#createEntitiesWithDeepInsert",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#createInvalidEntities",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#createInvalidEntitiesWithDeepInsert",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#deleteEntities",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#deleteNoneexistentEntities",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#invalidPatchEntities",
+    "org.opengis.cite.sta10.createUpdateDelete.Capability2Tests#patchEntities",
+    "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithCountQO",
+    "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithExpandQO",
+    "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithOrderbyQO",
+    "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithSelectQO",
+    "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithSkipQO",
+    "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithTopQO"
+  ],
+  "knownUpstreamDefects": [
+    {
+      "testId": "org.opengis.cite.sta10.filteringExtension.Capability3Tests#checkQueriesPriorityOrdering",
+      "upstreamRef": "opengeospatial/ets-sta10#66",
+      "expectedExceptionClass": "java.lang.AssertionError",
+      "expectedMessageContains": "JSONObject[\"result\"] is not a string (class java.lang.Integer : 6)",
+      "reason": "ets-sta10 1.4/1.5 upgraded org.json:json from 20090211 to 20231013 (PR #66), causing Capability3Tests.java:282 getString(\"result\") to throw on JSON integer 6 after @iot.count=6 and length=1 already passed. Covered natively by Honua integration tests."
+    },
+    {
+      "testId": "org.opengis.cite.sta10.filteringExtension.Capability3Tests#readEntitiesWithFilterQO",
+      "upstreamRef": "opengeospatial/ets-sta10 Capability3Tests.java:2170-2182",
+      "expectedExceptionClass": "java.lang.IllegalArgumentException",
+      "expectedMessageContains": "Invalid format: \"null\"",
+      "reason": "Honua shares the OData 4.0/4.01 filter parser (two-valued ne logic where null ne <timestamp> is true per OData §5.1.1.1.2). ets-sta10 queries resultTime ne 2015-03-02T00:00:00.000Z on observations created without resultTime and passes JSONObject.NULL.toString() (\"null\") to Joda ISODateTimeFormat.parseDateTime(). Covered natively by Honua integration tests."
+    }
+  ]
+}

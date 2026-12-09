@@ -133,8 +133,18 @@ internal sealed partial class StreamingFileImportService
                 // truncated multi-line tail). Surfaced as a completion warning so the loss is never silent.
                 var wktGeometryDiagnostics = format == SupportedFileFormat.Wkt ? new WktGeometryDiagnostics() : null;
                 Func<int> skippedRows = () => (wktGeometryDiagnostics?.UnparseableRecords ?? 0) + unreadableFeatures.Count;
+                // Collects CSV rows whose mapped geometry column held a value that could not be parsed
+                // (e.g. malformed WKT). Surfaced as a completion warning so the loss is never silent.
+                var csvGeometryDiagnostics = format == SupportedFileFormat.Csv ? new CsvGeometryDiagnostics() : null;
+                var columnNames = new ImportColumnNames(request.KeyColumns);
                 var rowScreen = new SourceRowScreen(
-                    new(request, format, sourceSrid) { Limits = _limits, SkippedRows = skippedRows, UndeclaredScan = undeclaredScan },
+                    new(request, format, sourceSrid)
+                    {
+                        Limits = _limits,
+                        SkippedRows = skippedRows,
+                        UndeclaredScan = undeclaredScan,
+                        UnreadableGeometryColumns = () => csvGeometryDiagnostics?.GeometrySourceColumns.Select(columnNames.PublishedNameOf) ?? [],
+                    },
                     typedColumnInference);
                 var keyScreen = target.KeyField is { } keyField ? new KeyScreen(new(keyField, format, request) { Limits = _limits, Inference = typedColumnInference }) : null;
                 var startTime = DateTimeOffset.UtcNow;
@@ -147,9 +157,6 @@ internal sealed partial class StreamingFileImportService
                     throw new InvalidOperationException("Shapefile scratch directory was not prepared.");
                 }
 
-                // Collects CSV rows whose mapped geometry column held a value that could not be parsed
-                // (e.g. malformed WKT). Surfaced as a completion warning so the loss is never silent.
-                var csvGeometryDiagnostics = format == SupportedFileFormat.Csv ? new CsvGeometryDiagnostics() : null;
                 var hiddenSourceWarnings = new Dictionary<string, string>(StringComparer.Ordinal);
                 var sourceIds = new SourceIdColumn(csvGeometryDiagnostics, hadExistingTarget && loadMode != ImportLoadMode.Replace
                     ? await ReadIncompatibleSourceIdAliasesAsync(connection, (targetSchema, allowedTableName), cancellationToken)
@@ -163,7 +170,6 @@ internal sealed partial class StreamingFileImportService
                     Shapefile = shapefileScratch,
                     FileGdbPath = fileGdbScratch?.GdbPath,
                 }, cancellationToken);
-                var columnNames = new ImportColumnNames(request.KeyColumns);
                 var readable = columnNames.Publish(unreadableFeatures.Readable(featureStream, cancellationToken), cancellationToken);
                 var inspected = ObserveSourceCrsPassAsync(readable, new SourceCrsPassCheck(sourceSrid, skippedRows) { ChecksMixedSourceCrs = checksMixedSourceCrsInPass, UndeclaredScan = undeclaredScan }, cancellationToken);
                 await foreach (var feature in rowScreen.Screen(inspected, cancellationToken).WithCancellation(cancellationToken))

@@ -24,6 +24,8 @@ internal static class SharedCacheResponse
     private static readonly object ProcessCacheKey = new();
     private static readonly object PurgesReachCdnKey = new();
     private static readonly object PurgeBackedSentKey = new();
+    private static readonly object CurrentGenerationKey = new();
+    private static readonly object GenerationAddressedKey = new();
 
     // Multi-operation endpoints (such as OGC KVP WMS/WMTS) declare a base class on the route
     // and select the operation-specific class here once dispatched.
@@ -35,6 +37,15 @@ internal static class SharedCacheResponse
 
     internal static void UseLifetime(HttpContext context, SharedCacheLifetime lifetime)
         => context.Items[LifetimeKey] = lifetime;
+
+    internal static void MarkCurrentGeneration(HttpContext context)
+        => context.Items[CurrentGenerationKey] = true;
+
+    internal static void MarkGenerationAddressed(HttpContext context)
+        => context.Items[GenerationAddressedKey] = true;
+
+    internal static bool IsGenerationAddressed(HttpContext context)
+        => context.Items.ContainsKey(GenerationAddressedKey);
 
     internal static void UseSubject(HttpContext context, SharedCacheSubject subject)
         => context.Items[SubjectKey] = subject;
@@ -216,7 +227,7 @@ internal static class SharedCacheResponse
     private static SharedCacheOptions CurrentOptions(HttpContext context)
         => context.RequestServices?.GetService<IOptionsMonitor<SharedCacheOptions>>()?.CurrentValue ?? ProductDefaults;
 
-    // An operator's emergency, per-layer or per-tileset lifetime wins over the purge-backed one.
+    // An operator's emergency, per-layer or per-tileset lifetime wins over the purge-backed ones.
     private static ResolvedLifetime ResolveLifetime(HttpContext context, ResponseCacheClass cacheClass, SharedCacheOptions options)
     {
         var subject = Subject(context);
@@ -235,7 +246,7 @@ internal static class SharedCacheResponse
             return new(layerLifetime, PurgeBacked: false);
         }
 
-        return PurgeBackedLifetime(context, cacheClass, options) is { } purgeBackedLifetime
+        return (PurgeBackedLifetime(context, cacheClass, options) ?? CurrentGenerationLifetime(context, cacheClass, options)) is { } purgeBackedLifetime
             ? new(purgeBackedLifetime, PurgeBacked: true)
             : new(options.DefaultFor(cacheClass), PurgeBacked: false);
     }
@@ -248,6 +259,16 @@ internal static class SharedCacheResponse
            && !context.Items.ContainsKey(ProcessCacheKey)
            && PurgesReachCdn(context)
             ? lifetime
+            : null;
+
+    // A tile at its layer's current generation is replaced by a new address on every edit, but a client holding the
+    // previous document keeps requesting the old one, so the long lifetime still needs edit purges to reach the CDN.
+    private static SharedCacheLifetime? CurrentGenerationLifetime(HttpContext context, ResponseCacheClass cacheClass, SharedCacheOptions options)
+        => cacheClass is ResponseCacheClass.Tile
+           && context.Items.ContainsKey(CurrentGenerationKey)
+           && !context.Items.ContainsKey(ProcessCacheKey)
+           && PurgesReachCdn(context)
+            ? options.GenerationTile
             : null;
 
     // Read once per request, so the lifetime written and the storage decision made later agree.

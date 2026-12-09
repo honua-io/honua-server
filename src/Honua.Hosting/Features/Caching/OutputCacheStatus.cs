@@ -41,7 +41,7 @@ internal static class OutputCacheStatus
             {
                 var outcome = Outcome(context)!;
                 SharedCacheMetrics.RecordOutput(context, outcome);
-                if (outcome is "hit" or "miss" &&
+                if (CountsTowardHitRatio(context, outcome) &&
                     ResponseCacheUtilities.TryGetRequestServices(context, out var services))
                 {
                     services.GetService<IPerformanceMonitor>()?.RecordCacheMetrics("output-cache", outcome);
@@ -49,6 +49,13 @@ internal static class OutputCacheStatus
             }
         }
     }
+
+    // The CDN answers the repeats of a response it shares, so this cache only sees the first request for it, and a
+    // request that was not allowed to look up could never hit. Neither says how well this cache works.
+    private static bool CountsTowardHitRatio(HttpContext context, string outcome)
+        => outcome is "hit" or "miss"
+           && context.Items[TrackedKey] is OutputCacheContext { AllowCacheLookup: true }
+           && SharedCacheResponse.DeclaredClass(context) is null;
 
     // The response can start before the output cache's own storage decision is made, so a miss never claims to be
     // stored; a hit and a bypass are known for certain by then.

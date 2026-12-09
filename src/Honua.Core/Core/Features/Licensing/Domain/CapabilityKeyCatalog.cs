@@ -114,7 +114,7 @@ public static class CapabilityKeyCatalog
         new("serve.vector-tiles", "Vector Tiles (MVT/TileJSON/PMTiles)", Categories.Serve,
             HonuaEdition.Community, "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."),
         new("serve.sensorthings", "OGC SensorThings API", Categories.Serve,
-            HonuaEdition.Community, "Query sensor observation data through OGC SensorThings API v1.1.", Status: PreviewStatus),
+            HonuaEdition.Community, "Query sensor observation data through OGC SensorThings API v1.1."),
         new("serve.stac", "STAC API", Categories.Serve,
             HonuaEdition.Community, "Search and browse spatiotemporal asset catalogs through the STAC API."),
         new("serve.3d-tiles-scene", "3D Tiles Scene Serving", Categories.Serve,

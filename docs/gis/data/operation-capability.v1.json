@@ -7,11 +7,11 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 569,
+    "operationCount": 570,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 470,
+      "admin-api": 471,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
@@ -21,7 +21,7 @@
       "studio-api": 28
     },
     "perCapability": {
-      "admin.control-plane": 332,
+      "admin.control-plane": 333,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -818,6 +818,16 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "post-api-v1-admin-connections-id-tables-validate"
+    },
+    {
+      "spec": "admin-api",
+      "method": "DELETE",
+      "path": "/api/v1/admin/connections/{id}/tables/{schema}/{table}",
+      "operationId": "deleteConnectionTable",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "delete-api-v1-admin-connections-id-tables-schema-table"
     },
     {
       "spec": "admin-api",

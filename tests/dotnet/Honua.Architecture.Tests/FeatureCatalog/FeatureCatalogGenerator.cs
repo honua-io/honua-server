@@ -298,7 +298,7 @@ internal static class FeatureCatalogGenerator
             return "realtime.feature-streams";
         }
 
-        // SensorThings is registered only when its Preview flag is enabled.
+        // SensorThings API is GA (Implemented).
         if (route.StartsWith("/sta/v1.1", StringComparison.OrdinalIgnoreCase))
         {
             return "serve.sensorthings";

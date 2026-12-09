@@ -41,6 +41,11 @@ jobs:
     with:
       server_image: ${{ inputs.server_image }}
       source_sha: ${{ inputs.source_sha }}
+  cite-sta10-conformance:
+    uses: ./.github/workflows/cite-sta10-conformance.yml
+    with:
+      server_image: ${{ inputs.server_image }}
+      source_sha: ${{ inputs.source_sha }}
   cite-tiles-conformance:
     uses: ./.github/workflows/cite-tiles-conformance.yml
     with:
