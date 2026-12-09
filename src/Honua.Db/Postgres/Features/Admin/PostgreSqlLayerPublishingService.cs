@@ -426,6 +426,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             srid = 4326;
         }
         var storageSrid = sourceSrid ?? srid;
+        var targetAreaOfUse = sourceSrid is { } source && source != srid
+            ? await ReadAreaOfUseAsync(connection, srid, cancellationToken).ConfigureAwait(false)
+            : null;
 
         var columns = tableInfo.Columns;
         if (columns.Count == 0)
@@ -573,6 +576,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         managedLayerId: null,
                         cancellationToken)
                     .ConfigureAwait(false);
+                RequireExtentWithinAreaOfUse(extent, targetAreaOfUse, srid);
 
                 layerId = await ReserveLayerIdAsync(connection, copyTransaction, cancellationToken).ConfigureAwait(false);
                 var globalIdIndex = ManagedGlobalIdIndexFor(storage, layerId, ResolveEditingForPublish(request, fields)?.GlobalIdField);
