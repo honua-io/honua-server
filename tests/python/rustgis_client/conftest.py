@@ -151,7 +151,7 @@ def _write_cert_evidence(evidence) -> Generator[None, None, None]:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call):
-    """Land a journey's failure or skip in its envelope even when the body never recorded."""
+    """Land failures and skips for journeys that never recorded their own outcome."""
     outcome = yield
     report: TestReport = outcome.get_result()
     marker = item.get_closest_marker("journey")
@@ -159,6 +159,8 @@ def pytest_runtest_makereport(item: pytest.Item, call):
         return
     collector = _collectors[marker.args[0]]
     for case_id in marker.args[1:]:
+        if collector.has_record(case_id):
+            continue
         if report.failed and report.when in ("setup", "call"):
             collector.try_record(case_id, "fail", notes=(report.longreprtext or "")[:500])
         elif report.skipped:

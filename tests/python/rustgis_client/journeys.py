@@ -75,13 +75,20 @@ def journey(
     case_id: str,
     request_url: str,
 ) -> Iterator[dict[str, Any]]:
-    """Time one journey and record it as a pass with whatever the body measured.
-
-    A failing body records nothing here; the lane's report hook records the failure.
-    """
+    """Time one journey and record it as a pass with whatever the body measured, or as a fail."""
     measured: dict[str, Any] = {}
     started = time.monotonic()
-    yield measured
+    try:
+        yield measured
+    except Exception as error:
+        collector.record(
+            case_id,
+            "fail",
+            duration_ms=int((time.monotonic() - started) * 1000),
+            request_url=request_url,
+            notes=str(error)[:500],
+        )
+        raise
     collector.record(
         case_id,
         "pass",
