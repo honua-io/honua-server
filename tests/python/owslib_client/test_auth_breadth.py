@@ -27,7 +27,7 @@ from shared.cert_auth import (
     AuthMode,
 )
 
-from .conftest import LaneConfig
+from .conftest import LaneConfig, name_titled
 from .test_wms import VIEW_BBOX
 
 pytestmark = pytest.mark.owslib_client
@@ -59,24 +59,6 @@ def _feature_semantics(payload: dict) -> list[tuple[str, str, str]]:
         )
         for feature in payload["features"]
     )
-
-
-def _wfs_typename(client: WebFeatureService, title: str) -> str:
-    matches = [name for name, feature_type in client.contents.items() if feature_type.title == title]
-    assert len(matches) == 1, {
-        "expected_title": title,
-        "advertised": {name: value.title for name, value in client.contents.items()},
-    }
-    return matches[0]
-
-
-def _wms_layer_titled(client: WebMapService, title: str) -> str:
-    matches = [name for name, layer in client.contents.items() if layer.title == title]
-    assert len(matches) == 1, {
-        "expected_title": title,
-        "advertised": {name: layer.title for name, layer in client.contents.items()},
-    }
-    return matches[0]
 
 
 def _image_digest(payload: bytes) -> str:
@@ -123,7 +105,7 @@ def test_core_read_suite_authenticated_matches_anonymous_baseline(
         public_title = Features(lane_config.oaf_url).collection(lane_config.collection_id)["title"]
         baseline = json.loads(
             anonymous.getfeature(
-                typename=[_wfs_typename(anonymous, public_title)],
+                typename=[name_titled(anonymous.contents, public_title, "WFS feature type")],
                 outputFormat="application/json",
                 maxfeatures=fixture.TOTAL_FEATURES,
             ).read()
@@ -161,14 +143,14 @@ def test_core_read_suite_authenticated_matches_anonymous_baseline(
         "format": "image/png",
         "transparent": True,
     }
-    baseline = anonymous.getmap(layers=[_wms_layer_titled(anonymous, baseline_title)], **request).read()
+    baseline = anonymous.getmap(layers=[name_titled(anonymous.contents, baseline_title, "WMS layer")], **request).read()
     with _owslib_headers(headers):
         protected_title = Features(lane_config.oaf_url, headers=headers).collection(
             protected_layer_id
         )["title"]
         authenticated = WebMapService(protected_url, version="1.3.0", headers=headers)
         actual = authenticated.getmap(
-            layers=[_wms_layer_titled(authenticated, protected_title)], **request
+            layers=[name_titled(authenticated.contents, protected_title, "WMS layer")], **request
         ).read()
     assert _image_digest(actual) == _image_digest(baseline)
 

@@ -30,7 +30,7 @@ from PIL import Image
 from shared import canonical_fixture as fx
 from shared.cert_envelope import CertificationEvidenceCollector
 
-from .conftest import AdminProbe, LaneConfig, Timer, web_mercator
+from .conftest import AdminProbe, LaneConfig, Timer, name_titled, web_mercator
 from .transport import record_transport
 
 pytestmark = pytest.mark.owslib_client
@@ -63,14 +63,7 @@ def wms_layer(wms: WebMapService, lane_config: LaneConfig) -> str:
     identity bug and fails loudly.
     """
     title = Features(lane_config.oaf_url).collection(lane_config.raster_layer_id)["title"]
-    for name, layer in wms.contents.items():
-        if layer.title == title:
-            return name
-    pytest.fail(
-        f"WMS advertises {list(wms.contents)}, none of which is the configured raster layer "
-        f"{lane_config.raster_layer_id!r} (OGC API title {title!r})."
-    )
-    raise AssertionError("unreachable")
+    return name_titled(wms.contents, title, "WMS layer")
 
 
 def _image(response) -> Image.Image:
