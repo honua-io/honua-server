@@ -617,6 +617,7 @@
       "granularity": "method"
     }
   ],
+  "_client_lanes_comment": "A protocol shard's optional `client_lanes` names Docker client lanes from docker/client-compat/lanes.json that exercise its protocol against the client seed. compute-affected-shards.py selects the client lanes of every shard a change routes to, including shards the cap or time budget leaves to trunk, and protocol-client-lanes.yml runs them beside PR Gate. The Real-Client Interop Matrix nightly runs every lane.",
   "shards": [
     {
       "name": "Core Endpoints",
@@ -1801,6 +1802,7 @@
     {
       "name": "FeatureServer Query Services and Replication 1",
       "shard_name": "FeatureServer Query Services and Replication 1",
+      "client_lanes": ["leaflet-gsr", "gdal", "pyqgis"],
       "dispatch_rank": 2.2,
       "artifact_suffix": "featureserver-query-services-and-replication-1",
       "log_name": "server-tests-featureserver-query-services-and-replication-1",
@@ -2041,6 +2043,7 @@
     {
       "name": "OGC API Features 1",
       "shard_name": "OGC API Features 1",
+      "client_lanes": ["gdal", "owslib"],
       "dispatch_rank": 1.6,
       "artifact_suffix": "ogc-api-features-1",
       "log_name": "server-tests-ogc-api-features-1",
@@ -2083,6 +2086,7 @@
     {
       "name": "WFS 1",
       "shard_name": "WFS 1",
+      "client_lanes": ["owslib", "pyqgis", "gdal"],
       "dispatch_rank": 1.7,
       "artifact_suffix": "wfs-1",
       "log_name": "server-tests-wfs-1",
@@ -2795,6 +2799,7 @@
     {
       "name": "OGC Classic Maps Core",
       "shard_name": "OGC Classic Maps Core",
+      "client_lanes": ["owslib", "pyqgis"],
       "dispatch_rank": 1.8,
       "artifact_suffix": "ogc-classic-maps-core",
       "log_name": "server-tests-ogc-classic-maps-core",
@@ -2849,6 +2854,7 @@
     {
       "name": "OGC Classic WMTS",
       "shard_name": "OGC Classic WMTS",
+      "client_lanes": ["owslib", "pyqgis"],
       "dispatch_rank": 2.0,
       "artifact_suffix": "ogc-classic-wmts",
       "log_name": "server-tests-ogc-classic-wmts",
@@ -2869,6 +2875,7 @@
     {
       "name": "GeoServices MapServer",
       "shard_name": "GeoServices MapServer",
+      "client_lanes": ["leaflet-gsr", "gdal", "pyqgis"],
       "dispatch_rank": 1.9,
       "artifact_suffix": "geoservices-mapserver",
       "log_name": "server-tests-geoservices-mapserver",
@@ -4281,6 +4288,7 @@
     {
       "name": "STAC Items and Collections",
       "shard_name": "STAC Items and Collections",
+      "client_lanes": ["pystac"],
       "dispatch_rank": 2.0,
       "artifact_suffix": "stac-items-collections",
       "log_name": "server-tests-stac-items-collections",

@@ -134,4 +134,4 @@ fi
 
 echo "pystac lane complete (pytest exit ${pytest_status}); output written to /output."
 ls -l /output
-exit 0
+exit "${pytest_status}"

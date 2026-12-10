@@ -21,6 +21,13 @@ import httpx
 from shared.geoservices import assert_geoservices_error
 
 
+def assert_relationship_not_found(response: httpx.Response, relationship_id: int) -> None:
+    """The fixture layer defines no relationships, so every relationship id is unknown."""
+    assert response.status_code == 200, response.text
+    assert_geoservices_error(response, body_codes={404})
+    assert f"Relationship {relationship_id} not found" in response.text, response.text
+
+
 class TestQueryRelatedRecordsBasic:
     """Basic tests for queryRelatedRecords endpoint."""
 
@@ -38,8 +45,7 @@ class TestQueryRelatedRecordsBasic:
                 "f": "json",
             },
         )
-        # May return 200, 400 (if relationship doesn't exist), or 404
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -55,7 +61,7 @@ class TestQueryRelatedRecordsBasic:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -112,7 +118,7 @@ class TestQueryRelatedRecordsObjectIds:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -128,7 +134,7 @@ class TestQueryRelatedRecordsObjectIds:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -144,8 +150,7 @@ class TestQueryRelatedRecordsObjectIds:
                 "f": "json",
             },
         )
-        # JSON body may or may not be supported
-        assert response.status_code in [200, 400, 404, 415]
+        assert_relationship_not_found(response, 0)
 
 
 class TestQueryRelatedRecordsFiltering:
@@ -166,7 +171,7 @@ class TestQueryRelatedRecordsFiltering:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -183,7 +188,7 @@ class TestQueryRelatedRecordsFiltering:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -200,7 +205,7 @@ class TestQueryRelatedRecordsFiltering:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
 
 class TestQueryRelatedRecordsPagination:
@@ -221,7 +226,7 @@ class TestQueryRelatedRecordsPagination:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -238,7 +243,7 @@ class TestQueryRelatedRecordsPagination:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404]
+        assert_relationship_not_found(response, 0)
 
 
 class TestQueryRelatedRecordsErrors:
@@ -258,12 +263,7 @@ class TestQueryRelatedRecordsErrors:
                 "f": "json",
             },
         )
-        # Should return 400 or include error in response
-        assert response.status_code in [200, 400, 404]
-        if response.status_code == 200:
-            data = response.json()
-            # May have empty results or error
-            assert "error" in data or "relatedRecordGroups" in data
+        assert_relationship_not_found(response, 99999)
 
     @pytest.mark.integration
     @pytest.mark.featureserver

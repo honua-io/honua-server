@@ -28,10 +28,12 @@ export HONUA_PYQGIS_REQUIRE_WFS=1
 export HONUA_PYQGIS_OUTPUT_DIR=/output
 export QT_QPA_PLATFORM=offscreen
 
+status=0
 xvfb-run -a pytest tests/python/pyqgis \
     -m pyqgis \
     --tb=short \
     -v \
-    || true
+    || status=$?
 
-echo "PyQGIS lane complete; output written to /output."
+echo "PyQGIS lane complete (pytest exit ${status}); output written to /output."
+exit "${status}"

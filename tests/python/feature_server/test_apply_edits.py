@@ -22,6 +22,12 @@ from shared.geometry import GeometryGenerator
 from shared.geoservices import assert_geoservices_error
 
 
+def assert_single_add_succeeded(response: httpx.Response) -> None:
+    assert response.status_code == 200, response.text
+    add_results = response.json()["addResults"]
+    assert len(add_results) == 1, add_results
+    assert add_results[0]["success"] is True, add_results
+
 class TestApplyEditsAdd:
     """Tests for add operations in applyEdits."""
 
@@ -106,8 +112,7 @@ class TestApplyEditsAdd:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-        # May succeed or fail depending on layer configuration
-        assert response.status_code in [200, 400]
+        assert_single_add_succeeded(response)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -134,8 +139,7 @@ class TestApplyEditsAdd:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"adds": json.dumps(adds), "f": "json"},
         )
-        # May succeed or fail depending on layer geometry type
-        assert response.status_code in [200, 400]
+        assert_single_add_succeeded(response)
 
 
 class TestApplyEditsUpdate:
@@ -508,5 +512,7 @@ class TestApplyEditsErrors:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={"f": "json"},
         )
-        # May return 200 with empty results or 400
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "addResults": [], "updateResults": [], "deleteResults": [], "success": True,
+        }

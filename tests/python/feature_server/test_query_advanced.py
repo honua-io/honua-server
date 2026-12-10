@@ -17,6 +17,16 @@ import json
 import pytest
 import httpx
 
+from shared.geoservices import assert_geoservices_error
+
+
+def assert_query_features(response: httpx.Response) -> dict:
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert "error" not in data, data
+    assert data["features"], data
+    return data
+
 
 class TestQueryOrderBy:
     """Tests for orderByFields parameter."""
@@ -106,8 +116,8 @@ class TestQueryOrderBy:
                 "f": "json",
             },
         )
-        # May return 400 or succeed ignoring invalid field
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
+        assert_geoservices_error(response, body_codes={400})
 
 
 class TestQuerySpatialReference:
@@ -178,8 +188,8 @@ class TestQuerySpatialReference:
                 "f": "json",
             },
         )
-        # May or may not support WKT
-        assert response.status_code in [200, 400]
+        data = assert_query_features(response)
+        assert data["spatialReference"]["wkid"] == 4326, data["spatialReference"]
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -195,7 +205,8 @@ class TestQuerySpatialReference:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400]  # May ignore or error
+        assert response.status_code == 200, response.text
+        assert_geoservices_error(response, body_codes={400})
 
 
 class TestQuerySpecialOutputs:
@@ -216,20 +227,11 @@ class TestQuerySpecialOutputs:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400]
-
-        if response.status_code == 200:
-            data = response.json()
-            features = data.get("features", [])
-            for feature in features:
-                # May have centroid property
-                if "centroid" in feature:
-                    centroid = feature["centroid"]
-                    assert "x" in centroid and "y" in centroid
-        else:
-            data = response.json()
-            error = data.get("error", {})
-            assert "returnCentroid" in " ".join(error.get("details", []))
+        data = assert_query_features(response)
+        for feature in data["features"]:
+            if "centroid" in feature:
+                centroid = feature["centroid"]
+                assert "x" in centroid and "y" in centroid
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -339,19 +341,14 @@ class TestQueryFormats:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "pbf"},
         )
-        # PBF may or may not be supported
-        assert response.status_code in [200, 400, 501]
-
-        if response.status_code == 200:
-            content_type = response.headers.get("content-type", "")
-            # Should be protobuf or octet-stream
-            assert any(ct in content_type for ct in [
-                "application/x-protobuf",
-                "application/octet-stream",
-                "application/protobuf",
-            ])
-            # Content should be binary
-            assert isinstance(response.content, bytes)
+        assert response.status_code == 200, response.text
+        content_type = response.headers.get("content-type", "")
+        assert any(ct in content_type for ct in [
+            "application/x-protobuf",
+            "application/octet-stream",
+            "application/protobuf",
+        ]), content_type
+        assert response.content
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -363,8 +360,7 @@ class TestQueryFormats:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={"where": "1=1", "f": "pjson"},
         )
-        # pjson may map to json or be unsupported
-        assert response.status_code in [200, 400]
+        assert_query_features(response)
 
 
 class TestQueryDistinct:
@@ -408,15 +404,9 @@ class TestQueryStatistics:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400]
-
-        if response.status_code == 200:
-            data = response.json()
-            # Should return statistics, not features
-            features = data.get("features", [])
-            if features:
-                # Statistics results in attributes
-                assert "attributes" in features[0]
+        data = assert_query_features(response)
+        assert len(data["features"]) == 1, data
+        assert data["features"][0]["attributes"]["total_count"] > 0, data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -436,4 +426,5 @@ class TestQueryStatistics:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400]
+        data = assert_query_features(response)
+        assert all({"name", "count"} <= feature["attributes"].keys() for feature in data["features"]), data

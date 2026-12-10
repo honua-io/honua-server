@@ -32,7 +32,7 @@ REUSABLE_JOBS = {
 PRODUCER_RUNNER = "${{ fromJSON(needs.producer-runner.outputs.runner || '\"ubuntu-latest\"') }}"
 PINNED_JOBS = {
     "worker-gdal-tests", "python-integration-tests", "js-integration-tests",
-    "esri-leaflet-browser-tests", "maplibre-compat",
+    "maplibre-compat",
 }
 
 

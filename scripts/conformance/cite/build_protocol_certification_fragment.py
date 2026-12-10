@@ -39,6 +39,7 @@ SUITE_BY_SURFACE = {
     "wms-1-3": "wms13",
     "wmts-1-0": "wmts10",
     "wps-2-0": "wps20",
+    "sensorthings-api-1-0": "sta10",
 }
 
 FIXTURE_BY_SUITE = {
@@ -51,6 +52,7 @@ FIXTURE_BY_SUITE = {
     "wms13": "docker/cite/shared/seed/mapserver.sql",
     "wmts10": "docker/cite/shared/seed/mapserver.sql",
     "wps20": "docker/cite/wps20/crs84-echo.xml",
+    "sta10": "docker/cite/sta10/seed.json",
 }
 
 

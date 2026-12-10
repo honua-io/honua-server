@@ -704,6 +704,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private string BuildGeometryExpression(FeatureQuery query)
+        => BuildGeometryExpression(query, FiniteGeometrySql.NullIfNonFinite, FiniteGeometrySql.NullIfNonFiniteOrOutsideGeographicRange);
+
+    private string BuildPointGeometryExpression(FeatureQuery query)
+        => BuildGeometryExpression(query, FiniteGeometrySql.NullIfNonFinitePoint, FiniteGeometrySql.NullIfNonFinitePointOrOutsideGeographicRange);
+
+    private string BuildGeometryExpression(
+        FeatureQuery query,
+        Func<string, string> nullIfNonFinite,
+        Func<string, string> nullIfNonFiniteOrOutsideGeographicRange)
     {
         if (_geometryColumn == null)
         {
@@ -716,8 +725,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
             && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
         var geometryExpression = projectsGeographicStorage
-            ? FiniteGeometrySql.NullIfNonFiniteOrOutsideGeographicRange(column)
-            : FiniteGeometrySql.NullIfNonFinite(column);
+            ? nullIfNonFiniteOrOutsideGeographicRange(column)
+            : nullIfNonFinite(column);
         if (outputSrid != _storageSrid)
         {
             geometryExpression = DatumTransformSql.BuildTransformExpression(

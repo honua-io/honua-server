@@ -1,6 +1,6 @@
 {
   "schema": "honua.protocol-certification-requirements/v1",
-  "revision": "2026-09-06-lane-status.2",
+  "revision": "2026-12-10-lane-status.3",
   "requirements_source": "honua-io/honua-release/certification/protocol-certification-requirements.v1.json",
   "requirements_source_revision": "32b68decc54c0db88780b4e439ecbcb00504bb36",
   "source_revisions": {
@@ -64,7 +64,7 @@
       "fixture_revision": "docker/cng/seed.sql@{source_sha}",
       "budget_expectations": null,
       "cite_lane_status": "absent",
-      "cite_lane_absence_reason": "Aggregate row: scripts/conformance/cite/build_protocol_certification_fragment.py maps only the versioned surfaces onto a CITE suite, so this row is always emitted as a skip and its declared lane produces no receipt of its own. Evidence for the underlying protocol comes from the versioned sibling rows (honua-server#4425)."
+      "cite_lane_absence_reason": "The official ets-ogcapi-processes10 suite runs in its own release gate (.github/workflows/cite-ogcapi-processes-conformance.yml) against each candidate image; scripts/conformance/cite/build_protocol_certification_fragment.py does not map it, so this nightly lane produces no fragment receipt."
     },
     {
       "capability_key": "serve.ogc",
@@ -740,7 +740,36 @@
       "fixture_revision": "docker/cng/seed.sql@{source_sha}",
       "budget_expectations": null,
       "cite_lane_status": "absent",
-      "cite_lane_absence_reason": "No CITE runner exists in this repository: the surface has no docker/cite/<suite> composition and no scripts/conformance/cite runner, so the declared nightly lane produces no receipt (honua-server#4425)."
+      "cite_lane_absence_reason": "Aggregate row: scripts/conformance/cite/build_protocol_certification_fragment.py maps only the versioned surfaces onto a CITE suite, so this row is always emitted as a skip and its declared lane produces no receipt of its own. Evidence for the underlying protocol comes from the versioned sibling row sensorthings-api-1-0, the ets-sta10 suite (docs/cite-status.md)."
+    },
+    {
+      "capability_key": "serve.sensorthings",
+      "surface": "sensorthings-api-1-0",
+      "operation": "serve.sensorthings",
+      "maturity": "supported",
+      "canonical_client": "OGC CITE",
+      "client_lane": "cite-sensorthings-api-1-0",
+      "client_version": "SensorThings API 1.0",
+      "deployment_target": "local-docker",
+      "required_tier": "nightly",
+      "licensed": false,
+      "entitlement_policy_revision": null,
+      "addressable_by_client": true,
+      "addressability_reason": null,
+      "scenario_facets": [
+        "positive",
+        "negative",
+        "auth",
+        "pagination",
+        "limit",
+        "media-schema"
+      ],
+      "contract_revision": "server-capability-matrix@ac30266fbd153363bebdbed13130accc8ab0c94a",
+      "auth_policy_revision": "anonymous-and-protected-v1",
+      "fixture_revision": "docker/cite/sta10/seed.json@{source_sha}",
+      "budget_expectations": null,
+      "cite_lane_status": "implemented",
+      "cite_lane_absence_reason": null
     },
     {
       "capability_key": "serve.wcs",

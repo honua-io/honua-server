@@ -942,6 +942,26 @@ def check_failure_injections(config: dict[str, Any]) -> None:
             )
 
 
+PROTOCOL_CLIENT_LANES = {
+    "src/Honua.Protocols/GeoServices/FeatureServer/RoutedClientLane.cs": {"leaflet-gsr", "gdal", "pyqgis"},
+    "src/Honua.Protocols/GeoServices/MapServer/RoutedClientLane.cs": {"leaflet-gsr", "gdal", "pyqgis"},
+    "src/Honua.Protocols/OgcClassic/Wfs20/RoutedClientLane.cs": {"owslib", "pyqgis"},
+    "src/Honua.Protocols/OgcClassic/Wms/RoutedClientLane.cs": {"owslib", "pyqgis"},
+    "src/Honua.Protocols/OgcClassic/Wmts/RoutedClientLane.cs": {"owslib", "pyqgis"},
+    "src/Honua.Protocols/OgcApi/Features/RoutedClientLane.cs": {"gdal", "owslib"},
+    "src/Honua.Protocols/Stac/RoutedClientLane.cs": {"pystac"},
+}
+
+
+def check_protocol_changes_select_their_client_lanes() -> None:
+    for changed, required in PROTOCOL_CLIENT_LANES.items():
+        lanes = {entry["lane"] for entry in run_selector([changed], cap=1)["client_lanes"]}
+        if not required <= lanes:
+            raise FixtureError(f"{changed} selected client lanes {sorted(lanes)}, missing {sorted(required - lanes)}")
+    if run_selector(["docs/reference/RoutedClientLane.md"])["client_lanes"]:
+        raise FixtureError("a documentation-only change selected client lanes")
+
+
 def main() -> int:
     subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-odata-unit-routing.py")], check=True, cwd=REPO_ROOT)
     config = selector.load_config(CONFIG_PATH)
@@ -960,6 +980,7 @@ def main() -> int:
     check_targeted_answer_is_never_trimmed(config)
     check_advisory_shards_are_excluded(config)
     check_matrix_include_shape(config)
+    check_protocol_changes_select_their_client_lanes()
     check_skip_paths()
     check_failure_injections(config)
     subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-shard-time-budget.py")],
