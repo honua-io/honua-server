@@ -1541,7 +1541,7 @@ ext_xpr_02 <- function(ctx) {
   oapif <- http_get(ctx$items_url, query = list(limit = 1))
   oapif_matched <- suppressWarnings(as.integer(oapif$json$numberMatched %||% NA))
   hits <- http_get(ctx$wfs_url, query = list(SERVICE = "WFS", VERSION = "2.0.0", REQUEST = "GetFeature",
-                                             TYPENAMES = ctx$wfs_type_name %||% paste0("honua:", WFS_TYPE_LOCAL_NAME),
+                                             TYPENAMES = ctx$wfs_type_name %||% WFS_TYPE_NAME,
                                              RESULTTYPE = "hits"))
   wfs_matched <- suppressWarnings(as.integer(
     sub('.*numberMatched="([0-9]+)".*', "\\1", gsub("[\r\n]", " ", hits$text))))
@@ -1582,7 +1582,7 @@ ext_xpr_04 <- function(ctx) {
   oapif_fields <- names(oapif_item$json$features[[1L]]$properties)
   describe <- http_get(ctx$wfs_url, query = list(SERVICE = "WFS", VERSION = "2.0.0",
                                                  REQUEST = "DescribeFeatureType",
-                                                 TYPENAMES = ctx$wfs_type_name %||% paste0("honua:", WFS_TYPE_LOCAL_NAME)))
+                                                 TYPENAMES = ctx$wfs_type_name %||% WFS_TYPE_NAME))
   elements <- regmatches(describe$text, gregexpr('name="[^"]+"', describe$text))[[1L]]
   wfs_fields <- gsub("_x003A_", ":", sub('name="([^"]+)"', "\\1", elements), fixed = TRUE)
   wfs_fields <- setdiff(wfs_fields, c("shape", "geometry", "objectid", WFS_TYPE_LOCAL_NAME,
@@ -1795,7 +1795,7 @@ ext_ows_02 <- function(ctx) {
 ext_ows_03 <- function(ctx) {
   types <- wfs_feature_types(ctx)
   names <- vapply(types, function(ft) as.character(ft$getName()), character(1))
-  target <- paste0("honua:", WFS_TYPE_LOCAL_NAME)
+  target <- WFS_TYPE_NAME
   case_verdict(
     target %in% names,
     sprintf(paste0("ows4R parsed %d feature type(s) from the WFS 2.0.0 capabilities: {%s}; the ",
@@ -1870,7 +1870,7 @@ ext_ows_07 <- function(ctx) {
 ext_ows_08 <- function(ctx) {
   response <- http_get(ctx$wfs_url, query = list(
     SERVICE = "WFS", VERSION = "2.0.0", REQUEST = "GetFeature",
-    TYPENAMES = ctx$wfs_type_name %||% paste0("honua:", WFS_TYPE_LOCAL_NAME),
+    TYPENAMES = ctx$wfs_type_name %||% WFS_TYPE_NAME,
     RESULTTYPE = "hits"))
   flat <- gsub("[\r\n]", " ", response$text)
   matched <- suppressWarnings(as.integer(sub('.*numberMatched="([0-9]+)".*', "\\1", flat)))
@@ -1948,7 +1948,7 @@ ext_ows_12 <- function(ctx) {
       client <- ows4R::WFSClient$new(url = ctx$wfs_url, serviceVersion = version, logger = NULL)
       types <- client$getCapabilities()$getFeatureTypes()
       names <- vapply(types, function(ft) as.character(ft$getName()), character(1))
-      list(count = length(types), target = paste0("honua:", WFS_TYPE_LOCAL_NAME) %in% names)
+      list(count = length(types), target = WFS_TYPE_NAME %in% names)
     }, error = function(e) list(count = 0L, target = FALSE, error = conditionMessage(e)))
     if (!isTRUE(outcome$target)) ok <- FALSE
     results <- c(results, sprintf("%s -> %d feature type(s)%s", version, outcome$count,

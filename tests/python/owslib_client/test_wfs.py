@@ -37,6 +37,7 @@ from .conftest import (
     LaneConfig,
     Timer,
     geographic_delta,
+    name_titled,
     web_mercator,
 )
 from .transport import record_transport
@@ -73,14 +74,7 @@ def typename(wfs: WebFeatureService, lane_config: LaneConfig) -> str:
     feature type.
     """
     title = Features(lane_config.oaf_url).collection(lane_config.collection_id)["title"]
-    matches = [name for name, ft in wfs.contents.items() if ft.title == title]
-    if not matches:
-        pytest.fail(
-            f"No WFS feature type carries the OGC API collection title {title!r}. "
-            f"Advertised: { {name: ft.title for name, ft in wfs.contents.items()} }"
-        )
-    assert len(matches) == 1, f"ambiguous WFS feature types for title {title!r}: {matches}"
-    return matches[0]
+    return name_titled(wfs.contents, title, "WFS feature type")
 
 
 def _geojson(wfs: WebFeatureService, **kwargs) -> dict:
@@ -102,12 +96,6 @@ def _names(payload: dict) -> list[str]:
 def _fes_filter(constraint) -> str:
     document = FilterRequest().setConstraint(constraint, tostring=True)
     return document.decode() if isinstance(document, bytes) else document
-
-
-def _typename_for_title(wfs: WebFeatureService, title: str) -> str:
-    matches = [name for name, feature_type in wfs.contents.items() if feature_type.title == title]
-    assert len(matches) == 1, f"expected one WFS type titled {title!r}, got {matches}"
-    return matches[0]
 
 
 def _transaction(wfs: WebFeatureService, body: str) -> ET.Element:
@@ -1122,7 +1110,7 @@ def test_ext_stored_query_get_feature_by_id(wfs: WebFeatureService, typename: st
 def test_ext_transaction_insert(wfs: WebFeatureService,
                                 wfs_collector: CertificationEvidenceCollector,
                                 timer: Timer) -> None:
-    typename = _typename_for_title(wfs, "WFS-T Insert Scratch")
+    typename = name_titled(wfs.contents, "WFS-T Insert Scratch", "WFS feature type")
     _delete_named(wfs, typename, "owslib-inserted")
     assert _query_layer(wfs, typename)["numberMatched"] == 0
     local_name = typename.split(":", 1)[-1]
@@ -1156,7 +1144,7 @@ def test_ext_transaction_insert(wfs: WebFeatureService,
 def test_ext_transaction_update(wfs: WebFeatureService,
                                 wfs_collector: CertificationEvidenceCollector,
                                 timer: Timer) -> None:
-    typename = _typename_for_title(wfs, "WFS-T Update Scratch")
+    typename = name_titled(wfs.contents, "WFS-T Update Scratch", "WFS feature type")
     _update_name(wfs, typename, "owslib-update-after", "owslib-update-before")
     pre_state = _query_layer(wfs, typename)
     assert pre_state["numberMatched"] == 1
@@ -1191,7 +1179,7 @@ def test_ext_transaction_update(wfs: WebFeatureService,
 def test_ext_transaction_delete(wfs: WebFeatureService,
                                 wfs_collector: CertificationEvidenceCollector,
                                 timer: Timer) -> None:
-    typename = _typename_for_title(wfs, "WFS-T Delete Scratch")
+    typename = name_titled(wfs.contents, "WFS-T Delete Scratch", "WFS feature type")
     pre_state = _query_layer(wfs, typename)
     if pre_state["numberMatched"] == 0:
         assert _insert_named(wfs, typename, "owslib-delete-target") == 1

@@ -21,7 +21,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Generator, Iterator
+from typing import Any, Generator, Iterator, Mapping
 
 import pytest
 import requests
@@ -116,6 +116,22 @@ def _require_base_url() -> str:
             "cannot tell apart from a real run."
         )
     return base.rstrip("/")
+
+
+
+def name_titled(contents: Mapping[str, Any], title: str, service: str) -> str:
+    """Return the one advertised name whose capabilities Title is `title`.
+
+    Layers are configured by id and advertised by a readable name, so tests join on
+    the human-facing title; zero or several matches is a cross-protocol identity bug.
+    """
+    matches = [name for name, entry in contents.items() if entry.title == title]
+    if len(matches) != 1:
+        pytest.fail(
+            f"Expected one {service} entry titled {title!r}, found {matches}. "
+            f"Advertised: { {name: entry.title for name, entry in contents.items()} }"
+        )
+    return matches[0]
 
 
 @dataclass(frozen=True)

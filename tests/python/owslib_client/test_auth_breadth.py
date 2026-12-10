@@ -27,7 +27,7 @@ from shared.cert_auth import (
     AuthMode,
 )
 
-from .conftest import LaneConfig
+from .conftest import LaneConfig, name_titled
 from .test_wms import VIEW_BBOX
 
 pytestmark = pytest.mark.owslib_client
@@ -59,15 +59,6 @@ def _feature_semantics(payload: dict) -> list[tuple[str, str, str]]:
         )
         for feature in payload["features"]
     )
-
-
-def _wfs_typename(client: WebFeatureService, title: str) -> str:
-    matches = [name for name, feature_type in client.contents.items() if feature_type.title == title]
-    assert len(matches) == 1, {
-        "expected_title": title,
-        "advertised": {name: value.title for name, value in client.contents.items()},
-    }
-    return matches[0]
 
 
 def _image_digest(payload: bytes) -> str:
@@ -114,7 +105,7 @@ def test_core_read_suite_authenticated_matches_anonymous_baseline(
         public_title = Features(lane_config.oaf_url).collection(lane_config.collection_id)["title"]
         baseline = json.loads(
             anonymous.getfeature(
-                typename=[_wfs_typename(anonymous, public_title)],
+                typename=[name_titled(anonymous.contents, public_title, "WFS feature type")],
                 outputFormat="application/json",
                 maxfeatures=fixture.TOTAL_FEATURES,
             ).read()
@@ -125,7 +116,7 @@ def test_core_read_suite_authenticated_matches_anonymous_baseline(
             )
             protected_types = {
                 name for name in set(authenticated.contents) - set(anonymous.contents)
-                if name.split(":")[-1] == fixture.AUTHENTICATED_WFS_TYPE_LOCAL_NAME
+                if name == fixture.AUTHENTICATED_WFS_TYPE_NAME
             }
             assert len(protected_types) == 1, protected_types
             actual = json.loads(
@@ -143,8 +134,8 @@ def test_core_read_suite_authenticated_matches_anonymous_baseline(
         f"{lane_config.base_url}/rest/services/"
         f"{os.getenv('HONUA_CERT_RASTER_SERVICE_ID', 'cert_auth_raster')}/MapServer/WMS"
     )
-    baseline_layer = next(iter(anonymous.contents))
-    protected_layer = os.getenv("HONUA_CERT_RASTER_LAYER_ID", "2010")
+    baseline_title = Features(lane_config.oaf_url).collection(lane_config.raster_layer_id)["title"]
+    protected_layer_id = os.getenv("HONUA_CERT_RASTER_LAYER_ID", "2010")
     request = {
         "srs": "CRS:84",
         "bbox": VIEW_BBOX,
@@ -152,12 +143,15 @@ def test_core_read_suite_authenticated_matches_anonymous_baseline(
         "format": "image/png",
         "transparent": True,
     }
-    baseline = anonymous.getmap(layers=[baseline_layer], **request).read()
+    baseline = anonymous.getmap(layers=[name_titled(anonymous.contents, baseline_title, "WMS layer")], **request).read()
     with _owslib_headers(headers):
+        protected_title = Features(lane_config.oaf_url, headers=headers).collection(
+            protected_layer_id
+        )["title"]
         authenticated = WebMapService(protected_url, version="1.3.0", headers=headers)
-        if protected_layer not in authenticated.contents:
-            protected_layer = next(iter(authenticated.contents))
-        actual = authenticated.getmap(layers=[protected_layer], **request).read()
+        actual = authenticated.getmap(
+            layers=[name_titled(authenticated.contents, protected_title, "WMS layer")], **request
+        ).read()
     assert _image_digest(actual) == _image_digest(baseline)
 
 
@@ -181,7 +175,7 @@ def test_core_read_suite_invalid_credential_returns_protocol_challenge(
             client = WebFeatureService(lane_config.wfs_url, version="2.0.0", headers=valid_headers)
             protected_types = {
                 name for name in set(client.contents) - set(anonymous.contents)
-                if name.split(":")[-1] == fixture.AUTHENTICATED_WFS_TYPE_LOCAL_NAME
+                if name == fixture.AUTHENTICATED_WFS_TYPE_NAME
             }
             assert len(protected_types) == 1, protected_types
             typename = protected_types.pop()

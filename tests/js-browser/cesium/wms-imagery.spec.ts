@@ -8,7 +8,7 @@ import {
   observeImageryRequests,
   successfulImageResponses,
 } from './support/cesium-harness.js';
-import { BASE_URL, SERVICE_NAME } from './support/constants.js';
+import { BASE_URL, POINT_LAYER_NAME, SERVICE_NAME } from './support/constants.js';
 
 const WMS_URL = `${BASE_URL}/rest/services/${SERVICE_NAME}/MapServer/WMS`;
 const RENDERED_PIXEL_THRESHOLD = 32;
@@ -28,7 +28,7 @@ test.describe('Cesium WMS imagery', () => {
     try {
       const viewer = await createViewer(page);
       const proxiedWmsUrl = WMS_URL.replace(new URL(WMS_URL).origin, viewer.proxyOrigin);
-      await page.evaluate((wmsUrl) => {
+      await page.evaluate(({ wmsUrl, pointLayerName }) => {
         const Cesium = (window as any).Cesium;
         const viewer = new Cesium.Viewer('cesiumContainer', {
           baseLayer: false,
@@ -53,7 +53,7 @@ test.describe('Cesium WMS imagery', () => {
         viewer.scene.globe.showGroundAtmosphere = false;
         const provider = new Cesium.WebMapServiceImageryProvider({
           url: wmsUrl,
-          layers: '2000',
+          layers: pointLayerName,
           parameters: {
             service: 'WMS',
             version: '1.3.0',
@@ -67,7 +67,7 @@ test.describe('Cesium WMS imagery', () => {
           destination: Cesium.Rectangle.fromDegrees(-122.45, 37.74, -122.38, 37.80),
         });
         (window as any).__cesiumViewer = viewer;
-      }, proxiedWmsUrl);
+      }, { wmsUrl: proxiedWmsUrl, pointLayerName: POINT_LAYER_NAME });
 
       await viewer.waitForTilesLoaded();
 

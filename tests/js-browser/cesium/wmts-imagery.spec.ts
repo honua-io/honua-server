@@ -7,7 +7,7 @@ import {
   observeImageryRequests,
   successfulImageResponses,
 } from './support/cesium-harness.js';
-import { BASE_URL, SERVICE_NAME } from './support/constants.js';
+import { BASE_URL, POINT_LAYER_NAME, SERVICE_NAME } from './support/constants.js';
 
 const WMTS_URL = `${BASE_URL}/rest/services/${SERVICE_NAME}/MapServer/WMTS`;
 const RENDERED_PIXEL_THRESHOLD = 32;
@@ -31,7 +31,7 @@ test.describe('Cesium WMTS imagery', () => {
     try {
       const viewer = await createViewer(page);
       const proxiedWmtsUrl = WMTS_URL.replace(new URL(WMTS_URL).origin, viewer.proxyOrigin);
-      await page.evaluate((wmtsUrl) => {
+      await page.evaluate(({ wmtsUrl, pointLayerName }) => {
         const Cesium = (window as any).Cesium;
         const viewer = new Cesium.Viewer('cesiumContainer', {
           baseLayer: false,
@@ -55,8 +55,8 @@ test.describe('Cesium WMTS imagery', () => {
         viewer.scene.globe.baseColor = Cesium.Color.BLACK;
         viewer.scene.globe.showGroundAtmosphere = false;
         const provider = new Cesium.WebMapTileServiceImageryProvider({
-          url: `${wmtsUrl}/2000/{Style}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png`,
-          layer: '2000',
+          url: `${wmtsUrl}/${encodeURIComponent(pointLayerName)}/{Style}/{TileMatrixSet}/{TileMatrix}/{TileRow}/{TileCol}.png`,
+          layer: pointLayerName,
           style: 'default',
           tileMatrixSetID: 'WebMercatorQuad',
           format: 'image/png',
@@ -67,7 +67,7 @@ test.describe('Cesium WMTS imagery', () => {
           destination: Cesium.Rectangle.fromDegrees(-122.45, 37.74, -122.38, 37.80),
         });
         (window as any).__cesiumViewer = viewer;
-      }, proxiedWmtsUrl);
+      }, { wmtsUrl: proxiedWmtsUrl, pointLayerName: POINT_LAYER_NAME });
 
       await viewer.waitForTilesLoaded();
 

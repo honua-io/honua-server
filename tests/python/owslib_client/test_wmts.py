@@ -24,6 +24,7 @@ import io
 import math
 import os
 import re
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 import pytest
 import requests
@@ -35,7 +36,7 @@ from shared import canonical_fixture as fx
 from shared.cert_auth import AUTHENTICATED_MODES, AuthCredentials, AuthMode
 from shared.cert_envelope import CertificationEvidenceCollector
 
-from .conftest import LaneConfig, Timer
+from .conftest import LaneConfig, Timer, name_titled
 from .transport import record_transport
 from .wmts_oracles import assert_fixture_pixels, assert_tile_denied, fixture_tile
 
@@ -59,14 +60,7 @@ def wmts(lane_config: LaneConfig) -> WebMapTileService:
 @pytest.fixture(scope="session")
 def wmts_layer(wmts: WebMapTileService, lane_config: LaneConfig) -> str:
     title = Features(lane_config.oaf_url).collection(lane_config.raster_layer_id)["title"]
-    for name, layer in wmts.contents.items():
-        if layer.title == title:
-            return name
-    pytest.fail(
-        f"WMTS advertises {list(wmts.contents)}, none of which is the configured raster layer "
-        f"{lane_config.raster_layer_id!r} (OGC API title {title!r})."
-    )
-    raise AssertionError("unreachable")
+    return name_titled(wmts.contents, title, "WMTS layer")
 
 
 def _metres_per_unit(crs: str) -> float:
@@ -226,6 +220,14 @@ def test_auth02_credential_grants_access(protected_wmts: WebMapTileService, auth
     )
 
 
+def _without_cache_generation(url: str) -> str:
+    """The template without its "g" cache-generation query, which every cached URL carries."""
+    parts = urlsplit(url)
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    assert [name for name, _ in query] == ["g"], url
+    return urlunsplit(parts._replace(query=""))
+
+
 @pytest.mark.parametrize("auth_mode", AUTHENTICATED_MODES, ids=lambda mode: mode.value)
 def test_protected_style_keeps_vector_tiles_on_protected_layer(
         base_url: str, auth_mode: AuthMode) -> None:
@@ -241,7 +243,9 @@ def test_protected_style_keeps_vector_tiles_on_protected_layer(
     assert set(style["sources"]) == {source_id}
     source = style["sources"][source_id]
     assert source["type"] == "vector"
-    assert source["tiles"] == [f"{base_url}/tiles/{layer}/{{z}}/{{x}}/{{y}}.mvt"]
+    assert [_without_cache_generation(url) for url in source["tiles"]] == [
+        f"{base_url}/tiles/{layer}/{{z}}/{{x}}/{{y}}.mvt"
+    ]
     assert len(style["layers"]) == 1
     circle = style["layers"][0]
     assert circle["id"] == f"layer-{layer}-circle"
