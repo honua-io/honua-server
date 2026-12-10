@@ -151,6 +151,20 @@ already-verified head), `ci.yml` runs every lane, Build & Format Check,
 .NET Foundation Tests and Python Integration Tests included. Pull requests still
 skip by path.
 
+## Routed full runs
+
+A merge range that changes only CI scripts (`scripts/ci/`) or Python tests (`tests/python/`)
+after a green full run does not need the whole matrix again. `full-ci-dispatch.yml`
+dispatches a routed run instead, titled `CI routed <base>..<head>`: it runs the
+lanes the range affects, chosen the same way as a trunk affected run, plus the
+gates that always run, and inherits the previous full run's verdict for every
+lane it skips. Its `routed-certification-receipt` artifact names the inherited
+run, the routed range and the skipped jobs. The selector certifies a routed run
+only with that receipt, and only when the range is still scripts and tests only,
+the inherited sha is itself certified by the run the receipt names, and every
+skipped certification lane is listed as inherited. A routed run without a
+receipt never certifies. The twice-daily scheduled full runs never route.
+
 ## Dev images
 
 `dev-image.yml` publishes `ghcr.io/honua-io/honua-server:dev-<sha7>` after each

@@ -13,6 +13,7 @@ import importlib.util
 import io
 import sys
 import unittest
+import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -23,6 +24,8 @@ MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
+from routed_certification import RECEIPT_ARTIFACT, RECEIPT_FILE, Receipt
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CI = ".github/workflows/ci.yml"
 REPOSITORY = "honua-io/honua-server"
@@ -31,6 +34,8 @@ REPOSITORY = "honua-io/honua-server"
 # lane contract is unchanged; CI Gate still covers this required server lane.
 RESOLVER_LANES = ["Build & Format Check", ".NET Foundation Tests", "Python Integration Tests",
                   "Test Suite Summary", "CI Gate"]
+INHERITED_LANES = frozenset({"Build & Format Check", "Python Integration Tests"})
+ARTIFACT_ID_OFFSET = 500000
 
 
 def sha(seed: str) -> str:
@@ -45,6 +50,8 @@ class Recording:
         self.runs: dict[str, list[dict]] = {s: [] for s in trunk}
         self.checks: dict[str, list[dict]] = {s: [] for s in trunk}
         self.calls: list[str] = []
+        self.receipts: dict[int, Receipt] = {}
+        self.ranges: dict[tuple[str, str], list[str]] = {}
         self._ids = iter(range(1000, 100000))
 
     def run(self, commit: str, *, event="workflow_dispatch", status="completed", conclusion="success",
@@ -61,6 +68,23 @@ class Recording:
 
     def retitle(self, commit: str, run_id: int, title: str) -> None:
         next(row for row in self.runs[commit] if row["id"] == run_id)["display_title"] = title
+
+    def routed(self, commit: str, inherited_sha: str, inherited_run: int, *, skipped=INHERITED_LANES,
+               paths=("tests/python/test_example.py", "scripts/ci/example.py"), receipt=True, **run) -> int:
+        run_id = self.run(commit, skipped=skipped, **run)
+        self.retitle(commit, run_id, f"CI routed {inherited_sha[:12]}..{commit[:12]}")
+        self.ranges[(inherited_sha, commit)] = list(paths)
+        if receipt:
+            self.receipts[run_id] = Receipt(run_id, commit, inherited_run, inherited_sha, sorted(paths), sorted(skipped))
+        return run_id
+
+    def download(self, path: str) -> bytes:
+        self.calls.append(path)
+        run_id = int(path.split("/")[-2]) - ARTIFACT_ID_OFFSET
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr(RECEIPT_FILE, self.receipts[run_id].to_json())
+        return archive.getvalue()
 
     def check(self, commit: str, run_id: int, name: str, conclusion: str, status="completed") -> None:
         self.checks[commit].append({
@@ -83,14 +107,22 @@ class Recording:
             rows = self.checks.get(base.split("/")[4], [])
             return {"total_count": len(rows), "check_runs": rows[(page - 1) * 100:page * 100]}
         if base.startswith(f"repos/{REPOSITORY}/compare/"):
-            commit = base.rsplit("/", 1)[1].split("...")[0]
+            commit, _, head = base.rsplit("/", 1)[1].partition("...")
+            if (commit, head) in self.ranges:
+                return {"status": "ahead", "files": [{"filename": name} for name in self.ranges[(commit, head)]]}
             return {"status": "ahead" if commit in self.trunk else "diverged"}
+        if base.startswith(f"repos/{REPOSITORY}/actions/runs/") and base.endswith("/artifacts"):
+            run_id = int(base.split("/")[5])
+            assert params["name"] == RECEIPT_ARTIFACT
+            rows = ([{"id": run_id + ARTIFACT_ID_OFFSET, "name": RECEIPT_ARTIFACT, "expired": False}]
+                    if run_id in self.receipts else [])
+            return {"total_count": len(rows), "artifacts": rows}
         raise AssertionError(f"unexpected read {path}")
 
 
 def choose(recording: Recording, **kwargs):
     log: list[str] = []
-    github = MODULE.GitHub(REPOSITORY, fetch=recording)
+    github = MODULE.GitHub(REPOSITORY, fetch=recording, download=recording.download)
     chosen, run = MODULE.select(github, branch="trunk", limit=kwargs.pop("limit", 100), workflow=CI,
                                 lanes=RESOLVER_LANES, log=log.append, **kwargs)
     return chosen, run, log
@@ -115,6 +147,91 @@ class LaneListTests(unittest.TestCase):
     def test_missing_declaration_refuses(self) -> None:
         with self.assertRaisesRegex(MODULE.SelectionError, "CERTIFICATION_LANE_JOBS"):
             MODULE.certification_lanes("env:\n  OTHER: x\njobs:\n  build:\n    name: Build\n")
+
+
+class RoutedRunTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.head, self.base = sha("a"), sha("b")
+        self.recording = Recording([self.head, self.base])
+        self.full_run = self.recording.run(self.base, event="schedule")
+
+    def test_routed_run_with_a_receipt_certifies_and_inherits_its_skipped_lanes(self) -> None:
+        routed = self.recording.routed(self.head, self.base, self.full_run)
+        chosen, run, _ = choose(self.recording, sha=self.head)
+        self.assertEqual((chosen, run["id"]), (self.head, routed))
+
+    def test_routed_run_without_a_receipt_never_certifies(self) -> None:
+        self.recording.routed(self.head, self.base, self.full_run, receipt=False)
+        with self.assertRaisesRegex(MODULE.SelectionError, f"no {RECEIPT_ARTIFACT} artifact"):
+            choose(self.recording, sha=self.head)
+        self.assertEqual(choose(self.recording)[0], self.base, "the walk falls back to the full run's sha")
+
+    def test_routed_run_without_a_receipt_does_not_certify_even_with_every_lane_green(self) -> None:
+        self.recording.routed(self.head, self.base, self.full_run, skipped=frozenset(), receipt=False)
+        with self.assertRaisesRegex(MODULE.SelectionError, "routed run .* does not certify"):
+            choose(self.recording, sha=self.head)
+
+    def test_a_skipped_lane_the_receipt_does_not_inherit_is_not_successful(self) -> None:
+        routed = self.recording.routed(self.head, self.base, self.full_run)
+        receipt = self.recording.receipts[routed]
+        self.recording.receipts[routed] = Receipt(routed, self.head, self.full_run, self.base,
+                                                  receipt.changed_paths, ["Build & Format Check"])
+        with self.assertRaisesRegex(MODULE.SelectionError, "Python Integration Tests=skipped"):
+            choose(self.recording, sha=self.head)
+
+    def test_a_failed_lane_is_never_inherited(self) -> None:
+        routed = self.recording.routed(self.head, self.base, self.full_run, skipped=frozenset(),
+                                       failed={"Python Integration Tests"})
+        self.recording.receipts[routed] = Receipt(routed, self.head, self.full_run, self.base,
+                                                  ["tests/python/a.py"], sorted(RESOLVER_LANES))
+        with self.assertRaisesRegex(MODULE.SelectionError, "Python Integration Tests=failure"):
+            choose(self.recording, sha=self.head)
+
+    def test_a_runtime_path_in_the_range_refuses_the_inheritance(self) -> None:
+        self.recording.routed(self.head, self.base, self.full_run,
+                              paths=("tests/python/a.py", "src/Honua.Server/Program.cs"))
+        with self.assertRaisesRegex(MODULE.SelectionError, "not a routable range"):
+            choose(self.recording, sha=self.head)
+
+    def test_an_uncertified_inherited_sha_refuses_the_inheritance(self) -> None:
+        self.recording.runs[self.base].clear()
+        red = self.recording.run(self.base, event="schedule", conclusion="failure")
+        self.recording.routed(self.head, self.base, red)
+        with self.assertRaisesRegex(MODULE.SelectionError, "inherited bbbbbbb is not certified"):
+            choose(self.recording, sha=self.head)
+
+    def test_the_receipt_must_name_the_deciding_run_of_the_inherited_sha(self) -> None:
+        newer = self.recording.run(self.base, updated="2026-10-04T06:00:00Z")
+        self.assertNotEqual(newer, self.full_run)
+        self.recording.routed(self.head, self.base, self.full_run)
+        with self.assertRaisesRegex(MODULE.SelectionError, f"inherited run {self.full_run} is not the deciding run"):
+            choose(self.recording, sha=self.head)
+
+    def test_a_receipt_for_another_run_is_refused(self) -> None:
+        routed = self.recording.routed(self.head, self.base, self.full_run)
+        receipt = self.recording.receipts[routed]
+        self.recording.receipts[routed] = Receipt(routed + 1, self.head, self.full_run, self.base,
+                                                  receipt.changed_paths, receipt.inherited_jobs)
+        with self.assertRaisesRegex(MODULE.SelectionError, "its receipt names run"):
+            choose(self.recording, sha=self.head)
+
+    def test_a_routed_run_may_inherit_from_a_certified_routed_run(self) -> None:
+        newest = sha("c")
+        recording = Recording([newest, self.head, self.base])
+        full_run = recording.run(self.base, event="schedule")
+        middle = recording.routed(self.head, self.base, full_run)
+        recording.routed(newest, self.head, middle)
+        self.assertEqual(choose(recording)[0], newest)
+
+    def test_candidates_sharing_a_chain_verify_each_receipt_once(self) -> None:
+        newest = sha("c")
+        recording = Recording([newest, self.head, self.base])
+        full_run = recording.run(self.base, event="schedule")
+        middle = recording.routed(self.head, self.base, full_run)
+        recording.routed(newest, self.head, full_run)
+        self.assertEqual(choose(recording)[0], self.head, "the newest names the wrong deciding run")
+        middle_receipt = [call for call in recording.calls if call.endswith(f"/{middle + ARTIFACT_ID_OFFSET}/zip")]
+        self.assertEqual(len(middle_receipt), 1)
 
 
 class SelectionTests(unittest.TestCase):

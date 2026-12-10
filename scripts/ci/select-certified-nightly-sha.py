@@ -19,6 +19,12 @@ Certification is judged the way the resolver judges it
 * every certification lane must have a check-run from THAT run whose latest attempt is
   `completed`/`success`, and the run's own conclusion must be `success`.
 
+A routed run (`CI routed ...`, routed_certification.py) runs only the lanes its routable
+range affects. It certifies only with its receipt artifact: the receipt must name this run and sha,
+the range from the inherited sha must still be routable, the inherited sha must itself be certified
+by exactly the run the receipt names, and a lane may be `skipped` here only when the receipt records
+it as inherited. A routed run without a receipt never certifies.
+
 The lane list is not declared here. It is `ci.yml`'s workflow-level `CERTIFICATION_LANE_JOBS`
 (job ids), resolved to the check-run names those jobs publish, so ci.yml and this selector
 cannot drift apart.
@@ -43,6 +49,8 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 import gh_api
+from routed_certification import (RECEIPT_ARTIFACT, Receipt, ReceiptError, changed_paths, is_routed_run,
+                                  read_archive, routable)
 from trailing_selection import AFFECTED_RUN_TITLE_PREFIX
 
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -52,6 +60,8 @@ LANES_VARIABLE = "CERTIFICATION_LANE_JOBS"
 # (certification/full-matrix-checks.yaml). merge_group and pull_request never certify.
 CERTIFYING_EVENTS = frozenset({"schedule", "workflow_dispatch"})
 REPORT_LIMIT = 10
+# Routed runs inherit from the previous full verdict; the twice-daily full run ends every chain sooner.
+MAX_INHERITANCE_DEPTH = 50
 
 
 class SelectionError(RuntimeError):
@@ -118,12 +128,19 @@ def gh_json(path: str) -> object:
     return gh_api.get_json(path, SelectionError)
 
 
-class GitHub:
-    """The three reads the selection needs. Tests substitute a recorded `fetch`."""
+def gh_bytes(path: str) -> bytes:
+    return gh_api.get_bytes(path, SelectionError)
 
-    def __init__(self, repository: str, fetch: Callable[[str], object] = gh_json) -> None:
+
+class GitHub:
+    """The reads the selection needs. Tests substitute a recorded `fetch` and `download`."""
+
+    def __init__(self, repository: str, fetch: Callable[[str], object] = gh_json,
+                 download: Callable[[str], bytes] = gh_bytes) -> None:
         self.repository = repository
         self.fetch = fetch
+        self.download = download
+        self.verdicts: dict[str, tuple[bool, str, dict | None]] = {}
 
     def pages(self, path: str, key: str | None = None) -> Iterator[dict]:
         return gh_api.Listing(self.fetch, SelectionError).pages(path, key)
@@ -148,6 +165,19 @@ class GitHub:
     def check_runs(self, sha: str) -> list[dict]:
         return list(self.pages(f"repos/{self.repository}/commits/{sha}/check-runs", "check_runs"))
 
+    def comparison(self, base: str, head: str) -> dict:
+        result = self.fetch(f"repos/{self.repository}/compare/{base}...{head}")
+        return result if isinstance(result, dict) else {}
+
+    def receipt(self, run_id: str) -> Receipt | None:
+        listing = self.fetch(f"repos/{self.repository}/actions/runs/{run_id}/artifacts?name={RECEIPT_ARTIFACT}")
+        artifacts = [artifact for artifact in (listing.get("artifacts") or [] if isinstance(listing, dict) else [])
+                     if artifact.get("name") == RECEIPT_ARTIFACT and not artifact.get("expired")]
+        if not artifacts:
+            return None
+        newest = max(artifacts, key=lambda artifact: int(artifact.get("id") or 0))
+        return read_archive(self.download(f"repos/{self.repository}/actions/artifacts/{newest['id']}/zip"))
+
 
 def _run_marker(run: dict) -> tuple[str, int]:
     try:
@@ -165,8 +195,46 @@ def _attempt_marker(check: dict) -> tuple[int, str]:
     return check_id, str(check.get("started_at") or check.get("completed_at") or "")
 
 
-def certify(github: GitHub, sha: str, workflow: str, lanes: Iterable[str]) -> tuple[bool, str, dict | None]:
-    """(certified, why, deciding run) for one sha, by the resolver's full-matrix rule."""
+def inherited_lanes(github: GitHub, sha: str, run: dict, workflow: str, lanes: list[str], depth: int) -> set[str]:
+    """The lanes a routed run may leave skipped, after re-verifying every claim of its receipt."""
+    if depth >= MAX_INHERITANCE_DEPTH:
+        raise ReceiptError(f"its inheritance chain is longer than {MAX_INHERITANCE_DEPTH} runs")
+    run_id = str(run.get("id") or "")
+    receipt = github.receipt(run_id)
+    if receipt is None:
+        raise ReceiptError(f"it has no {RECEIPT_ARTIFACT} artifact")
+    if str(receipt.run_id) != run_id or receipt.head_sha != sha:
+        raise ReceiptError(f"its receipt names run {receipt.run_id} at {receipt.head_sha[:12]}")
+    if not routable(changed_paths(github.comparison(receipt.inherited_sha, sha))):
+        raise ReceiptError(f"{receipt.inherited_sha[:12]}..{sha[:12]} is not a routable range")
+    certified, why, deciding = certify(github, receipt.inherited_sha, workflow, lanes, depth + 1)
+    if not certified:
+        raise ReceiptError(f"inherited {receipt.inherited_sha[:7]} is not certified: {why}")
+    if str((deciding or {}).get("id")) != str(receipt.inherited_run_id):
+        raise ReceiptError(f"inherited run {receipt.inherited_run_id} is not the deciding run "
+                           f"{(deciding or {}).get('id')} of {receipt.inherited_sha[:7]}")
+    return {lane for lane in lanes if lane in receipt.inherited_jobs}
+
+
+def lane_passed(check: dict, inherited: bool) -> bool:
+    if check.get("status") != "completed":
+        return False
+    return check.get("conclusion") == "success" or (inherited and check.get("conclusion") == "skipped")
+
+
+def certify(github: GitHub, sha: str, workflow: str, lanes: Iterable[str],
+            depth: int = 0) -> tuple[bool, str, dict | None]:
+    """(certified, why, deciding run) for one sha, by the resolver's full-matrix rule.
+
+    Verdicts are remembered per sha, so candidates sharing an inheritance chain walk it once. A chain
+    cut short by the depth limit only ever turns a later verdict on that sha into a refusal.
+    """
+    if sha not in github.verdicts:
+        github.verdicts[sha] = _certify(github, sha, workflow, list(lanes), depth)
+    return github.verdicts[sha]
+
+
+def _certify(github: GitHub, sha: str, workflow: str, lanes: list[str], depth: int) -> tuple[bool, str, dict | None]:
     candidates = [
         run for run in github.runs(sha, workflow)
         if str(run.get("path", "")) == workflow and str(run.get("event", "")) in CERTIFYING_EVENTS
@@ -191,12 +259,17 @@ def certify(github: GitHub, sha: str, workflow: str, lanes: Iterable[str]) -> tu
             latest[name] = check
 
     required = list(lanes)
+    inherited: set[str] = set()
+    if is_routed_run(run):
+        try:
+            inherited = inherited_lanes(github, sha, run, workflow, required, depth)
+        except ReceiptError as exc:
+            return False, f"{workflow} routed run {run_id} does not certify: {exc}", run
     missing = [lane for lane in required if lane not in latest]
     unsuccessful = [
         f"{lane}={latest[lane].get('conclusion') or latest[lane].get('status')}"
         for lane in required
-        if lane in latest and (latest[lane].get("status") != "completed"
-                               or latest[lane].get("conclusion") != "success")
+        if lane in latest and not lane_passed(latest[lane], lane in inherited)
     ]
     problems = []
     if missing:

@@ -44,13 +44,14 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            // Affected runs verify a range selectively, and a cancelled or skipped full run was
-            // superseded; neither says whether trunk is red.
+            // Affected runs verify a range selectively, and a cancelled or skipped full or routed run was
+            // superseded; neither says whether trunk is red. A routed run carries a full verdict.
             const { data } = await github.rest.actions.listWorkflowRuns({
               ...context.repo, workflow_id: 'ci.yml', branch: 'trunk', status: 'completed', per_page: 50 });
             const verdicts = ['success', 'failure', 'timed_out'];
             const newest = data.workflow_runs.find(run =>
-              run.display_title.startsWith('CI full') && verdicts.includes(run.conclusion));
+              ['CI full', 'CI routed '].some(prefix => run.display_title.startsWith(prefix))
+              && verdicts.includes(run.conclusion));
             core.setOutput('conclusion', newest?.conclusion ?? 'unknown');
             core.setOutput('url', newest?.html_url ?? '');
       - name: Create repository-scoped bot token

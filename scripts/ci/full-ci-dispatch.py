@@ -11,6 +11,13 @@ is pending, and a newer dispatch replaces the pending one before it starts. A bu
 therefore starts at most two full runs (the one already running and one at the newest head), and
 continuous merging starts at most one full run per full-run duration plus one. This script never
 dispatches while a full run at trunk head is active, so it does not churn the pending slot either.
+A routed run uses its own `-routed` group, so it neither queues behind nor replaces a full run.
+
+When every path changed since the newest finished full (or routed) run is a CI script or a Python test
+and that run succeeded, the dispatch is routed instead (routed_certification.py): ci.yml runs the
+affected lanes since that run's head, as a trunk affected run would, plus the always-run gates, and
+inherits that run's verdict for the lanes it skips. Any other range, a red previous verdict, or a
+failure to read the history dispatches the full matrix. ci.yml's twice-daily scheduled runs stay full.
 
 `--covered-base SHA` prints the head of the newest earlier full run that is an ancestor of SHA, so
 a full run can name the commit range it covers.
@@ -30,9 +37,9 @@ from typing import Callable
 from urllib.parse import urlencode
 
 import gh_api
+from routed_certification import CERTIFYING_TITLE_PREFIXES, changed_paths, routable
 
 FULL_EVENTS = frozenset({"schedule", "workflow_dispatch"})
-FULL_TITLE_PREFIX = "CI full"
 # Lifecycle order: a run that advances between two listings is still caught by a later one.
 ACTIVE_STATUSES = ("requested", "waiting", "pending", "queued", "in_progress")
 # A full run lands at least daily (the ci.yml backstop), so a covered base is within this window.
@@ -50,7 +57,7 @@ def parse_time(value: str) -> dt.datetime:
 def is_full_run(run: dict, branch: str) -> bool:
     return (run.get("head_branch") == branch
             and run.get("event") in FULL_EVENTS
-            and str(run.get("display_title", "")).startswith(FULL_TITLE_PREFIX))
+            and str(run.get("display_title", "")).startswith(CERTIFYING_TITLE_PREFIXES))
 
 
 @dataclass(frozen=True)
@@ -96,14 +103,42 @@ def decide(snapshot: Snapshot, policy: Policy = Policy()) -> tuple[bool, str]:
     return True, f"no full run is active and trunk head {head[:12]} has no full result"
 
 
+def finished_full_runs(runs: list[dict], head: str, branch: str) -> list[dict]:
+    """Finished full runs at heads other than `head`, newest first."""
+    return sorted((run for run in runs
+                   if is_full_run(run, branch) and run.get("status") == "completed"
+                   and run.get("conclusion") not in (None, "cancelled")
+                   and run.get("head_sha") and run.get("head_sha") != head),
+                  key=lambda run: parse_time(run["created_at"]), reverse=True)
+
+
 def finished_full_heads(runs: list[dict], head: str, branch: str) -> list[str]:
     """Heads of finished full runs other than `head`, newest first."""
-    earlier = sorted((run for run in runs
-                      if is_full_run(run, branch) and run.get("status") == "completed"
-                      and run.get("conclusion") not in (None, "cancelled")
-                      and run.get("head_sha") and run.get("head_sha") != head),
-                     key=lambda run: parse_time(run["created_at"]), reverse=True)
-    return [run["head_sha"] for run in earlier]
+    return [run["head_sha"] for run in finished_full_runs(runs, head, branch)]
+
+
+@dataclass(frozen=True)
+class Routing:
+    """Verify only what changed since `base` and inherit run `run_id`'s verdict for the rest."""
+    base: str
+    run_id: int
+    head: str
+
+    def inputs(self) -> dict[str, str]:
+        return {"selective_base": self.base, "inherit_verdict_from": str(self.run_id),
+                "merge_train_nonce": f"{self.base[:12]}..{self.head[:12]}"}
+
+
+def route(runs: list[dict], head: str, branch: str, compare: Callable[[str, str], dict]) -> Routing | None:
+    """A routing over the newest finished full run on `head`'s history when it succeeded and only routable paths changed."""
+    for run in finished_full_runs(runs, head, branch):
+        comparison = compare(run["head_sha"], head)
+        if comparison.get("status") != "ahead":
+            continue
+        if run.get("conclusion") != "success" or not routable(changed_paths(comparison)):
+            return None
+        return Routing(run["head_sha"], int(run["id"]), head)
+    return None
 
 
 def covered_base(candidates: list[str], head: str, is_ancestor: Callable[[str, str], bool]) -> str:
@@ -157,9 +192,21 @@ class RunHistory:
         return self.runs(created=f">={moment.astimezone(dt.timezone.utc):%Y-%m-%dT%H:%M:%SZ}")
 
 
-def dispatch_once(target: Target) -> None:
+def routing_for(target: Target, head: str) -> Routing | None:
+    """The routing for `head`, or None (full matrix) when the history cannot be read."""
+    since = dt.datetime.now(dt.timezone.utc) - COVERED_BASE_LOOKBACK
+    try:
+        runs = RunHistory(gh_json, target).since(since)
+        return route(runs, head, target.branch,
+                     lambda base, tip: gh_json(f"repos/{target.repository}/compare/{base}...{tip}"))
+    except DispatchError as exc:
+        print(f"::warning::cannot read the routing evidence ({exc}); dispatching the full matrix", file=sys.stderr)
+        return None
+
+
+def dispatch_once(target: Target, routing: Routing | None = None) -> None:
     """POST the dispatch exactly once: a retry GitHub had already accepted would queue a second full run."""
-    body = {"ref": target.branch, "inputs": {"full_ci": "true"}}
+    body = {"ref": target.branch, "inputs": routing.inputs() if routing else {"full_ci": "true"}}
     result = gh_api.gh_api([f"repos/{target.repository}/actions/workflows/{target.workflow}/dispatches",
                             "--method", "POST", "--input", "-"], json.dumps(body))
     if result.returncode != 0:
@@ -217,16 +264,21 @@ def main(argv: list[str] | None = None) -> int:
     if not dispatch:
         print(f"::notice::no dispatch: {reason}")
         return 0
+    routing = routing_for(target, head)
+    scope = (f"routed over {routing.base[:12]}..{head[:12]}, inheriting run {routing.run_id},"
+             if routing else "full")
+    if routing:
+        reason = f"trunk head {head[:12]} has no full or routed result; a routed run has its own concurrency group"
     if args.dry_run:
-        print(f"::notice::dry run, would dispatch full {target.workflow} on {target.branch}: {reason}")
+        print(f"::notice::dry run, would dispatch {scope} {target.workflow} on {target.branch}: {reason}")
         return 0
-    dispatch_once(target)
+    dispatch_once(target, routing)
     run = wait_for_new_run(target, {run.get("id") for run in runs})
     if run is None:
         # Red, so a possible duplicate dispatch by the next serialized run is visible.
-        print(f"::error::dispatched full {target.workflow} on {target.branch} but the run is not listed after 180 s")
+        print(f"::error::dispatched {scope} {target.workflow} on {target.branch} but the run is not listed after 180 s")
         return 1
-    print(f"::notice::dispatched full {target.workflow} run {run.get('id')} on {target.branch}: {reason}")
+    print(f"::notice::dispatched {scope} {target.workflow} run {run.get('id')} on {target.branch}: {reason}")
     return 0
 
 

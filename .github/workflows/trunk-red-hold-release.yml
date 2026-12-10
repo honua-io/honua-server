@@ -24,7 +24,8 @@ jobs:
       && github.event.workflow_run.head_branch == 'trunk'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
-      && startsWith(github.event.workflow_run.display_title, 'CI full')
+      && (startsWith(github.event.workflow_run.display_title, 'CI full')
+        || startsWith(github.event.workflow_run.display_title, 'CI routed '))
     runs-on: ubuntu-latest
     # A label removed with the Actions token starts no workflow, so the bot removes it.
     environment: bot-app

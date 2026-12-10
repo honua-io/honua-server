@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI ${{ github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
+run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
 
 on:
   schedule:
@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         default: ''
+      inherit_verdict_from:
+        description: 'Routed full run (full-ci-dispatch.yml): id of the finished full run at selective_base whose verdict the lanes this run skips inherit. selective_base is not refreshed. Empty = not routed.'
+        required: false
+        type: string
+        default: ''
       console_image:
         description: 'Optional honua-console image tag for the quickstart Console compose smoke. Defaults to repository variable HONUA_CONSOLE_IMAGE when set.'
         required: false
@@ -48,8 +53,9 @@ concurrency:
   # always reaches a terminal result for the fleet lander's red/green brake.
   # Selective runs (selective_base set, from trunk-affected.yml or the lander)
   # queue in their own group, so a burst of merges can only replace a pending
-  # selective run, never a pending scheduled full run.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.selective_base && '-affected' || '' }}
+  # selective run, never a pending scheduled full run. Routed full runs queue in a third group, so
+  # they neither wait behind a running full matrix nor replace a pending affected run.
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.inherit_verdict_from && '-routed' || inputs.selective_base && '-affected' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
 
 env:
@@ -376,6 +382,7 @@ jobs:
         env:
           SELECTIVE_BASE: ${{ inputs.selective_base }}
           FULL_CI_INPUT: ${{ inputs.full_ci }}
+          PINNED_BASE: ${{ inputs.inherit_verdict_from && '--pinned' || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -398,10 +405,10 @@ jobs:
             # the full trunk range below.
             git fetch --no-tags origin trunk
             if git cat-file -e "${SELECTIVE_BASE}^{commit}" 2>/dev/null; then
-              python3 scripts/ci/resolve-trailing-base.py "${SELECTIVE_BASE}" "${GITHUB_SHA}"
+              python3 scripts/ci/resolve-trailing-base.py "${SELECTIVE_BASE}" "${GITHUB_SHA}" ${PINNED_BASE}
             else
               # The admission helper defers unknown history and cancels before fanout.
-              python3 scripts/ci/resolve-trailing-base.py "${SELECTIVE_BASE}" "${GITHUB_SHA}"
+              python3 scripts/ci/resolve-trailing-base.py "${SELECTIVE_BASE}" "${GITHUB_SHA}" ${PINNED_BASE}
             fi
           else
             git fetch --no-tags origin trunk
@@ -3903,6 +3910,10 @@ jobs:
     needs: [pr-template-check, pr-readiness, changes, targeted-shards, ci-router-validation, build, protocol-profiles, runtime-proofs, format, test-all, aot-build, js-integration-tests, esri-leaflet-browser-tests, maplibre-compat, mcp-certification, core-package-compatibility, postgres-compat, docker-build, quickstart-console-smoke, store-image-proofs, geoparquet-interop, geoarrow-interop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # actions: read lets a routed run list its own skipped jobs for the receipt below.
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Check required job results
         env:
@@ -3951,3 +3962,38 @@ jobs:
             exit 1
           fi
           echo "All required CI jobs passed."
+
+      # A routed run (full-ci-dispatch.yml) certifies only with this receipt, written once the gate
+      # passes: the inherited full run, the routed range and the jobs this run skipped, which keep
+      # the inherited verdict. The nightly selector verifies every claim again.
+      - if: inputs.inherit_verdict_from
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Record the inherited verdict
+        if: inputs.inherit_verdict_from
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUTED_BASE: ${{ needs.changes.outputs.selective_base }}
+          INHERITED_RUN: ${{ inputs.inherit_verdict_from }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/routed_certification.py write \
+            --repository "${GITHUB_REPOSITORY}" --run-id "${GITHUB_RUN_ID}" --attempt "${GITHUB_RUN_ATTEMPT}" \
+            --base "${ROUTED_BASE}" --head "${GITHUB_SHA}" --inherited-run "${INHERITED_RUN}" \
+            --output "${RUNNER_TEMP}/receipt/routed-certification-receipt.json"
+          {
+            echo '```json'
+            cat "${RUNNER_TEMP}/receipt/routed-certification-receipt.json"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - if: inputs.inherit_verdict_from
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: routed-certification-receipt
+          path: ${{ runner.temp }}/receipt/routed-certification-receipt.json
+          if-no-files-found: error
+          retention-days: 90

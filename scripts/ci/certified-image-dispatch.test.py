@@ -113,8 +113,10 @@ class WorkflowTests(unittest.TestCase):
         for clause in ("github.event.workflow_run.conclusion == 'success'",
                        "github.event.workflow_run.head_branch == 'trunk'",
                        "github.event.workflow_run.head_repository.full_name == github.repository",
-                       "startsWith(github.event.workflow_run.display_title, 'CI full')"):
+                       "startsWith(github.event.workflow_run.display_title, 'CI full')",
+                       "startsWith(github.event.workflow_run.display_title, 'CI routed ')"):
             self.assertIn(clause, condition)
+        self.assertNotIn("CI affected", condition)
 
     def test_least_privilege(self):
         self.assertEqual(self.workflow["permissions"], {})

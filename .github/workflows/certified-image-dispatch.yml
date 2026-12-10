@@ -19,14 +19,16 @@ concurrency:
 jobs:
   dispatch:
     name: Dispatch the ECS-only image build
-    # Full runs only: affected runs ("CI affected ...") verify a range selectively and never certify.
+    # Full and routed runs only: affected runs ("CI affected ...") verify a range selectively and never
+    # certify. A routed run ("CI routed ...") certifies with its receipt, which the nightly re-checks.
     if: >-
       github.repository == 'honua-io/honua-server'
       && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.head_branch == 'trunk'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
-      && startsWith(github.event.workflow_run.display_title, 'CI full')
+      && (startsWith(github.event.workflow_run.display_title, 'CI full')
+        || startsWith(github.event.workflow_run.display_title, 'CI routed '))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
