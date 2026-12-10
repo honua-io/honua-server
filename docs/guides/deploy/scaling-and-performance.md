@@ -88,12 +88,14 @@ Paired Arm64 container benchmarks across the Launch Stack `Small` and `Medium` t
 - Disabling DATAS (`DOTNET_GCDynamicAdaptationMode=0`) increased Medium RSS by ~43% (~870 MiB vs ~606 MiB) with no latency or throughput gain.
 - Setting `DOTNET_GCHeapHardLimitPercent=3C` (60%) produced deltas within pair-to-pair noise and did not outperform the runtime defaults.
 
-Collector threads are not pinned to CPUs (`System.GC.NoAffinitize` is set in the published runtime configuration). The runtime default pins one collector thread per heap to the host's first CPUs; in a container whose CPU limit is below the host's core count, every .NET process on the host picks the same cores, and a collection can wait there while all request threads are suspended. On a shared 64-core host with a 4-CPU limit and 50 clients this showed as every in-flight request stalling together for 1–3 seconds; with pinning off there were none, at the same throughput. On a dedicated host where the server owns its cores, `DOTNET_GCNoAffinitize=0` restores pinning.
+Collector threads are not pinned to CPUs: the published runtime configuration sets `System.GC.NoAffinitize`. By default Server GC pins one collector thread per heap to the first CPUs available to the process, which under a CPU quota (`docker --cpus`, ECS CPU units) are the host's CPUs 0..n-1. Every Server GC process on the host that keeps pinning on picks the same cores, and a collection can wait there while all request threads are suspended. On a shared 64-core host with a 4-CPU quota and 50 clients this showed as every in-flight request stalling together for 1–3 seconds; with pinning off there were none, at the same throughput. The benchmarks above were run before this setting, with pinning on.
 
-Leave both variables unset for standard deployments. When a specialized workload requires explicit overrides, set them on the container environment (for example in the ECS task definition). Note that .NET parses `DOTNET_GCHeapHardLimitPercent` in hexadecimal (`3C` = 60%, `4B` = 75%):
+Where the server owns its cores (a dedicated host, `--cpuset-cpus`, or the Kubernetes static CPU manager), `DOTNET_GCNoAffinitize=0` restores pinning. `DOTNET_GCHeapAffinitizeMask` and `DOTNET_GCHeapAffinitizeRanges` have no effect unless pinning is restored that way.
+
+Leave `DOTNET_GCDynamicAdaptationMode` and `DOTNET_GCHeapHardLimitPercent` unset for standard deployments. When a specialized workload requires explicit overrides, set them on the container environment (for example in the ECS task definition). Note that .NET parses `DOTNET_GCHeapHardLimitPercent` in hexadecimal (`3C` = 60%, `4B` = 75%):
 
 ```bash
-# Optional overrides; leave unset to use the measured .NET 11 runtime defaults
+# Optional overrides; leave unset to use the measured defaults
 # DOTNET_GCDynamicAdaptationMode=1
 # DOTNET_GCHeapHardLimitPercent=4B  # hexadecimal: 0x4B = 75%
 ```
