@@ -33,6 +33,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private static readonly ConcurrentDictionary<string, OverBudgetViewport> OverBudgetViewports = new(StringComparer.Ordinal);
 
+    // Both dictionaries live for the process. Sources come and go, so past this many entries the
+    // expired ones are dropped, and everything is dropped if that is not enough: an entry only
+    // saves a catalog probe or one over-budget scan.
+    internal const int MaxRememberedSources = 4096;
+
+    internal static void DropExpired<T>(
+        ConcurrentDictionary<string, T> remembered, Func<T, long> rememberedAt, TimeSpan lifetime)
+    {
+        if (remembered.Count <= MaxRememberedSources)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        foreach (var entry in remembered)
+        {
+            if (now - rememberedAt(entry.Value) >= lifetime.TotalMilliseconds)
+            {
+                remembered.TryRemove(entry);
+            }
+        }
+
+        if (remembered.Count > MaxRememberedSources)
+        {
+            remembered.Clear();
+        }
+    }
+
     private readonly record struct OverBudgetViewport
     {
         public required double Area { get; init; }
@@ -95,6 +123,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             (_, known) => now - known.SeenAt < OverBudgetLifetime.TotalMilliseconds && known.Area < seen.Area
                 ? known with { SeenAt = now }
                 : seen);
+        DropExpired(OverBudgetViewports, static known => known.SeenAt, OverBudgetLifetime);
     }
 
     // Returns null when the caller must read the page and count separately.
@@ -162,6 +191,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         command.Parameters.AddWithValue(_mapping.PrimaryKeyColumn);
         var hasUniqueKey = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
         KeyIndexProbes[key] = new KeyIndexProbe { HasUniqueKey = hasUniqueKey, CheckedAt = now };
+        DropExpired(KeyIndexProbes, static known => known.CheckedAt, KeyIndexProbeLifetime);
         return hasUniqueKey;
     }
 
