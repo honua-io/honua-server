@@ -193,6 +193,17 @@ done
 echo "[OK] malformed digests block candidate image evidence"
 
 echo
+echo "Validating: a dev image is never a release candidate"
+if "$GEN" "${COMMON_ARGS[@]}" --image-tag "dev-deadbee" \
+    --image-digest "sha256:1111111111111111111111111111111111111111111111111111111111111111" \
+    --output "$WORKDIR/manifest-dev-image.json" >/dev/null 2>&1; then
+  echo "[ERROR] a dev-* image tag was accepted as the release candidate" >&2; exit 1
+fi
+[[ ! -e "$WORKDIR/manifest-dev-image.json" ]] \
+  || { echo "[ERROR] a manifest was written for a dev-* image tag" >&2; exit 1; }
+echo "[OK] dev-* image tags are refused"
+
+echo
 echo "Validating: output is deterministic for identical inputs"
 "$GEN" "${COMMON_ARGS[@]}" \
   --image-tag "rc-honua-test-rc-deadbee" \

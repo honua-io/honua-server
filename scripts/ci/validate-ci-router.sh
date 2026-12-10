@@ -78,6 +78,7 @@ if [[ -n "${PYTHON_BIN}" ]]; then
   run_fixture scripts/ci/fixtures/validate-trunk-signal-watchdog.py "${PYTHON_BIN}" scripts/ci/fixtures/validate-trunk-signal-watchdog.py
   run_fixture full-ci-dispatch "${PYTHON_BIN}" scripts/ci/full-ci-dispatch.test.py
   run_fixture certified-image-dispatch "${PYTHON_BIN}" scripts/ci/certified-image-dispatch.test.py
+  run_fixture prune-dev-images "${PYTHON_BIN}" scripts/ci/prune-dev-images.test.py
   run_fixture cite-nightly-outcome "${PYTHON_BIN}" scripts/ci/cite-nightly-outcome.test.py
   run_fixture cite-receipt "${PYTHON_BIN}" scripts/ci/cite-receipt.test.py
   run_fixture protocol-change-proofs "${PYTHON_BIN}" scripts/ci/protocol_change_proofs.test.py

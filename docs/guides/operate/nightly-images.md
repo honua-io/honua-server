@@ -150,3 +150,13 @@ shard router resolves `run_all` (including an empty re-dispatch at an
 already-verified head), `ci.yml` runs every lane, Build & Format Check,
 .NET Foundation Tests and Python Integration Tests included. Pull requests still
 skip by path.
+
+## Dev images
+
+`dev-image.yml` publishes `ghcr.io/honua-io/honua-server:dev-<sha7>` after each
+green trunk affected run, so the dev stack follows trunk without waiting for
+certification. It is the default AOT PostGIS-only image for amd64 and arm64,
+boundary-verified and smoke-tested, versioned `<base>-dev.g<sha7>`, with no
+release attestations. Dev images are never candidates: the immutable-tag guard
+and the release manifest builder refuse `dev-*` tags. Dev images older than
+seven days are pruned daily, and the newest one is always kept.

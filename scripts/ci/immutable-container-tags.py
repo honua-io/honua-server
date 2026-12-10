@@ -9,6 +9,9 @@ from xml.etree import ElementTree
 
 VERSION_LABEL = 'org.opencontainers.image.version'
 REVISION_LABEL = 'org.opencontainers.image.revision'
+# dev-<sha7> images (dev-image.yml) follow every green trunk merge for the dev stack. They are never
+# candidates: no nightly, candidate, prove or publish step may name, preserve or move such a tag.
+DEV_TAG_PREFIX = 'dev-'
 
 
 class ReleaseVersionMismatch(ValueError):
@@ -61,6 +64,16 @@ def existing(reference, release_version, *, revision=''):
     return digest
 
 
+def is_dev_tag(reference):
+    return reference.rsplit(':', 1)[-1].startswith(DEV_TAG_PREFIX)
+
+
+def refuse_dev_tags(references):
+    dev = [reference for reference in references if is_dev_tag(reference)]
+    if dev:
+        raise ValueError(f'dev images are never release candidates: {", ".join(dev)}')
+
+
 def is_immutable(reference, sha):
     tag = reference.rsplit(':', 1)[-1]
     return bool(re.search(rf'(?:^|-)(?:{sha}|{sha[:7]})(?:$|-)', tag))
@@ -68,8 +81,9 @@ def is_immutable(reference, sha):
 
 def filter_tags(tags, sha, release_version):
     # Finish every check before emitting any destination to a downstream publisher.
-    return [tag for tag in dict.fromkeys(tag.strip() for tag in tags if tag.strip())
-            if not is_immutable(tag, sha) or not existing(tag, release_version)]
+    requested = list(dict.fromkeys(tag.strip() for tag in tags if tag.strip()))
+    refuse_dev_tags(requested)
+    return [tag for tag in requested if not is_immutable(tag, sha) or not existing(tag, release_version)]
 
 
 def supports_full_variant(sha):
@@ -188,6 +202,7 @@ def main():
         if args.already_imaged:
             report_publication(args)
         elif args.tag:
+            refuse_dev_tags([args.tag])
             if not is_immutable(args.tag, args.sha):
                 raise ValueError('Expected a per-SHA tag')
             print(existing(args.tag, args.release_version,
