@@ -92,6 +92,14 @@
         "docker/client-compat/pystac/",
         "tests/python/stac_client/"
       ]
+    },
+    "rustgis": {
+      "client_lane": "desktop-rustgis",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/rustgis/",
+        "tests/python/rustgis_client/"
+      ]
     }
   },
   "shared_paths": [

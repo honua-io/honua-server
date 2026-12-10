@@ -16,7 +16,7 @@
 
 import { describe, it, expect, beforeAll } from 'vitest';
 import { FeatureServerClient, assertGeoServicesError } from '../shared/client';
-import { VALID_ESRI_FIELD_TYPES, VALID_ESRI_GEOMETRY_TYPES } from '../shared/constants';
+import { VALID_GSR_FIELD_TYPES, VALID_ESRI_GEOMETRY_TYPES } from '../shared/constants';
 
 // =============================================================================
 // Test Setup
@@ -204,7 +204,7 @@ describe('Layer Metadata', () => {
 
       const fields = response.data.fields || [];
       for (const field of fields) {
-        expect(VALID_ESRI_FIELD_TYPES).toContain(field.type);
+        expect(VALID_GSR_FIELD_TYPES).toContain(field.type);
       }
     });
 

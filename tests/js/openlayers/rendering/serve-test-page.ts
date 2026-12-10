@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 const PORT = parseInt(process.env.OL_TEST_PAGE_PORT ?? '9876', 10);
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const NODE_MODULES = resolve(ROOT, '..', '..', 'node_modules');
-const API_PROXY_PREFIXES = ['/ogc/', '/api/', '/tiles/'];
+const API_PROXY_PREFIXES = ['/ogc/', '/api/', '/tiles/', '/rest/'];
+const TEST_PAGES = new Set(['test-page.html', 'gsr-test-page.html']);
 const PROXY_ORIGIN = `http://localhost:${PORT}`;
 
 const MIME: Record<string, string> = {
@@ -79,9 +80,9 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // Serve test-page.html at root
-  if (pathname === '/' || pathname === '/test-page.html') {
-    const content = tryRead(resolve(ROOT, 'test-page.html'));
+  const pageName = pathname === '/' ? 'test-page.html' : pathname.slice(1);
+  if (TEST_PAGES.has(pageName)) {
+    const content = tryRead(resolve(ROOT, pageName));
     if (content) {
       res.writeHead(200, { 'Content-Type': 'text/html' });
       res.end(content);

@@ -5,7 +5,7 @@
  * and other constants used in matrix testing.
  */
 
-import esriFieldTypes from './esri-field-types.json';
+import gsrFieldTypes from './gsr-field-types.json';
 
 // =============================================================================
 // Spatial Relationships
@@ -81,15 +81,15 @@ export const ALL_GEOMETRY_METHODS = [
 ] as const;
 
 // =============================================================================
-// Esri Field Types
+// GSR Field Types
 // =============================================================================
 
 /**
- * Esri field types a GeoServices client must accept in layer field metadata. The list lives in
- * esri-field-types.json so the .NET GeoServicesFieldTypeClientContractTests (which run on every PR)
+ * GSR field types a GeoServices client must accept in layer field metadata. The list lives in
+ * gsr-field-types.json so the .NET GeoServicesFieldTypeClientContractTests (which run on every PR)
  * hold the server's advertised field types to the same contract this suite enforces.
  */
-export const VALID_ESRI_FIELD_TYPES: readonly string[] = esriFieldTypes.fieldTypes;
+export const VALID_GSR_FIELD_TYPES: readonly string[] = gsrFieldTypes.fieldTypes;
 
 // =============================================================================
 // Esri Geometry Types

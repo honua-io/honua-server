@@ -183,14 +183,14 @@ public sealed class GeoservicesCredentialResolutionTests
     }
 
     [UnitTest]
-    public void ValidateQueuedCredentialRequest_WithInlineArcGisTokenAndAvailableSecretStore_ReturnsSuccess()
+    public void ValidateQueuedCredentialRequest_WithInlineGeneratedTokenAndAvailableSecretStore_ReturnsSuccess()
     {
         using var services = CreateServicesWithOperationSecretStore();
 
         var error = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
             new GeoservicesCredentialDescriptor
             {
-                Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                Mode = GeoservicesAuthenticationModes.GeneratedToken,
                 Username = "editor",
                 Password = "inline-password"
             },
@@ -241,7 +241,7 @@ public sealed class GeoservicesCredentialResolutionTests
         var protectedCredentials = GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
             new GeoservicesCredentialDescriptor
             {
-                Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                Mode = GeoservicesAuthenticationModes.GeneratedToken,
                 Username = "alice",
                 Password = "super-secret-password"
             },

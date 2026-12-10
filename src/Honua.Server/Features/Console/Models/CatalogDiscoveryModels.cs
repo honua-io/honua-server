@@ -16,7 +16,7 @@ namespace Honua.Server.Features.Console.Models;
 
 public static class CatalogDialects
 {
-    public const string Esri = "esri";
+    public const string GeoServices = "esri";
 
     public const string Ogc = "ogc";
 

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>OpenLayers GSR Source Test</title>
+  <style>
+    * { margin: 0; padding: 0; }
+    #map { width: 512px; height: 512px; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="/ol/dist/ol.js"></script>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const serviceUrl = params.get('serviceUrl');
+    const sourceKind = params.get('source');
+    const layers = params.get('layers');
+    const center = params.get('center').split(',').map(Number);
+    const zoom = Number(params.get('zoom'));
+
+    window.__RENDER_COMPLETE = false;
+    window.__LOAD_ERRORS = 0;
+    window.__ERROR = null;
+
+    try {
+      const options = { url: serviceUrl, params: { LAYERS: layers, TRANSPARENT: true } };
+      const source = sourceKind === 'image'
+        ? new ol.source.ImageArcGISRest({ ...options, ratio: 1 })
+        : new ol.source.TileArcGISRest(options);
+      const layer = sourceKind === 'image'
+        ? new ol.layer.Image({ source })
+        : new ol.layer.Tile({ source });
+      source.on(sourceKind === 'image' ? 'imageloaderror' : 'tileloaderror', () => {
+        window.__LOAD_ERRORS += 1;
+      });
+
+      const map = new ol.Map({
+        target: 'map',
+        layers: [layer],
+        controls: [],
+        view: new ol.View({ center: ol.proj.fromLonLat(center), zoom }),
+      });
+      window.__MAP = map;
+      map.once('rendercomplete', () => { window.__RENDER_COMPLETE = true; });
+    } catch (err) {
+      window.__ERROR = err.message || String(err);
+    }
+  </script>
+</body>
+</html>

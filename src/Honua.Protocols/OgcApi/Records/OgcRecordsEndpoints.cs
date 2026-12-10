@@ -597,7 +597,7 @@ internal static partial class OgcRecordsEndpoints
     {
         Href = href,
         Rel = RelationTypes.Alternate,
-        Protocol = OgcRecordAccessPoint.EsriRestProtocol,
+        Protocol = OgcRecordAccessPoint.GeoServicesRestProtocol,
         MediaType = MediaTypes.Json,
         Title = title,
     };
