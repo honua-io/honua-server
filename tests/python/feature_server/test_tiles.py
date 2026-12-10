@@ -69,18 +69,18 @@ class TestMvtTiles:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @pytest.mark.parametrize("zoom", [0, 5, 10, 15])
+    @pytest.mark.parametrize("zoom,expected_status", [(0, 200), (5, 204), (10, 204), (15, 204)])
     def test_mvt_tile_various_zoom_levels(
-        self, http_client: httpx.Client, test_layer_id: int, zoom: int
+        self, http_client: httpx.Client, test_layer_id: int, zoom: int, expected_status: int
     ):
-        """MVT tiles should work at various zoom levels."""
+        """The world tile holds the fixture; centre tiles at higher zooms are empty."""
         # Use center tile for each zoom level
         max_tile = (1 << zoom) - 1  # 2^zoom - 1
         x = max_tile // 2
         y = max_tile // 2
 
         response = http_client.get(f"/tiles/{test_layer_id}/{zoom}/{x}/{y}.mvt")
-        assert response.status_code in [200, 204, 400]
+        assert response.status_code == expected_status, response.text
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -137,8 +137,8 @@ class TestMvtTiles:
         """MVT tile with very high zoom should return error or empty."""
         # Zoom 30 is typically above max supported
         response = http_client.get(f"/tiles/{test_layer_id}/30/0/0.mvt")
-        # May return 400 (invalid zoom) or 204 (empty)
-        assert response.status_code in [200, 204, 400]
+        assert response.status_code == 400, response.text
+        assert "outside supported range" in response.json()["detail"], response.text
 
 
 class TestMvtTileFormats:
@@ -149,18 +149,15 @@ class TestMvtTileFormats:
     def test_mvt_extension_required(
         self, http_client: httpx.Client, test_layer_id: int
     ):
-        """Request without .mvt extension."""
-        # This might be a different endpoint or return 404
+        """A tile path without the .mvt extension is not routed."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0")
-        # Behavior depends on routing - may redirect or 404
-        assert response.status_code in [200, 301, 302, 404]
+        assert response.status_code == 404, response.text
 
     @pytest.mark.integration
     @pytest.mark.featureserver
     def test_mvt_pbf_extension(
         self, http_client: httpx.Client, test_layer_id: int
     ):
-        """Request with .pbf extension (alternative format)."""
+        """The MVT route serves only the .mvt extension."""
         response = http_client.get(f"/tiles/{test_layer_id}/0/0/0.pbf")
-        # May support .pbf or return 404
-        assert response.status_code in [200, 204, 404]
+        assert response.status_code == 404, response.text

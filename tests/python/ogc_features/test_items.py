@@ -188,8 +188,8 @@ class TestItemsPagination:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"limit": 1000000},
         )
-        # Server should cap and return 200, or return 400 for invalid limit
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
+        assert response.json()["features"], response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc

@@ -12,12 +12,26 @@ import httpx
 
 from shared.geoservices import assert_geoservices_error
 
+GENERIC_GEOMETRY_REFUSED = pytest.mark.xfail(
+    strict=True,
+    reason="honua-io/honua-server#10904: generateRenderer refuses the fixture's generic-geometry layer",
+)
+
+
+def assert_renderer(response: httpx.Response, renderer_type: str) -> dict:
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert "error" not in data, data
+    assert data.get("type") == renderer_type, data
+    return data
+
 
 class TestGenerateRenderer:
     """Tests for the generateRenderer endpoint."""
 
     @pytest.mark.integration
     @pytest.mark.featureserver
+    @GENERIC_GEOMETRY_REFUSED
     def test_generate_renderer_returns_response(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -29,11 +43,11 @@ class TestGenerateRenderer:
                 "f": "json",
             },
         )
-        # May return 200, 400, or 501 if not implemented
-        assert response.status_code in [200, 400, 404, 501]
+        assert_renderer(response, "uniqueValue")
 
     @pytest.mark.integration
     @pytest.mark.featureserver
+    @GENERIC_GEOMETRY_REFUSED
     def test_generate_renderer_unique_value(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -50,15 +64,12 @@ class TestGenerateRenderer:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404, 501]
-
-        if response.status_code == 200:
-            data = response.json()
-            # Should contain renderer definition
-            assert "type" in data or "renderer" in data or "error" in data
+        data = assert_renderer(response, "uniqueValue")
+        assert data["uniqueValueInfos"], data
 
     @pytest.mark.integration
     @pytest.mark.featureserver
+    @GENERIC_GEOMETRY_REFUSED
     def test_generate_renderer_class_breaks(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -77,10 +88,14 @@ class TestGenerateRenderer:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404, 501]
+        assert_renderer(response, "classBreaks")
 
     @pytest.mark.integration
     @pytest.mark.featureserver
+    @pytest.mark.xfail(
+        strict=True,
+        reason="honua-io/honua-server#10905: generateRenderer rejects where; #10904 also blocks this layer",
+    )
     def test_generate_renderer_with_where(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -98,7 +113,7 @@ class TestGenerateRenderer:
                 "f": "json",
             },
         )
-        assert response.status_code in [200, 400, 404, 501]
+        assert_renderer(response, "uniqueValue")
 
     @pytest.mark.integration
     @pytest.mark.featureserver
