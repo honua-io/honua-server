@@ -228,14 +228,16 @@ test('a red trunk keeps an armed PR armed and still switches a grown bundle to m
     autoMergeRequest: { mergeMethod: 'SQUASH', enabledBy: { login: 'honua-io-bot' } } };
   assert.deepEqual((await runWhileTrunkIs('failure', grown)).map(m => m.action), ['disable', 'enable']);
 });
-async function newestFullRun(runs) {
+async function newestFullRun(runs, { interopRuns = [], interopBlocks = '' } = {}) {
   const outputs = {};
+  const byWorkflow = { 'ci.yml': runs, 'client-interop-nightly.yml': interopRuns };
   await vm.runInNewContext(`(async () => {${trunkScript}})()`, {
     context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { setOutput(name, value) { outputs[name] = value; } },
+    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: interopBlocks } },
     github: { rest: { actions: { async listWorkflowRuns(request) {
-      assert.deepEqual([request.workflow_id, request.branch, request.status], ['ci.yml', 'trunk', 'completed']);
-      return { data: { workflow_runs: runs } };
+      assert.deepEqual([request.branch, request.status], ['trunk', 'completed']);
+      return { data: { workflow_runs: byWorkflow[request.workflow_id] } };
     } } } },
   });
   return outputs;
@@ -247,6 +249,16 @@ test('the trunk verdict is the newest full run that succeeded, failed or timed o
     runAt(2, 'CI full ', 'failure'), runAt(1, 'CI full ', 'success'),
   ]), { conclusion: 'failure', url: 'https://runs/2' });
   assert.deepEqual(await newestFullRun([runAt(1, 'CI affected x', 'failure')]), { conclusion: 'unknown', url: '' });
+});
+test('a red full interop nightly holds trunk only while the blocking flag is on', async () => {
+  const runAt = (id, title, conclusion) => ({ display_title: title, conclusion, html_url: `https://runs/${id}` });
+  const ci = [runAt(1, 'CI full ', 'success')];
+  const interopRuns = [runAt(3, 'Real-Client Interop lanes gdal', 'success'), runAt(2, 'Real-Client Interop full', 'failure')];
+  assert.deepEqual(await newestFullRun(ci, { interopRuns }), { conclusion: 'success', url: 'https://runs/1' });
+  assert.deepEqual(await newestFullRun(ci, { interopRuns, interopBlocks: 'true' }),
+    { conclusion: 'failure', url: 'https://runs/2' });
+  assert.deepEqual(await newestFullRun(ci, { interopRuns: [runAt(4, 'Real-Client Interop full', 'success')], interopBlocks: 'true' }),
+    { conclusion: 'success', url: 'https://runs/1' });
 });
 test('trunk-fix and trunk-red-hold label events re-evaluate admission', () => {
   for (const name of ['trunk-fix', 'trunk-red-hold']) {
@@ -267,6 +279,7 @@ test('a green full run on trunk releases every held pull request through the bot
   await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
     context: { repo: { owner: 'honua-io', repo: 'honua-server' }, payload: { workflow_run: { html_url: 'https://runs/9' } } },
     core: { info() {}, summary },
+    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: '' } },
     github: {
       async paginate(method, request) {
         assert.equal(request.labels, 'trunk-red-hold');

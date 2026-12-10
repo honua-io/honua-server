@@ -50,15 +50,14 @@ if [[ -z "${HONUA_GEOPANDAS_SERVER_VERSION:-}" ]]; then
     fi
 fi
 
-# CERT failures are evidence, not infrastructure faults: the envelope is the
-# gate, so a red case must still produce output and a zero exit. `|| true` is
-# scoped to the test runner only, and the envelope-presence check below is what
-# actually distinguishes "lane ran and reported" from "lane broke".
+# A red case still produces its envelope: the status is kept and returned after
+# the envelope check below, so a failing case fails the lane.
+status=0
 python -m pytest tests/python/geopandas_client \
     --override-ini="addopts=" \
     -v \
     --tb=short \
-    || true
+    || status=$?
 
 shopt -s nullglob
 envelopes=(/output/*-py-geopandas-*.cert.json)
@@ -67,4 +66,5 @@ if [[ ${#envelopes[@]} -eq 0 ]]; then
     exit 1
 fi
 
-echo "GeoPandas lane complete; ${#envelopes[@]} envelope(s) written to /output."
+echo "GeoPandas lane complete (pytest exit ${status}); ${#envelopes[@]} envelope(s) written to /output."
+exit "${status}"

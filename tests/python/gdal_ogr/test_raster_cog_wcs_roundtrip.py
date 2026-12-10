@@ -87,8 +87,6 @@ def _wcs_subset_getcoverage_url(base_url: str, target: WcsFixtureTarget) -> str:
 def _resolve_imageserver_export(base_url: str) -> tuple[str, float]:
     service = os.getenv("HONUA_GDAL_GEOSERVICES_SERVICE") or os.getenv("HONUA_GDAL_SERVICE_ID", "test_service")
     if not _imageserver_available(base_url, service):
-        if not os.getenv("HONUA_BASE_URL"):
-            pytest.skip("ImageServer raster fixture requires the client compatibility seed")
         pytest.fail(f"ImageServer metadata at {base_url}/rest/services/{service}/ImageServer?f=json unavailable.")
 
     if service == "browser_compat":
@@ -106,6 +104,7 @@ def _resolve_imageserver_export(base_url: str) -> tuple[str, float]:
     return f"{base_url}/rest/services/{service}/ImageServer/exportImage?{query}", expected
 
 
+@pytest.mark.client_seed
 @pytest.mark.gdal_evidence("wcs", "read")
 def test_wcs_subset_and_bilinear_interpolation_geotiff(request, ogr_run, tmp_path: Path) -> None:
     """WCS 2.0 GetCoverage with SUBSET, SCALESIZE, and INTERPOLATION=bilinear produces valid GeoTIFF."""
@@ -124,6 +123,7 @@ def test_wcs_subset_and_bilinear_interpolation_geotiff(request, ogr_run, tmp_pat
     )
 
 
+@pytest.mark.client_seed
 @pytest.mark.gdal_evidence("imageserver", "read")
 def test_imageserver_export_geotiff_via_gdalinfo(request, ogr_run, tmp_path: Path) -> None:
     """gdalinfo reads Honua ImageServer exportImage GeoTIFF with north-up transform and CRS."""
@@ -142,6 +142,7 @@ def test_imageserver_export_geotiff_via_gdalinfo(request, ogr_run, tmp_path: Pat
     )
 
 
+@pytest.mark.client_seed
 @pytest.mark.gdal_evidence("cog", "read")
 def test_published_cog_vsicurl_roundtrip(request, ogr_run, tmp_path: Path) -> None:
     """gdalinfo + windowed gdal_translate read the published COG over /vsicurl/."""
@@ -149,8 +150,6 @@ def test_published_cog_vsicurl_roundtrip(request, ogr_run, tmp_path: Path) -> No
     cog_url = f"{base_url}{COG_ARTIFACT_PATH}"
     head_status = http_status(cog_url, method="HEAD")
 
-    if head_status == HTTPStatus.NOT_FOUND and not os.getenv("HONUA_BASE_URL"):
-        pytest.skip("Published COG artifact cog/0/1.tif is only seeded in the Docker compat lane.")
     assert head_status == HTTPStatus.OK, f"HEAD {cog_url} returned {head_status} (expected {HTTPStatus.OK})."
 
     info_res = ogr_run(

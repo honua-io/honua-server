@@ -1,0 +1,68 @@
+name: Protocol client lanes
+
+# A protocol change runs the Docker client lanes of the protocol shards it
+# routes to (`client_lanes` in .github/ci-shards.json, selected by
+# compute-affected-shards.py with PR Gate's arguments) against an image built
+# from the pull request and the client seed, plus every lane whose own sources
+# the change edits (docker/client-compat/lanes.json). A change touching one
+# protocol runs only that protocol's lanes. Image builds stay out of the lean PR Gate,
+# so this runs beside it. Advisory for now: the check is not a required
+# context; its evidence and per-shard results are CI artifacts.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    branches: [trunk]
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: protocol-client-lanes-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  select:
+    name: Select protocol client lanes
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lanes: ${{ steps.select.outputs.client_lanes }}
+    steps:
+      # The merge ref's first parent is the base tip, the diff base PR Gate uses.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Select the routed protocol shards' lanes and the lanes this change edits
+        id: select
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/pr-gate
+          python3 scripts/ci/compute-affected-shards.py \
+            --cap 6 \
+            --time-budget \
+            --json artifacts/pr-gate/routing.json \
+            --summary artifacts/pr-gate/protocol-client-lanes.md > /dev/null
+          git diff --name-only HEAD^1 HEAD > artifacts/pr-gate/changed-files.txt
+          routed="$(jq -c '[.client_lanes[].lane]' artifacts/pr-gate/routing.json)"
+          lanes="$(python3 scripts/client-compat/client_lanes.py pull-request \
+            --routed "${routed}" --changed-files artifacts/pr-gate/changed-files.txt)"
+          echo "client_lanes=${lanes}" >> "$GITHUB_OUTPUT"
+          {
+            cat artifacts/pr-gate/protocol-client-lanes.md
+            echo
+            echo "Client lanes for this pull request: \`${lanes}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  lanes:
+    name: Protocol client lanes
+    needs: select
+    if: needs.select.outputs.lanes != '' && needs.select.outputs.lanes != '[]'
+    uses: ./.github/workflows/client-lanes.yml
+    with:
+      lanes: ${{ needs.select.outputs.lanes }}
+      tier: pr
+    secrets: inherit

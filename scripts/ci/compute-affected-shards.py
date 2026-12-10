@@ -656,6 +656,20 @@ def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
     }
 
 
+def client_lanes_for(config: dict[str, Any], shard_names: Sequence[str]) -> list[dict[str, str]]:
+    """Client lanes of every routed shard, once each, owned by the first shard that names them.
+
+    Shards the cap or the time budget leaves to trunk still contribute: a client
+    lane builds its own image beside PR Gate, so it costs no shard budget.
+    """
+    shards = {shard["name"]: shard for shard in config["shards"]}
+    lanes: dict[str, str] = {}
+    for name in shard_names:
+        for lane in shards[name].get("client_lanes", []):
+            lanes.setdefault(lane, name)
+    return [{"lane": lane, "shard": shard} for lane, shard in lanes.items()]
+
+
 def selection_limit(ranked: Sequence[dict[str, Any]], cap: int) -> int:
     """Protocol change proofs run on top of the cap, so they never displace owners of changed tests."""
     return cap + sum(1 for entry in ranked if entry["protocol_required"])
@@ -666,6 +680,7 @@ def select(config: dict[str, Any], changed_files: Sequence[str],
     """Pure selection. Every I/O-bound input is already resolved by the caller."""
     ranked, reason = ranked_candidates(config, changed_files, inputs)
     result = selection_result(ranked, changed_files, inputs)
+    result["client_lanes"] = client_lanes_for(config, [entry["name"] for entry in ranked])
     result["reason"] = reason if result["selected"] else "no_shards_selected"
     return result
 
@@ -701,6 +716,7 @@ def skipped(reason: str, *, cap: int, changed_file_count: int = 0, **extra: Any)
         "dropped": [],
         "time_budget": None,
         "deferred_to_trunk": [],
+        "client_lanes": [],
         "projected_runner_minutes": 0.0,
         "projected_wall_clock_minutes": 0.0,
     }
@@ -775,10 +791,17 @@ def candidates_line(result: dict[str, Any]) -> str:
             f"protocol change proofs, run on top of the cap: {proofs}")
 
 
+def client_lanes_lines(result: dict[str, Any]) -> list[str]:
+    if not result.get("client_lanes"):
+        return []
+    return ["", "Protocol client lanes (run beside PR Gate): "
+            + ", ".join(f"`{entry['lane']}` ({entry['shard']})" for entry in result["client_lanes"])]
+
+
 def render_summary(result: dict[str, Any]) -> str:
     lines = ["### PR Gate / Affected shards — selection", ""]
     if result["skip"] and result["reason"] == time_budget.DEFERRED_SKIP_REASON:
-        return "\n".join(lines + time_budget.deferred_summary(result)) + "\n"
+        return "\n".join(lines + time_budget.deferred_summary(result) + client_lanes_lines(result)) + "\n"
     if result["skip"]:
         lines += [
             f"No shards selected (`{result['reason']}`).",
@@ -813,6 +836,7 @@ def render_summary(result: dict[str, Any]) -> str:
         ]
     if result["deferred_to_trunk"]:
         lines += [""] + time_budget.deferred_summary(result)
+    lines += client_lanes_lines(result)
     return "\n".join(lines) + "\n"
 
 
@@ -837,6 +861,8 @@ def append_github_output(result: dict[str, Any], include: list[dict[str, Any]]) 
         handle.write(f"receipt_matrix={json.dumps(receipt_matrix, separators=(',', ':'))}\n")
         deferred_names = [entry["name"] for entry in result["deferred_to_trunk"]]
         handle.write(f"deferred_to_trunk={json.dumps(deferred_names, separators=(',', ':'))}\n")
+        client_lanes = [entry["lane"] for entry in result.get("client_lanes", [])]
+        handle.write(f"client_lanes={json.dumps(client_lanes, separators=(',', ':'))}\n")
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:

@@ -2255,7 +2255,6 @@ jobs:
       - python-integration-tests
       - js-typecheck
       - js-integration-tests
-      - esri-leaflet-browser-tests
       - maplibre-compat
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2493,130 +2492,6 @@ jobs:
           path: |
             tests/js/js-*.cert.json
             tests/js/certification-evidence/*.cert.json
-          retention-days: 7
-
-  esri-leaflet-browser-tests:
-    name: Esri Leaflet Browser Tests
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && (needs.changes.outputs.full_ci == 'true' || (inputs.selective_base && fromJson(needs.changes.outputs.specialized_lanes).browser)) }}
-    runs-on: ubuntu-24.04
-    needs: changes
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
-        env:
-          POSTGRES_USER: honua
-          POSTGRES_PASSWORD: honua
-          POSTGRES_DB: honua_test
-          POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
-        ports:
-          - 5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Configure PostgreSQL connection
-        uses: ./.github/actions/configure-postgres-connection
-        with:
-          port: ${{ job.services.postgres.ports['5432'] }}
-
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Install pyyaml
-        shell: bash
-        run: python -m pip install 'pyyaml>=6,<7'
-
-      - name: Setup Honua Server
-        uses: ./.github/actions/setup-honua-server
-        env:
-          # Parallel compatibility tests share the loopback server query budget.
-          RateLimiting__General__QueryRequestsPerMinute: "1000"
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Seed Esri Leaflet sample service
-        run: bash tests/seed/apply-yaml-seed.sh tests/seed/admin-sample-feature-server.yaml
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
-          cache-dependency-path: tests/js-browser/package-lock.json
-
-      # Surface the server log + DB seed status on ANY later failure in this job
-      # (not just a readiness timeout) so a boot-then-die or later 500 is
-      # diagnosable. See the matching step in the JS Integration Tests job.
-      - name: Dump Honua Server log on failure
-        if: failure()
-        run: |
-          SERVER_LOG="${RUNNER_TEMP:-/tmp}/honua-server-setup.log"
-          if [ -f "$SERVER_LOG" ]; then
-            echo "----- Honua Server log (${SERVER_LOG}) -----"
-            cat "$SERVER_LOG"
-          else
-            echo "No Honua Server log found at ${SERVER_LOG}."
-          fi
-          echo "----- DB seed status (features per layer) -----"
-          PGPASSWORD=honua psql -h localhost -U honua -d honua_test \
-            -c "SELECT layer_id, COUNT(*) AS feature_count FROM honua.features GROUP BY layer_id ORDER BY layer_id;" 2>&1 || \
-            echo "(could not query feature counts — DB unreachable?)"
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: tests/js-browser
-
-      # Playwright downloads its Chromium bundle into ~/.cache/ms-playwright on every
-      # run; actions/setup-node's npm cache above covers the package tarballs only, not
-      # the browser. Key on the lockfile that pins @playwright/test for this job, so a
-      # Playwright version bump correctly misses the cache.
-      #
-      # The install step below deliberately still runs with --with-deps: the apt system
-      # dependencies it installs live outside this path and are not cached, so they must
-      # be resolved on a hit as well as a miss. On a hit, `playwright install` finds the
-      # expected browser revision already present and skips the download.
-      - name: Cache Playwright browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('tests/js-browser/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-playwright-
-
-      - name: Install Playwright Chromium
-        run: |
-          # Ubuntu 24 runner images currently ship Microsoft apt feeds that can
-          # return transient 403s during Playwright's `apt` dependency install.
-          sudo find /etc/apt/sources.list.d -maxdepth 1 \
-            \( -name 'azure-cli*' -o -name 'microsoft-prod*' \) \
-            -print -delete
-          npx playwright install --with-deps chromium
-        working-directory: tests/js-browser
-
-      - name: Run Esri Leaflet Browser Tests
-        run: npx playwright test
-        working-directory: tests/js-browser
-        env:
-          HONUA_BASE_URL: http://localhost:5000
-          HONUA_SERVICE_ID: test_service
-          HONUA_LAYER_ID: '0'
-          HONUA_API_KEY: "ci-admin-password"
-
-      - name: Upload test artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: esri-leaflet-browser-results
-          path: |
-            tests/js-browser/test-results/
-            tests/js-browser/evidence/
           retention-days: 7
 
   maplibre-compat:
@@ -3900,7 +3775,7 @@ jobs:
     # NOT this one. Keeping CI Gate off merge_group avoids a misleading all-
     # skipped "pass" status appearing in the queue context.
     if: ${{ github.event_name != 'merge_group' && always() && !cancelled() }}
-    needs: [pr-template-check, pr-readiness, changes, targeted-shards, ci-router-validation, build, protocol-profiles, runtime-proofs, format, test-all, aot-build, js-integration-tests, esri-leaflet-browser-tests, maplibre-compat, mcp-certification, core-package-compatibility, postgres-compat, docker-build, quickstart-console-smoke, store-image-proofs, geoparquet-interop, geoarrow-interop]
+    needs: [pr-template-check, pr-readiness, changes, targeted-shards, ci-router-validation, build, protocol-profiles, runtime-proofs, format, test-all, aot-build, js-integration-tests, maplibre-compat, mcp-certification, core-package-compatibility, postgres-compat, docker-build, quickstart-console-smoke, store-image-proofs, geoparquet-interop, geoarrow-interop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -57,8 +57,7 @@ def resolve_wcs_target(base_url: str) -> WcsFixtureTarget:
             subset_lon=(-122.48, -122.38),
             subset_lat=(37.72, 37.82),
         )
-    pytest.skip("HONUA_GDAL_WCS_SERVICE requires the client compatibility seed")
-    raise AssertionError("unreachable")
+    pytest.fail("No seeded WCS coverage: HONUA_GDAL_WCS_SERVICE is unset and svc-test-service-image is unavailable")
 
 
 def assert_valid_geotiff_info(info: dict, expected_size: list[int], expected_pixel: float) -> None:
@@ -84,6 +83,7 @@ def assert_valid_geotiff_info(info: dict, expected_size: list[int], expected_pix
 
 @pytest.mark.integration
 @pytest.mark.gdal
+@pytest.mark.client_seed
 @pytest.mark.gdal_evidence("wcs", "read")
 def test_wcs_reads_seeded_pixels(request, ogr_run, tmp_path):
     base_url = request.getfixturevalue("base_url")
