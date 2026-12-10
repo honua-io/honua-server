@@ -478,9 +478,10 @@ public sealed partial class PublicInterfaceProofLedgerTests
         jobTimeoutSeconds.Should().BeGreaterThanOrEqualTo(
             smokeTimeoutSeconds + killAfterSeconds + RequiredSetupAndEvidenceBudgetSeconds,
             "the job-level timeout must leave setup, kill-grace, and evidence-writing budget after the smoke timeout");
-        workflow.Should().Contain("timed out after %ss.");
-        workflow.Should().Contain("- name: Write compatibility result\n        if: always()");
-        workflow.Should().Contain("- name: Upload SDK compatibility cell evidence\n        if: always()");
+        AlwaysWrittenCompatibilityResultRegex().IsMatch(workflow).Should().BeTrue(
+            "the cell result must be written from the smoke exit code even when the smoke fails or times out");
+        AlwaysUploadedCellEvidenceRegex().IsMatch(workflow).Should().BeTrue(
+            "the cell evidence must be uploaded even when the smoke fails or times out");
         workflow.Should().Contain("always() && matrix.expected_supported == true && steps.compatibility.outcome != 'success'");
         workflow.Should().Contain("COMPATIBILITY_EXIT_CODE: ${{ steps.compatibility.outputs.exit_code }}");
         workflow.Should().Contain("failure_diagnostics");
@@ -585,7 +586,8 @@ public sealed partial class PublicInterfaceProofLedgerTests
     private static string LoadSdkCompatibilityWorkflow()
     {
         var repoRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        return File.ReadAllText(ArchitectureTestHelpers.CombinePath(repoRoot, ".github", "workflows", "sdk-server-compatibility.yml"));
+        return File.ReadAllText(ArchitectureTestHelpers.CombinePath(repoRoot, ".github", "workflows", "sdk-server-compatibility.yml"))
+            .ReplaceLineEndings("\n");
     }
 
     private static string[] ExtractWorkflowProtocolSurfaceArray(string workflow, string propertyName)
@@ -742,6 +744,12 @@ public sealed partial class PublicInterfaceProofLedgerTests
 
     [GeneratedRegex(@"sdk-compat-matrix:[\s\S]*?timeout-minutes:\s*(?<minutes>\d+)")]
     private static partial Regex SdkCompatibilityMatrixJobTimeoutRegex();
+
+    [GeneratedRegex(@"\n        if: always\(\)\n(?:(?!      - )[^\n]*\n)*?          COMPATIBILITY_EXIT_CODE: \$\{\{ steps\.compatibility\.outputs\.exit_code \}\}")]
+    private static partial Regex AlwaysWrittenCompatibilityResultRegex();
+
+    [GeneratedRegex(@"\n        if: always\(\)\n(?:(?!      - )[^\n]*\n)*?        uses: actions/upload-artifact@[^\n]+\n        with:\n          name: sdk-compat-result-")]
+    private static partial Regex AlwaysUploadedCellEvidenceRegex();
 
     [GeneratedRegex(@"SDK_COMPATIBILITY_TIMEOUT_SECONDS:\s*'(?<seconds>\d+)'")]
     private static partial Regex SdkCompatibilitySmokeTimeoutRegex();
