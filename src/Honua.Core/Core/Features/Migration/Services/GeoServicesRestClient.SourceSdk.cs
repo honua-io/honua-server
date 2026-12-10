@@ -84,7 +84,7 @@ internal sealed partial class GeoServicesRestClient
         CancellationToken cancellationToken)
     {
         if (credentials is null ||
-            credentials.GetNormalizedMode() != GeoservicesAuthenticationModes.ArcGisToken ||
+            credentials.GetNormalizedMode() != GeoservicesAuthenticationModes.GeneratedToken ||
             !string.IsNullOrWhiteSpace(credentials.AccessToken))
         {
             return credentials;

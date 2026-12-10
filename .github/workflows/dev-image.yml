@@ -1,0 +1,249 @@
+name: Dev image
+
+# After each green trunk affected run, build the default AOT PostGIS-only serving image of that
+# sha for amd64 and arm64 and publish it as ghcr.io/honua-io/honua-server:dev-<sha7>, so the dev
+# stack follows trunk within about an hour of a merge instead of waiting for certification. The
+# image is boundary-verified and smoke-tested like the nightly AOT image, but carries no release
+# attestations, never moves a nightly or channel tag, and is never a release candidate
+# (immutable-container-tags.py and build-release-manifest.sh refuse dev-* tags). Dev images
+# older than seven days are pruned daily; the newest is always kept. It builds on the Dockerfile's
+# default base images rather than the nightly's mirrored ones, so a stale mirror never holds it back.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  schedule:
+    - cron: '41 5 * * *'
+
+permissions: {}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  resolve:
+    name: Resolve the dev image
+    if: >-
+      github.repository == 'honua-io/honua-server'
+      && github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'trunk'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && github.event.workflow_run.event == 'workflow_dispatch'
+      && startsWith(github.event.workflow_run.display_title, 'CI affected ')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      sha: ${{ github.event.workflow_run.head_sha }}
+      version: ${{ steps.version.outputs.version }}
+      tag_key: ${{ steps.version.outputs.tag_key }}
+      published: ${{ steps.existing.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Resolve the dev version and tag
+        id: version
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 scripts/ci/container-version.py --sha "${SHA}" --dev >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Skip a sha that already has its dev image
+        id: existing
+        env:
+          INDEX: ${{ env.IMAGE }}:${{ steps.version.outputs.tag_key }}
+        run: |
+          set -euo pipefail
+          if docker buildx imagetools inspect "${INDEX}" >/dev/null 2>&1; then
+            echo "${INDEX} is already published."
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  authorize-publish:
+    needs: resolve
+    if: needs.resolve.outputs.published == 'false'
+    uses: ./.github/workflows/publish-authorization.yml
+
+  build:
+    name: Build & Push dev AOT (${{ matrix.arch }})
+    needs: [resolve, authorize-publish]
+    if: needs.resolve.outputs.published == 'false'
+    runs-on: ${{ matrix.runner }}
+    environment: publish-images
+    # Every CI completion starts this workflow, so only a qualifying build joins the group: a newer
+    # green merge cancels the build still running for an older one and replaces one still pending.
+    concurrency:
+      group: dev-image-build-${{ matrix.arch }}
+      cancel-in-progress: true
+    # A cold native-AOT build needs most of this; warm builds ride the shared registry cache.
+    timeout-minutes: 180
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=${{ needs.resolve.outputs.tag_key }}
+          flavor: |
+            suffix=-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2
+          annotations: |
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
+            org.opencontainers.image.version=${{ needs.resolve.outputs.version }}
+            org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2
+
+      - name: Build the dev AOT image by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/Dockerfile.aot
+          build-args: |
+            VERSION=${{ needs.resolve.outputs.version }}
+            HONUA_GIT_SHA=${{ needs.resolve.outputs.sha }}
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          secrets: |
+            github_actor=${{ github.actor }}
+            github_token=${{ github.token }}
+          cache-from: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-${{ matrix.arch }}
+          cache-to: type=registry,ref=ghcr.io/honua-io/honua-server/buildcache:honua-aot-${{ matrix.arch }},mode=max,ignore-error=true
+          provenance: false
+          sbom: false
+
+      - name: Verify the serving boundary
+        env:
+          CANDIDATE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker pull "$CANDIDATE"
+          python3 scripts/ci/verify-serving-image-boundary.py --serving-image "$CANDIDATE"
+
+      - name: Smoke the serving formats
+        env:
+          CANDIDATE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+        run: scripts/ci/smoke-serving-formats.sh "$CANDIDATE" "${RUNNER_TEMP}/serving-formats-smoke"
+
+      # The architecture tag doubles as the staging tag, so promotion leaves no extra tag behind.
+      - name: Tag the verified digest
+        env:
+          CANDIDATE: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          ARCH_TAG: ${{ needs.resolve.outputs.tag_key }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+          printf '%s\n' "$TAGS" | python3 scripts/ci/promote-verified-image.py \
+            --candidate "$CANDIDATE" --staging-tag "$ARCH_TAG" --authfile "$HOME/.docker/config.json"
+
+  manifest:
+    name: Publish the dev image index
+    needs: [resolve, authorize-publish, build]
+    if: needs.resolve.outputs.published == 'false'
+    runs-on: ubuntu-24.04
+    environment: publish-images
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create the multi-arch dev index
+        env:
+          INDEX: ${{ env.IMAGE }}:${{ needs.resolve.outputs.tag_key }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --tag "${INDEX}" \
+            --annotation "index:org.opencontainers.image.revision=${SHA}" \
+            --annotation "index:org.opencontainers.image.version=${VERSION}" \
+            --annotation "index:org.opencontainers.image.licenses=LicenseRef-FCL-1.0-ALv2" \
+            "${INDEX}-amd64" "${INDEX}-arm64"
+          digest="$(docker buildx imagetools inspect "${INDEX}" --format '{{.Manifest.Digest}}')"
+          {
+            echo "### Dev image"
+            echo
+            echo "- Index: \`${INDEX}\` (\`${digest}\`)"
+            echo "- Source: \`${SHA}\`, version \`${VERSION}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  prune:
+    name: Prune dev images older than seven days
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/prune-dev-images.py
+            scripts/ci/prune-dev-images.test.py
+            scripts/ci/gh_api.py
+            .github/workflows/dev-image.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Self-test the prune rule
+        run: python3 scripts/ci/prune-dev-images.test.py
+
+      - name: Delete expired dev images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/prune-dev-images.py --org "${GITHUB_REPOSITORY_OWNER}" --package "${GITHUB_REPOSITORY#*/}"

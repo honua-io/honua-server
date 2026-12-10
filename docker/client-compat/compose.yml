@@ -485,6 +485,29 @@ services:
       - ../../tests:/workspace/tests:ro
       - ../../artifacts/client-interop/owslib:/output
 
+  rustgis:
+    profiles: ["matrix", "rustgis"]
+    build:
+      context: ../..
+      dockerfile: docker/client-compat/rustgis/Dockerfile
+    environment:
+      HONUA_BASE_URL: http://honua:5000
+      # The GSR, WMS and WMTS raster fixture (layers 2000-2002) the browser lanes draw.
+      HONUA_RUSTGIS_RASTER_SERVICE_ID: browser_compat
+      HONUA_RUSTGIS_SECURED_SERVICE_ID: cert_auth_vector
+      HONUA_RUSTGIS_SERVER_COMMIT: "${HONUA_SERVER_COMMIT:-}"
+      HONUA_ADMIN_API_KEY: ClientCompatAdmin123!
+    depends_on:
+      honua:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    networks:
+      - compat
+    volumes:
+      - ../../tests:/workspace/tests:ro
+      - ../../artifacts/client-interop/rustgis:/output
+
   duckdb:
     profiles: ["matrix", "duckdb"]
     build:

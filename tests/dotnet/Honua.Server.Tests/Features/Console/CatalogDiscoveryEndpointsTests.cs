@@ -51,7 +51,7 @@ public sealed class CatalogDiscoveryEndpointsTests : IAsyncLifetime
                         {
                             Key = "esri",
                             Title = "GeoServices catalog",
-                            Dialect = CatalogDialects.Esri,
+                            Dialect = CatalogDialects.GeoServices,
                             Enabled = true,
                             AutoDefault = true,
                             Url = "/rest/portal",
@@ -164,7 +164,7 @@ public sealed class CatalogDiscoveryEndpointsTests : IAsyncLifetime
         var esri = Assert.Single(registry.Endpoints, e => e.Key == "esri");
         Assert.True(esri.Enabled);
         Assert.True(esri.AutoDefault);
-        Assert.Equal(CatalogDialects.Esri, esri.Dialect);
+        Assert.Equal(CatalogDialects.GeoServices, esri.Dialect);
         Assert.Single(esri.Feeders);
 
         var odata = Assert.Single(registry.Endpoints, e => e.Key == "odata");

@@ -451,6 +451,9 @@ class CertificationEvidenceCollector:
     def has_records(self) -> bool:
         return bool(self._results) or bool(self._extensions)
 
+    def has_record(self, test_case_id: str) -> bool:
+        return test_case_id in self._results or test_case_id in self._extensions
+
 
 def _prefer(candidate: CertResult, existing: CertResult, *, release: bool = False) -> bool:
     ranks = _RELEASE_STATUS_RANK if release else _STATUS_RANK

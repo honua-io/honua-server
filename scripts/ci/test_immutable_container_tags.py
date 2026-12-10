@@ -132,6 +132,22 @@ class ImmutableTagsTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.strip(), expected)
 
+    def test_dev_images_are_never_candidates(self):
+        sha = 'abcdef0' + 'a' * 33
+        dev = 'ghcr.io/honua-io/honua-server:dev-abcdef0'
+        with patch.object(self.module, 'inspect', return_value=None) as inspected:
+            with self.assertRaisesRegex(ValueError, 'never release candidates'):
+                self.module.filter_tags(['ghcr.io/honua-io/honua-server:nightly-aot-abcdef0', dev], sha, '')
+            inspected.assert_not_called()
+        for tag in (dev, 'ghcr.io/honua-io/honua-server:dev-abcdef0-arm64'):
+            args = ['immutable-container-tags.py', '--sha', sha, '--tag', tag]
+            with self.subTest(tag), patch.object(sys, 'argv', args), \
+                    patch.object(self.module, 'inspect', return_value='sha256:' + 'b' * 64), \
+                    contextlib.redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(self.module.main(), 1)
+                self.assertIn('never release candidates', stderr.getvalue())
+        self.assertFalse(self.module.is_dev_tag('ghcr.io/honua-io/honua-server:nightly-aot-abcdef0'))
+
     def test_ecs_digest_lookup_checks_the_revision_of_the_digest_it_returns(self):
         tag = 'ghcr.io/honua/server:nightly-aot-aaaaaaa'
         digest = 'sha256:' + 'b' * 64

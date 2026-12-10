@@ -1,0 +1,17 @@
+# RustGIS independent desktop client lane. Every version is pinned exactly so the
+# envelope's client_version names a reproducible client stack.
+
+# --- the client under certification (Apache-2.0, installed from PyPI) -----
+rustgis==0.10.0
+
+# --- lane harness ---------------------------------------------------------
+pytest==9.0.3
+pytest-asyncio==1.4.0
+pytest-timeout==2.4.0
+
+# Pillow compares the engine's rendered maps with Honua's layers shown and hidden.
+pillow==13.0.0
+
+# Mints the GSR token the client is given, and backs the shared envelope writer's
+# server-version probe.
+httpx==0.28.1

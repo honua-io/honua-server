@@ -99,6 +99,8 @@ jq -e . "$EVIDENCE_FILE" >/dev/null 2>&1 || { echo "[ERROR] evidence file is not
 [[ -n "$RELEASE_ID" ]] || { echo "[ERROR] --release-id is required" >&2; usage; }
 [[ -n "$CHANNEL" ]] || { echo "[ERROR] --channel is required" >&2; usage; }
 [[ -n "$OBSERVED_AT" ]] || { echo "[ERROR] --observed-at (or OBSERVED_AT env) is required for deterministic output" >&2; usage; }
+# dev-<sha7> images follow green trunk merges for the dev stack only; they are never candidates.
+[[ "$IMAGE_TAG" != dev-* ]] || { echo "[ERROR] --image-tag $IMAGE_TAG is a dev image, never a release candidate" >&2; exit 1; }
 
 OUTPUT="${OUTPUT:-artifacts/release/${RELEASE_ID}.json}"
 

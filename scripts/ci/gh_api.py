@@ -12,38 +12,71 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 
 DEFAULT_DELAYS = (10, 30, 60, 120)
 LISTING_RETRY_DELAYS = (2, 5, 10)
 PAGE_SIZE = 100
 
 
+PERMANENT_FAILURES = ("HTTP 404", "HTTP 410", "HTTP 422")
+
+
+def _environment() -> dict[str, str]:
+    return dict(os.environ, NO_COLOR="1", GH_FORCE_TTY="0")
+
+
 def gh_api(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
     """One `gh api` call with colour and TTY output disabled."""
-    env = dict(os.environ, NO_COLOR="1", GH_FORCE_TTY="0")
-    return subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, env=env)
+    return subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, env=_environment())
+
+
+def gh_api_bytes(args: list[str]) -> subprocess.CompletedProcess:
+    """One `gh api` call whose stdout and stderr stay bytes, for binary bodies."""
+    return subprocess.run(["gh", "api", *args], capture_output=True, env=_environment())
 
 
 def failure_detail(result: subprocess.CompletedProcess) -> str:
-    return " ".join((result.stderr or "").split())
+    stderr = result.stderr or ""
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", "replace")
+    return " ".join(stderr.split())
+
+
+@dataclass(frozen=True)
+class RetriedGet:
+    """A GET of `path` retried after each of `delays` on transient failures; a permanent or persistent failure raises `error`."""
+    path: str
+    error: type[Exception]
+    delays: tuple[int, ...]
+
+    def body(self, call: Callable[[list[str]], subprocess.CompletedProcess]) -> str | bytes:
+        for attempt in range(len(self.delays) + 1):
+            result = call([self.path])
+            if result.returncode == 0:
+                return result.stdout
+            detail = failure_detail(result)
+            if attempt == len(self.delays) or any(status in detail for status in PERMANENT_FAILURES):
+                raise self.error(f"gh api {self.path} failed: {detail}")
+            print(f"::warning::gh api {self.path} failed ({detail}); retrying in {self.delays[attempt]}s", file=sys.stderr)
+            time.sleep(self.delays[attempt])
+        raise AssertionError("unreachable")
 
 
 def get_json(path: str, error: type[Exception] = RuntimeError,
              delays: tuple[int, ...] = DEFAULT_DELAYS) -> object:
-    """GET `path` with backoff on transient failures; 404, 422, non-JSON or a persistent failure raise `error`."""
-    for attempt in range(len(delays) + 1):
-        result = gh_api([path])
-        if result.returncode == 0:
-            try:
-                return json.loads(result.stdout)
-            except json.JSONDecodeError as exc:
-                raise error(f"gh api {path} returned non-JSON ({exc})") from exc
-        detail = failure_detail(result)
-        if attempt == len(delays) or "HTTP 404" in detail or "HTTP 422" in detail:
-            raise error(f"gh api {path} failed: {detail}")
-        print(f"::warning::gh api {path} failed ({detail}); retrying in {delays[attempt]}s", file=sys.stderr)
-        time.sleep(delays[attempt])
-    raise AssertionError("unreachable")
+    """GET a JSON body; non-JSON raises `error`."""
+    body = RetriedGet(path, error, delays).body(gh_api)
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise error(f"gh api {path} returned non-JSON ({exc})") from exc
+
+
+def get_bytes(path: str, error: type[Exception] = RuntimeError,
+              delays: tuple[int, ...] = DEFAULT_DELAYS) -> bytes:
+    """GET a binary body such as an artifact archive."""
+    return RetriedGet(path, error, delays).body(gh_api_bytes)
 
 
 class _CountMismatch(Exception):

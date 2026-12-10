@@ -58,6 +58,16 @@ class ContainerVersionTests(unittest.TestCase):
         refused = subprocess.run(['python3', str(SCRIPT), '--sha', sha, '--candidate'], capture_output=True, text=True)
         self.assertNotEqual(refused.returncode, 0)
 
+    def test_dev_images_carry_a_dev_version_and_the_dev_tag_key(self):
+        sha = 'abcdef0' + '1' * 33
+        done = subprocess.run(['python3', str(SCRIPT), '--sha', sha, '--dev'], capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout.splitlines(), ['version=2026.1.0-dev.gabcdef0',
+                                                    'informational_version=2026.1.0-dev.gabcdef0+abcdef0',
+                                                    'tag_key=dev-abcdef0'])
+        for extra in (['--candidate', '--release-version', '2026.1.0-rc.3'], ['--release-version', '2026.1.0']):
+            refused = subprocess.run(['python3', str(SCRIPT), '--sha', sha, '--dev', *extra], capture_output=True, text=True)
+            self.assertNotEqual(refused.returncode, 0, extra)
+
     def test_nightly_is_deterministic_and_uses_selected_commit(self):
         self.assertEqual(self.module.derive('', 'abcdef0123456789' + '0' * 24),
                          ('2026.1.0-nightly.gabcdef0', '2026.1.0-nightly.gabcdef0+abcdef0'))

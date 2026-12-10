@@ -14,7 +14,7 @@ internal sealed record OgcRecordAccessPoint
 {
     public const string OgcApiFeaturesProtocol = "OGC:API-Features";
     public const string StacProtocol = "OGC:STAC";
-    public const string EsriRestProtocol = "ESRI:REST";
+    public const string GeoServicesRestProtocol = "ESRI:REST";
 
     public required string Href { get; init; }
 
