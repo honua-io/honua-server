@@ -1,15 +1,16 @@
 name: Real-Client Interop Matrix (Nightly)
 run-name: ${{ inputs.lanes && format('Real-Client Interop lanes {0}', inputs.lanes) || 'Real-Client Interop full' }}
 
-# Tier: nightly, blocking. Runs every Docker client lane in
+# Tier: nightly. Runs every Docker client lane in
 # docker/client-compat/lanes.json against the client seed, unconditionally,
 # with no affected-area routing: the protocol shards' client lanes, every
-# analyst client and the stub lanes. A red full run on trunk is a trunk-red
-# verdict exactly like a red full CI run: auto-merge-ready.yml holds pull
-# requests until the next green full run of this workflow and of CI.
-# Per-shard results, the gap report and each lane's evidence are CI artifacts.
-# A dispatch naming a lane subset is titled differently and never counts as
-# the trunk verdict.
+# analyst client and the stub lanes. Non-blocking until the
+# CLIENT_INTEROP_BLOCKS_TRUNK repository variable is set to true; then a red
+# full run on trunk is a trunk-red verdict like a red full CI run, and
+# auto-merge-ready.yml holds pull requests until the next green full run of
+# this workflow and of CI. Per-shard results, the gap report and each lane's
+# evidence are CI artifacts. A dispatch naming a lane subset is titled
+# differently and never counts as the trunk verdict.
 
 on:
   schedule:
