@@ -384,7 +384,7 @@ def write_gap_report(
     path.write_text("\n".join(lines) + "\n")
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--baselines", default="tests/baselines/client-compat")
     parser.add_argument("--current", default="artifacts/client-interop")
@@ -429,7 +429,11 @@ def main() -> int:
         default=str(Path(__file__).resolve().parents[2] / "docker/client-compat/lanes.json"),
         help="Client lane manifest whose skip_allowance values cap each lane's skipped cases.",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
 
     baselines_dir = Path(args.baselines)
     current_dir = Path(args.current)

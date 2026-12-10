@@ -19,7 +19,7 @@ import json
 import pytest
 import httpx
 
-from shared.geometry import GeometryGenerator
+from shared.geometry import GeometryGenerator, TestGeometry
 from shared.geoservices import assert_geoservices_error
 
 
@@ -37,19 +37,9 @@ def _get_existing_object_id(
     return int(object_ids[0])
 
 
-def _add_feature(
-    http_client: httpx.Client,
-    test_service_id: str,
-    test_layer_id: int,
-    geometry_generator: GeometryGenerator,
-    name: str,
-) -> int:
-    point = geometry_generator.point(name)
-    adds = [{"geometry": point.to_esri_json(), "attributes": {"name": name}}]
-    response = http_client.post(
-        f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
-        data={"adds": json.dumps(adds), "f": "json"},
-    )
+def _add_feature(http_client: httpx.Client, layer_path: str, point: TestGeometry) -> int:
+    adds = [{"geometry": point.to_esri_json(), "attributes": {"name": point.name}}]
+    response = http_client.post(f"{layer_path}/applyEdits", data={"adds": json.dumps(adds), "f": "json"})
     assert response.status_code == 200, response.text
     add_result = response.json()["addResults"][0]
     assert add_result["success"] is True, response.text
@@ -139,7 +129,9 @@ class TestAddAttachment:
     ):
         """Add an attachment to a feature."""
         object_id = _add_feature(
-            http_client, test_service_id, test_layer_id, geometry_generator, "Attachment Test"
+            http_client,
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}",
+            geometry_generator.point("Attachment Test"),
         )
         test_content = b"Test attachment content"
         files = {"attachment": ("test.txt", io.BytesIO(test_content), "text/plain")}
@@ -273,7 +265,9 @@ class TestAttachmentWorkflow:
     ):
         """Test full attachment lifecycle: add, query, download, delete."""
         object_id = _add_feature(
-            http_client, test_service_id, test_layer_id, geometry_generator, "Lifecycle Test"
+            http_client,
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}",
+            geometry_generator.point("Lifecycle Test"),
         )
         feature_path = f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/{object_id}"
         test_content = b"Test attachment lifecycle content"

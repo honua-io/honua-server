@@ -127,7 +127,7 @@ def shard_results_markdown(results: dict[str, dict[str, dict]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("matrix")
@@ -141,34 +141,57 @@ def main(argv: list[str] | None = None) -> int:
     results.add_argument("--json", type=Path, required=True)
     results.add_argument("--markdown", type=Path, required=True)
     sub.add_parser("check")
-    args = parser.parse_args(argv)
-    lanes = load_lanes()
-    if args.command == "matrix":
-        print(json.dumps(sorted(lanes), separators=(",", ":")))
-        return 0
-    if args.command == "pull-request":
-        changed = [line.strip() for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line.strip()]
-        print(json.dumps(pull_request_lanes(load_manifest(), json.loads(args.routed), changed), separators=(",", ":")))
-        return 0
-    if args.command == "client-lanes":
-        names = [name for name in args.lanes.split(",") if name]
-        unknown = [name for name in names if name not in lanes]
-        if unknown:
-            print(f"::error::Unknown client lane(s): {', '.join(unknown)}; known: {', '.join(sorted(lanes))}", file=sys.stderr)
-            return 1
-        print(",".join(lanes[name]["client_lane"] for name in names))
-        return 0
-    if args.command == "shard-results":
-        outcomes = shard_results(args.staged, json.loads(SHARDS.read_text(encoding="utf-8")))
-        args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps(outcomes, indent=2) + "\n", encoding="utf-8")
-        args.markdown.write_text(shard_results_markdown(outcomes), encoding="utf-8")
-        return 0
+    return parser
+
+
+def print_matrix(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
+    print(json.dumps(sorted(lanes), separators=(",", ":")))
+    return 0
+
+
+def print_pull_request_lanes(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
+    changed = [line.strip() for line in args.changed_files.read_text(encoding="utf-8").splitlines() if line.strip()]
+    print(json.dumps(pull_request_lanes(load_manifest(), json.loads(args.routed), changed), separators=(",", ":")))
+    return 0
+
+
+def print_client_lanes(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
+    names = [name for name in args.lanes.split(",") if name]
+    unknown = [name for name in names if name not in lanes]
+    if unknown:
+        print(f"::error::Unknown client lane(s): {', '.join(unknown)}; known: {', '.join(sorted(lanes))}", file=sys.stderr)
+        return 1
+    print(",".join(lanes[name]["client_lane"] for name in names))
+    return 0
+
+
+def write_shard_results(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
+    outcomes = shard_results(args.staged, json.loads(SHARDS.read_text(encoding="utf-8")))
+    args.json.parent.mkdir(parents=True, exist_ok=True)
+    args.json.write_text(json.dumps(outcomes, indent=2) + "\n", encoding="utf-8")
+    args.markdown.write_text(shard_results_markdown(outcomes), encoding="utf-8")
+    return 0
+
+
+def check(args: argparse.Namespace, lanes: dict[str, dict]) -> int:
     found = problems(lanes, COMPOSE.read_text(encoding="utf-8"), json.loads(SHARDS.read_text(encoding="utf-8")))
     for problem in found:
         print(f"::error::{problem}", file=sys.stderr)
     return 1 if found else 0
 
+
+COMMANDS = {
+    "matrix": print_matrix,
+    "pull-request": print_pull_request_lanes,
+    "client-lanes": print_client_lanes,
+    "shard-results": write_shard_results,
+    "check": check,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return COMMANDS[args.command](args, load_lanes())
 
 if __name__ == "__main__":
     sys.exit(main())

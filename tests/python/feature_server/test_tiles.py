@@ -69,11 +69,12 @@ class TestMvtTiles:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @pytest.mark.parametrize("zoom,expected_status", [(0, 200), (5, 204), (10, 204), (15, 204)])
+    @pytest.mark.parametrize("zoom_and_status", [(0, 200), (5, 204), (10, 204), (15, 204)])
     def test_mvt_tile_various_zoom_levels(
-        self, http_client: httpx.Client, test_layer_id: int, zoom: int, expected_status: int
+        self, http_client: httpx.Client, test_layer_id: int, zoom_and_status: tuple[int, int]
     ):
         """The world tile holds the fixture; centre tiles at higher zooms are empty."""
+        zoom, expected_status = zoom_and_status
         # Use center tile for each zoom level
         max_tile = (1 << zoom) - 1  # 2^zoom - 1
         x = max_tile // 2
