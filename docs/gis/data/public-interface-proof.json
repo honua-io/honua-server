@@ -1721,7 +1721,7 @@
         },
         {
           "proofClass": "scenario-depth",
-          "proofMechanism": "SOAP 1.1 and 1.2 catalog requests cover the root and service-scoped routes, WSDL Result wrappers for all seven catalog operations, malformed and ambiguous body rejection, and service scoping. The siteless ArcGIS Pro admin alias returns identical GET/POST service metadata with the configured branch-versioning policy. Folder routing and discovery scenarios verify canonical and historical paths, public names, native identifier stability, hidden services, and reservation-aware read-only Admin probes.",
+          "proofMechanism": "SOAP 1.1 and 1.2 catalog requests cover the root and service-scoped routes, WSDL Result wrappers for all seven catalog operations, malformed and ambiguous body rejection, and service scoping. The siteless desktop-client admin alias returns identical GET/POST service metadata with the configured branch-versioning policy. Folder routing and discovery scenarios verify canonical and historical paths, public names, native identifier stability, hidden services, and reservation-aware read-only Admin probes.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/Catalog/GeoservicesCatalogEndpointTests.cs",
@@ -1935,23 +1935,6 @@
           "status": "implemented"
         },
         {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned licensed ArcGIS Pro and ArcPy operation-level certification for FeatureServer",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CLIENT_TEMPLATE_RUNBOOK.md",
-            "docs/gis/CLIENT_TEMPLATE_VERSION_MATRIX.md",
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact ArcGIS Pro and ArcPy versions, candidate identity, fixture/config revisions, entitlement receipt, and operation-level FeatureServer evidence."
-        },
-        {
           "proofClass": "tool-interoperability",
           "proofMechanism": "Esri Leaflet 3.x Playwright browser suite proving FeatureServer consumption through leaflet + esri-leaflet + esri-leaflet-renderers",
           "executionLane": "nightly:client-interop-nightly",
@@ -2044,21 +2027,6 @@
         "VersionManagementServer::jobStatus"
       ],
       "proofs": [
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for GeoServices REST VersionManagementServer licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
         {
           "proofClass": "route-coverage",
           "proofMechanism": "EndpointRegistry coverage and deployed-route drift checks",
@@ -2170,23 +2138,6 @@
           "status": "implemented"
         },
         {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned licensed ArcGIS Pro and ArcPy operation-level certification for MapServer",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CLIENT_TEMPLATE_RUNBOOK.md",
-            "docs/gis/CLIENT_TEMPLATE_VERSION_MATRIX.md",
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact ArcGIS Pro and ArcPy versions, candidate identity, fixture/config revisions, entitlement receipt, and operation-level MapServer evidence."
-        },
-        {
           "proofClass": "tool-interoperability",
           "proofMechanism": "Esri Leaflet 3.x Playwright browser suite proving MapServer consumption through leaflet + esri-leaflet DynamicMapLayer",
           "executionLane": "nightly:client-interop-nightly",
@@ -2224,21 +2175,6 @@
         "WMS-1.3.0::GetLegendGraphic"
       ],
       "proofs": [
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for WMS 1.3 licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
         {
           "proofClass": "real-client-certification",
           "proofMechanism": "Planned operation-level certification for WMS 1.3 canonical clients",
@@ -2314,21 +2250,6 @@
       ],
       "proofs": [
         {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for WMS 1.1.1 licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
-        {
           "proofClass": "operation-coverage",
           "proofMechanism": "WMS 1.1.1 endpoint integration tests cover capabilities, map rendering, feature info, exception shape, and EPSG:4326 lon/lat axis order",
           "executionLane": "ci:test-all+architecture",
@@ -2374,21 +2295,6 @@
         "WMTS-1.0.0::GetFeatureInfo"
       ],
       "proofs": [
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for WMTS 1.0 licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
         {
           "proofClass": "real-client-certification",
           "proofMechanism": "Planned operation-level certification for WMTS 1.0 canonical clients",
@@ -2478,21 +2384,6 @@
         "ImageServer::GetImageTile"
       ],
       "proofs": [
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for GeoServices REST ImageServer licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
         {
           "proofClass": "route-coverage",
           "proofMechanism": "EndpointRegistry coverage and deployed-route drift checks",
@@ -2856,22 +2747,6 @@
           "versionCaptureRule": "Capture each exact client version, candidate identity, fixture/config revisions, and operation-level OGC API Features evidence."
         },
         {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned licensed ArcGIS Pro and ArcPy operation-level OGC API Features certification",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CLIENT_TEMPLATE_RUNBOOK.md",
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact ArcGIS Pro and ArcPy versions, candidate identity, fixture/config revisions, entitlement receipt, and operation-level OGC API Features evidence."
-        },
-        {
           "proofClass": "tool-interoperability",
           "proofMechanism": "First-party JavaScript SDK integration lane exercises OGC API Features discovery against a real seeded server.",
           "executionLane": "nightly:sdk-server-compatibility",
@@ -3064,21 +2939,6 @@
       "endpointContains": [],
       "operationKeys": [],
       "proofs": [
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for GeometryServer licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
         {
           "proofClass": "route-coverage",
           "proofMechanism": "EndpointRegistry coverage and deployed-route drift checks",
@@ -3565,7 +3425,7 @@
       "proofs": [
         {
           "proofClass": "operation-coverage",
-          "proofMechanism": "SOAP discovery integration tests cover the captured ArcPy envelope, task and parameter metadata, Python-safe tool identifiers with metadata round trips, service authorization, malformed envelopes and unsupported operations. SOAP execution and real-client certification are not claimed by this proof.",
+          "proofMechanism": "SOAP discovery integration tests cover the captured desktop-client envelope, task and parameter metadata, Python-safe tool identifiers with metadata round trips, service authorization, malformed envelopes and unsupported operations. SOAP execution and real-client certification are not claimed by this proof.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/GPServer/GPServerSoapEndpointsTests.cs"
@@ -3576,7 +3436,7 @@
         },
         {
           "proofClass": "scenario-depth",
-          "proofMechanism": "SOAP scalar Execute and SubmitJob use the real canonical PostgreSQL job runtime and production geometry executor, independently asserting rectangle area 3 * 4 = 12 and all measure/CRS metadata. Adapter regressions cover service/process authorization, ownership and route binding, metadata reads independent of result storage, terminal failure faults, result loading and truthful cancellation outcomes. Installed SDK/ArcPy receipts are retained as diagnostic observations; new-candidate and native Pro desktop certification remain pending.",
+          "proofMechanism": "SOAP scalar Execute and SubmitJob use the real canonical PostgreSQL job runtime and production geometry executor, independently asserting rectangle area 3 * 4 = 12 and all measure/CRS metadata. Adapter regressions cover service/process authorization, ownership and route binding, metadata reads independent of result storage, terminal failure faults, result loading and truthful cancellation outcomes. Installed SDK and desktop-client receipts are retained as diagnostic observations; new-candidate and native desktop certification remain pending.",
           "executionLane": "ci:test-all",
           "evidenceLocations": [
             "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/GPServer/GPServerDurableRuntimeTests.cs",
@@ -3660,21 +3520,6 @@
           "status": "implemented",
           "linkedTicket": "#478",
           "versionCaptureRule": "Record the exact QGIS and PyQGIS versions, candidate identity, fixture revision, and immutable desktop-qgis WFS 2.0 .cert.json envelope."
-        },
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for WFS 2.0 licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
         },
         {
           "proofClass": "real-client-certification",
@@ -3765,21 +3610,6 @@
       ],
       "proofs": [
         {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for WFS 1.1.0 licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
-        {
           "proofClass": "operation-coverage",
           "proofMechanism": "WFS 1.1.0 endpoint integration tests cover capabilities, schema, GET/POST GetFeature, and OWS 1.0 exception shape",
           "executionLane": "ci:test-all+architecture",
@@ -3824,21 +3654,6 @@
         "WFS-1.0.0::GetFeature"
       ],
       "proofs": [
-        {
-          "proofClass": "real-client-certification",
-          "proofMechanism": "Planned operation-level certification for WFS 1.0 licensed ArcGIS Pro and ArcPy client",
-          "executionLane": "release:desktop-arcgis",
-          "clientLanes": [
-            "desktop-arcgis"
-          ],
-          "evidenceLocations": [
-            "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "planned",
-          "linkedTicket": "#3389",
-          "versionCaptureRule": "Capture the exact client version, candidate identity, fixture/config revisions, governed facets, and operation-level evidence."
-        },
         {
           "proofClass": "operation-coverage",
           "proofMechanism": "WFS 1.0.0 endpoint integration tests cover capabilities, GML 2 schema, GetFeature, and ServiceExceptionReport shape",

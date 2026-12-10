@@ -111,7 +111,7 @@ public sealed class JpegTileAssemblerTests
     [InlineData(3, 5, 1, 8)] // Separated (CMYK) photometric.
     [InlineData(1, 0, 1, 8)] // WhiteIsZero would render inverted.
     [InlineData(3, 6, 2, 8)] // Separate planes.
-    [InlineData(3, 6, 1, 12)] // 12-bit JPEG is not a browser/Pro-decodable image/jpeg.
+    [InlineData(3, 6, 1, 12)] // 12-bit JPEG is not a browser- or desktop-decodable image/jpeg.
     public async Task Assemble_LayoutJpegDecodersCannotInfer_ReturnsNull(
         int bands, int photometric, int planar, int bitsPerSample)
     {

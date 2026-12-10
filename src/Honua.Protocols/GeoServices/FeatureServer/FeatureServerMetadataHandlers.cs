@@ -591,8 +591,8 @@ internal static partial class FeatureServerEndpoints
 
         // No author-supplied drawingInfo (extension or saved style): synthesize a
         // default simple renderer keyed by geometry type. Esri FeatureServers always
-        // return drawingInfo for renderable layers, and Esri clients (ArcGIS Pro, the
-        // ArcGIS Maps SDKs, ArcGIS API for Python, the JS API) read it to draw
+        // return drawingInfo for renderable layers, and GSR clients (desktop, mobile,
+        // Python and browser SDKs) read it to draw
         // features. Omitting it leaves those clients with no server symbology.
         return BuildDefaultDrawingInfoV2(resource);
     }

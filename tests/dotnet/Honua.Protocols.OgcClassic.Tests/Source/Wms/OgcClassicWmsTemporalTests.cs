@@ -43,7 +43,7 @@ public sealed class OgcClassicWmsTemporalTests : IAsyncLifetime
         // The design calls for a continuous interval, and WMS 1.3.0 Annex C spells that
         // "min/max/0" - the third element is a resolution and the literal 0 declares
         // every instant available. "PT0S", a zero-length ISO 8601 duration, is not
-        // a valid resolution: ArcGIS Pro rejects the dimension and reports the
+        // a valid resolution: desktop GSR clients reject the dimension and reports the
         // layer as not time-enabled, while QGIS tolerates it.
         content.Should().Contain("/0</Dimension>");
         content.Should().NotContain("PT0S");

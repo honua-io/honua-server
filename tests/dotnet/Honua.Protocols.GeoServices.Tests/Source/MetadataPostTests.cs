@@ -1,7 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 //
-// Esri clients (ArcGIS Pro, ArcGIS Python SDK) hydrate service/layer metadata
+// GSR clients (desktop clients, Python SDKs) hydrate service/layer metadata
 // by POSTing {"f":"json"} to the REST resource roots; a 405 on those POSTs
 // breaks SDK hydration. These tests assert each metadata root accepts POST
 // and returns the same payload as the GET form.

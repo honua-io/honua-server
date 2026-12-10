@@ -33,7 +33,7 @@ internal static class CogArtifactEndpoints
             .WithName("CogArtifactProxy")
             .WithDisplayName("COG Range Proxy")
             .WithSummary("Range-proxied access to a published Cloud Optimized GeoTIFF")
-            .WithDescription("Serves a published COG artifact to callers authorized for its current source, with HTTP range support for GDAL /vsicurl, ArcGIS Pro and browsers")
+            .WithDescription("Serves a published COG artifact to callers authorized for its current source, with HTTP range support for GDAL /vsicurl, desktop GIS clients and browsers")
             .WithTags("Rasters", "COG")
             // Every read must evaluate the current source policy, including after a
             // previously public publication becomes restricted or is retired.

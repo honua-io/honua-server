@@ -199,7 +199,7 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task Query_WithWebMercatorAliasOutSr_AgainstWebMercatorLayer_EchoesAliasWithoutTransform()
     {
-        // ArcGIS Pro / the ArcGIS JS API request outSR=102100 (a Web
+        // Desktop and browser GSR clients request outSR=102100 (a Web
         // Mercator alias of EPSG:3857). The srid-test point layer is stored as 3857, so the query
         // must (1) accept 102100 rather than rejecting it as an invalid outSR, (2) NOT reproject
         // (same CRS after alias normalization — the geometry stays in stored 3857 metres), and
@@ -479,7 +479,7 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_WithWebMercatorAliasSrid_AgainstWebMercatorLayer_Succeeds()
     {
-        // ArcGIS Pro / the ArcGIS JS API send the Web Mercator spatial reference as
+        // Desktop and browser GSR clients send the Web Mercator spatial reference as
         // {wkid:102100, latestWkid:3857}. The srid-test point layer is stored as 3857, so
         // this edit must be accepted (102100 is an alias of 3857) rather than rejected as a
         // SRID mismatch (which, with rollbackOnFailure, fails the batch).

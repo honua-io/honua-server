@@ -95,7 +95,7 @@ public sealed class MapServerEndpointTests : MapServerEndpointTestBase
     [Endpoint("GET /rest/admin/{serviceName}.{serviceType}")]
     public async Task AdminServiceResource_ResolvesLayerIdAndAdvertisesCoverageExtension()
     {
-        // arcpy.management.MakeWCSLayer copies the integer out of
+        // The desktop client's WCS layer tool copies the integer out of
         // /rest/services/{id}/ImageServer/WCS and probes {id}.MapServer. That integer is a
         // storage-layer id, not a service name.
         foreach (var path in new[]

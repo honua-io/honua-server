@@ -1226,24 +1226,6 @@
   ],
   "plannedLanes": [
     {
-      "id": "desktop-arcgis",
-      "client": "ArcGIS Pro and arcpy",
-      "protocols": [
-        "featureserver",
-        "mapserver",
-        "imageserver",
-        "geometryserver",
-        "version-management-server",
-        "ogc-features",
-        "wfs",
-        "wms",
-        "wmts"
-      ],
-      "requiredTier": "release",
-      "licensed": true,
-      "issue": "https://github.com/honua-io/honua-server/issues/3389"
-    },
-    {
       "id": "bi-excel",
       "client": "Microsoft Excel Power Query",
       "protocols": [

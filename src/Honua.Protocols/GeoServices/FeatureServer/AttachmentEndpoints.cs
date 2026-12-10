@@ -64,10 +64,10 @@ internal static partial class AttachmentEndpoints
             .WithDescription("Returns the canonical attachment infos resource for a feature")
             .WithTags("FeatureServer", "Attachments")
             // GET and POST both, like queryAttachments above. The Esri REST contract is that a
-            // resource answers either verb, and ArcGIS Pro lists a feature's attachments with
-            // POST: a GET-only mapping answered that POST with a 405 envelope, which Pro read as
+            // resource answers either verb, and desktop GSR clients list a feature's attachments with
+            // POST: a GET-only mapping answered that POST with a 405 envelope, which they read as
             // a successful response carrying no attachmentInfos and reported "Attachments (0)"
-            // even straight after its own successful addAttachment.
+            // even straight after their own successful addAttachment.
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get, HttpMethods.Post }))
             // Per-feature attachment lists are mutable: an addAttachment/updateAttachment/
             // deleteAttachments must be visible to the very next get_list for the same OID.

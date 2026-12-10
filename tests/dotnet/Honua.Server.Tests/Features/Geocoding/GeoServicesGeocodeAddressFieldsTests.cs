@@ -11,7 +11,7 @@ namespace Honua.Server.Tests.Features.Geocoding;
 public sealed class GeoServicesGeocodeAddressFieldsTests
 {
     [UnitTest]
-    public void Apply_FillsTheAddressFieldsArcpyMaps_AndKeepsProviderKeys()
+    public void Apply_FillsTheDesktopClientAddressFields_AndKeepsProviderKeys()
     {
         var attributes = GeoServicesGeocodeAddressFields.Apply(
             "10 Main St, Honolulu, HI 96813",

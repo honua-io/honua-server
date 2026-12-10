@@ -47,7 +47,7 @@ internal sealed record ServiceDirectoryEntry
 
 internal sealed record RestInfoResponse
 {
-    // ArcGIS Pro 3.7's ImageServer reader rejects the service when this compatibility field is absent; it is not Honua's product version, so fullVersion and version stay off the service models and this field stays on /rest/info.
+    // The desktop GSR client's ImageServer reader rejects the service when this compatibility field is absent; it is not Honua's product version, so fullVersion and version stay off the service models and this field stays on /rest/info.
     [JsonPropertyName("currentVersion")]
     public double CurrentVersion { get; init; } = 10.8;
 

@@ -59,7 +59,7 @@ public static class VersionManagementServerEndpoints
             .WithTags(Tag)
             .AllowAnonymous();
 
-        // Native ArcPy uses POST even for this read-only discovery resource.
+        // The desktop client's scripting module uses POST even for this read-only discovery resource.
         group.MapPost("", HandleServiceInfo)
             .WithName("PostVersionManagementServiceInfo")
             .WithSummary("Get VersionManagementServer service metadata")

@@ -130,7 +130,6 @@ redirects:
   get-started/one-terminal-setup: get-started/quickstart.md
 
   # Neutral GeoServices REST guide names
-  guides/connect/arcgis-pro: guides/connect/geoservices-desktop-clients.md
   guides/migrate/arcgis-apps-and-sdks: guides/migrate/geoservices-apps-and-sdks.md
   guides/migrate/from-arcgis-server: guides/migrate/from-geoservices-rest.md
   guides/publish/import-from-arcgis-services: guides/publish/import-from-geoservices-rest.md

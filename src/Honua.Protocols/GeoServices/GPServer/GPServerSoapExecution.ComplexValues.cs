@@ -114,7 +114,7 @@ internal static partial class GPServerSoapExecution
                 writer.WriteString("geometryType", shape.GeometryType);
                 writer.WriteBoolean("hasZ", shape.HasZ);
                 writer.WriteBoolean("hasM", shape.HasM);
-                // ArcPy sends Esri codes with their EPSG successor (102100 with 3857).
+                // Desktop SOAP clients send legacy codes with their EPSG successor (102100 with 3857).
                 writer.WriteStartObject("spatialReference");
                 writer.WriteNumber("wkid", shape.LatestWkid ?? shape.Wkid!.Value);
                 writer.WriteEndObject();

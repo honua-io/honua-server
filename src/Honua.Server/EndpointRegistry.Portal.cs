@@ -9,7 +9,7 @@ public static partial class EndpointRegistry
     // initializer; this keeps `All` independent of cross-file static-init order.
     private static IReadOnlyList<EndpointDefinition> PortalSharingEndpoints =>
     [
-        // ArcGIS Server Admin service metadata and its siteless ArcGIS Pro alias.
+        // GSR admin service metadata and its siteless desktop-client alias.
         new("GET", "/admin/services/{serviceName}.{serviceType}"),
         new("POST", "/admin/services/{serviceName}.{serviceType}"),
         new("GET", "/rest/admin/{serviceName}.{serviceType}"),

@@ -95,7 +95,7 @@ public sealed class NetworkAnalysisUtilitiesTaskTests : IClassFixture<NAServerEn
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task GetToolInfo_ReturnsTheNetworkDescriptionAndServiceLimits()
     {
-        // The exact request arcpy.nax 3.7.1 issues before it will solve.
+        // The exact request desktop GSR clients issue before they will solve.
         using var response = await _fixture.Client.GetAsync(
             $"/rest/services/{ServiceId}/GPServer/GetToolInfo/execute?f=json&serviceName=asyncRoute&toolName=FindRoutes&includeNetworkSourceInfo=true");
 
@@ -124,7 +124,7 @@ public sealed class NetworkAnalysisUtilitiesTaskTests : IClassFixture<NAServerEn
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task GetToolInfo_DescribesTheNetworkForAToolNoSolverOwns()
     {
-        // ArcGIS Pro asks for every routing tool a portal could carry while binding;
+        // Desktop GSR clients ask for every routing tool a portal could carry while binding;
         // an error envelope here is dereferenced by its native reader.
         using var payload = new FormUrlEncodedContent(
         [
@@ -146,9 +146,9 @@ public sealed class NetworkAnalysisUtilitiesTaskTests : IClassFixture<NAServerEn
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task GetToolInfo_DescribesTheNetworkWhenNoToolIsNamed()
     {
-        // The exact call ArcGIS Pro 3.7.1 makes in portal mode (captured through a
+        // The exact call desktop GSR clients make in portal mode (captured through a
         // logging proxy): no serviceName, no toolName. An error envelope here crashed
-        // arcpy.nax natively.
+        // the native client.
         using var payload = new FormUrlEncodedContent(
         [
             new KeyValuePair<string, string>("f", "json"),

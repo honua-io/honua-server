@@ -299,8 +299,8 @@ internal static partial class WmsRequestHandlers
         // WMS 1.3.0 Annex C spells a continuous interval "min/max/0": the third element
         // is a resolution, and the literal 0 is what declares that every instant in the
         // interval is available. "PT0S" looks like the same statement in ISO 8601 but is
-        // a zero-length duration, which is not a valid resolution. ArcGIS Pro rejects the
-        // dimension outright and reports the layer as not time-enabled, while QGIS
+        // a zero-length duration, which is not a valid resolution. Desktop GSR clients reject
+        // the dimension outright and report the layer as not time-enabled, while QGIS
         // tolerates it - so the spelling alone decided whether a client saw the time
         // dimension at all.
         var extent = $"{min}/{max}/{ContinuousTemporalResolution}";

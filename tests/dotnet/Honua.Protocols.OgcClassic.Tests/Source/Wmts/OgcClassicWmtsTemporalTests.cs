@@ -39,7 +39,7 @@ public sealed class OgcClassicWmtsTemporalTests : IAsyncLifetime
         // <Default> populated from the layer extent. The continuous-extent
         // <Value> is rendered using the resolved min/max range with a continuous-interval
         // resolution of 0. "PT0S" is a zero-length duration that is not
-        // a valid resolution and that ArcGIS Pro rejects.
+        // a valid resolution and that desktop GSR clients reject.
         content.Should().Contain("<ows:Identifier>time</ows:Identifier>");
         content.Should().Contain("<Default>");
         content.Should().Contain("/0<");

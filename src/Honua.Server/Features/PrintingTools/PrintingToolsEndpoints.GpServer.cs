@@ -383,7 +383,7 @@ internal static partial class PrintingToolsEndpoints
         [
             new GPTaskInfoResponse
             {
-                // ArcPy uses the SOAP Name directly in a generated Python def.
+                // Desktop SOAP clients use the SOAP Name directly in a generated Python def.
                 // REST retains its established spaced task names and URL aliases.
                 Name = PrintingToolsServiceCatalog.ExportSoapTaskName,
                 DisplayName = "Export Web Map",

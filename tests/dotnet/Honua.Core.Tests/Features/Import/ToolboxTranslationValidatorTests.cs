@@ -183,7 +183,7 @@ public sealed class ToolboxTranslationValidatorTests
             Mapping("in_geom", "wkb"),
             Mapping("dist", "distance"))
             with
-        { UnsupportedConstructs = ["arcpy.env.workspace assignment"] };
+        { UnsupportedConstructs = ["workspace environment assignment"] };
 
         var report = ToolboxTranslationValidator.Validate(Manifest(descriptor), new FakeCatalog());
 

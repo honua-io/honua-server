@@ -249,7 +249,7 @@ internal static partial class MapServerEndpoints
                     geometrySrid,
                     AxisOrder.EastNorth,
                     SpatialReference.Create(geometrySrid).IsGeographic);
-            // ArcGIS JS SDK and arcpy send mapExtent as an Esri JSON envelope
+            // Browser and desktop GSR clients send mapExtent as a GSR JSON envelope
             // ({"xmin":..,"ymin":..,"xmax":..,"ymax":..,"spatialReference":..}).
             // Normalize that to the comma form before the shared bbox parser, which
             // also keeps the existing "xmin,ymin,xmax,ymax" string form working.

@@ -739,7 +739,7 @@ internal static partial class FeatureServerEndpoints
             {
                 var response = jsonResult.Value;
                 // A real Esri FeatureServer always emits all three per-layer arrays
-                // (empty when the layer had no edits of that kind); arcpy's `da` driver
+                // (empty when the layer had no edits of that kind); the desktop scripting cursor
                 // raises KeyError without them. Coalesce nulls to empty arrays so the
                 // service-level response never omits updateResults/deleteResults.
                 results[i] = new ServiceLayerEditResult

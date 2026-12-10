@@ -128,11 +128,11 @@ public class ImageServerMetadataHandlerTests
     [Operation(Operations.GetServiceInfo)]
     public async Task GetServiceInfoAsync_GeographicRaster_AdvertisesNoScaleOrPixelSizeLimit()
     {
-        // ArcGIS Pro draws an image service only inside minPixelSize..maxPixelSize and
+        // Desktop GSR clients draw an image service only inside minPixelSize..maxPixelSize and
         // minScale..maxScale. ArcGIS Server publishes 0 for all four ("no limit"). A positive
         // minPixelSize in geographic units hides Client Compat Coverage at 1:339,824: the map
         // cell is ~0.001 degrees and the service was advertising 0.1. Export of the
-        // same bbox still returns pixels; Pro never requests them.
+        // same bbox still returns pixels; the client never requests them.
         SetupSuccessfulMetadata();
 
         var context = CreateImageServerContext();
@@ -512,7 +512,7 @@ public class ImageServerMetadataHandlerTests
     [Operation(Operations.GetServiceInfo)]
     public async Task GetServiceInfoAsync_RestCatalogFields_MatchSoapGetFieldsAndAllowedFields()
     {
-        // ArcPy lists and cursors an ImageServer catalog from SOAP GetFields /
+        // Desktop SOAP clients list and cursor an ImageServer catalog from SOAP GetFields /
         // AllowedFields; they must describe the same catalog REST advertises.
         SetupSuccessfulMetadata();
 

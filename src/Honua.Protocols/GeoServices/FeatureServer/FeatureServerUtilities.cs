@@ -49,10 +49,10 @@ internal static partial class FeatureServerEndpoints
 
     internal static class AllowedQueryParameters
     {
-        // Standard Esri metadata-request parameters that ArcGIS clients (notably
-        // ArcGIS Pro / arcpy) append by default when resolving a FeatureServer
+        // Standard GSR metadata-request parameters that clients (notably desktop
+        // GSR clients and their scripting module) append by default when resolving a FeatureServer
         // service or layer by URL. They do not change the metadata document, but a
-        // strict allowlist that rejects them returns 400 and makes ArcGIS Pro report
+        // strict allowlist that rejects them returns 400 and makes the desktop client report
         // the layer as "does not exist or is not supported" (MakeFeatureLayer /
         // Add Data fails). Accept and ignore them, mirroring the layer-query
         // treatment of unsupported-but-harmless ArcGIS client parameters.

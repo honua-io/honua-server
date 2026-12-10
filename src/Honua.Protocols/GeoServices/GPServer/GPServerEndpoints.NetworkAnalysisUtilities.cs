@@ -164,7 +164,7 @@ internal static partial class GPServerEndpoints
                 NetworkAnalysisUtilitiesContentType);
         }
 
-        // GetToolInfo always answers with a toolInfo document: ArcGIS Pro's native reader
+        // GetToolInfo always answers with a toolInfo document: the desktop GSR client's native reader
         // dereferences an error envelope here. includeNetworkSourceInfo is accepted and
         // ignored, matching the ArcGIS Enterprise reference response.
         parameters.TryGetValue("serviceName", out var serviceName);

@@ -7,7 +7,7 @@ using Honua.Protocols.GeoServices.VectorTileServer.Models;
 
 namespace Honua.Protocols.GeoServices.VectorTileServer.Services;
 
-// Every resource bbox is projected into the Web Mercator tiling scheme, and a bbox that cannot be projected is left out, because ArcGIS Pro discards an extent in any other spatial reference.
+// Every resource bbox is projected into the Web Mercator tiling scheme, and a bbox that cannot be projected is left out, because desktop GSR clients discard an extent in any other spatial reference.
 internal static class VectorTileServerExtentResolver
 {
     private const int DefaultSrid = 4326;

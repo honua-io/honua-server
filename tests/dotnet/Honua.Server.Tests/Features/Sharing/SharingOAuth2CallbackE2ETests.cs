@@ -25,7 +25,7 @@ namespace Honua.Server.Tests.Features.Sharing;
 public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
 {
     private const string AdminPassword = WebAppFixture.SharedAdminPassword;
-    private const string ClientId = "arcgispro";
+    private const string ClientId = "desktop-gsr-client";
     private const string RedirectUri = "https://app.example.com/oauth/redirect";
     private const string OtherAllowedRedirectUri = "https://app.example.com/oauth/other";
 

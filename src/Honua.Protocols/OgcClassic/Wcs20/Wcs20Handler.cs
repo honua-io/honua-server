@@ -3200,7 +3200,7 @@ internal sealed partial class Wcs20Handler
     private static IEnumerable<XAttribute> RootNamespaceAttributes()
     {
         // CoverageSubtype is a QName. Keep its GML coverage namespace binding
-        // while using the unprefixed spelling accepted by ArcGIS Pro's WCS driver.
+        // while using the unprefixed spelling accepted by desktop GSR clients' WCS driver.
         yield return new XAttribute("xmlns", Wcs20Utilities.GmlcovNamespace);
         yield return new XAttribute(XNamespace.Xmlns + "wcs", Wcs20Utilities.WcsNamespace);
         yield return new XAttribute(XNamespace.Xmlns + "ows", Wcs20Utilities.OwsNamespace);

@@ -249,7 +249,7 @@
     }
   ],
   "outOfScope": [
-    "arbitrary-arcpy-script-execution",
+    "arbitrary-desktop-script-execution",
     "modelbuilder-workflow-parity",
     "geoserver-wps-source-migration",
     "raster-or-surface-runtime-parity",

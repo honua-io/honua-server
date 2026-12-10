@@ -225,7 +225,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        // Fields ArcGIS Pro "Add Portal" reads to confirm a portal connection.
+        // Fields the desktop GSR client's "Add Portal" reads to confirm a portal connection.
         root.GetProperty("isPortal").GetBoolean().Should().BeTrue();
         root.GetProperty("portalName").GetString().Should().NotBeNullOrWhiteSpace();
         root.GetProperty("name").GetString().Should().NotBeNullOrWhiteSpace();
@@ -275,7 +275,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
         payload.Ssl.Should().BeTrue();
 
         // The canonical ArcGIS shape is Unix *milliseconds*. A client that reads this
-        // as seconds (or a server that emits seconds) breaks Pro/Field Maps, so assert
+        // as seconds (or a server that emits seconds) breaks desktop and mobile GSR clients, so assert
         // the value is unambiguously a millisecond timestamp: it must be far larger than
         // the same instant expressed in seconds, and land within a day of "now".
         var nowSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

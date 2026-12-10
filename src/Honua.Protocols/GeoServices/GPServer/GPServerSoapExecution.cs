@@ -73,7 +73,7 @@ internal static partial class GPServerSoapExecution
                 throw Invalid("GetProgressMsg requires an XML boolean value.");
             }
 
-            // Pro sends this optional hint even when false. Accept valid booleans,
+            // Desktop SOAP clients send this optional hint even when false. Accept valid booleans,
             // while preserving the published scalar status response; progress text
             // remains available through GetJobMessages, including when the hint is true.
         }
@@ -201,13 +201,13 @@ internal static partial class GPServerSoapExecution
             {
                 continue;
             }
-            // ArcPy sends its application environment with every submission,
-            // whether or not the user changed it. These exact values are Esri's
-            // documented defaults, which is what a REST submission with no env:
+            // Desktop SOAP clients send their application environment with every
+            // submission, whether or not the user changed it. These exact values are
+            // the protocol's documented defaults, which is what a REST submission with no env:
             // parameters requests, so they select the same canonical behaviour.
             // Any changed value still reaches the shared accept-and-honor-or-
             // reject environment validator.
-            if (IsArcPyApplicationDefault(key, value))
+            if (IsDocumentedEnvironmentDefault(key, value))
             {
                 continue;
             }
@@ -226,7 +226,7 @@ internal static partial class GPServerSoapExecution
         }
     }
 
-    private static bool IsArcPyApplicationDefault(string key, XElement value)
+    private static bool IsDocumentedEnvironmentDefault(string key, XElement value)
     {
         var type = ResolveType(value);
         if (key == "randomGenerator" && type == "GPRandomNumberGenerator")

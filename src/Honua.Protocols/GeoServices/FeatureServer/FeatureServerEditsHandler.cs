@@ -1859,7 +1859,7 @@ internal sealed partial class FeatureServerEditsHandler(
             var layerSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
             var geometrySrid = feature.Geometry.SpatialReference?.Wkid
                 ?? feature.Geometry.SpatialReference?.LatestWkid;
-            // Treat Web Mercator aliases as equivalent. ArcGIS Pro / the ArcGIS JS API send
+            // Treat Web Mercator aliases as equivalent. Desktop and browser GSR clients send
             // {wkid:102100, latestWkid:3857} against a layer stored as 3857; these are the same
             // CRS with identical coordinate values. Normalize both sides through the shared
             // Web Mercator alias table (the same normalization the query and import paths use)

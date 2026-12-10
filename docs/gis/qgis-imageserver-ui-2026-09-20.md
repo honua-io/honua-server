@@ -11,7 +11,7 @@ credential values.
 
 The current checklist has **167 passes, 4 failures, 135 blocked, 52 not started
 and 18 provisional exclusions**, across **94 operations / 376 cells**: 185
-closed and 191 open. QGIS UI passes rise from 51 to 53; Pro remains 20. All 149
+closed and 191 open. QGIS UI passes rise from 51 to 53. All 149
 disputed historical exclusions remain preserved; 14 now also have a preserved
 review state and operation-specific SDK or UI evidence. These totals combine
 historical and fresh receipts, not one complete candidate rerun.

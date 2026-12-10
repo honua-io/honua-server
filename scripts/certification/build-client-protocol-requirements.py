@@ -95,8 +95,6 @@ ESRI_DELEGATION = (
     "This repository does not certify ArcGIS clients."
 )
 DELEGATED_CLIENTS: dict[str, str] = {
-    "ArcGIS Pro/arcpy": ESRI_DELEGATION,
-    "ArcGIS Pro": ESRI_DELEGATION,
     "ArcGIS API for Python": ESRI_DELEGATION,
     "ArcGIS Maps SDK for .NET": ESRI_DELEGATION,
     "ArcGIS REST protocol client": ESRI_DELEGATION,

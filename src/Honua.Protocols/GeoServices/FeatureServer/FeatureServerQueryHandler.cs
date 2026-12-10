@@ -2746,7 +2746,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // Compatibility parameters that ArcGIS clients routinely send by default
     // (gdbVersion, quantizationParameters, datumTransformation, unknown resultType)
     // are silently accepted to preserve interop; a fail-closed response here would
-    // break out-of-the-box connections from ArcGIS Pro and the JS API.
+    // break out-of-the-box connections from desktop and browser GSR clients.
     private static bool TryValidateUnsupportedParameters(QueryParameters queryParams, out string? errorMessage)
     {
         var unsupported = new List<string>();

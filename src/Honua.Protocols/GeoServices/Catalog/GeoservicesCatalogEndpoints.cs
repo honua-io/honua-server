@@ -53,9 +53,9 @@ internal static class GeoservicesCatalogEndpoints
     public static IEndpointRouteBuilder MapGeoservicesCatalogEndpoints(this IEndpointRouteBuilder endpoints)
     {
         // ArcGIS Server answers the site root, the /rest prefix, and the /arcgis web-adaptor
-        // prefix by redirecting to the services directory. arcpy's MakeWCSLayer probe is a
+        // prefix by redirecting to the services directory. The desktop client's WCS layer probe is a
         // HEAD / that 404s when those paths are absent.
-        // HEAD is rewritten to GET before matching, so a GET mapping also answers arcpy's HEAD probe.
+        // HEAD is rewritten to GET before matching, so a GET mapping also answers that HEAD probe.
         // Trailing-slash twins are not registered separately: they match the same candidate and
         // make the root ambiguous.
         var siteRootPaths = new[] { "/", "/rest", "/arcgis" };
@@ -181,7 +181,7 @@ internal static class GeoservicesCatalogEndpoints
         return Results.Redirect($"{pathBase}/rest/services");
     }
 
-    // ArcGIS Pro's site-root connection form probes GET /services before it posts
+    // The desktop GSR client's site-root connection form probes GET /services before it posts
     // catalog operations, so the bare form answers with the same contract as ?wsdl.
     private static IResult HandleGetSoapCatalogWsdl(HttpContext context)
     {
