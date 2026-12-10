@@ -133,6 +133,7 @@ def _load_sibling(name: str) -> Any:
 
 
 shard_projects = _load_sibling("shard_projects").shard_projects
+protocol_proofs = _load_sibling("protocol_change_proofs")
 time_budget = _load_sibling("shard_time_budget")
 apply_time_budget = time_budget.apply_time_budget
 
@@ -558,6 +559,7 @@ class SelectionInputs(NamedTuple):
     affected_projects: list[str] | None
     cap: int
     test_class_hits: dict[str, int] | None = None
+    protocol_shards: tuple[str, ...] = ()
 
 
 def project_scope(projects: list[str] | None) -> str:
@@ -598,6 +600,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
                       inputs: SelectionInputs) -> tuple[list[dict[str, Any]], str]:
     shards = {shard["name"]: shard for shard in config["shards"]}
     candidates, reason = selection_candidates(config, inputs)
+    candidates += [name for name in inputs.protocol_shards if name in shards and name not in candidates]
     ranked = []
     for name in candidates:
         shard = shards[name]
@@ -606,6 +609,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
             continue
         ranked.append({
             "name": name,
+            "protocol_required": name in inputs.protocol_shards,
             "test_class_hits": (inputs.test_class_hits or {}).get(name, 0),
             "path_hits": count_path_hits(shard, changed_files),
             "priority_source_hits": count_priority_source_hits(name, changed_files, config),
@@ -617,7 +621,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
             "test_projects": shard_projects(shard),
         })
     ranked.sort(key=lambda entry: (
-        -entry["test_class_hits"], -entry["path_hits"], -entry["priority_source_hits"],
+        not entry["protocol_required"], -entry["test_class_hits"], -entry["path_hits"], -entry["priority_source_hits"],
         not entry["project_affected"], -entry["dispatch_rank"], entry["name"],
     ))
     return interleave_split_families(ranked), reason
@@ -625,7 +629,8 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
 
 def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
                      inputs: SelectionInputs) -> dict[str, Any]:
-    selected = ranked[:inputs.cap]
+    limit = selection_limit(ranked, inputs.cap)
+    selected = ranked[:limit]
     return {
         "contract": CONTRACT,
         "skip": not selected,
@@ -639,15 +644,21 @@ def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
             )
         ),
         "cap": inputs.cap,
+        "protocol_proofs": list(inputs.protocol_shards),
         "changed_file_count": len(changed_files),
         "candidate_count": len(ranked),
         "selected": selected,
         "shards": [entry["name"] for entry in selected],
-        "dropped": [entry["name"] for entry in ranked[inputs.cap:]],
+        "dropped": [entry["name"] for entry in ranked[limit:]],
         "time_budget": None,
         "deferred_to_trunk": [],
         **time_budget.projected_minutes(selected),
     }
+
+
+def selection_limit(ranked: Sequence[dict[str, Any]], cap: int) -> int:
+    """Protocol change proofs run on top of the cap, so they never displace owners of changed tests."""
+    return cap + sum(1 for entry in ranked if entry["protocol_required"])
 
 
 def select(config: dict[str, Any], changed_files: Sequence[str],
@@ -655,7 +666,7 @@ def select(config: dict[str, Any], changed_files: Sequence[str],
     """Pure selection. Every I/O-bound input is already resolved by the caller."""
     ranked, reason = ranked_candidates(config, changed_files, inputs)
     result = selection_result(ranked, changed_files, inputs)
-    result["reason"] = reason if ranked[:inputs.cap] else "no_shards_selected"
+    result["reason"] = reason if result["selected"] else "no_shards_selected"
     return result
 
 
@@ -669,7 +680,7 @@ def interleave_split_families(ranked: Sequence[dict[str, Any]]) -> list[dict[str
         return rounds[family]
 
     def tie(entry: dict[str, Any]) -> tuple[Any, ...]:
-        return (-entry["test_class_hits"], -entry["path_hits"],
+        return (not entry.get("protocol_required", False), -entry["test_class_hits"], -entry["path_hits"],
                 -entry.get("priority_source_hits", 0), not entry["project_affected"])
 
     keyed = [(tie(entry), round_of(entry), position, entry) for position, entry in enumerate(ranked)]
@@ -758,6 +769,12 @@ def selection_rows(result: dict[str, Any]) -> list[str]:
     return lines
 
 
+def candidates_line(result: dict[str, Any]) -> str:
+    proofs = ", ".join(f"`{name}`" for name in result.get("protocol_proofs") or []) or "none"
+    return (f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, selected `{len(result['shards'])}`; "
+            f"protocol change proofs, run on top of the cap: {proofs}")
+
+
 def render_summary(result: dict[str, Any]) -> str:
     lines = ["### PR Gate / Affected shards — selection", ""]
     if result["skip"] and result["reason"] == time_budget.DEFERRED_SKIP_REASON:
@@ -777,8 +794,7 @@ def render_summary(result: dict[str, Any]) -> str:
         f"(`run_all={str(result['router_run_all']).lower()}`)",
         f"- Selection: `{result['reason']}`, project scope "
         f"`{result['project_scope']}`, test ownership `{result['test_ownership']}`",
-        f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, "
-        f"selected `{len(result['shards'])}`",
+        candidates_line(result),
         f"- Projected cost: `{result['projected_runner_minutes']}` runner-minutes, "
         f"`{result['projected_wall_clock_minutes']}` min wall clock (parallel)",
         "",
@@ -897,12 +913,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         affected_projects = run_affected_projects(root, args.projects_script, args.base, args.head)
 
+    proofs = protocol_proofs.plan(root, protocol_proofs.load_map(root), changed_files)
     inputs = SelectionInputs(descriptor, affected_projects,
                              len(config["shards"]) if budget else args.cap,
-                             count_test_class_hits(root, config, changed_files))
+                             count_test_class_hits(root, config, changed_files),
+                             tuple(proofs.server_shards))
     result = select(config, changed_files, inputs)
     if budget:
-        result = apply_time_budget(result, args.cap, budget)
+        result = apply_time_budget(result, selection_limit(result["selected"], args.cap), budget)
     return emit(result, config, args)
 
 
@@ -933,6 +951,6 @@ def emit(result: dict[str, Any], config: dict[str, Any], args: argparse.Namespac
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (SelectionError, time_budget.TimeBudgetError) as error:
+    except (SelectionError, time_budget.TimeBudgetError, protocol_proofs.ProofMapError) as error:
         print(f"::error::compute-affected-shards: {error}", file=sys.stderr)
         raise SystemExit(2)

@@ -4,7 +4,10 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 const workflow = fs.readFileSync('.github/workflows/auto-merge-ready.yml', 'utf8');
-const script = workflow.split('          script: |\n')[1].replace(/^            /gm, '');
+const stepScript = name => workflow.split(`- name: ${name}\n`)[1].split('          script: |\n')[1]
+  .split('\n      - name:')[0].replace(/^            /gm, '');
+const script = stepScript('Enable auto-merge for the live pull request');
+const trunkScript = stepScript('Read the newest completed full CI run on trunk');
 const ready = () => ({
   id: 'PR_1', state: 'OPEN', isDraft: false, baseRefName: 'trunk', mergeStateStatus: 'BLOCKED',
   headRepository: { nameWithOwner: 'honua-io/honua-server' },
@@ -18,13 +21,21 @@ function apiError(failure) {
     errors: messages.map(message => ({ type: 'UNPROCESSABLE', message })),
   });
 }
+let trunkConclusion = 'success';
+async function runWhileTrunkIs(conclusion, pr) {
+  trunkConclusion = conclusion;
+  try { return await run(pr); } finally { trunkConclusion = 'success'; }
+}
 async function run(pr, mutationError = null, eventPr = { draft: false, labels: [] }) {
   const mutations = [];
   const summary = { addHeading() { return this; }, addRaw() { return this; }, async write() {} };
   await vm.runInNewContext(`(async () => {${script}})()`, {
     context: { payload: { pull_request: eventPr }, repo: { owner: 'honua-io', repo: 'honua-server' }, issue: { number: 42 } },
-    core: { notice() {}, summary }, process: { env: { BOT_APP_SLUG: 'honua-io-bot' } },
-    github: { async graphql(query, variables) {
+    core: { notice() {}, summary },
+    process: { env: { BOT_APP_SLUG: 'honua-io-bot', TRUNK_FULL_RUN_CONCLUSION: trunkConclusion, TRUNK_FULL_RUN_URL: 'https://runs/1' } },
+    github: { rest: { issues: { async addLabels({ issue_number, labels }) {
+      mutations.push({ action: 'label', issue_number, labels: [...labels] });
+    } } }, async graphql(query, variables) {
       if (query.includes('query(')) return { repository: { pullRequest: pr } };
       const action = query.includes('disablePullRequestAutoMerge') ? 'disable' : 'enable';
       // { onEnable } lets the disable succeed and fails only the re-arm.
@@ -193,4 +204,76 @@ test('label and edit events start a job only when they can change admission', ()
     assert.match(workflow, new RegExp(`github\\.event\\.label\\.name == '${name}'`));
   }
   assert.match(workflow, /BOT_APP_SLUG: \$\{\{ steps\.bot\.outputs\.app-slug \}\}/);
+});
+
+test('a red newest trunk full run holds a PR and labels it; trunk-fix is armed', async () => {
+  for (const trunk of ['failure', 'timed_out']) {
+    assert.deepEqual(await runWhileTrunkIs(trunk, ready()),
+      [{ action: 'label', issue_number: 42, labels: ['trunk-red-hold'] }]);
+    const held = ready(); held.labels.nodes = [{ name: 'trunk-red-hold' }];
+    assert.deepEqual(await runWhileTrunkIs(trunk, held), []);
+    const fix = ready(); fix.labels.nodes = [{ name: 'trunk-fix' }];
+    assert.equal((await runWhileTrunkIs(trunk, fix))[0].mergeMethod, 'SQUASH');
+  }
+});
+test('a green or unknown trunk arms a PR, even one still carrying the hold label', async () => {
+  for (const trunk of ['success', 'unknown', '']) {
+    const held = ready(); held.labels.nodes = [{ name: 'trunk-red-hold' }];
+    assert.deepEqual((await runWhileTrunkIs(trunk, held)).map(m => m.action), ['enable']);
+  }
+});
+test('a red trunk keeps an armed PR armed and still switches a grown bundle to merge', async () => {
+  assert.deepEqual(await runWhileTrunkIs('failure', { ...ready(), autoMergeRequest: { mergeMethod: 'SQUASH' } }), []);
+  const grown = { ...ready(), commits: { totalCount: 3 },
+    autoMergeRequest: { mergeMethod: 'SQUASH', enabledBy: { login: 'honua-io-bot' } } };
+  assert.deepEqual((await runWhileTrunkIs('failure', grown)).map(m => m.action), ['disable', 'enable']);
+});
+async function newestFullRun(runs) {
+  const outputs = {};
+  await vm.runInNewContext(`(async () => {${trunkScript}})()`, {
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
+    core: { setOutput(name, value) { outputs[name] = value; } },
+    github: { rest: { actions: { async listWorkflowRuns(request) {
+      assert.deepEqual([request.workflow_id, request.branch, request.status], ['ci.yml', 'trunk', 'completed']);
+      return { data: { workflow_runs: runs } };
+    } } } },
+  });
+  return outputs;
+}
+test('the trunk verdict is the newest full run that succeeded, failed or timed out', async () => {
+  const runAt = (id, title, conclusion) => ({ display_title: title, conclusion, html_url: `https://runs/${id}` });
+  assert.deepEqual(await newestFullRun([
+    runAt(4, 'CI affected affected abc..def', 'success'), runAt(3, 'CI full ', 'cancelled'),
+    runAt(2, 'CI full ', 'failure'), runAt(1, 'CI full ', 'success'),
+  ]), { conclusion: 'failure', url: 'https://runs/2' });
+  assert.deepEqual(await newestFullRun([runAt(1, 'CI affected x', 'failure')]), { conclusion: 'unknown', url: '' });
+});
+test('trunk-fix and trunk-red-hold label events re-evaluate admission', () => {
+  for (const name of ['trunk-fix', 'trunk-red-hold']) {
+    assert.match(workflow, new RegExp(`github\\.event\\.label\\.name == '${name}'`));
+  }
+  assert.match(workflow, /TRUNK_FULL_RUN_CONCLUSION: \$\{\{ steps\.trunk\.outputs\.conclusion \}\}/);
+});
+test('a green full run on trunk releases every held pull request through the bot', async () => {
+  const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
+  assert.match(release, /conclusion == 'success'/);
+  assert.match(release, /startsWith\(github\.event\.workflow_run\.display_title, 'CI full'\)/);
+  assert.match(release, /head_branch == 'trunk'/);
+  assert.match(release, /github-token: \$\{\{ steps\.bot\.outputs\.token \}\}/);
+  assert.doesNotMatch(release, /actions\/checkout/);
+  const releaseScript = release.split('          script: |\n')[1].replace(/^            /gm, '');
+  const removed = [];
+  const summary = { addRaw() { return this; }, async write() {} };
+  await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' }, payload: { workflow_run: { html_url: 'https://runs/9' } } },
+    core: { info() {}, summary },
+    github: {
+      async paginate(method, request) {
+        assert.equal(request.labels, 'trunk-red-hold');
+        return [{ number: 7, pull_request: {} }, { number: 8 }, { number: 9, pull_request: {} }];
+      },
+      rest: { issues: { listForRepo() {}, async removeLabel({ issue_number, name }) { removed.push([issue_number, name]); } } },
+    },
+  });
+  assert.deepEqual(removed, [[7, 'trunk-red-hold'], [9, 'trunk-red-hold']]);
 });

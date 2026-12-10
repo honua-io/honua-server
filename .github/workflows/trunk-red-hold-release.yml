@@ -1,0 +1,60 @@
+name: Trunk-red hold release
+
+# auto-merge-ready.yml labels a PR trunk-red-hold instead of arming it while the newest completed
+# full CI run on trunk is red. When a full run on trunk succeeds, this removes the label from every
+# open PR; the bot's unlabeled event re-runs auto-merge-ready.yml, which now sees a green trunk and
+# arms the PR. The job checks out nothing and only calls the API.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: trunk-red-hold-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release trunk-red holds after a green full run
+    if: >-
+      github.repository == 'honua-io/honua-server'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'trunk'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+      && startsWith(github.event.workflow_run.display_title, 'CI full')
+    runs-on: ubuntu-latest
+    # A label removed with the Actions token starts no workflow, so the bot removes it.
+    environment: bot-app
+    timeout-minutes: 5
+    steps:
+      - name: Create repository-scoped bot token
+        id: bot
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
+
+      - name: Remove trunk-red-hold from open pull requests
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ steps.bot.outputs.token }}
+          script: |
+            const held = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', labels: 'trunk-red-hold', per_page: 100 });
+            const pulls = held.filter(issue => issue.pull_request);
+            for (const pr of pulls) {
+              try {
+                await github.rest.issues.removeLabel({ ...context.repo, issue_number: pr.number, name: 'trunk-red-hold' });
+                core.info(`Released #${pr.number}.`);
+              } catch (error) {
+                // Someone removed the label after the list was read; release the rest.
+                if (error.status !== 404) throw error;
+              }
+            }
+            await core.summary.addRaw(`Released ${pulls.length} trunk-red hold(s) after ${context.payload.workflow_run.html_url}.`).write();

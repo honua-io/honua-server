@@ -33,6 +33,8 @@ public static partial class GeoParquetFeatureWriter
         private bool _schemaIncludesBbox;
         private BoundedParquetStream? _stream;
         private FileWriter? _writer;
+        private ParquetBatchWriter? _batchWriter;
+        private NativeGeometryStatistics? _statistics;
         private ArrowWriterProperties? _arrowProperties;
         private ParquetSharp.WriterProperties? _writerProperties;
 
@@ -82,9 +84,7 @@ public static partial class GeoParquetFeatureWriter
             if (!_hasWrittenRows && encoding.Scratch is null)
             {
                 DisposeWriterOnly();
-                var (emptyStream, _) = CreateEmptyGeoParquet(
-                    encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
-                    encoding.Options.OutFields, encoding.Options.OutputSrid, encoding.Limits, encoding.Options.FileMetadata);
+                var (emptyStream, _) = CreateEmptyGeoParquet(encoding.Resource, encoding.Options, encoding.Limits);
                 return emptyStream;
             }
 
@@ -93,6 +93,7 @@ public static partial class GeoParquetFeatureWriter
                 OpenWriterForCurrentSchema();
             }
             CloseWriter();
+            WriteNativeGeometryColumn(_stream!, _schema!, _statistics);
             _stream!.Position = 0;
             var finished = _stream;
             _stream = null;
@@ -241,7 +242,7 @@ public static partial class GeoParquetFeatureWriter
         {
             var built = BuildSchema(
                 encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
-                encoding.Options.OutFields, encoding.Options.OutputSrid, _runtimeFields, _geometryTypes,
+                encoding.Options.OutFields, encoding.Options.OutputSrid, encoding.Options.Version, _runtimeFields, _geometryTypes,
                 includeCovering: _includeCovering);
             var schema = encoding.Options.ObjectIdAsText
                 ? WithTextObjectId(built.schema, built.objectIdFieldName)
@@ -260,6 +261,8 @@ public static partial class GeoParquetFeatureWriter
 
             _stream = CreateBoundedSpool();
             (_writer, _arrowProperties, _writerProperties) = OpenFileWriter(_stream, _schema, encoding.Limits);
+            _statistics = NativeGeometryStatistics.For(_schema, encoding.Limits);
+            _batchWriter = new ParquetBatchWriter(_writer, encoding.Limits, _statistics);
         }
 
         private async Task RewriteExistingSpoolWithUpgradedSchemaAsync(CancellationToken cancellationToken)
@@ -320,17 +323,7 @@ public static partial class GeoParquetFeatureWriter
             WritePreparedRecordBatch(recordBatch);
         }
 
-        private void WritePreparedRecordBatch(RecordBatch recordBatch)
-        {
-            if (encoding.Limits.RowsPerRowGroup is null)
-            {
-                _writer!.WriteRecordBatch(recordBatch, encoding.Limits.MaxRowsPerBatch);
-            }
-            else
-            {
-                _writer!.WriteBufferedRecordBatch(recordBatch);
-            }
-        }
+        private void WritePreparedRecordBatch(RecordBatch recordBatch) => _batchWriter!.Write(recordBatch);
 
         private BoundedParquetStream CreateBoundedSpool()
         {
@@ -397,6 +390,7 @@ public static partial class GeoParquetFeatureWriter
             finally
             {
                 _writer = null;
+                _batchWriter = null;
                 _writerProperties?.Dispose();
                 _writerProperties = null;
                 _arrowProperties?.Dispose();

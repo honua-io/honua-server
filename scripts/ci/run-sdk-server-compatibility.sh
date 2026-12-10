@@ -426,7 +426,7 @@ if (!Array.isArray(collections.collections) || collections.collections.length ==
 
 if (portalCompatEnabled) {
   const { PortalCompat } = await import("./dist/src/client-compat-entry.js");
-  const portal = new PortalCompat({ portalUrl: baseUrl });
+  const portal = new PortalCompat({ portalUrl: baseUrl, allowInsecureHttp: true });
 
   const info = await portal.getInfo();
   if (info.authInfo?.isTokenBasedSecurity !== true ||

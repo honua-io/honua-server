@@ -17,6 +17,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Exports;
 using Honua.Server.Features.Admin.Models;
+using Honua.Server.Features.Admin.Services;
 
 namespace Honua.Server.Features.Admin;
 
@@ -114,6 +115,8 @@ internal static partial class LayerDeletionEndpoints
             {
                 Target = call.Target,
                 ConnectionId = connectionId,
+                ManagedConnectionId = await ManagedImportConnection.ResolveOwnerAsync(services, context.RequestAborted)
+                    .ConfigureAwait(false),
                 StudioReferences = services.GetService<IStudioSourceReferenceIndex>()
             },
             context.RequestAborted).ConfigureAwait(false);

@@ -52,4 +52,68 @@ public sealed partial class JobExecutionServiceTests
         await executor.DidNotReceive().ExecuteAsync(Arg.Any<ExecutionJobRecord>(),
             Arg.Any<IJobExecutionContext>(), Arg.Any<CancellationToken>());
     }
+
+    [UnitTest]
+    public async Task Termination_OperatorCancelStampsTheRecordFirst_RetriesAndEndsCancelled()
+    {
+        var durable = CreateProvisioningJob() with { Status = ExecutionJobStatus.Running };
+        var workerId = durable.ClaimedBy!;
+        var store = Substitute.For<IExecutionJobStore>();
+        store.GetAsync(durable.OperationId, Arg.Any<CancellationToken>()).Returns(_ => durable);
+        var writes = 0;
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (++writes == 1)
+                {
+                    // The cancel request's stamp lands between the worker's read and its terminal write.
+                    durable = durable with { CancellationRequestedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow };
+                    return false;
+                }
+
+                durable = call.Arg<ExecutionJobRecord>();
+                return true;
+            });
+        using var service = new JobExecutionService(Substitute.For<IJobQueue>(), store, [],
+            new ExecutionJobCancellationTokens(), [], null, NullLogger<JobExecutionService>.Instance);
+        var terminate = typeof(JobExecutionService).GetMethod("TerminateJobAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var terminationType = typeof(JobExecutionService).GetNestedType("JobTermination", BindingFlags.NonPublic)!;
+        var termination = Activator.CreateInstance(terminationType,
+            durable.OperationId, workerId, ExecutionJobStatus.Cancelled, "Cancelled by operator.")!;
+
+        await (Task)terminate.Invoke(service, [termination, CancellationToken.None])!;
+
+        Assert.Equal(2, writes);
+        Assert.Equal(ExecutionJobStatus.Cancelled, durable.Status);
+        Assert.NotNull(durable.CancellationRequestedAt);
+    }
+
+    [UnitTest]
+    public async Task Termination_RecordMovedToALaterAttempt_LeavesTheNewAttemptRunning()
+    {
+        var durable = CreateProvisioningJob() with { Status = ExecutionJobStatus.Running };
+        var workerId = durable.ClaimedBy!;
+        var store = Substitute.For<IExecutionJobStore>();
+        store.GetAsync(durable.OperationId, Arg.Any<CancellationToken>()).Returns(_ => durable);
+        var writes = 0;
+        store.TrySetAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<TimeSpan?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                writes++;
+                // The same worker re-claimed the job for its next attempt before the first terminal write landed.
+                durable = durable with { AttemptCount = durable.AttemptCount + 1, ClaimedAt = DateTimeOffset.UtcNow };
+                return false;
+            });
+        using var service = new JobExecutionService(Substitute.For<IJobQueue>(), store, [],
+            new ExecutionJobCancellationTokens(), [], null, NullLogger<JobExecutionService>.Instance);
+        var terminate = typeof(JobExecutionService).GetMethod("TerminateJobAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var terminationType = typeof(JobExecutionService).GetNestedType("JobTermination", BindingFlags.NonPublic)!;
+        var termination = Activator.CreateInstance(terminationType,
+            durable.OperationId, workerId, ExecutionJobStatus.Cancelled, "Cancelled by operator.")!;
+
+        await (Task)terminate.Invoke(service, [termination, CancellationToken.None])!;
+
+        Assert.Equal(1, writes);
+        Assert.Equal(ExecutionJobStatus.Running, durable.Status);
+    }
 }

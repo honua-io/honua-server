@@ -35,8 +35,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return null;
         }
 
-        var qualifiedTable = $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}";
-        var quotedGeometryColumn = SqlIdentifier.QuoteIdentifier(geometryColumn);
         var normalizedSourceSrid = sourceSrid > 0 ? sourceSrid : CatalogExtentSrid;
 
         // A managed-store layer shares the features table with every other managed layer;
@@ -44,7 +42,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var layerPredicate = managedLayerId.HasValue
             ? $" AND {SqlIdentifier.QuoteIdentifier(ManagedLayerDiscriminatorColumn)} = @managedLayerId"
             : string.Empty;
-        var sql = BuildLayerExtentSql(new LayerExtentScan(qualifiedTable, quotedGeometryColumn) { LayerPredicate = layerPredicate });
+        var sql = BuildLayerExtentSql(LayerExtentScan.Of(schema, table, geometryColumn) with { LayerPredicate = layerPredicate });
 
         await using var command = new NpgsqlCommand(sql, connection, transaction)
         {
@@ -74,6 +72,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
     internal sealed record LayerExtentScan(string QualifiedTable, string QuotedGeometryColumn)
     {
         public string LayerPredicate { get; init; } = string.Empty;
+
+        public static LayerExtentScan Of(string schema, string table, string geometryColumn)
+            => new(
+                $"{SqlIdentifier.QuoteIdentifier(schema)}.{SqlIdentifier.QuoteIdentifier(table)}",
+                SqlIdentifier.QuoteIdentifier(geometryColumn));
     }
 
     // Transforming every row's geometry costs time in proportion to its vertices, under the default

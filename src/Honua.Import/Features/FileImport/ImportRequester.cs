@@ -4,7 +4,6 @@
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.Reports;
 using Honua.Infrastructure.Middleware;
-using Honua.Infrastructure.Security;
 
 namespace Honua.Import.FileImport;
 
@@ -19,13 +18,6 @@ internal static class ImportRequester
             ["fileName"] = request.FileName,
             ["dataset"] = ImportAuditRecord.DatasetName(request.TargetSchema, request.TableName),
         };
-        var actor = CanonicalSecurityActor.Resolve(context.User);
-        return request with
-        {
-            RequestedBy = actor?.ActorId,
-            RequestedByType = actor is null ? null : AuditContextResolver.ActorTypeFor(actor.AuthenticationScheme),
-            RequestedByName = AuditActorIdentity.DisplayName(context.User),
-            RequestedBySubject = AuditActorIdentity.Subject(context.User),
-        };
+        return ImportRequestActor.StampRequester(request, context.User);
     }
 }

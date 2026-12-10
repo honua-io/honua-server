@@ -67,6 +67,33 @@ class ImmutableTagsTests(unittest.TestCase):
         self.assertEqual(set(observed), {f'{repository}:{suffix}' for repository in repositories for suffix in suffixes}
                          | {'ghcr.io/honua/server:nightly-compose-executor-aaaaaaa'})
 
+    def test_candidate_tags_carry_the_release_version_beside_the_nightly_tags(self):
+        sha = 'a' * 40
+        tags = self.module.ecs_publication_tags('ghcr.io/honua/server', sha, 'aaaaaaa-2026.1.0-rc.3')
+        self.assertEqual(tags, ['ghcr.io/honua/server:nightly-aaaaaaa-2026.1.0-rc.3',
+                                'ghcr.io/honua/server:nightly-aot-aaaaaaa-2026.1.0-rc.3',
+                                'ghcr.io/honua/server:nightly-compose-executor-aaaaaaa-2026.1.0-rc.3',
+                                'ghcr.io/honua/server:nightly-aot-aaaaaaa-2026.1.0-rc.3-amd64',
+                                'ghcr.io/honua/server:nightly-aot-aaaaaaa-2026.1.0-rc.3-arm64'])
+        self.assertTrue(all(self.module.is_immutable(tag, sha) for tag in tags))
+        nightly = set(self.module.ecs_publication_tags('ghcr.io/honua/server', sha))
+        self.assertFalse(nightly & set(tags))
+
+    def test_an_existing_candidate_with_its_version_is_reused_not_rebuilt(self):
+        tags = [self.module.ecs_publication_tags('ghcr.io/honua/server', 'a' * 40, 'aaaaaaa-2026.1.0-rc.3')]
+        with patch.object(self.module, 'inspect', return_value='sha256:' + 'a' * 64), \
+             patch.object(self.module, 'image_labels', return_value={'2026.1.0-rc.3'}):
+            self.assertEqual(self.module.check_publication(tags, '2026.1.0-rc.3', ''), (True, False))
+        with patch.object(self.module, 'inspect', return_value=None):
+            self.assertEqual(self.module.check_publication(tags, '2026.1.0-rc.3', ''), (False, False))
+
+    def test_tag_keys_must_name_the_sha(self):
+        sha = 'a' * 40
+        for key in ('', 'aaaaaaa', 'aaaaaaa-2026.1.0-rc.3'):
+            self.assertTrue(self.module.valid_tag_key(key, sha), key)
+        for key in ('bbbbbbb-2026.1.0', 'aaaaaaa-', 'aaaaaaa-1.0/../x', 'aaaaaaa-1.0+meta'):
+            self.assertFalse(self.module.valid_tag_key(key, sha), key)
+
     def test_ecs_only_partial_retry_keeps_release_version_check(self):
         missing = 'ghcr.io/honua/server:nightly-compose-executor-aaaaaaa'
         with patch.object(self.module, 'inspect', side_effect=lambda tag: None if tag == missing else 'sha256:' + 'a' * 64), \
@@ -235,7 +262,7 @@ class ImmutableTagsTests(unittest.TestCase):
         workflow = (root / '.github/workflows/nightly-container-build.yml').read_text()
         self.assertIn("steps.route.outputs.publish == 'true' && steps.existing.outputs.imaged != '1'", workflow)
         self.assertLess(workflow.index('name: Check immutable candidate images'),
-                        workflow.index('name: Require the release GitHub App'))
+                        workflow.index('name: Require the bot GitHub App'))
         self.assertIn('nightly-container-build.yml/runs?head_sha=${CANDIDATE_SHA}&per_page=100', workflow)
         self.assertNotIn('select(.status == \"completed\" and .conclusion == \"success\"', workflow)
         for job in ('build-aot', 'build-lambda-aot', 'build-jit', 'manifest-aot',
@@ -394,7 +421,8 @@ esac
                            'GITHUB_OUTPUT': str(output), 'GITHUB_REPOSITORY': 'honua-io/honua-server',
                            'GITHUB_EVENT_NAME': 'workflow_dispatch',
                            'CANDIDATE_SHA': 'a' * 40, 'RELEASE_VERSION': '', 'EXPECTED_VERSION': '',
-                           'ECS_ONLY': 'true', 'REGISTRY_GHCR': 'ghcr.io', 'IMAGE_NAME_GHCR': 'honua-io/honua-server',
+                           'ECS_ONLY': 'true', 'TAG_KEY': 'aaaaaaa',
+                           'REGISTRY_GHCR': 'ghcr.io', 'IMAGE_NAME_GHCR': 'honua-io/honua-server',
                            'IMAGE_NAME_DOCKERHUB': 'honuaio/honua-server'}
             for expired, expected in ((True, 'imaged=0\npartial=1\nreuse_aot=1'), (False, 'imaged=1\npartial=0')):
                 with self.subTest(expired=expired):

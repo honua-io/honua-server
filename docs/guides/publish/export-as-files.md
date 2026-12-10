@@ -109,7 +109,7 @@ When `status` is `ready`, inspect the returned fields:
 
 Each completed Version contains:
 
-- `{exportId}.pmtiles` (`pmtiles` asset, role `visual`, gzip-compressed vector tiles keeping every public attribute) and `{exportId}.parquet` (`geoparquet` asset, role `data`, GeoParquet 1.1 Hilbert-ordered on bbox centres and ZSTD-compressed for fast browser range lookups).
+- `{exportId}.pmtiles` (`pmtiles` asset, role `visual`, gzip-compressed vector tiles keeping every public attribute) and `{exportId}.parquet` (`geoparquet` asset, role `data`, GeoParquet 2.0 with a native Parquet `GEOMETRY` column, geospatial statistics and a `bbox` covering column, Hilbert-ordered on bbox centres and ZSTD-compressed for fast browser range lookups).
 - `collection.json` (STAC 1.1 collection following the open Portolan specification with the `honua:` STAC extension carrying the identity field and capture identifier).
 - Generated companions derived from the Layer's metadata:
   - `README.md` — title, description, SPDX licence, producer/host providers, and capture timestamp.

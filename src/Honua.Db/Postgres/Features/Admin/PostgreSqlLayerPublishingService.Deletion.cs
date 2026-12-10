@@ -78,7 +78,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
 
         var storageScope = await ResolveLayerStorageScopeAsync(session.Connection, session.Transaction,
-            membership.AllLayerIds, request.ConnectionId, cancellationToken).ConfigureAwait(false);
+            membership.AllLayerIds, request.ConnectionId, cancellationToken).ConfigureAwait(false) with
+        {
+            MatchesUnboundBindings = request.ConnectionId is { } connectionId && connectionId == request.ManagedConnectionId
+        };
         var (graph, _) = await LoadCurrentOrEmptyGraphAsync(session.SharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
         ValidateTenantAccess(graph, serviceName, membership.AllLayerIds, _tenantContext?.TenantId, storageScope);

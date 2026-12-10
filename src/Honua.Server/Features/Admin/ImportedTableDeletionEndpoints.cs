@@ -109,7 +109,10 @@ internal static partial class ImportedTableDeletionEndpoints
 
     private static string InUseMessage(ImportedTableDeletionResult result)
         => result.References.Count == 0
-            ? $"Table '{result.Schema}.{result.Table}' is still used by other database objects."
+            ? result.DependentObjects.Count == 0
+                ? $"Table '{result.Schema}.{result.Table}' is still used by other database objects."
+                : $"Table '{result.Schema}.{result.Table}' is still used by "
+                  + string.Join(", ", result.DependentObjects) + ". Remove those database objects first."
             : $"Table '{result.Schema}.{result.Table}' is used by "
               + string.Join(", ", result.References.Select(static layer => $"Layer '{layer.LayerName}' (id {layer.StorageLayerId})"))
               + ". Delete those Layers first.";

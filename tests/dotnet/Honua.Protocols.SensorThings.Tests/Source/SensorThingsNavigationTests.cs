@@ -37,7 +37,7 @@ public sealed class SensorThingsNavigationTests : IAsyncLifetime
     [Endpoint("GET /sta/v1.1/Observations({id})/Datastream")]
     public async Task Navigation_FollowEveryEmittedLink_ReturnsRelatedSeededEntities()
     {
-        // These identities and values are defined by migration 059's fixture.
+        // These identities and values are defined by the tests/seed/server.yaml fixture.
         var expectedNames = new Dictionary<string, string>
         {
             ["Things"] = "Demo Air Quality Station",

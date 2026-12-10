@@ -40,7 +40,8 @@ public static partial class GeoParquetFeatureWriter
     private const string BboxXMaxFieldName = "xmax";
     private const string BboxYMaxFieldName = "ymax";
 
-    private const string GeoParquetVersion = "1.1.0";
+    private const string LegacyMetadataVersion = "1.1.0";
+    private const string NativeGeometryMetadataVersion = "2.0.0";
     private const string GeometryEncoding = "WKB";
     private const string GeoMetadataKey = "geo";
 
@@ -48,6 +49,9 @@ public static partial class GeoParquetFeatureWriter
 
     [ThreadStatic]
     private static WKBReader? _dimensionPreservingWkbReader;
+
+    private static WKBReader DimensionPreservingWkbReader
+        => _dimensionPreservingWkbReader ??= new WKBReader(new NtsGeometryServices(PackedCoordinateSequenceFactory.DoubleFactory));
 
     [ThreadStatic]
     private static WKBWriter? _wkbWriter2D;
@@ -135,7 +139,7 @@ public static partial class GeoParquetFeatureWriter
         }
         if (features.Length == 0)
         {
-            return CreateEmptyGeoParquet(resource, objectIdFieldName, returnGeometry, outFields, outputSrid, encodingLimits, fileMetadata);
+            return CreateEmptyGeoParquet(resource, options, encodingLimits);
         }
 
         var runtimeFields = DetectRuntimeFields(features, resource);
@@ -167,7 +171,7 @@ public static partial class GeoParquetFeatureWriter
         }
 
         var (schema, fieldsToInclude, resolvedObjectIdFieldName, geometryColumnName, bboxColumnName) = BuildSchema(
-            resource, objectIdFieldName, returnGeometry, outFields, outputSrid,
+            resource, objectIdFieldName, returnGeometry, outFields, outputSrid, options.Version,
             runtimeFields, geometryTypes, includeCovering: includeCovering);
         if (options.ObjectIdAsText)
         {
@@ -202,16 +206,7 @@ public static partial class GeoParquetFeatureWriter
                 var arrays = BuildArrays(batchFeatures, schema, returnGeometry, geometryArray,
                     bboxArray, resolvedObjectIdFieldName, fieldsToInclude, geometryColumnName, bboxColumnName, logger);
                 using var recordBatch = new RecordBatch(schema, arrays, count);
-                if (encodingLimits.RowsPerRowGroup is null)
-                {
-                    // One row group per response batch. Artifact row groups use the buffered API
-                    // so several batches share a group sized by RowsPerRowGroup.
-                    writer.WriteRecordBatch(recordBatch, encodingLimits.MaxRowsPerBatch);
-                }
-                else
-                {
-                    writer.WriteBufferedRecordBatch(recordBatch);
-                }
+                writer.Write(recordBatch);
             }
         }, encodingLimits), ContentType);
     }
@@ -223,8 +218,9 @@ public static partial class GeoParquetFeatureWriter
     // wrapped in TypeInitializationException).
     // Translate that into a typed ParquetRuntimeUnavailableException so protocol adapters can
     // return a clean 501 capability response instead of an unhandled 500.
-    private static BoundedParquetStream WriteArrowParquet(Schema schema, Action<FileWriter>? writeBatches, GeoParquetLimits limits)
+    private static BoundedParquetStream WriteArrowParquet(Schema schema, Action<ParquetBatchWriter>? writeBatches, GeoParquetLimits limits)
     {
+        var statistics = NativeGeometryStatistics.For(schema, limits);
         BoundedParquetStream stream;
         try
         {
@@ -238,9 +234,10 @@ public static partial class GeoParquetFeatureWriter
         return WriteEncoded(new ArrowEncode
         {
             Schema = schema,
-            WriteBatches = writeBatches,
+            WriteBatches = writeBatches is null ? null : writer => writeBatches(new ParquetBatchWriter(writer, limits, statistics)),
             Stream = stream,
             Limits = limits,
+            Statistics = statistics,
         });
     }
 
@@ -288,21 +285,18 @@ public static partial class GeoParquetFeatureWriter
 
     private static (Stream response, string contentType) CreateEmptyGeoParquet(
         MetadataV2Object resource,
-        string objectIdFieldName,
-        bool returnGeometry,
-        string[]? outFields,
-        int? outputSrid,
-        GeoParquetLimits encodingLimits,
-        IReadOnlyDictionary<string, string>? fileMetadata)
+        GeoParquetStreamEncodingOptions options,
+        GeoParquetLimits encodingLimits)
     {
         var (schema, _, _, _, _) = BuildSchema(
-            resource, objectIdFieldName, returnGeometry, outFields, outputSrid, isEmpty: true);
+            resource, options.ObjectIdFieldName, options.ReturnGeometry, options.OutFields, options.OutputSrid, options.Version,
+            isEmpty: true);
 
-        var includeGeometry = returnGeometry && resource.HasGeometry();
+        var includeGeometry = options.ReturnGeometry && resource.HasGeometry();
         return (WriteArrowParquet(
             DocumentedSchema(schema, new ArtifactNotes
             {
-                FileMetadata = fileMetadata,
+                FileMetadata = options.FileMetadata,
                 Limits = encodingLimits,
                 RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
             }),
@@ -342,6 +336,7 @@ public static partial class GeoParquetFeatureWriter
         bool returnGeometry,
         string[]? outFields,
         int? outputSrid,
+        GeoParquetOutputVersion version,
         IReadOnlyList<(string name, IArrowType type)>? runtimeFields = null,
         IReadOnlyCollection<string>? geometryTypes = null,
         bool isEmpty = false,
@@ -400,8 +395,8 @@ public static partial class GeoParquetFeatureWriter
             schemaFields.Add(new Field(bboxColumnName, CreateBboxStructType(), nullable: true));
         }
 
-        var schema = new Schema(schemaFields, BuildGeoParquetMetadata(
-            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering));
+        var schema = WithGeoArrowGeometryField(new Schema(schemaFields, BuildGeoParquetMetadata(
+            resource, returnGeometry, outputSrid, geometryTypes, isEmpty, geometryColumnName, bboxColumnName, includeCovering, version)));
         return (schema, fieldsToInclude, objectIdFieldName, geometryColumnName, bboxColumnName);
     }
 
@@ -423,7 +418,8 @@ public static partial class GeoParquetFeatureWriter
         bool isEmpty,
         string geometryColumnName,
         string bboxColumnName,
-        bool includeCovering)
+        bool includeCovering,
+        GeoParquetOutputVersion version)
     {
         var metadata = new Dictionary<string, string>();
 
@@ -461,7 +457,8 @@ public static partial class GeoParquetFeatureWriter
         var coveringPart = includeCovering
             ? $@",""covering"":{{""bbox"":{{""{BboxXMinFieldName}"":[""{bboxColumnName}"",""{BboxXMinFieldName}""],""{BboxYMinFieldName}"":[""{bboxColumnName}"",""{BboxYMinFieldName}""],""{BboxXMaxFieldName}"":[""{bboxColumnName}"",""{BboxXMaxFieldName}""],""{BboxYMaxFieldName}"":[""{bboxColumnName}"",""{BboxYMaxFieldName}""]}}}}"
             : string.Empty;
-        var geoJson = $@"{{""version"":""{GeoParquetVersion}"",""primary_column"":""{geometryColumnName}"",""columns"":{{""{geometryColumnName}"":{{""encoding"":""{GeometryEncoding}"",""geometry_types"":{geometryTypesPart}{crsPart}{epochPart}{coveringPart}}}}}}}";
+        var metadataVersion = version == GeoParquetOutputVersion.V2_0 ? NativeGeometryMetadataVersion : LegacyMetadataVersion;
+        var geoJson = $@"{{""version"":""{metadataVersion}"",""primary_column"":""{geometryColumnName}"",""columns"":{{""{geometryColumnName}"":{{""encoding"":""{GeometryEncoding}"",""geometry_types"":{geometryTypesPart}{crsPart}{epochPart}{coveringPart}}}}}}}";
 
         metadata[GeoMetadataKey] = geoJson;
 
@@ -512,6 +509,16 @@ public static partial class GeoParquetFeatureWriter
         throw new InvalidOperationException(
             $"{formatLabel} geometry output only supports EPSG:4326. Requested SRID {srid} cannot be encoded with spec-compliant CRS metadata.");
     }
+
+    // The server has no PROJ library to describe an arbitrary CRS, so a layer CRS without an embedded PROJJSON
+    // definition exports in EPSG:4326, and the response states that CRS in its Content-Crs header.
+    public static int ResolveDefaultOutputSrid(int layerSrid)
+        => layerSrid == SpatialReference.WGS84.Wkid || GeoParquetProjJsonCatalog.IsSupported(layerSrid)
+            ? layerSrid
+            : SpatialReference.WGS84.Wkid;
+
+    public static string FormatContentCrsHeader(int outputSrid)
+        => $"<{new SpatialReference { Wkid = outputSrid }.ToOgcCrsUri()}>";
 
     // EPSG:4326 omits the CRS field and means OGC:CRS84; any other SRID with no PROJJSON definition throws so the file cannot claim a CRS it cannot describe.
     public static string? ResolveGeoParquetCrsProjJson(bool includeGeometry, int srid)
@@ -946,9 +953,7 @@ public static partial class GeoParquetFeatureWriter
         {
             // Packed sequences preserve per-coordinate Z values, including all-NaN Z.
             // Declared dimensions of empty geometries come from the validated WKB above.
-            _dimensionPreservingWkbReader ??= new WKBReader(
-                new NtsGeometryServices(PackedCoordinateSequenceFactory.DoubleFactory));
-            geometry = _dimensionPreservingWkbReader.Read(geometryBytes);
+            geometry = DimensionPreservingWkbReader.Read(geometryBytes);
         }
         catch (Exception ex) when (ex is ParseException or FormatException)
         {

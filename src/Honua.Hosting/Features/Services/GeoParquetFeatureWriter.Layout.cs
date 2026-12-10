@@ -29,6 +29,24 @@ public static partial class GeoParquetFeatureWriter
         public required Action<FileWriter>? WriteBatches { get; init; }
         public required BoundedParquetStream Stream { get; init; }
         public GeoParquetLimits? Limits { get; init; }
+        public NativeGeometryStatistics? Statistics { get; init; }
+    }
+
+    // A response batch is its own row group; artifact batches share groups sized by RowsPerRowGroup.
+    private sealed class ParquetBatchWriter(FileWriter writer, GeoParquetLimits limits, NativeGeometryStatistics? statistics)
+    {
+        public void Write(RecordBatch batch)
+        {
+            statistics?.Add(batch);
+            if (limits.RowsPerRowGroup is null)
+            {
+                writer.WriteRecordBatch(batch, limits.MaxRowsPerBatch);
+            }
+            else
+            {
+                writer.WriteBufferedRecordBatch(batch);
+            }
+        }
     }
 
     private sealed class ArtifactNotes
@@ -55,6 +73,7 @@ public static partial class GeoParquetFeatureWriter
         try
         {
             EncodeArrowParquet(encode);
+            WriteNativeGeometryColumn(stream, encode.Schema, encode.Statistics);
             stream.Position = 0;
             return stream;
         }

@@ -29,4 +29,7 @@ public sealed record ImportedTableDeletionResult
     public required ImportedTableDeletionOutcome Outcome { get; init; }
 
     public IReadOnlyList<ImportedTableReference> References { get; init; } = [];
+
+    // Database objects outside Honua's catalog, such as a view or a foreign key, that keep the table in use.
+    public IReadOnlyList<string> DependentObjects { get; init; } = [];
 }

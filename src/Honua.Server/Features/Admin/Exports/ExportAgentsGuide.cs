@@ -17,7 +17,7 @@ internal static class ExportAgentsGuide
         var text = new StringBuilder();
         text.Append("# ").Append(ExportMarkdown.Inline(input.DisplayTitle)).Append(": notes for agents\n\n")
             .Append("Query `").Append(descriptor.Artifacts.Geoparquet.Href)
-            .Append("` (GeoParquet 1.1). Paths below are relative to this file; replace them with the file's URL when reading remotely.\n\n");
+            .Append("` (GeoParquet 2.0). Paths below are relative to this file; replace them with the file's URL when reading remotely.\n\n");
         AppendCoordinates(text, descriptor);
         AppendFields(text, input.PublicFields, descriptor.Identity.Field);
         AppendQueries(text, descriptor);

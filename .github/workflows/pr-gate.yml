@@ -30,6 +30,7 @@ on:
 permissions:
   issues: read
   actions: read
+  checks: read
   contents: read
   packages: read
   pull-requests: read
@@ -842,6 +843,10 @@ jobs:
       matrix_other: ${{ steps.select.outputs.matrix_other }}
       receipt_matrix: ${{ steps.select.outputs.receipt_matrix }}
       deferred_to_trunk: ${{ steps.select.outputs.deferred_to_trunk }}
+      # Protocol change proofs (.github/protocol-change-proofs.json). Empty
+      # unless the diff touches a protocol, naming, catalog or serving path.
+      protocol_python_tests: ${{ steps.protocol-proofs.outputs.python_tests }}
+      protocol_serving_smoke: ${{ steps.protocol-proofs.outputs.serving_smoke }}
     steps:
       - *job-temp
       # Same shape as the `format` job's admission failure. `rerun-failed-jobs`
@@ -896,7 +901,11 @@ jobs:
 
       - name: Validate the shard selector before consuming it
         if: steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
-        run: python3 scripts/ci/fixtures/validate-affected-shards.py
+        run: |
+          python3 scripts/ci/fixtures/validate-affected-shards.py
+          python3 scripts/ci/protocol_change_proofs.py --check
+          python3 scripts/ci/protocol_change_proofs.test.py
+          python3 scripts/ci/serving-smoke-verdict.test.py
 
       - name: Select affected shard families
         id: select
@@ -914,12 +923,19 @@ jobs:
             --summary "artifacts/pr-gate/affected-shards.md"
           cat "artifacts/pr-gate/affected-shards.md" >> "${GITHUB_STEP_SUMMARY}"
 
+      - name: Select protocol change proofs
+        id: protocol-proofs
+        if: steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
+        run: python3 scripts/ci/protocol_change_proofs.py --github-output --json artifacts/pr-gate/protocol-change-proofs.json
+
       - name: Upload selection receipt
         if: always() && steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-gate-affected-shards-selection
-          path: artifacts/pr-gate/affected-shards.json
+          path: |
+            artifacts/pr-gate/affected-shards.json
+            artifacts/pr-gate/protocol-change-proofs.json
           if-no-files-found: warn
 
   affected-shard:
@@ -1045,6 +1061,33 @@ jobs:
 
       - name: Create Test Results Directory
         run: mkdir -p ./artifacts/test-results
+
+      # The trunk CI run saves this image under the same key; a hit skips the pull below.
+      - name: Restore cached GeoServer image
+        id: geoserver-cache
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/geoserver-image-cache
+          key: testcontainer-geoserver-amd64-7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b
+
+      # GeoServer comes from the cache or its GHCR mirror, with a bounded upstream fallback, before
+      # dotnet test starts: a pull inside Testcontainers has no time bound and stalled this shard to its limit.
+      - name: Prepare GeoServer test image
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" ]]; then
+            docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
+            rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
+          fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
+            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
+          scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
 
       - name: Run affected shard
         id: shard
@@ -1190,6 +1233,33 @@ jobs:
       - name: Create Test Results Directory
         run: mkdir -p ./artifacts/test-results
 
+      # The trunk CI run saves this image under the same key; a hit skips the pull below.
+      - name: Restore cached GeoServer image
+        id: geoserver-cache
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/geoserver-image-cache
+          key: testcontainer-geoserver-amd64-7b85fe2fd5e6143c93fc2dc71db0a7f07dc966697da78050d327bfef1e05fa2b
+
+      # GeoServer comes from the cache or its GHCR mirror, with a bounded upstream fallback, before
+      # dotnet test starts: a pull inside Testcontainers has no time bound and stalled this shard to its limit.
+      - name: Prepare GeoServer test image
+        if: matrix.shard_name == 'Migration Source Imports' || startsWith(matrix.shard_name, 'Migration Source Imports ')
+        timeout-minutes: 22
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -f "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" ]]; then
+            docker load -i "${RUNNER_TEMP}/geoserver-image-cache/geoserver.tar" || true
+            rm -rf "${RUNNER_TEMP}/geoserver-image-cache"
+          fi
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "${GH_TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin >&2 \
+            || echo "::warning::GHCR login failed; the GeoServer pull falls back to its upstream registry" >&2
+          scripts/ci/prepare-testcontainer-images.sh ryuk geoserver
+
       - name: Run affected shard
         id: shard
         env:
@@ -1331,6 +1401,119 @@ jobs:
         if: (env.REVIEW_FIRST_MODE != 'enforce' || github.run_attempt > 1) && steps.packages.outputs.changed == 'true'
         run: python3 scripts/ci/generate-third-party-notices.py --check
 
+  protocol-client-tests:
+    # The Python clients (GDAL/OGR, PySTAC, the GeoServices clients) parse what
+    # a protocol adapter writes, so a protocol change runs the clients for that
+    # protocol here instead of first meeting them in the trailing matrix.
+    name: PR Gate / Protocol client tests
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.protocol_python_tests != ''
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TESTCONTAINERS_RYUK_DISABLED: false
+      RYUK_CONTAINER_IMAGE: 'mirror.gcr.io/testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770a662f80deb115d95cce3e2daa3d12115b8cd28f0'
+      TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ""
+      HONUA_TEST_CONFIGURATION: Release
+    steps:
+      - *job-temp
+      - name: Await exact-head review
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt == 1
+        run: |
+          echo "Admission passed; exact-head review has not released protocol client tests yet."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: tests/python/requirements.txt
+
+      - name: Build server binaries for Python fixtures
+        run: |
+          scripts/ci/dotnet-restore-retry.sh src/Honua.Server/Honua.Server.csproj
+          dotnet build src/Honua.Server/Honua.Server.csproj --no-restore --configuration Release
+
+      - name: Install GDAL tools and native Parquet dependency
+        uses: ./.github/actions/provision-gdal-cli
+        with:
+          python-environment: setup-python
+
+      - name: Install Python test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r tests/python/requirements.txt
+
+      - name: Prepare Python Testcontainers images
+        timeout-minutes: 7
+        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgis18
+
+      - name: Run the selected protocol client tests
+        working-directory: tests/python
+        env:
+          PROTOCOL_PYTHON_TESTS: ${{ needs.affected-shards-select.outputs.protocol_python_tests }}
+        run: |
+          set -euo pipefail
+          read -r -a selected <<< "${PROTOCOL_PYTHON_TESTS}"
+          pytest --tb=short "${selected[@]}"
+
+      - name: Upload protocol client test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-gate-protocol-client-tests
+          path: |
+            tests/python/gdal-ogr-results*.json
+            tests/python/stac-client-compat-results*.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Revalidate exact-head review before success
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
+            await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
+
+  serving-smoke-verdict:
+    # The serving smoke builds an image, which stays out of this workflow
+    # (ServingImageBoundaryTests), so it runs in protocol-serving-smoke.yml.
+    # When the proof plan needs it, this job waits for that check run on the
+    # head commit and fails unless it succeeded, so the verdict reaches PR Gate.
+    name: PR Gate / Protocol serving smoke verdict
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.protocol_serving_smoke == 'true'
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - *job-temp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/serving-smoke-verdict.py
+          sparse-checkout-cone-mode: false
+
+      - name: Require a green serving smoke on this head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/serving-smoke-verdict.py --sha "${HEAD_SHA}"
+
   required:
     # Keep the exact branch-protection context stable while both independent
     # verification paths fail closed into it. A draft run reports its light
@@ -1339,7 +1522,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_light && fromJSON('{"group":"honua-light","labels":["honua-light"]}') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1354,6 +1537,8 @@ jobs:
           FORMAT_RESULT: ${{ needs.format.result }}
           CI_ROUTER_RESULT: ${{ needs.ci-router-validation.result }}
           AFFECTED_SHARDS_RESULT: ${{ needs.affected-shards.result }}
+          PROTOCOL_CLIENT_RESULT: ${{ needs.protocol-client-tests.result }}
+          SERVING_SMOKE_RESULT: ${{ needs.serving-smoke-verdict.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
           # work still fails, and the lightweight Format check must succeed.
@@ -1362,7 +1547,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
@@ -1373,6 +1558,15 @@ jobs:
           fi
           if [[ "${GITHUB_EVENT_NAME}" == pull_request && "${AFFECTED_SHARDS_RESULT}" != success ]]; then
             echo "::error::PR Gate failed: affected-shards=${AFFECTED_SHARDS_RESULT}"
+            exit 1
+          fi
+          # Skipped means the diff selected no protocol client tests or serving smoke.
+          if [[ "${PROTOCOL_CLIENT_RESULT}" != success && "${PROTOCOL_CLIENT_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: protocol-client-tests=${PROTOCOL_CLIENT_RESULT}"
+            exit 1
+          fi
+          if [[ "${SERVING_SMOKE_RESULT}" != success && "${SERVING_SMOKE_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: protocol-serving-smoke=${SERVING_SMOKE_RESULT}"
             exit 1
           fi
           if [[ "${SERVER_PRODUCER_RESULT}" != "success" ]]; then

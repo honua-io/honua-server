@@ -1,0 +1,55 @@
+name: Certified image dispatch
+
+# When a full ci.yml run on trunk succeeds, that sha is certified: start the ECS-only Nightly
+# Container Build for it so a testable image exists within hours of the merge instead of the next
+# 06:00 UTC build. The nightly build re-checks certification itself
+# (scripts/ci/select-certified-nightly-sha.py) and refuses an uncertified sha. The dispatch is
+# skipped when a nightly run already imaged the sha or one is still active for it.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: certified-image-dispatch-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch the ECS-only image build
+    # Full runs only: affected runs ("CI affected ...") verify a range selectively and never certify.
+    if: >-
+      github.repository == 'honua-io/honua-server'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'trunk'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+      && startsWith(github.event.workflow_run.display_title, 'CI full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/certified-image-dispatch.py
+            scripts/ci/certified-image-dispatch.test.py
+            scripts/ci/gh_api.py
+            .github/workflows/certified-image-dispatch.yml
+            .github/workflows/nightly-container-build.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Self-test the dispatch decision
+        run: python3 scripts/ci/certified-image-dispatch.test.py
+
+      - name: Dispatch the ECS-only Nightly Container Build for the certified sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CERTIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+          CERTIFYING_RUN: ${{ github.event.workflow_run.html_url }}
+        run: python3 scripts/ci/certified-image-dispatch.py --sha "${CERTIFIED_SHA}" --certifying-run "${CERTIFYING_RUN}"

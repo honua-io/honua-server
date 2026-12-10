@@ -49,7 +49,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: honua-io/honua-samples
-          ref: 4efc272e58789ec17ebec2125cec06304b2ce4e4
+          ref: ce53ae15e2ba2a425bd6e56b093060c4c7ea5e15
           path: artifacts/honua-samples
       - name: Select candidate image
         run: |

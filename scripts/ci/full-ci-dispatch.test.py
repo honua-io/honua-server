@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import json
 import sys
 import subprocess
 import unittest
@@ -43,49 +44,49 @@ def decide(moment: str, runs: list[dict]) -> tuple[bool, str]:
 
 
 class DecideTests(unittest.TestCase):
-    def test_dispatches_inside_window_when_trunk_head_has_no_full_result(self):
-        runs = [run(1, "2026-11-15T01:05:40", conclusion="cancelled")]
-        self.assertTrue(decide("2026-11-15T06:10:00", runs)[0])
+    def test_dispatches_after_a_merge_when_trunk_head_has_no_full_run(self):
+        runs = [run(1, "2026-11-15T01:05:40", conclusion="success")]
+        dispatch, reason = decide("2026-11-15T18:10:00", runs)
+        self.assertTrue(dispatch)
+        self.assertIn("no full result", reason)
 
-    def test_never_dispatches_outside_window(self):
-        for moment in ("2026-11-15T05:59:59", "2026-11-15T11:00:00", "2026-11-15T20:00:00",
-                       "2027-07-15T04:30:00", "2027-07-15T10:00:00"):
+    def test_dispatches_at_any_hour_outside_the_quiet_window(self):
+        for moment in ("2026-11-15T00:00:00", "2026-11-15T11:59:59", "2026-11-15T13:15:00",
+                       "2026-11-15T20:00:00", "2027-07-15T04:30:00"):
+            self.assertTrue(decide(moment, [])[0], moment)
+
+    def test_never_starts_a_full_run_inside_the_quiet_window(self):
+        for moment in ("2026-11-15T12:00:00", "2026-11-15T12:40:00", "2026-11-15T13:14:59"):
             dispatch, reason = decide(moment, [])
             self.assertFalse(dispatch, moment)
-            self.assertIn("outside", reason)
+            self.assertIn("quiet window", reason)
 
-    def test_last_minute_of_window_still_dispatches(self):
-        self.assertTrue(decide("2026-11-15T10:59:00", [])[0])
-
-    def test_window_follows_pacific_daylight_time(self):
-        # PDT: 22:00-03:00 Pacific is 05:00-10:00 UTC.
-        self.assertTrue(decide("2027-07-15T05:00:00", [])[0])
-        self.assertTrue(decide("2027-07-15T09:59:00", [])[0])
-        self.assertFalse(decide("2027-07-15T10:00:00", [])[0])
-
-    def test_night_starts_at_pacific_window_open_across_midnight(self):
-        # 08:30 UTC is 00:30 PST; a run created at 06:05 UTC (22:05 PST the day before) counts.
-        runs = [run(20, "2026-11-15T06:05:00", event="workflow_dispatch", conclusion="success"),
-                run(21, "2026-11-15T07:30:00", event="schedule", conclusion="failure")]
-        self.assertFalse(decide("2026-11-15T08:30:00", runs)[0])
-        # The previous evening's 05:59 UTC run (21:59 PST) is outside tonight's window.
-        runs[0]["created_at"] = "2026-11-15T05:59:00Z"
-        self.assertTrue(decide("2026-11-15T08:30:00", runs)[0])
-
-    def test_active_full_run_blocks_dispatch(self):
+    def test_active_full_run_at_trunk_head_blocks_dispatch(self):
         for status in ("queued", "in_progress", "waiting", "pending"):
-            runs = [run(7, "2026-11-15T03:00:00", status=status, conclusion=None)]
+            runs = [run(7, "2026-11-15T03:00:00", status=status, conclusion=None, head_sha=HEAD)]
             dispatch, reason = decide("2026-11-15T07:00:00", runs)
             self.assertFalse(dispatch, status)
             self.assertIn(status, reason)
 
+    def test_running_full_run_at_an_older_head_queues_one_more(self):
+        runs = [run(7, "2026-11-15T03:00:00", status="in_progress", conclusion=None, head_sha=OLD)]
+        dispatch, reason = decide("2026-11-15T07:00:00", runs)
+        self.assertTrue(dispatch)
+        self.assertIn("queues behind full run 7", reason)
+
+    def test_pending_full_run_at_an_older_head_is_replaced_by_the_newest_head(self):
+        runs = [run(7, "2026-11-15T03:00:00", status="in_progress", conclusion=None, head_sha="c" * 40),
+                run(8, "2026-11-15T04:00:00", status="pending", conclusion=None, head_sha=OLD)]
+        self.assertTrue(decide("2026-11-15T07:00:00", runs)[0])
+
     def test_active_affected_run_does_not_block(self):
         runs = [run(8, "2026-11-15T06:30:00", event="workflow_dispatch", status="in_progress",
-                    conclusion=None, display_title="CI affected affected 98c4e5355c31..b54d93edd04d")]
+                    conclusion=None, head_sha=HEAD, display_title="CI affected affected 98c4e5355c31..b54d93edd04d")]
         self.assertTrue(decide("2026-11-15T07:00:00", runs)[0])
 
     def test_branch_runs_are_ignored(self):
-        runs = [run(9, "2026-11-15T06:30:00", status="in_progress", conclusion=None, head_branch="train/batch/x")]
+        runs = [run(9, "2026-11-15T06:30:00", status="in_progress", conclusion=None, head_sha=HEAD,
+                    head_branch="train/batch/x")]
         self.assertTrue(decide("2026-11-15T07:00:00", runs)[0])
 
     def test_trunk_head_with_full_result_is_not_rerun(self):
@@ -102,27 +103,55 @@ class DecideTests(unittest.TestCase):
         runs = [run(11, "2026-11-15T06:05:00", event="workflow_dispatch", conclusion="cancelled", head_sha=HEAD)]
         self.assertTrue(decide("2026-11-15T09:30:00", runs)[0])
 
-    def test_second_run_of_the_night_when_trunk_moved(self):
-        runs = [run(12, "2026-11-15T06:05:00", event="workflow_dispatch", conclusion="success", head_sha=OLD)]
-        self.assertTrue(decide("2026-11-15T09:10:00", runs)[0])
 
-    def test_nightly_limit_counts_runs_that_were_not_cancelled(self):
-        runs = [run(13, "2026-11-15T06:05:00", event="workflow_dispatch", conclusion="success"),
-                run(14, "2026-11-15T09:05:00", event="schedule", conclusion="failure"),
-                run(15, "2026-11-15T05:00:00", conclusion="success")]
-        dispatch, reason = decide("2026-11-15T10:50:00", runs)
-        self.assertFalse(dispatch)
-        self.assertIn("2 full runs", reason)
-        runs[1]["conclusion"] = "cancelled"
-        self.assertTrue(decide("2026-11-15T10:50:00", runs)[0])
+class CoalescingTests(unittest.TestCase):
+    """A burst of merges starts at most two full runs: the running one and one at the newest head."""
+
+    def test_burst_of_merges_dispatches_once_per_pending_slot(self):
+        heads = [f"{index:040x}" for index in range(1, 9)]
+        runs = [run(100, "2026-11-15T15:00:00", status="in_progress", conclusion=None, head_sha=OLD)]
+        started = {OLD}
+        for minute, head in enumerate(heads):
+            snapshot = MODULE.Snapshot(at(f"2026-11-15T16:{minute:02d}:00"), runs, head)
+            dispatch, _ = MODULE.decide(snapshot)
+            if dispatch:
+                # GitHub's concurrency group cancels the pending run a newer dispatch replaces.
+                for row in runs:
+                    if row["status"] == "pending":
+                        row.update(status="completed", conclusion="cancelled")
+                runs.append(run(200 + minute, f"2026-11-15T16:{minute:02d}:30", status="pending",
+                                conclusion=None, head_sha=head, event="workflow_dispatch"))
+        pending = [row for row in runs if row["status"] == "pending"]
+        self.assertEqual(len(pending), 1)
+        self.assertEqual(pending[0]["head_sha"], heads[-1])
+        started.update(row["head_sha"] for row in runs if row.get("conclusion") != "cancelled")
+        self.assertEqual(len(started), 2)
+
+
+class CoveredBaseTests(unittest.TestCase):
+    def test_newest_earlier_finished_full_run_that_head_contains(self):
+        runs = [run(1, "2026-11-14T07:00:00", conclusion="success", head_sha="1" * 40),
+                run(2, "2026-11-15T07:00:00", conclusion="failure", head_sha="2" * 40),
+                run(3, "2026-11-15T09:00:00", conclusion="cancelled", head_sha="3" * 40),
+                run(4, "2026-11-15T10:00:00", conclusion="success", head_sha="4" * 40,
+                    display_title="CI affected affected x..y", event="workflow_dispatch"),
+                run(5, "2026-11-15T11:00:00", status="in_progress", conclusion=None, head_sha=HEAD)]
+        base = MODULE.covered_base(MODULE.finished_full_heads(runs, HEAD, "trunk"), HEAD, lambda base, head: True)
+        self.assertEqual(base, "2" * 40)
+
+    def test_runs_off_the_head_history_are_skipped(self):
+        runs = [run(1, "2026-11-14T07:00:00", conclusion="success", head_sha="1" * 40),
+                run(2, "2026-11-15T07:00:00", conclusion="success", head_sha="2" * 40)]
+        heads = MODULE.finished_full_heads(runs, HEAD, "trunk")
+        self.assertEqual(heads, ["2" * 40, "1" * 40])
+        self.assertEqual(MODULE.covered_base(heads, HEAD, lambda base, head: base == "1" * 40), "1" * 40)
+        self.assertEqual(MODULE.covered_base([], HEAD, lambda base, head: True), "")
 
 
 class RunHistoryTests(unittest.TestCase):
     """Filtered, fully paged listings, so selective traffic cannot hide a full run."""
 
     TARGET = MODULE.Target("honua-io/honua-server", "ci.yml", "trunk")
-    # Tonight's window opened at 22:00 PST, which is 06:00 UTC.
-    SINCE = dt.datetime(2026, 11, 14, 22, tzinfo=MODULE.PACIFIC)
 
     def fetcher(self, listings: dict[str, list[dict]]):
         requested = []
@@ -145,27 +174,29 @@ class RunHistoryTests(unittest.TestCase):
                     display_title="CI affected x..y", **fields) for index in range(count)]
 
     def test_active_full_run_behind_a_page_of_affected_runs_blocks_dispatch(self):
-        full = run(1, "2026-11-15T03:00:00", status="in_progress", conclusion=None)
+        full = run(1, "2026-11-15T03:00:00", status="in_progress", conclusion=None, head_sha=HEAD)
         fetch, _ = self.fetcher({"status=in_progress": self.affected(100, 150, status="in_progress",
                                                                      conclusion=None) + [full]})
-        runs = MODULE.RunHistory(fetch, self.TARGET).collect(HEAD, self.SINCE)
+        runs = MODULE.RunHistory(fetch, self.TARGET).collect(HEAD)
         self.assertIn(1, {row["id"] for row in runs})
         dispatch, reason = MODULE.decide(MODULE.Snapshot(at("2026-11-15T08:00:00"), runs, HEAD))
         self.assertFalse(dispatch)
-        self.assertIn("full run 1 is in_progress", reason)
+        self.assertIn("full run 1 at trunk head", reason)
 
-    def test_tonight_runs_and_head_results_are_read_across_pages(self):
-        tonight = self.affected(200, 120) + [
-            run(2, "2026-11-15T06:05:00", event="workflow_dispatch", conclusion="success"),
-            run(3, "2026-11-15T07:30:00", conclusion="failure")]
+    def test_head_results_are_read_across_pages(self):
         at_head = self.affected(400, 101, head_sha=HEAD) + [
             run(4, "2026-11-14T06:05:00", conclusion="success", head_sha=HEAD)]
-        fetch, requested = self.fetcher({"created=>=2026-11-15T06:00:00Z": tonight,
-                                         f"head_sha={HEAD}": at_head})
-        ids = {row["id"] for row in MODULE.RunHistory(fetch, self.TARGET).collect(HEAD, self.SINCE)}
-        self.assertTrue({2, 3, 4} <= ids)
+        fetch, requested = self.fetcher({f"head_sha={HEAD}": at_head})
+        ids = {row["id"] for row in MODULE.RunHistory(fetch, self.TARGET).collect(HEAD)}
+        self.assertIn(4, ids)
         for status in MODULE.ACTIVE_STATUSES:
             self.assertTrue(any(f"status={status}&" in path for path in requested), status)
+
+    def test_covered_base_lookback_reads_created_runs(self):
+        fetch, requested = self.fetcher({"created=>=2026-11-12T00:00:00Z": [
+            run(4, "2026-11-14T06:05:00", conclusion="success")]})
+        rows = MODULE.RunHistory(fetch, self.TARGET).since(at("2026-11-12T00:00:00"))
+        self.assertEqual([row["id"] for row in rows], [4])
 
     def test_truncated_listing_refuses_to_decide(self):
         calls = 0
@@ -177,7 +208,7 @@ class RunHistoryTests(unittest.TestCase):
 
         with mock.patch.object(MODULE.gh_api.time, "sleep") as sleep:
             with self.assertRaisesRegex(MODULE.DispatchError, "truncated"):
-                MODULE.RunHistory(fetch, self.TARGET, retry_delays=(1, 2)).collect(HEAD, self.SINCE)
+                MODULE.RunHistory(fetch, self.TARGET, retry_delays=(1, 2)).collect(HEAD)
         self.assertEqual(calls, 3)
         self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2])
 
@@ -195,7 +226,7 @@ class RunHistoryTests(unittest.TestCase):
             return {"total_count": 0, "workflow_runs": []}
 
         with mock.patch.object(MODULE.gh_api.time, "sleep") as sleep:
-            rows = MODULE.RunHistory(fetch, self.TARGET, retry_delays=(1, 2)).collect(HEAD, self.SINCE)
+            rows = MODULE.RunHistory(fetch, self.TARGET, retry_delays=(1, 2)).collect(HEAD)
         self.assertEqual([row["id"] for row in rows], [55])
         self.assertEqual(attempts, 2)
         sleep.assert_called_once_with(1)
@@ -210,7 +241,7 @@ class RunHistoryTests(unittest.TestCase):
 
         with mock.patch.object(MODULE.gh_api.time, "sleep") as sleep:
             with self.assertRaisesRegex(MODULE.DispatchError, "has no workflow_runs list"):
-                MODULE.RunHistory(fetch, self.TARGET, retry_delays=(1, 2)).collect(HEAD, self.SINCE)
+                MODULE.RunHistory(fetch, self.TARGET, retry_delays=(1, 2)).collect(HEAD)
         self.assertEqual(calls, 1)
         sleep.assert_not_called()
 
@@ -260,11 +291,28 @@ class WorkflowTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/full-ci-dispatch.yml").read_text()
         self.workflow = yaml.load(text, Loader=yaml.BaseLoader)
 
-    def test_triggers_on_trunk_push_with_hourly_backup_inside_window(self):
+    def test_triggers_on_trunk_push(self):
         on = self.workflow["on"]
         self.assertEqual(on["push"]["branches"], ["trunk"])
-        self.assertEqual(on["schedule"], [{"cron": "41 5-10 * * *"}])
+        self.assertNotIn("schedule", on)
         self.assertIn("workflow_dispatch", on)
+
+    def test_pushes_are_debounced_before_the_decision(self):
+        steps = self.workflow["jobs"]["dispatch"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        debounce = steps[names.index("Debounce trunk pushes")]
+        self.assertEqual(debounce["if"], "github.event_name == 'push'")
+        self.assertRegex(debounce["run"], r"^sleep \d+$")
+        self.assertLess(names.index("Debounce trunk pushes"),
+                        next(index for index, step in enumerate(steps) if "full-ci-dispatch.py " in step.get("run", "")))
+
+    def test_full_runs_share_one_uncancelled_trunk_concurrency_group(self):
+        ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        self.assertEqual(ci["concurrency"]["group"],
+                         "ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.selective_base && '-affected' || '' }}")
+        self.assertEqual(ci["concurrency"]["cancel-in-progress"], "${{ github.ref != 'refs/heads/trunk' }}")
+        # The 13:23 UTC run catches up merges held by the 12:00-13:15 UTC quiet window.
+        self.assertEqual(ci["on"]["schedule"], [{"cron": "23 7 * * *"}, {"cron": "23 13 * * *"}])
 
     def test_runs_serialized_with_least_privilege(self):
         self.assertEqual(self.workflow["permissions"], {})
@@ -278,6 +326,11 @@ class WorkflowTests(unittest.TestCase):
         steps = self.workflow["jobs"]["dispatch"]["steps"]
         script = next(step["run"] for step in steps if "full-ci-dispatch.py " in step.get("run", ""))
         self.assertNotIn("selective_base", script)
+        with mock.patch.object(MODULE.gh_api, "gh_api",
+                               return_value=subprocess.CompletedProcess([], 0, "", "")) as post:
+            MODULE.dispatch_once(MODULE.Target("honua-io/honua-server", "ci.yml", "trunk"))
+        body = json.loads(post.call_args.args[1])
+        self.assertEqual(body, {"ref": "trunk", "inputs": {"full_ci": "true"}})
         self.assertIn("python3 scripts/ci/full-ci-dispatch.test.py", "".join(step.get("run", "") for step in steps))
 
     def test_sparse_checkout_carries_the_shared_gh_api_module(self):

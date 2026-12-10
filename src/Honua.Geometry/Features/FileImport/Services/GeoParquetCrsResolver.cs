@@ -293,10 +293,14 @@ internal static class GeoParquetCrsResolver
     }
 
     // Datum/frame and parameter names remain significant when identifiers are absent; matching is
-    // deliberately conservative rather than equating distinct frames with the same ellipsoid.
+    // deliberately conservative rather than equating distinct frames with the same ellipsoid. Two
+    // things vary with the writer's PROJ version without changing the CRS: newer PROJJSON states the
+    // base CRS type, and EPSG adds realizations to a datum ensemble such as WGS 84 over time.
     private static bool IgnoreProperty(string name, string context) =>
         name is "$schema" or "id" or "scope" or "area" or "bbox" or "remarks" or "description" or "abbreviation" ||
-        (name == "name" && context is "" or "base_crs" or "conversion" or "coordinate_system" or "axis");
+        (name == "name" && context is "" or "base_crs" or "conversion" or "coordinate_system" or "axis") ||
+        (name == "type" && context == "base_crs") ||
+        (name == "members" && context == "datum_ensemble");
 
     private static (int Srid, JsonElement Definition)[] LoadDefinitions()
     {

@@ -13,6 +13,7 @@ internal static class AuditContextResolver
 {
     private const string CorrelationIdHeader = "X-Correlation-ID";
     private static readonly object AuthorizationFailureAuditedKey = new();
+    private static readonly object AuthenticationFailureAuditedKey = new();
 
     // An API-key actor is recorded by the stable hashed key id, never the raw key.
     public static string ResolveActor(HttpContext context, out AuditActorType actorType)
@@ -123,6 +124,19 @@ internal static class AuditContextResolver
     {
         ArgumentNullException.ThrowIfNull(context);
         return context.Items.TryGetValue(AuthorizationFailureAuditedKey, out var value)
+            && value is true;
+    }
+
+    public static void MarkAuthenticationFailureAudited(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        context.Items[AuthenticationFailureAuditedKey] = true;
+    }
+
+    public static bool IsAuthenticationFailureAudited(HttpContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.Items.TryGetValue(AuthenticationFailureAuditedKey, out var value)
             && value is true;
     }
 

@@ -426,6 +426,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             srid = 4326;
         }
         var storageSrid = sourceSrid ?? srid;
+        var targetAreaOfUse = sourceSrid is { } source && source != srid
+            ? await ReadAreaOfUseAsync(connection, srid, cancellationToken).ConfigureAwait(false)
+            : null;
 
         var columns = tableInfo.Columns;
         if (columns.Count == 0)
@@ -571,6 +574,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         geometryColumn,
                         storageSrid,
                         managedLayerId: null,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                await RequireWithinAreaOfUseAsync(
+                        new AreaOfUseScan(targetAreaOfUse, copyTransaction, storageSrid) { Source = (schema, effectiveTable, geometryColumn) },
+                        extent,
                         cancellationToken)
                     .ConfigureAwait(false);
 
