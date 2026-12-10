@@ -341,6 +341,11 @@ services:
       HONUA_SERVICE_ID: test_service
       HONUA_LAYER_ID: "0"
       HONUA_API_KEY: ClientCompatAdmin123!
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: compat_password
+      PGDATABASE: honua_compat
     depends_on:
       honua:
         condition: service_healthy

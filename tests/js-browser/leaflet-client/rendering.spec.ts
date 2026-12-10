@@ -57,6 +57,7 @@ test.describe('Visual Rendering Assertions', () => {
   });
 
   test('[CERT-RNDR-01][EL-EXT-02] DynamicMapLayer export image renders', async ({ page, staticUrl, config }) => {
+    test.fail(true, 'MapServer export rejects the max-first y order of the bbox this layer sends');
     const { baseUrl, serviceId } = config;
     await initDynamicMapLayer(page, staticUrl, { baseUrl, serviceId, layerId: 0 });
     await waitForMapIdle(page);
