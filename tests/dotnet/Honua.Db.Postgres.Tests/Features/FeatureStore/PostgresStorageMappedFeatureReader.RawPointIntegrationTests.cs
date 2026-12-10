@@ -235,6 +235,29 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         document.RootElement.GetProperty("eo:cloud_cover").GetDouble().Should().Be(12.5);
     }
 
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData(32604)]
+    public async Task QueryGeoServicesRawPointPageAsync_NonFiniteAndNonPointRows_ServesThemWithoutCoordinates(int? outputSrid)
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities ALTER COLUMN geom TYPE geometry USING geom;
+            INSERT INTO {_schema}.cities (objectid, geom, name) VALUES
+                (3, ST_SetSRID(ST_MakePoint('NaN'::float8, 21.3), 4326), 'nan x'),
+                (4, ST_SetSRID(ST_MakePoint(-157.8, 'Infinity'::float8), 4326), 'infinite y'),
+                (5, ST_SetSRID(ST_MakePoint(-157.8, 21.3, 'NaN'::float8), 4326), 'nan z'),
+                (6, ST_SetSRID(ST_MakePoint(-157.8, 21.3, 0, '-Infinity'::float8), 4326), 'infinite m'),
+                (7, ST_SetSRID(ST_GeomFromText('LINESTRING(-157.8 21.3,-156.3 20.8)'), 4326), 'line');
+            """);
+        var raw = CreateReader().Should().BeAssignableTo<IPagedRawGeoServicesFeatureStore>().Subject;
+
+        var page = await raw.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 100, OutputSrid = outputSrid });
+
+        page.Items.Select(item => item.Id).Should().Equal(1, 2, 3, 4, 5, 6, 7);
+        page.Items.Take(2).Should().OnlyContain(item => item.X.HasValue && item.Y.HasValue);
+        page.Items.Skip(2).Should().OnlyContain(item => item.X == null && item.Y == null);
+    }
+
     [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_Distinct_IsRefused()
     {
