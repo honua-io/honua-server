@@ -330,6 +330,29 @@ services:
       - ../../scripts/ci:/workspace/scripts/ci:ro
       - ../../artifacts/client-interop/openlayers:/output
 
+  leaflet-gsr:
+    profiles: ["matrix", "leaflet-gsr"]
+    build:
+      context: ../..
+      dockerfile: docker/client-compat/leaflet-gsr/Dockerfile
+    environment:
+      GITHUB_SHA: "${HONUA_SERVER_COMMIT:-}"
+      HONUA_BASE_URL: http://honua:5000
+      HONUA_SERVICE_ID: test_service
+      HONUA_LAYER_ID: "0"
+      HONUA_API_KEY: ClientCompatAdmin123!
+    depends_on:
+      honua:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    networks:
+      - compat
+    volumes:
+      # Playwright writes evidence/ and test-results/ beside the suite.
+      - ../../tests:/workspace/tests:rw
+      - ../../artifacts/client-interop/leaflet-gsr:/output
+
   cesium:
     profiles: ["matrix", "cesium"]
     build:

@@ -3,10 +3,13 @@ name: Trunk-red hold release
 # auto-merge-ready.yml labels a PR trunk-red-hold instead of arming it while the newest completed
 # full CI run on trunk is red. When a full run on trunk succeeds, this removes the label from every
 # open PR; the bot's unlabeled event re-runs auto-merge-ready.yml, which now sees a green trunk and
-# arms the PR. The job checks out nothing and only calls the API.
+# arms the PR. While the repository variable CLIENT_INTEROP_BLOCKS_TRUNK is
+# `true`, the newest full Real-Client Interop Matrix run on trunk must be green
+# too, and its green run also releases holds. The job checks out nothing and
+# only calls the API.
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, "Real-Client Interop Matrix (Nightly)"]
     types: [completed]
 
 permissions: {}
@@ -24,7 +27,9 @@ jobs:
       && github.event.workflow_run.head_branch == 'trunk'
       && github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
-      && startsWith(github.event.workflow_run.display_title, 'CI full')
+      && (startsWith(github.event.workflow_run.display_title, 'CI full')
+        || (vars.CLIENT_INTEROP_BLOCKS_TRUNK == 'true'
+          && startsWith(github.event.workflow_run.display_title, 'Real-Client Interop full')))
     runs-on: ubuntu-latest
     # A label removed with the Actions token starts no workflow, so the bot removes it.
     environment: bot-app
@@ -42,9 +47,23 @@ jobs:
 
       - name: Remove trunk-red-hold from open pull requests
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
+            if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
+              const verdicts = ['success', 'failure', 'timed_out'];
+              for (const [workflow_id, title] of [['ci.yml', 'CI full'], ['client-interop-nightly.yml', 'Real-Client Interop full']]) {
+                const { data } = await github.rest.actions.listWorkflowRuns({
+                  ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 50 });
+                const newest = data.workflow_runs.find(run => run.display_title.startsWith(title) && verdicts.includes(run.conclusion));
+                if (newest && newest.conclusion !== 'success') {
+                  core.info(`Holds stay: ${newest.html_url} concluded ${newest.conclusion}.`);
+                  return;
+                }
+              }
+            }
             const held = await github.paginate(github.rest.issues.listForRepo, {
               ...context.repo, state: 'open', labels: 'trunk-red-hold', per_page: 100 });
             const pulls = held.filter(issue => issue.pull_request);

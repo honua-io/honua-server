@@ -45,7 +45,7 @@ LANE_JOBS = {
     'aot': ('aot-build',),
     'docker': ('docker-build',),
     'postgres': ('postgres-compat',),
-    'browser': ('js-integration-tests', 'esri-leaflet-browser-tests', 'maplibre-compat'),
+    'browser': ('js-integration-tests', 'maplibre-compat'),
     'python': ('python-integration-tests',),
     'mcp': ('mcp-certification',),
     'quickstart': ('quickstart-console-smoke',),

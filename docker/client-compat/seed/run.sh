@@ -6,6 +6,8 @@
 #     same pair via HONUA_GDAL_SERVICE_ID / HONUA_GDAL_COLLECTION_ID)
 #   - tests/seed/browser-compat.yaml  → `browser_compat` (layers 2000-2002)
 #     used by the cesium and openlayers lanes
+#   - tests/seed/admin-sample-feature-server.yaml → `admin_sample` (layers
+#     3000-3002) queried by the Leaflet GSR lane
 # Connection parameters arrive via PGHOST/PGUSER/PGPASSWORD/PGDATABASE env.
 set -euo pipefail
 
@@ -32,6 +34,9 @@ psql -v ON_ERROR_STOP=1 -f tests/seed/client-compat-v1.sql
 
 echo "Applying browser-compat YAML seed: tests/seed/browser-compat.yaml"
 bash tests/seed/apply-yaml-seed.sh tests/seed/browser-compat.yaml
+
+echo "Applying admin sample YAML seed: tests/seed/admin-sample-feature-server.yaml"
+bash tests/seed/apply-yaml-seed.sh tests/seed/admin-sample-feature-server.yaml
 
 echo "Applying auth breadth YAML seed: tests/seed/client-compat-auth-wave1.yaml"
 bash tests/seed/apply-yaml-seed.sh tests/seed/client-compat-auth-wave1.yaml
