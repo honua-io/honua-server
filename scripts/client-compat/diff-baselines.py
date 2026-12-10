@@ -61,6 +61,9 @@ In ``--strict`` mode the script exits non-zero when **any** of these hold:
   8. A baseline pass/current pass loses a numeric measurement, changes its
      measured count, or increases absolute measured delta beyond the explicit
      per-case baseline ``measured_delta_tolerance`` (default zero).
+  9. A lane's current envelopes skip more cases than the ``skip_allowance``
+     recorded for it in ``--lanes-manifest`` (docker/client-compat/lanes.json).
+     A skip proves nothing about the server, so skips may only fall.
 
 Without those checks a crashed lane (lane-job exit 0 ⊕ no envelope written),
 an all-fail brand-new lane, or a never-baselined lane that quietly emits
@@ -125,6 +128,24 @@ def index_results(envelope: dict) -> dict[str, dict]:
             *envelope.get("extensions", []),
         ]
     }
+
+
+def skip_counts(current: dict[tuple[str, str], dict]) -> dict[str, int]:
+    counts: dict[str, int] = defaultdict(int)
+    for (lane, _protocol), envelope in current.items():
+        counts[lane] += sum(1 for result in index_results(envelope).values() if result.get("status") == "skip")
+    return counts
+
+
+def skip_allowance_breaches(current: dict[tuple[str, str], dict], manifest: Path) -> list[str]:
+    lanes = json.loads(manifest.read_text(encoding="utf-8"))["lanes"]
+    allowance = {entry["client_lane"]: entry["skip_allowance"] for entry in lanes.values()}
+    breaches = []
+    for lane, skipped in sorted(skip_counts(current).items()):
+        allowed = allowance.get(lane, 0)
+        if skipped > allowed:
+            breaches.append(f"{lane}: {skipped} skipped case(s), allowance {allowed}")
+    return breaches
 
 
 def classify(baseline: str | None, current: str | None) -> str:
@@ -403,6 +424,11 @@ def main() -> int:
             "envelopes are present (still enforces expected_missing, regressions, new-fails, and gaps)."
         ),
     )
+    parser.add_argument(
+        "--lanes-manifest",
+        default=str(Path(__file__).resolve().parents[2] / "docker/client-compat/lanes.json"),
+        help="Client lane manifest whose skip_allowance values cap each lane's skipped cases.",
+    )
     args = parser.parse_args()
 
     baselines_dir = Path(args.baselines)
@@ -513,8 +539,15 @@ def main() -> int:
                 file=sys.stderr,
             )
 
+    skip_breaches = skip_allowance_breaches(current, Path(args.lanes_manifest))
+    if skip_breaches:
+        print(f"::error::{len(skip_breaches)} lane(s) skipped more cases than their allowance:", file=sys.stderr)
+        for breach in skip_breaches:
+            print(f"  - {breach}", file=sys.stderr)
+
     if args.strict and (
-        regressions
+        skip_breaches
+        or regressions
         or new_fails
         or gaps
         or missing_envelopes

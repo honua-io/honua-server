@@ -8,8 +8,7 @@ set -euo pipefail
 : "${HONUA_GDAL_SERVICE_ID:=test_service}"
 : "${HONUA_GDAL_COLLECTION_ID:=0}"
 
-# Native GDAL is required in this canonical lane. Keep these checks outside
-# the evidence-producing pytest command's intentional `|| true` handling.
+# Native GDAL is required in this canonical lane.
 for tool in ogrinfo ogr2ogr gdalinfo gdal_translate; do
     command -v "$tool" >/dev/null 2>&1 || { echo "GDAL lane requires $tool" >&2; exit 1; }
 done
@@ -40,19 +39,16 @@ mkdir -p /output
 # tests/ bind mount.
 export HONUA_BASE_URL HONUA_GDAL_SERVICE_ID HONUA_GDAL_COLLECTION_ID
 export HONUA_GDAL_RESULTS_PATH=/output/gdal-ogr-results.json
-# CERT failures are evidence, not infrastructure faults: the envelope is the
-# gate, so a red case must still produce output and a zero exit here. `|| true`
-# is scoped to the test runner only - the envelope-presence checks below are
-# what actually distinguish "lane ran and reported" from "lane broke"
-# (honua-server#4420; this lane previously had neither check, unlike the
-# geopandas and duckdb lanes).
+# A red case still produces its envelope: the status is kept and returned after
+# the evidence checks below, so a failing case fails the lane.
+status=0
 pytest tests/python/gdal_ogr \
     --ignore=tests/python/gdal_ogr/test_query_assertion_controls.py \
     --ignore=tests/python/gdal_ogr/test_wfs_query_native_controls.py \
     --tb=short \
     -v \
     --override-ini="addopts=" \
-    || true
+    || status=$?
 
 if [[ ! -f /output/gdal-ogr-results.json ]]; then
     echo "GDAL/OGR lane FAILED: no gdal-ogr-results.json was written to /output." >&2
@@ -74,4 +70,5 @@ if [[ ${#envelopes[@]} -eq 0 ]]; then
     exit 1
 fi
 
-echo "GDAL/OGR lane complete; ${#envelopes[@]} envelope(s) written to /output."
+echo "GDAL/OGR lane complete (pytest exit ${status}); ${#envelopes[@]} envelope(s) written to /output."
+exit "${status}"

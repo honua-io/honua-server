@@ -113,6 +113,24 @@ def test_allow_missing_baselines_enforces_current_evidence_and_failures():
         assert failed.returncode == 1
 
 
+def test_a_lane_that_skips_more_than_its_allowance_fails():
+    import json
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as directory:
+        manifest = Path(directory) / "lanes.json"
+        manifest.write_text(json.dumps({"lanes": {"gdal": {"client_lane": "cli", "skip_allowance": 1}}}))
+        envelope = {"results": [{"test_case_id": "CERT-CONN-01", "status": "skip"},
+                                {"test_case_id": "CERT-CONN-02", "status": "pass"}]}
+        assert diff_baselines.skip_allowance_breaches({("cli", "wfs"): envelope}, manifest) == []
+
+        envelope["results"][1]["status"] = "skip"
+        assert diff_baselines.skip_allowance_breaches({("cli", "wfs"): envelope}, manifest) == [
+            "cli: 2 skipped case(s), allowance 1"]
+        assert diff_baselines.skip_allowance_breaches({("unlisted", "wfs"): envelope}, manifest) == [
+            "unlisted: 2 skipped case(s), allowance 0"]
+
+
 if __name__ == "__main__":
     import unittest
     suite = unittest.TestSuite(unittest.FunctionTestCase(value) for name, value in list(globals().items())

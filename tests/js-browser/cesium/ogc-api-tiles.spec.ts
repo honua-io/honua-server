@@ -15,20 +15,14 @@ const RENDERED_PIXEL_THRESHOLD = 32;
 test.describe('Cesium OGC API Tiles', () => {
   test('[CERT-CONN-01][CERT-DISC-01] OGC API Tiles landing page is reachable', async ({ request }) => {
     const response = await request.get(`${BASE_URL}/ogc/tiles`);
-    test.skip(
-      response.status() === 404,
-      'OGC API Tiles landing page not configured for this server; CONN/DISC cannot be substantiated.',
-    );
-    expect(response.status()).toBe(200);
+    expect(response.status(), 'OGC API Tiles landing page').toBe(200);
     const body = await response.json();
     expect(body).toBeTruthy();
   });
 
   test('[CERT-RNDR-01][JS-CES-TILE-01] UrlTemplateImageryProvider substitutes {z}/{x}/{y} correctly', async ({ page, request }) => {
-    // The OGC tiles endpoint may not be available for the seed layer in WebMercatorQuad;
-    // skip gracefully if so.
     const probe = await request.get(`${BASE_URL}/ogc/tiles/collections/${POINT_LAYER_ID}/tiles/WebMercatorQuad`);
-    test.skip(probe.status() === 404, 'OGC API Tiles not configured for browser_compat layer.');
+    expect(probe.status(), 'WebMercatorQuad tileset for the browser_compat layer').toBe(200);
 
     const observer = await observeImageryRequests(page, '**/ogc/tiles/**');
 
@@ -71,13 +65,7 @@ test.describe('Cesium OGC API Tiles', () => {
 
       await viewer.waitForTilesLoaded();
 
-      // No tile request observed means the provider initialized but Cesium did
-      // not request any tiles for the current camera/level. Record as skip so
-      // the cert envelope does not falsely report substitution evidence.
-      test.skip(
-        observer.requests.length === 0,
-        'No OGC API Tiles requests captured; cannot substantiate {z}/{x}/{y} substitution.',
-      );
+      expect(observer.requests.length, 'OGC API Tiles requests captured for {z}/{x}/{y} substitution').toBeGreaterThan(0);
 
       expect(observer.failures).toEqual([]);
       expect(successfulImageResponses(observer).length).toBeGreaterThan(0);
