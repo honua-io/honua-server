@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,8 @@ from .day1_cert_helpers import (  # noqa: F401
     wmts_evidence,
     write_extra_envelopes,
 )
+
+PYTEST_EXIT_STATUS = pytest.StashKey[int]()
 
 
 # ---------------------------------------------------------------------------
@@ -383,7 +386,24 @@ def qgis_app():
         app.setPrefixPath(prefix, True)
     app.initQgis()
     yield app
-    app.exitQgis()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    session.config.stash[PYTEST_EXIT_STATUS] = int(exitstatus)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Leave before QGIS tears down its C++ objects, which segfaults the interpreter.
+
+    QgsApplication.exitQgis() and interpreter shutdown both crash with SIGSEGV after
+    every result is reported, which would replace pytest's verdict with exit 139.
+    """
+    if PYTEST_EXIT_STATUS not in config.stash:
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(config.stash[PYTEST_EXIT_STATUS])
 
 
 @pytest.fixture(autouse=True)
