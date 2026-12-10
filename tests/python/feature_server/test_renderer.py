@@ -14,7 +14,7 @@ from shared.geoservices import assert_geoservices_error
 
 GENERIC_GEOMETRY_REFUSED = pytest.mark.xfail(
     strict=True,
-    reason="honua-io/honua-server#10904: generateRenderer refuses the fixture's generic-geometry layer",
+    reason="generateRenderer refuses the fixture's generic-geometry layer",
 )
 
 
@@ -94,7 +94,7 @@ class TestGenerateRenderer:
     @pytest.mark.featureserver
     @pytest.mark.xfail(
         strict=True,
-        reason="honua-io/honua-server#10905: generateRenderer rejects where; #10904 also blocks this layer",
+        reason="generateRenderer rejects where and refuses the fixture's generic-geometry layer",
     )
     def test_generate_renderer_with_where(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
