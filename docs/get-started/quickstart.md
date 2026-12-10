@@ -305,7 +305,7 @@ services:
       - ${HONUA_IDENTITY_DIRECTORY:-./identity}:/run/honua/identity:ro
     secrets: [postgres_password, honua_admin_password, honua_audit_chain_key]
   postgres:
-    image: honua-postgis-proj-grids:17-honua-6989a2ba
+    image: honua-postgis-proj-grids:17-honua-b9c7992c
     build:
       context: ./docker/proj-grids
       args:
