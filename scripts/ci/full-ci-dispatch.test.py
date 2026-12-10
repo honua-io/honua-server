@@ -148,6 +148,77 @@ class CoveredBaseTests(unittest.TestCase):
         self.assertEqual(MODULE.covered_base([], HEAD, lambda base, head: True), "")
 
 
+TEST_ONLY = {"status": "ahead", "files": [{"filename": "tests/python/test_cli.py"},
+                                         {"filename": "scripts/ci/gh_api.py"}]}
+RUNTIME = {"status": "ahead", "files": [{"filename": "tests/python/test_cli.py"},
+                                       {"filename": "src/Honua.Server/Program.cs"}]}
+
+
+def route(runs: list[dict], comparisons: dict[str, dict]):
+    return MODULE.route(MODULE.Snapshot(at("2026-11-15T04:00:00"), runs, HEAD), "trunk",
+                        lambda base, head: comparisons.get(base, {"status": "diverged"}))
+
+
+class RoutingTests(unittest.TestCase):
+    def test_scripts_or_tests_since_a_green_full_run_route_and_inherit_it(self):
+        runs = [run(7, "2026-11-15T01:00:00", conclusion="success")]
+        routing = route(runs, {OLD: TEST_ONLY})
+        self.assertEqual(routing, MODULE.Routing(OLD, 7, HEAD))
+        self.assertEqual(routing.inputs(), {"selective_base": OLD, "inherit_verdict_from": "7",
+                                            "merge_train_nonce": f"{OLD[:12]}..{HEAD[:12]}"})
+
+    def test_a_runtime_change_dispatches_the_full_matrix(self):
+        self.assertIsNone(route([run(7, "2026-11-15T01:00:00", conclusion="success")], {OLD: RUNTIME}))
+
+    def test_a_red_previous_verdict_is_never_inherited(self):
+        older = "c" * 40
+        runs = [run(8, "2026-11-15T02:00:00", conclusion="failure"),
+                run(7, "2026-11-15T01:00:00", conclusion="success", head_sha=older)]
+        self.assertIsNone(route(runs, {OLD: TEST_ONLY, older: TEST_ONLY}))
+
+    def test_runs_off_the_head_history_cancelled_or_affected_are_not_inherited(self):
+        older = "c" * 40
+        runs = [run(9, "2026-11-15T03:00:00", conclusion="success", head_sha="d" * 40),
+                run(8, "2026-11-15T02:30:00", conclusion="cancelled"),
+                run(6, "2026-11-15T02:00:00", conclusion="success", display_title="CI affected x..y",
+                    event="workflow_dispatch"),
+                run(7, "2026-11-15T01:00:00", conclusion="success", head_sha=older)]
+        self.assertEqual(route(runs, {OLD: TEST_ONLY, older: TEST_ONLY}), MODULE.Routing(older, 7, HEAD))
+
+    def test_a_success_superseded_by_a_cancelled_run_at_the_same_head_is_not_inherited(self):
+        runs = [run(8, "2026-11-15T02:00:00", conclusion="cancelled"),
+                run(7, "2026-11-15T01:00:00", conclusion="success")]
+        self.assertIsNone(route(runs, {OLD: TEST_ONLY}))
+
+    def test_a_routed_run_can_be_inherited(self):
+        runs = [run(7, "2026-11-15T01:00:00", conclusion="success", event="workflow_dispatch",
+                    display_title=f"CI routed {OLD[:12]}..{HEAD[:12]}")]
+        self.assertEqual(route(runs, {OLD: TEST_ONLY}), MODULE.Routing(OLD, 7, HEAD))
+
+    def test_no_finished_full_run_dispatches_the_full_matrix(self):
+        self.assertIsNone(route([], {}))
+
+    def test_routed_dispatch_posts_the_routing_inputs(self):
+        with mock.patch.object(MODULE.gh_api, "gh_api",
+                               return_value=subprocess.CompletedProcess([], 0, "", "")) as post:
+            MODULE.dispatch_once(MODULE.Target("honua-io/honua-server", "ci.yml", "trunk"),
+                                 MODULE.Routing(OLD, 7, HEAD))
+        body = json.loads(post.call_args.args[1])
+        self.assertEqual(body["inputs"]["inherit_verdict_from"], "7")
+        self.assertNotIn("full_ci", body["inputs"])
+
+    def test_unreadable_routing_evidence_falls_back_to_the_full_matrix(self):
+        target = MODULE.Target("honua-io/honua-server", "ci.yml", "trunk")
+        with mock.patch.object(MODULE, "gh_json", side_effect=MODULE.DispatchError("HTTP 502")), \
+                mock.patch("sys.stderr"):
+            self.assertIsNone(MODULE.routing_for(target, HEAD))
+
+    def test_an_active_routed_run_at_head_blocks_another_dispatch(self):
+        runs = [run(5, "2026-11-15T18:00:00", head_sha=HEAD, status="in_progress", conclusion=None,
+                    event="workflow_dispatch", display_title="CI routed x..y")]
+        self.assertFalse(decide("2026-11-15T18:10:00", runs)[0])
+
+
 class RunHistoryTests(unittest.TestCase):
     """Filtered, fully paged listings, so selective traffic cannot hide a full run."""
 
@@ -309,7 +380,8 @@ class WorkflowTests(unittest.TestCase):
     def test_full_runs_share_one_uncancelled_trunk_concurrency_group(self):
         ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(ci["concurrency"]["group"],
-                         "ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.selective_base && '-affected' || '' }}")
+                         "ci-${{ github.event.pull_request.number || github.ref }}"
+                         "${{ inputs.inherit_verdict_from && '-routed' || inputs.selective_base && '-affected' || '' }}")
         self.assertEqual(ci["concurrency"]["cancel-in-progress"], "${{ github.ref != 'refs/heads/trunk' }}")
         # The 13:23 UTC run catches up merges held by the 12:00-13:15 UTC quiet window.
         self.assertEqual(ci["on"]["schedule"], [{"cron": "23 7 * * *"}, {"cron": "23 13 * * *"}])
@@ -336,10 +408,12 @@ class WorkflowTests(unittest.TestCase):
     def test_sparse_checkout_carries_the_shared_gh_api_module(self):
         checkout = self.workflow["jobs"]["dispatch"]["steps"][0]["with"]["sparse-checkout"].split()
         self.assertIn("scripts/ci/gh_api.py", checkout)
+        self.assertIn("scripts/ci/routed_certification.py", checkout)
 
     def test_full_title_prefix_matches_ci_run_name(self):
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertIn("&& 'full ' ||", ci.splitlines()[1])
+        self.assertIn("inputs.inherit_verdict_from && 'routed ' ||", ci.splitlines()[1])
         self.assertTrue(ci.splitlines()[1].startswith('run-name: "CI '))
 
 

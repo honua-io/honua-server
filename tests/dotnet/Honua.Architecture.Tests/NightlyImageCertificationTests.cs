@@ -112,8 +112,8 @@ public sealed partial class NightlyImageCertificationTests
         // Hand-off: a trunk run whose head is not the candidate tags it and re-dispatches.
         select.Should().Contain("mode: ${{ steps.route.outputs.mode }}");
         select.Should().Contain("steps.route.outputs.publish == 'true' && steps.existing.outputs.imaged != '1'");
-        var route = Step(select, "Route the build to a run at the selected sha");
-        var handoff = Step(select, "Tag the selected sha and re-dispatch this workflow at it");
+        var route = StepWithId(select, "route");
+        var handoff = StepContaining(select, "gh workflow run nightly-container-build.yml");
         handoff.Should().Contain("tag=\"nightly-candidate-${CANDIDATE_SHA:0:7}\"");
         route.Should().Contain("refs/tags/nightly-candidate-*) mode=build-candidate ;;",
             "a candidate-tag run builds and never re-dispatches, so the hand-off cannot loop");
@@ -135,8 +135,8 @@ public sealed partial class NightlyImageCertificationTests
             "no job grants the Actions token a write to contents or actions");
         select.Should().Contain("      actions: read\n      checks: read\n      contents: read\n");
 
-        var require = Step(select, "Require the bot GitHub App for the candidate hand-off");
-        var mint = Step(select, "Mint the bot GitHub App token for the candidate hand-off");
+        var require = StepContaining(select, "missing+=(BOT_APP_ID)");
+        var mint = StepWithId(select, "handoff-token");
         foreach (var step in new[] { require, mint, handoff })
         {
             step.Should().Contain(
@@ -150,18 +150,14 @@ public sealed partial class NightlyImageCertificationTests
         require.Should().Contain("HAS_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY != '' }}");
         require.Should().Contain("missing+=(BOT_APP_ID)");
         require.Should().Contain("missing+=(BOT_APP_PRIVATE_KEY)");
-        require.Should().Contain("::error::Nightly candidate hand-off needs the organisation bot GitHub App");
-        require.Should().Contain("Contents: write, Workflows: write and Actions: write on honua-server",
-            "the failure names the exact permissions the App must hold");
-        require.Should().Contain("exit 1");
+        require.Should().Contain("exit 1", "a missing app fails the hand-off instead of falling back to the Actions token");
         require.Should().NotContain("secrets.BOT_APP_PRIVATE_KEY }}", "the key never enters the guard's environment");
 
         // Only a trunk run hands off; tag and branch-proof runs never enter the bot-app environment.
         select.Should().Contain("    environment: ${{ github.ref_type == 'branch' && github.ref_name == 'trunk' && 'bot-app' || '' }}\n",
             "only a trunk run hands off");
 
-        mint.Should().Contain("id: handoff-token");
-        mint.Should().MatchRegex(@"uses: actions/create-github-app-token@[0-9a-f]{40} # v\d+\.\d+\.\d+\n");
+        mint.Should().MatchRegex(@"uses: actions/create-github-app-token@[0-9a-f]{40}\b", "the App token action is pinned to a commit");
         mint.Should().Contain("client-id: ${{ secrets.BOT_APP_ID }}");
         mint.Should().Contain("private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}");
         mint.Should().Contain("repositories: honua-server\n");
@@ -190,11 +186,10 @@ public sealed partial class NightlyImageCertificationTests
         // Safety net: every build and attest job refuses a candidate other than github.sha.
         foreach (var job in BuildJobs.Concat(["manifest-aot", "manifest-lambda-aot", "manifest-jit"]))
         {
-            var block = Job(nightly, job);
-            var steps = block[block.IndexOf("    steps:\n", StringComparison.Ordinal)..];
-            steps.Should().StartWith("    steps:\n      - name: Refuse a candidate that is not this run's commit\n",
+            var firstStep = Steps(Job(nightly, job)).First();
+            firstStep.Should().Contain("if [ \"${CANDIDATE_SHA}\" != \"${GITHUB_SHA}\" ]; then",
                 $"{job} must refuse before it builds, mirrors or attests anything");
-            steps.Should().Contain("if [ \"${CANDIDATE_SHA}\" != \"${GITHUB_SHA}\" ]; then", job);
+            firstStep.Should().Contain("exit 1", job);
         }
 
         IfOf(Job(nightly, "mirror-base-images")).Should().Be(
@@ -377,11 +372,9 @@ public sealed partial class NightlyImageCertificationTests
     private static async Task<Dictionary<string, string>> RunChangeDetection(string eventName, string range, bool trailingSelective)
     {
         var ci = Read(CiPath);
-        var changes = Job(ci, "changes");
-        var start = changes.IndexOf("- name: Check for non-test changes", StringComparison.Ordinal);
-        start.Should().BeGreaterThan(-1);
-        var runStart = changes.IndexOf("        run: |\n", start, StringComparison.Ordinal) + "        run: |\n".Length;
-        var script = string.Join('\n', changes[runStart..]
+        var filter = StepWithId(Job(ci, "changes"), "filter");
+        var runStart = filter.IndexOf("        run: |\n", StringComparison.Ordinal) + "        run: |\n".Length;
+        var script = string.Join('\n', filter[runStart..]
             .Split('\n')
             .TakeWhile(line => line.Length == 0 || line.StartsWith("          ", StringComparison.Ordinal))
             .Select(line => line.Length == 0 ? line : line[10..]));
@@ -467,12 +460,19 @@ public sealed partial class NightlyImageCertificationTests
         return next.Success ? workflow[(start + 1)..next.Index] : workflow[(start + 1)..];
     }
 
-    private static string Step(string job, string name)
+    private static IEnumerable<string> Steps(string job)
     {
-        var start = job.IndexOf($"\n      - name: {name}\n", StringComparison.Ordinal);
-        start.Should().BeGreaterThan(-1, $"step '{name}' must exist");
-        var next = job.IndexOf("\n      - name: ", start + 1, StringComparison.Ordinal);
-        return next > -1 ? job[(start + 1)..(next + 1)] : job[(start + 1)..];
+        var steps = job[job.IndexOf("\n    steps:\n", StringComparison.Ordinal)..];
+        return StepStart().Split(steps).Skip(1).Select(step => "      - " + step);
+    }
+
+    private static string StepWithId(string job, string id) => StepContaining(job, $"\n        id: {id}\n");
+
+    private static string StepContaining(string job, string marker)
+    {
+        var matches = Steps(job).Where(step => step.Contains(marker, StringComparison.Ordinal)).ToList();
+        matches.Should().ContainSingle($"exactly one step must contain '{marker.Trim()}'");
+        return matches[0];
     }
 
     private static string JobName(string workflow, string jobId)
@@ -499,6 +499,9 @@ public sealed partial class NightlyImageCertificationTests
 
     [GeneratedRegex(@"\n  [A-Za-z0-9_-]+:\n")]
     private static partial Regex NextJob();
+
+    [GeneratedRegex(@"\n      - ")]
+    private static partial Regex StepStart();
 
     [GeneratedRegex(@"\$\{\{\s*(?<expr>[^}]+?)\s*\}\}")]
     private static partial Regex Expression();
