@@ -150,9 +150,11 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerAndService_WhenAdminNotExemptFromApproval_FiresDestructiveCatalogApprovalGate",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_PublishedWithoutAConnection_DeletesThroughTheImportedDataConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_RemovesServingAndCatalog_KeepsSourceTable_AndFreesTheConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_ReferencedByAMap_IsRefusedWith409NamingTheMap_AndKept",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_Unknown_Returns404"
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_Unknown_Returns404",
+        "Honua.Server.Tests.Features.Eval.McpIngestCatalogConnectionIntegrationTests.FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -167,11 +169,14 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_MixedGeometryPublishedAsPointThenServiceDeleted_DropsTableAndItsFamilyView",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerAndService_WhenAdminNotExemptFromApproval_FiresDestructiveCatalogApprovalGate",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_PublishedWithoutAConnection_DeletesThroughTheImportedDataConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_RemovesServingAndCatalog_KeepsSourceTable_AndFreesTheConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteService_LargeManagedFeatureSet_ReturnsFastEnqueuesBackgroundCleanupAndIsIdempotentOnRetry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteService_WithItsLayer_RemovesBothAndReleasesTheName",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteStudioContentItem_SavedMapReferencingService_ClearsReferenceAndUnblocksServiceDelete"
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteStudioContentItem_SavedMapReferencingService_ClearsReferenceAndUnblocksServiceDelete",
+        "Honua.Server.Tests.Features.Eval.McpIngestCatalogConnectionIntegrationTests.FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -201,9 +206,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_MixedGeometryPublishedAsPointThenServiceDeleted_DropsTableAndItsFamilyView",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_NeverPublished_DropsTheTable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_PublishedAsLayer_RefusedNamingTheLayer",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_TableNoImportCreated_RefusedAndKept"
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_TableNoImportCreated_RefusedAndKept",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_ViewOutsideHonua_RefusedNamingTheView",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_ViewOverItsFamilyView_RefusedNamingTheViewAndKeepsBoth"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -1233,7 +1241,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1249,7 +1257,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1264,7 +1272,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1280,7 +1288,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1297,7 +1305,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1314,7 +1322,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1331,7 +1339,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1346,9 +1354,11 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Delete_ReferencedThingSensorOrObservedProperty_ConflictsAndKeepsRows"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation"
+      ],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -1363,7 +1373,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -5217,7 +5227,8 @@
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsDegradedTests.Composition_WithoutSystemDatabase_RegistersNeitherDurableProposalStoreNorGateway",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsDegradedTests.ListProposals_WithoutDurableControlPlane_ReturnsTypedCapabilityUnavailableRefusal",
-        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ListProposals_ReturnsActiveProposals"
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ListProposals_ReturnsActiveProposals",
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Proposals_RequestedByApiKey_ShowTheKeyName"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -5244,6 +5255,8 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.GetProposal_TerminalExecution_AgreesWithMcpResource",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.GetProposal_WhenFound_ReturnsPlanDetail",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.GetProposal_WhenMissing_ReturnsNotFound",
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Proposals_RequestedByApiKey_ShowTheKeyName",
+        "Honua.Server.Tests.Features.Eval.McpIngestCatalogConnectionIntegrationTests.FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration",
         "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.FullProposalEvidenceJourney_EmitsExactDenominator_WithZeroSkippedScenarios",
         "Honua.Server.Tests.Features.OperationsToolset.AdminAccessProposalRestartTests.DestructiveAccessOperation_ProposalIdentitiesAndIdempotencySurviveHostRestart",
         "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_IssuerBearingRequesterBearer_RequiresHumanSession"
@@ -9740,6 +9753,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_WithSourceGovernance_ProjectsConsistentlyAcrossProtocols",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishProjectedPoints_AdvertisedCrs84Extent_ContainsEveryFeature",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishedLayer_WithServiceGovernanceDefaults_ProjectsFallbacksAcrossProtocols",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.RefreshLayerExtents_WithProjectedSource_RecomputesLayerAndServiceExtentInWgs84",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.OgcApi_GetCollection_ShouldReturnCollectionMetadata",
@@ -13660,6 +13674,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishRetainedTable_WithSourceMetadata_PreservesDimensionsDomainsSubtypesAndRules",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishSourceTable_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishTablesOfDifferentSrids_OneService_EveryLayerServesTheAdvertisedSrid",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.RefreshLayerExtents_WithProjectedSource_RecomputesLayerAndServiceExtentInWgs84",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReplaceImport_ColumnNewInReplacementFile_IsPublishedOnBoundLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReplaceImport_KeepingPublishedColumnsOverWiderArea_ServesNewRowsAndExtent",
@@ -13859,6 +13874,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FeatureRefresh_AfterSourceTableDropped_FailsClearlyAndKeepsTheRecordedChange",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FeatureRefresh_FailingAfterTheFieldsResync_KeepsTheRecordedChange",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.FeatureServerQuery_KeyGainsRowWithoutValueAfterPublish_FailsNamingTheKey",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GeoParquetOfStatePlaneLayer_BothPathsWriteWgs84AndStateIt",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GeoParquetOfWebMercatorLayer_BothPathsWriteTheLayerCrsAndStateIt",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.GroupedStatistics_GroupHoldingOnlyNaN_ReportsNoValues",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.LayerValidation_AfterReadFindsDroppedColumn_ShowsTheRecordedSourceChangeOnce",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
@@ -13884,6 +13901,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishSourceTable_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishTablesOfDifferentSrids_OneService_EveryLayerServesTheAdvertisedSrid",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.QueryOutSrWithRowsOutsideTheGeographicRange_ServesThoseRowsWithoutGeometry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.QuerySourceLayer_PublishedColumnDroppedAtTheSource_NamesTheLayerAndColumnInEachProtocol",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReadLayerWithOneNonFiniteRow_EveryFormat_ServesThatFeatureWithoutGeometry",
@@ -17614,7 +17632,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17636,7 +17654,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17663,7 +17681,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17677,11 +17695,12 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.LargeCountResults_PreserveAdjacentIntegersInFiltersArithmeticAndOrdering",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsPagingEndpointsTests.DatastreamObservations_ZeroTop_ReturnsTotalCountWithoutContinuation",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadAuthorizationTests.Read_Anonymous_ReturnsUnauthorized",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.DatastreamObservations_OrderByDescending_ReturnsObservations"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.DatastreamObservations_OrderByDescending_ReturnsObservations",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.Sta10CiteConformance_QueryPriorityNullPropertyAndGeometryOrderBy"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17697,7 +17716,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17713,7 +17732,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17729,7 +17748,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17740,11 +17759,12 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.Sta10CiteConformance_QueryPriorityNullPropertyAndGeometryOrderBy"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17760,7 +17780,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17775,7 +17795,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17790,7 +17810,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17805,7 +17825,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17820,7 +17840,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17835,7 +17855,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17847,11 +17867,12 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.MandatoryTable23Functions_ExecuteAgainstTypedCatalogTimeResultAndGeometry"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.MandatoryTable23Functions_ExecuteAgainstTypedCatalogTimeResultAndGeometry",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.Sta10CiteConformance_QueryPriorityNullPropertyAndGeometryOrderBy"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17867,7 +17888,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17882,7 +17903,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17897,7 +17918,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17931,11 +17952,12 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.Observations_InvalidFilter_Returns400",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.Observations_ReturnsCollection",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.Observations_WithResultFilter_FiltersByResult",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observations_NextLink_OmitsAccessToken"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observations_NextLink_OmitsAccessToken",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.PatchLocation_ReplacesGeoJsonPayloadAndRejectsInvalidNavigatedFilterLiterals"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17956,7 +17978,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17975,7 +17997,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -17991,7 +18013,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18016,9 +18038,12 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_WithoutTransportHeader_Returns400",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamSingleTenantTests.ObservationsStream_NonAdminWithoutTenantClaim_IsAdmittedInSingleTenantMode"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_RealPortalCredential_TerminatesOnExpiryOrRevocation",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.ObservationsStream_UnscopedCredentialOrForeignCursor_IsRejectedBeforeHandshake"
+      ],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18036,7 +18061,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18052,7 +18077,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18068,7 +18093,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18087,7 +18112,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18103,7 +18128,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18119,7 +18144,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18149,11 +18174,12 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadAuthorizationTests.Read_SignedIn_ReturnsOk",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.Things_ReturnsConformanceShapedCollection",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Things_PageRead_CountsOnlyWhenRequested",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.BatchedExpand_MultiParentMultiLevelExpandWithCount_PreservesPerParentPagingAndOrder",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsStreamEndpointsTests.Read_NonAdmin_FollowsResolvedTenantScope"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18171,9 +18197,11 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReadEndpointsTests.Things_ById_ReturnsEntityEnvelope",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Delete_ReferencedThingSensorOrObservedProperty_ConflictsAndKeepsRows"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation"
+      ],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18191,7 +18219,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18207,7 +18235,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18224,7 +18252,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18241,7 +18269,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -18827,6 +18855,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReadLayerWithOneNonFiniteRow_EveryFormat_ServesThatFeatureWithoutGeometry",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.MVT_GetTile_ShouldReturnProtobuf",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
@@ -19809,7 +19838,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19825,7 +19854,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19840,7 +19869,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19854,11 +19883,12 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.ConcurrentLocationEncodingPatchAndThingBinding_CannotCommitDuplicateCurrentEncodings",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.History_OnlyNewestRecordChangesCurrentLocation_AndPatchUsesEffectiveEncoding",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.LocationBindingsRequireDistinctEncodings_AndUnchangedBindingsDoNotInventHistory"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.LocationBindingsRequireDistinctEncodings_AndUnchangedBindingsDoNotInventHistory",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.PatchLocation_ReplacesGeoJsonPayloadAndRejectsInvalidNavigatedFilterLiterals"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19874,11 +19904,12 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.EveryEntity_SupportsCreatePatchReadAndDelete",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.TypedResults_PreserveJsonKindsAndMixedCollectionFilters_AndPatchClearsIntervalEnd",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observation_TimeAndInvalidResultPatch_RollsBack_AndValidTimePatchSucceeds",
-        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observations_DuplicateId_PatchAndDeleteConflictWithoutChangingRows"
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsReviewRegressionTests.Observations_DuplicateId_PatchAndDeleteConflictWithoutChangingRows",
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsSta10ConformanceTests.PatchLocation_ReplacesGeoJsonPayloadAndRejectsInvalidNavigatedFilterLiterals"
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19894,7 +19925,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19910,7 +19941,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19928,9 +19959,11 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.LocationBindingsRequireDistinctEncodings_AndUnchangedBindingsDoNotInventHistory",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.Patch_MergesComplexMembersAddsBindingsIgnoresId_AndLocationDeleteCascadesHistory"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation"
+      ],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -19945,7 +19978,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -20245,6 +20278,7 @@
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_FromEarlierRelease_IsRewrittenSaltedOnFirstUse",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_ApiKeyWithDecisionGrant_RequiresHumanSession",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RegisteredOperatorGatedDescriptors_RefusesApiKeyForEveryOperation",
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Proposals_RequestedByApiKey_ShowTheKeyName",
         "Honua.Server.Tests.Features.OperationsToolset.AdminAccessInstallerCredentialTests.InstallerCredential_ListsAndResolvesItsEffectivePermissions_ThroughCanonicalOperations"
       ],
       "security_tests": [
@@ -20738,6 +20772,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreatedFeature_OnEveryWriteRoute_IsUpdatedAndDeletedByItsPublicId",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteConnection_WhilePublishHoldsConnectionLock_WaitsAndRefusesOnceBound",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteConnection_WithPublishedLayerAndNoServiceLink_IsRefusedAndKept",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_MixedGeometryPublishedAsPointThenServiceDeleted_DropsTableAndItsFamilyView",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_PublishedAsLayer_RefusedNamingTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_RemovesServingAndCatalog_KeepsSourceTable_AndFreesTheConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_ReferencedByAMap_IsRefusedWith409NamingTheMap_AndKept",
@@ -20758,12 +20793,14 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishExistingJsonPropertiesTable_StillServesTheDocument",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishGenericGeometryColumn_MixedOrNullOnlyWithoutGeometryType_RefusesAndNamesGeometryType",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishGenericGeometryColumn_OnlyPolygonsWithoutGeometryType_PublishesAsEsriPolygon",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishHawaiiLayerIntoStatePlaneService_IsRefusedAsOutsideTheCrsAreaOfUse",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedBoolean_NumericFilterWorksInRestAndMcp",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedCsv_DefaultFields_ExposesSourceIdWithoutInternalColumns",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeoJson_TypedColumns_FilterAndSortAcrossFeatureSurfaces",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeometry_DiscoveredType_MatchesAllCatalogsAndFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedSourceObjectId_RestAndMcpPreserveBusinessIdentity",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishIntoAlaskaService_AcceptsDataAcrossTheAntimeridianAndRefusesDataBeyondIt",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_BulkToggle_DisablesServiceLayers",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_ByConnectionName_RoutesStorageMappedFeatureServerQueries",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_CreatesDiscoverableStacCollection",
@@ -20825,6 +20862,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishTablesOfDifferentSrids_OneService_EveryLayerServesTheAdvertisedSrid",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishTemporaryTable_IsNeitherListedNorPublishable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWgs84LayerIntoStatePlaneService_ServesTheReprojectedCopyConsistently",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWithTemporalColumn_RecordsIsoAndDcatCarryTheDataTimeSpan",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWithTemporalColumn_RejectsUnpublishedOrNonTemporalColumn",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWithTemporalColumn_ReportsHistoryAndServesAsOfReads",
@@ -21658,7 +21696,7 @@
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WhenDistributedCoordinationIsUnavailable_ReturnsServiceUnavailable",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithCredentialQueryParameter_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithHttpScheme_ReturnsBadRequest",
-        "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInlineArcGisToken_ProtectsPasswordInStore_AndWorkerReceivesResolvedValue",
+        "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInlineGeneratedToken_ProtectsPasswordInStore_AndWorkerReceivesResolvedValue",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInlineToken_ProtectsSecretInStore_AndWorkerReceivesResolvedValue",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInvalidTableName_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithMissingServiceUrl_ReturnsBadRequest",
@@ -22074,8 +22112,10 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.AppendImport_DecimalsIntoPublishedWholeNumberField_WidensFieldAndKeepsStatistics",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.BackgroundImportRefresh_SameTableNameInAnotherSchema_LeavesThatSchemasLayerAlone",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.BackgroundImport_CompletionReceipt_PublishesWithoutDiscoveringPhysicalIdentifiers",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_MixedGeometryPublishedAsPointThenServiceDeleted_DropsTableAndItsFamilyView",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_NeverPublished_DropsTheTable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_PublishedAsLayer_RefusedNamingTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_ViewOutsideHonua_RefusedNamingTheView",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ImportGeoJsonRingMixingVerticesWithAndWithoutZ_SkipsThatFeatureWithAWarning",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.LegacyImportedTable_PublishedBeforeLaterImport_PreservesSchemaAndEditableCopy",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedBoolean_NumericFilterWorksInRestAndMcp",
@@ -23275,6 +23315,7 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_ConcurrentVersionWrite_RequiresFreshReviewWithoutSecurityDenial",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_HappyPath_ExecutesAndMarksSucceeded",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_PasswordBrowserSession_ExecutesOnceWithPasswordEvidence",
+        "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_PersonApproves_RecordsAndShowsTheApproverName",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RegisteredOperatorGatedDescriptors_RefusesApiKeyForEveryOperation",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RequesterInteractiveSession_ApprovesAndRecordsRequesterApproval",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_UnregisteredOperationType_ReturnsActionableProblem",
@@ -30721,7 +30762,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30736,7 +30777,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30752,7 +30793,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30768,7 +30809,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30783,9 +30824,11 @@
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.DeepInsert_AllEightEntitiesHaveReadableCollectionsSingletonsAndLinks",
         "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.Validation_RejectsMalformedGeometryAndWrongMeasurementType_AndAllowsExplicitNullGeometry"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Features.Protocols.SensorThings.SensorThingsCoreCrudTests.AnonymousWritesAreDeniedOnLiteralAndCatchAllRoutes_BeforeValidationOrMutation"
+      ],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30816,7 +30859,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30831,7 +30874,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30846,7 +30889,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30865,7 +30908,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -30880,7 +30923,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     },
     {
@@ -32756,7 +32799,7 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "sensorthings-1.1",
-      "maturity": "preview",
+      "maturity": "implemented",
       "capability": "serve.sensorthings"
     }
   ]
