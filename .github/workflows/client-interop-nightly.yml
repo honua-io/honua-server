@@ -61,6 +61,7 @@ jobs:
           else
             python3 scripts/client-compat/client_lanes.py client-lanes "${raw}" >/dev/null
             lanes="$(jq -cn --arg lanes "${raw}" '$lanes | split(",") | map(select(length > 0))')"
+            [[ "${lanes}" != "[]" ]] || { echo "::error::The lanes input names no lane"; exit 1; }
           fi
           echo "lanes=${lanes}" >> "$GITHUB_OUTPUT"
           echo "Resolved lane matrix: ${lanes}"
