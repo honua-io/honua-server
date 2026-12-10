@@ -78,7 +78,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(clause, condition)
 
     def test_a_newer_green_merge_supersedes_a_running_or_pending_build(self):
-        self.assertNotIn("concurrency", self.workflow, "a skipped run must not cancel a qualifying build")
+        # A skipped run must not cancel a qualifying build: completions get a group of their own, and
+        # polls share one group that never cancels, so a poll cannot replace a running build.
+        self.assertEqual(self.workflow["concurrency"]["cancel-in-progress"], "false")
+        self.assertIn("github.run_id", self.workflow["concurrency"]["group"])
         self.assertEqual(self.jobs["build"]["concurrency"],
                          {"group": "dev-image-build-${{ matrix.arch }}", "cancel-in-progress": "true"})
 
@@ -99,10 +102,21 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("nightly-candidate", workflow)
         self.assertNotIn("docker.io", workflow)
 
+    def test_trunk_affected_runs_are_polled_because_token_dispatches_raise_no_workflow_run(self):
+        crons = [entry["cron"] for entry in self.workflow["on"]["schedule"]]
+        self.assertIn("*/15 * * * *", crons)
+        self.assertIn("workflow_dispatch", self.workflow["on"])
+        resolve = self.jobs["resolve"]
+        self.assertIn("github.event.schedule != '41 5 * * *'", resolve["if"])
+        self.assertEqual(resolve["outputs"]["sha"], "${{ steps.sha.outputs.sha }}")
+        find = next(step for step in resolve["steps"] if step.get("id") == "sha")
+        self.assertIn('startswith("CI affected ")', find["run"])
+        self.assertIn("status=success", find["run"])
+
     def test_prune_keeps_seven_days(self):
         self.assertEqual(MODULE.RETENTION, dt.timedelta(days=7))
         prune = self.jobs["prune"]
-        self.assertEqual(prune["if"], "github.event_name == 'schedule'")
+        self.assertEqual(prune["if"], "github.event_name == 'schedule' && github.event.schedule == '41 5 * * *'")
         self.assertEqual(prune["permissions"], {"contents": "read", "packages": "write"})
 
 
