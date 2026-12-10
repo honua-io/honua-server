@@ -41,20 +41,27 @@ def _render(session: rustgis.Session) -> Image.Image:
     return Image.open(io.BytesIO(png)).convert("RGB")
 
 
-def _set_all_visible(session: rustgis.Session, visible: bool) -> None:
+def _hide_all_layers(session: rustgis.Session) -> None:
     for index, _ in enumerate(session.run("map.tiles")):
-        session.run("map.setTiles", index=index, visible=visible)
+        session.run("map.setTiles", index=index, visible=False)
     for layer in session:
-        layer.visible = visible
+        layer.visible = False
+
+
+def _show_all_layers(session: rustgis.Session) -> None:
+    for index, _ in enumerate(session.run("map.tiles")):
+        session.run("map.setTiles", index=index, visible=True)
+    for layer in session:
+        layer.visible = True
 
 
 def rendered_pixels(session: rustgis.Session, extent: tuple[float, float, float, float]) -> int:
     """Pixels the engine's map drew differently with Honua's layers shown than hidden."""
     session.zoom_to(extent)
     shown = _render(session)
-    _set_all_visible(session, False)
+    _hide_all_layers(session)
     hidden = _render(session)
-    _set_all_visible(session, True)
+    _show_all_layers(session)
     unchanged_pixels = ImageChops.difference(shown, hidden).convert("L").histogram()[0]
     return RENDER_SIZE_PX * RENDER_SIZE_PX - unchanged_pixels
 

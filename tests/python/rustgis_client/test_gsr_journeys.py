@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import httpx
 import pytest
 import rustgis
@@ -23,6 +25,11 @@ from .journeys import (
 )
 
 FIXTURE_LAYER = canonical_fixture.COLLECTION_ID
+
+
+class TokenedService(NamedTuple):
+    url: str
+    token: str
 
 
 @pytest.fixture(scope="module")
@@ -49,6 +56,28 @@ def gsr_token(base_url: str) -> str:
     )
     response.raise_for_status()
     return response.json()["token"]
+
+
+@pytest.fixture(scope="module")
+def secured_service_url(services_url: str, secured_service_id: str) -> str:
+    return f"{services_url}/{secured_service_id}/FeatureServer"
+
+
+@pytest.fixture(scope="module")
+def tokened_secured_service(secured_service_url: str, gsr_token: str) -> TokenedService:
+    return TokenedService(secured_service_url, gsr_token)
+
+
+@pytest.fixture(scope="module")
+def raster_service_root(services_url: str, raster_service_id: str) -> str:
+    return f"{services_url}/{raster_service_id}"
+
+
+@pytest.fixture
+def raster_endpoint(request: pytest.FixtureRequest, raster_service_root: str) -> tuple[str, str, str]:
+    """(protocol, service URL, layer name) for one GSR raster or tile service of the raster fixture."""
+    protocol, resource, layer = request.param
+    return protocol, f"{raster_service_root}/{resource}", layer
 
 
 @pytest.fixture
@@ -167,27 +196,25 @@ def test_malformed_where_clause_is_rejected(session, feature_service_url, eviden
 
 
 @pytest.mark.journey("featureserver", "CERT-AUTH-01")
-def test_secured_service_refuses_anonymous_client(session, services_url, secured_service_id, evidence):
-    secured = f"{services_url}/{secured_service_id}/FeatureServer"
-    with journey(evidence("featureserver"), "CERT-AUTH-01", secured):
+def test_secured_service_refuses_anonymous_client(session, secured_service_url, evidence):
+    with journey(evidence("featureserver"), "CERT-AUTH-01", secured_service_url):
         with pytest.raises(rustgis.RustGISError, match="Unauthorized"):
-            session.run("service.layers", url=secured)
+            session.run("service.layers", url=secured_service_url)
 
 
 @pytest.mark.journey("featureserver", "CERT-AUTH-02")
-def test_token_in_service_address_opens_secured_service(
-    session, services_url, secured_service_id, gsr_token, evidence
-):
-    secured = f"{services_url}/{secured_service_id}/FeatureServer"
+def test_token_in_service_address_opens_secured_service(session, tokened_secured_service, evidence):
+    secured = tokened_secured_service.url
     with journey(evidence("featureserver"), "CERT-AUTH-02", secured) as measured:
-        listing = session.run("service.layers", url=f"{secured}?token={gsr_token}")
+        listing = session.run("service.layers", url=f"{secured}?token={tokened_secured_service.token}")
         assert listing["count"] >= 1
         measured["measured_count"] = listing["count"]
         measured["notes"] = "Token minted by generateToken and given to the client in the service address."
 
 
 @pytest.mark.journey("featureserver", "CERT-RNDR-01", "RG-FS-IDENT-01")
-def test_feature_layer_draws_and_identifies_anchor(fixture_layer, session, feature_service_url, evidence):
+@pytest.mark.usefixtures("fixture_layer")
+def test_feature_layer_draws_and_identifies_anchor(session, feature_service_url, evidence):
     with journey(evidence("featureserver"), "CERT-RNDR-01", feature_service_url) as measured:
         drawn = rendered_pixels(session, canonical_fixture.FIXTURE_BBOX)
         assert drawn >= MIN_RENDERED_PIXELS
@@ -207,20 +234,19 @@ def test_feature_layer_draws_and_identifies_anchor(fixture_layer, session, featu
 
 
 @pytest.mark.parametrize(
-    ("protocol", "resource", "layer"),
+    "raster_endpoint",
     [
-        pytest.param(protocol, resource, layer, marks=pytest.mark.journey(protocol, *DRAWN_CASES))
-        for protocol, resource, layer in (
+        pytest.param(endpoint, marks=pytest.mark.journey(endpoint[0], *DRAWN_CASES), id=endpoint[0])
+        for endpoint in (
             ("mapserver", "MapServer", "map"),
             ("imageserver", "ImageServer", "image"),
             ("vectortileserver", "VectorTileServer", "style"),
         )
     ],
+    indirect=True,
 )
-def test_raster_and_tile_services_are_listed_and_drawn(
-    session, services_url, raster_service_id, evidence, protocol, resource, layer
-):
-    url = f"{services_url}/{raster_service_id}/{resource}"
+def test_raster_and_tile_services_are_listed_and_drawn(session, raster_endpoint, evidence):
+    protocol, url, layer = raster_endpoint
     with journey(evidence(protocol), "CERT-DISC-01", url) as measured:
         listing = session.run("service.layers", url=url)
         assert layer in layers_named(listing)
@@ -236,7 +262,7 @@ def test_raster_and_tile_services_are_listed_and_drawn(
     strict=True,
     reason="Honua rejects f=geojson with outSR=3857, which the client asks for on MapServer layers.",
 )
-def test_map_service_feature_layer_loads(session, services_url, raster_service_id):
-    url = f"{services_url}/{raster_service_id}/MapServer"
+def test_map_service_feature_layer_loads(session, raster_service_root):
+    url = f"{raster_service_root}/MapServer"
     layer = add_feature_layer(session, url, "2000")
     assert layer.count > 0

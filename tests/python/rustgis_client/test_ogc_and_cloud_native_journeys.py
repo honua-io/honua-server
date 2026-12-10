@@ -42,9 +42,24 @@ def map_service_url(base_url: str, raster_service_id: str) -> str:
     return f"{base_url}/rest/services/{raster_service_id}/MapServer"
 
 
+@pytest.fixture
+def ogc_feature_endpoint(request: pytest.FixtureRequest, base_url: str) -> tuple[str, str, str]:
+    """(protocol, collection listing URL, layer name) for one OGC feature service."""
+    protocol, path, layer = request.param
+    return protocol, f"{base_url}{path}", layer
+
+
+@pytest.fixture
+def ogc_map_endpoint(request: pytest.FixtureRequest, map_service_url: str) -> tuple[str, str, str]:
+    """(protocol, endpoint URL, layer name) for one OGC map endpoint of the raster fixture's MapServer."""
+    protocol, suffix, layer = request.param
+    return protocol, f"{map_service_url}/{suffix}", layer
+
+
 FEATURE_SERVICES = [
     pytest.param(
-        protocol, path, layer,
+        (protocol, path, layer),
+        id=protocol,
         marks=pytest.mark.journey(
             protocol, "CERT-DISC-01", "CERT-SCHM-01", "CERT-QFLT-02", "CERT-GEOM-01"
         ),
@@ -56,9 +71,9 @@ FEATURE_SERVICES = [
 ]
 
 
-@pytest.mark.parametrize(("protocol", "path", "layer"), FEATURE_SERVICES)
-def test_feature_service_journey_matches_fixture(session, base_url, evidence, protocol, path, layer):
-    url = f"{base_url}{path}"
+@pytest.mark.parametrize("ogc_feature_endpoint", FEATURE_SERVICES, indirect=True)
+def test_feature_service_journey_matches_fixture(session, ogc_feature_endpoint, evidence):
+    protocol, url, layer = ogc_feature_endpoint
     collector = evidence(protocol)
     with journey(collector, "CERT-DISC-01", url) as measured:
         listing = session.run("service.layers", url=url)
@@ -80,7 +95,7 @@ def test_feature_service_journey_matches_fixture(session, base_url, evidence, pr
 
 
 DRAWN_OGC_SERVICES = [
-    pytest.param(protocol, suffix, layer, marks=pytest.mark.journey(protocol, *DRAWN_CASES))
+    pytest.param((protocol, suffix, layer), marks=pytest.mark.journey(protocol, *DRAWN_CASES), id=protocol)
     for protocol, suffix, layer in (
         ("wms", "WMS", BROWSER_POINTS_LAYER),
         ("wmts", "WMTS", BROWSER_POINTS_LAYER),
@@ -88,11 +103,9 @@ DRAWN_OGC_SERVICES = [
 ]
 
 
-@pytest.mark.parametrize(("protocol", "suffix", "layer"), DRAWN_OGC_SERVICES)
-def test_map_service_ogc_endpoint_is_listed_and_drawn(
-    session, map_service_url, evidence, protocol, suffix, layer
-):
-    url = f"{map_service_url}/{suffix}"
+@pytest.mark.parametrize("ogc_map_endpoint", DRAWN_OGC_SERVICES, indirect=True)
+def test_map_service_ogc_endpoint_is_listed_and_drawn(session, ogc_map_endpoint, evidence):
+    protocol, url, layer = ogc_map_endpoint
     with journey(evidence(protocol), "CERT-DISC-01", url) as measured:
         listing = session.run("service.layers", url=url)
         assert layer in layers_named(listing)
