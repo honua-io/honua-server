@@ -55,7 +55,7 @@ public partial class GeoservicesImportEndpointTests
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/geoservices/start")]
-    public async Task Start_WithInlineArcGisToken_ProtectsPasswordInStore_AndWorkerReceivesResolvedValue()
+    public async Task Start_WithInlineGeneratedToken_ProtectsPasswordInStore_AndWorkerReceivesResolvedValue()
     {
         const string inlinePassword = "console-arcgis-token-password";
         const string customTokenUrl = "https://example.com/arcgis/tokens/generateToken";

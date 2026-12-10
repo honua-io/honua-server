@@ -159,7 +159,7 @@ def pytest_runtest_makereport(item: pytest.Item, call):
         return
     collector = _collectors[marker.args[0]]
     for case_id in marker.args[1:]:
-        if report.when == "call" and report.failed:
+        if report.failed and report.when in ("setup", "call"):
             collector.try_record(case_id, "fail", notes=(report.longreprtext or "")[:500])
         elif report.skipped:
             collector.try_record(

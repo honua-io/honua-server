@@ -183,7 +183,7 @@ public sealed class GeoservicesCredentialResolutionTests
     }
 
     [UnitTest]
-    public void ValidateQueuedCredentialRequest_WithInlineArcGisTokenAndAvailableSecretStore_ReturnsSuccess()
+    public void ValidateQueuedCredentialRequest_WithInlineGeneratedTokenAndAvailableSecretStore_ReturnsSuccess()
     {
         using var services = CreateServicesWithOperationSecretStore();
 

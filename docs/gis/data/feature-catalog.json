@@ -21658,7 +21658,7 @@
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WhenDistributedCoordinationIsUnavailable_ReturnsServiceUnavailable",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithCredentialQueryParameter_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithHttpScheme_ReturnsBadRequest",
-        "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInlineArcGisToken_ProtectsPasswordInStore_AndWorkerReceivesResolvedValue",
+        "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInlineGeneratedToken_ProtectsPasswordInStore_AndWorkerReceivesResolvedValue",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInlineToken_ProtectsSecretInStore_AndWorkerReceivesResolvedValue",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithInvalidTableName_ReturnsBadRequest",
         "Honua.Server.Tests.Import.GeoservicesImportEndpointTests.Start_WithMissingServiceUrl_ReturnsBadRequest",
