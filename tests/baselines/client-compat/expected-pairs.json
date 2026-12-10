@@ -132,6 +132,66 @@
     {
       "client_lane": "py-pystac",
       "protocol": "stac"
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "featureserver",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "mapserver",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "imageserver",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "vectortileserver",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "wms",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "wmts",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "wfs",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "ogc-features",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "ogc-tiles",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "stac",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "pmtiles",
+      "nightly_only": true
+    },
+    {
+      "client_lane": "desktop-rustgis",
+      "protocol": "cog",
+      "nightly_only": true
     }
   ]
 }

@@ -5,7 +5,8 @@ name: Real-Client Interop Matrix (Nightly)
 #
 # Exercises Honua against the actual GIS clients customers use (QGIS, GDAL,
 # OpenLayers, Cesium, geoservices-rest-stub) and the canonical analyst clients
-# (GeoPandas, OWSLib, DuckDB Spatial, R sf/ows4R, pystac-client — #3392)
+# (GeoPandas, OWSLib, DuckDB Spatial, R sf/ows4R, pystac-client — #3392) and the
+# independent RustGIS desktop client (GSR and OGC through its headless engine)
 # via Docker harnesses under
 # docker/client-compat/. CITE conformance suites prove spec compliance; this
 # matrix proves real-client compatibility.
@@ -18,7 +19,7 @@ on:
       lanes:
         description: 'Comma-separated lane subset (default = all)'
         required: false
-        default: 'gdal,pyqgis,openlayers,cesium,geoservices-rest-stub,geopandas,owslib,duckdb,r-sf,pystac'
+        default: 'gdal,pyqgis,openlayers,cesium,geoservices-rest-stub,geopandas,owslib,duckdb,r-sf,pystac,rustgis'
 
 permissions:
   contents: read    # gap-report is published as a workflow artifact, not pushed to trunk
@@ -46,7 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           # Schedule and dispatch-with-empty-input default to the full matrix.
-          default='gdal,pyqgis,openlayers,cesium,geoservices-rest-stub,geopandas,owslib,duckdb,r-sf,pystac'
+          default='gdal,pyqgis,openlayers,cesium,geoservices-rest-stub,geopandas,owslib,duckdb,r-sf,pystac,rustgis'
           raw="${LANES_INPUT:-}"
           # Strip whitespace and trailing/leading commas.
           raw="${raw// /}"
@@ -66,7 +67,8 @@ jobs:
           owslib
           duckdb
           r-sf
-          pystac'
+          pystac
+          rustgis'
           IFS=',' read -ra requested <<<"$raw"
           for lane in "${requested[@]}"; do
             if ! grep -Fxq "$lane" <<<"$allowed"; then
@@ -93,6 +95,7 @@ jobs:
             [duckdb]="duckdb"
             [r-sf]="r-sf"
             [pystac]="py-pystac"
+            [rustgis]="desktop-rustgis"
           )
           client_lanes=""
           for lane in "${requested[@]}"; do

@@ -12,7 +12,7 @@ LANES = {
     "gdal": "cli", "pyqgis": "desktop-qgis", "openlayers": "js",
     "cesium": "js-cesium", "geoservices-rest-stub": "geoservices-rest-stub",
     "geopandas": "py-geopandas", "owslib": "py-owslib", "duckdb": "duckdb",
-    "r-sf": "r-sf", "pystac": "py-pystac",
+    "r-sf": "r-sf", "pystac": "py-pystac", "rustgis": "desktop-rustgis",
 }
 ARTIFACT_MARKER = "evidence-client-compat-"
 REQUIRED_STUB_PROTOCOLS = {
