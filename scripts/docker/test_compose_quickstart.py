@@ -51,7 +51,7 @@ class ComposeQuickstartTests(QuickstartFixture, unittest.TestCase):
             self.assertEqual(0, result.returncode, result.stderr)
             postgres = json.loads(result.stdout)['services']['postgres']
             self.assertEqual('missing', postgres['pull_policy'])
-            self.assertEqual('ghcr.io/honua-io/honua-server@sha256:6989a2ba2490c78f067018ba2f807da40e410f7a242bd75651d86b077a941818', postgres['build']['args']['BASE_IMAGE'])
+            self.assertEqual('ghcr.io/honua-io/honua-server@sha256:b9c7992c3cba4bc3925e2c879e71febab46029b8afb448336874caa5324cc718', postgres['build']['args']['BASE_IMAGE'])
             for name in ('Dockerfile', 'grids.txt', 'fetch-grids.sh'):
                 self.assertEqual((ROOT / 'docker/proj-grids' / name).read_bytes(),
                                  (path / 'docker/proj-grids' / name).read_bytes())
