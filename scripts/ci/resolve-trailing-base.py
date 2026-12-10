@@ -23,13 +23,18 @@ def execution_base(base, head):
     return base, reason
 
 
-def main():
-    dispatched, head = sys.argv[1:]
+def refreshed_base(dispatched, head):
     try:
-        base = completed_base(head, dispatched)
+        return completed_base(head, dispatched)
     except (subprocess.CalledProcessError, json.JSONDecodeError):
         print("::warning::Completed CI history unavailable; retaining the dispatched base.")
-        base = dispatched
+        return dispatched
+
+
+def main():
+    """`--pinned` keeps a routed run's base at the full run whose verdict it inherits."""
+    dispatched, head, *flags = sys.argv[1:]
+    base = dispatched if "--pinned" in flags else refreshed_base(dispatched, head)
     base, reason = execution_base(base, head)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"base={base}\nrange={base}...{head}\ntrailing_selective=true\n")

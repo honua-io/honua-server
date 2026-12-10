@@ -28,6 +28,7 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
       && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
       && (startsWith(github.event.workflow_run.display_title, 'CI full')
+        || startsWith(github.event.workflow_run.display_title, 'CI routed ')
         || (vars.CLIENT_INTEROP_BLOCKS_TRUNK == 'true'
           && startsWith(github.event.workflow_run.display_title, 'Real-Client Interop full')))
     runs-on: ubuntu-latest

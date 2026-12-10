@@ -2,6 +2,8 @@ name: Full CI dispatch
 
 # Runs the full ci.yml matrix on trunk after merges, coalesced. Every trunk push waits a short
 # debounce, then dispatches one full run unless trunk head already has an active or finished one.
+# A merge range of CI scripts and tests only, after a green full verdict, dispatches a routed run
+# instead (scripts/ci/routed_certification.py): affected lanes plus the always-run gates.
 # ci.yml's trunk concurrency group keeps at most one full run in progress and one pending, and a
 # newer dispatch replaces the pending run, so a burst of merges starts at most two full runs.
 # This workflow's own group keeps one dispatcher running and one pending, so a burst also runs at
@@ -41,6 +43,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/full-ci-dispatch.py
             scripts/ci/gh_api.py
+            scripts/ci/routed_certification.py
             scripts/ci/full-ci-dispatch.test.py
             .github/workflows/full-ci-dispatch.yml
             .github/workflows/ci.yml

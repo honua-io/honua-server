@@ -48,17 +48,19 @@ jobs:
           CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
         with:
           script: |
-            // Affected runs and lane-subset interop runs verify selectively, and a cancelled or
-            // skipped full run was superseded; none says whether trunk is red.
+            // Affected runs and lane-subset interop runs verify selectively, and a cancelled or skipped
+            // full or routed run was superseded; none says whether trunk is red. A routed run carries a
+            // full verdict.
             const verdicts = ['success', 'failure', 'timed_out'];
-            const newestFull = async (workflow_id, title) => {
+            const newestFull = async (workflow_id, titles) => {
               const { data } = await github.rest.actions.listWorkflowRuns({
                 ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 50 });
-              return data.workflow_runs.find(run => run.display_title.startsWith(title) && verdicts.includes(run.conclusion));
+              return data.workflow_runs.find(run =>
+                titles.some(prefix => run.display_title.startsWith(prefix)) && verdicts.includes(run.conclusion));
             };
-            const runs = [await newestFull('ci.yml', 'CI full')];
+            const runs = [await newestFull('ci.yml', ['CI full', 'CI routed '])];
             if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
-              runs.push(await newestFull('client-interop-nightly.yml', 'Real-Client Interop full'));
+              runs.push(await newestFull('client-interop-nightly.yml', ['Real-Client Interop full']));
             }
             const newest = runs.find(run => run && run.conclusion !== 'success') ?? runs[0];
             core.setOutput('conclusion', newest?.conclusion ?? 'unknown');
