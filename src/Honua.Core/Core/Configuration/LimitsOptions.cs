@@ -179,6 +179,15 @@ public class ConnectionLimits
     [Range(1, 3600)]
     public int ConnectionPruningIntervalSeconds { get; set; } = 10;
 
+    // Seconds a source-bound read may reuse the pool built from a credential the key service
+    // has just unwrapped, without asking the key service again. 0 unwraps for every read.
+    // The window runs from the moment the key service was asked. After the key is disabled, a
+    // new read can still start on a warm pool for up to this long; a read already waiting for a
+    // connection, or a job already running, finishes with the credential it has.
+    // Editing, rotating, deactivating or deleting the connection takes effect at once.
+    [Range(0, 60)]
+    public int CredentialUnwrapReuseSeconds { get; set; } = 5;
+
     [Range(1, 300)]
     public int CommandTimeoutSeconds { get; set; } = 30;
 

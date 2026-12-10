@@ -189,6 +189,8 @@ public sealed partial class SecureConnectionDataSourceCacheTests
         public List<PoolTimer> Timers { get; } = [];
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() => _timestamp;
+        public TimeSpan WallAhead { get; set; }
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + WallAhead;
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             Assert.Equal(TimeSpan.FromSeconds(1), dueTime);

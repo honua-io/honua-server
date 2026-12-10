@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -226,6 +227,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var offset = query.Offset.GetValueOrDefault();
+        if (CanReadFirstPageWithTotal(query, connection) &&
+            await TryReadFirstPageWithTotalAsync(query, connection, cancellationToken).ConfigureAwait(false) is { } counted)
+        {
+            return counted;
+        }
+
         ImmutableArray<Feature> items = default;
         if (!query.Distinct && offset == 0 && query.Limit is int limit && limit > 0)
         {
@@ -616,6 +623,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             };
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                ReadMatchedTotal(session, reader);
                 rows.Add(ReadFeature(reader, rowContext));
             }
 
@@ -634,7 +642,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private SqlBuilder BuildFeatureSelectCore(FeatureQuery query, bool probeLimit, SmallintComparison? comparison,
         FeatureSelectProjection projection = FeatureSelectProjection.Default)
     {
-        var sql = new SqlBuilder { SmallintComparison = comparison };
+        var countsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal;
+        var sql = new SqlBuilder { SmallintComparison = comparison, CountsMatchedKeys = countsMatchedKeys };
         // Preserve Z/M ordinates through extended WKB when the canonical query requests it (returnZ/
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
@@ -653,6 +662,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
         var distanceSelect = BuildDistanceSelectExpression(query, sql);
         var nativeSelect = BuildNativeAttributeSelect(sql);
+        var matchedSelect = countsMatchedKeys ? ", page_source." + MatchedTotalColumn : string.Empty;
 
         if (query.Distinct)
         {
@@ -668,7 +678,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             sql.Append(CultureInfo.InvariantCulture, $"""
                 SELECT {_primaryKeyColumn}::bigint AS objectid,
                        {geometrySelect} AS geometry,
-                       {attributesSelect} AS attributes{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
+                       {attributesSelect} AS attributes{matchedSelect}{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
                 """);
             if (projection != FeatureSelectProjection.ManagedSnapshot
                 && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
@@ -1851,6 +1861,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
     private async Task<NpgsqlConnectionLease> OpenConnectionAsync(CancellationToken cancellationToken)
     {
+        if (await TryOpenRecentlyUnwrappedAsync(cancellationToken).ConfigureAwait(false) is { } reused)
+        {
+            return reused;
+        }
+
         var connectionString = await ResolveBoundConnectionStringAsync(cancellationToken).ConfigureAwait(false);
         if (connectionString == null)
         {
@@ -1866,8 +1881,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             throw new InvalidOperationException("Managed source-bound PostGIS connections are not configured.");
         }
 
-        return await _boundConnectionProvider.OpenConnectionAsync(
-            _connection!.Id, connectionString, cancellationToken).ConfigureAwait(false);
+        return await OpenBoundConnectionAsync(connectionString, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<string?> ResolveBoundConnectionStringAsync(CancellationToken cancellationToken = default)
@@ -1875,6 +1889,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (_connection == null)
         {
             return null;
+        }
+
+        if (!_connection.IsActive)
+        {
+            throw new DataConnectionInactiveException($"Connection '{_connection.Name}' is inactive.");
         }
 
         // Memoized: a KMS/Data-Protection-backed decrypt would otherwise run twice per
@@ -1892,11 +1911,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         if (_connection.EncryptedConnectionString.Length > 0 && _connectionEncryptionService != null)
         {
-            var decrypted = await _connectionEncryptionService
-                .DecryptConnectionStringAsync(_connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion)
-                .ConfigureAwait(false);
+            var unwrap = BeginUnwrap();
+            var resolution = _connectionEncryptionService is IBoundReadConnectionDecryptor managed && !string.IsNullOrWhiteSpace(_connection.Id)
+                ? managed.DecryptForBoundReadAsync(_connection)
+                : _connectionEncryptionService.DecryptConnectionStringAsync(
+                    _connection.ConnectionId, _connection.EncryptedConnectionString, _connection.EncryptionKeyVersion);
+            var decrypted = await resolution.ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(decrypted))
             {
+                RememberUnwrap(unwrap);
                 return _resolvedBoundConnectionString = decrypted;
             }
         }
@@ -2358,6 +2381,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public bool HasOuterFilter { get; set; }
 
         public SmallintComparison? SmallintComparison { get; init; }
+
+        public bool CountsMatchedKeys { get; init; }
 
         public string[] NativeAttributeNames { get; set; } = [];
 
