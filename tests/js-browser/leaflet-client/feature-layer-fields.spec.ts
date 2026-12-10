@@ -28,10 +28,9 @@ test.describe('FeatureLayer Popup and Field Access', () => {
     const features = await getAllFeatures(page);
     expect(features.length).toBeGreaterThan(0);
 
-    // Known reference point from seed data (San Francisco): [-122.4194, 37.7749]
-    // All seeded geometries start with this coordinate.
-    const refLng = -122.4194;
-    const refLat = 37.7749;
+    // The client seed's first test_layer feature ('alpha') sits at [-122.49, 37.71].
+    const refLng = -122.49;
+    const refLat = 37.71;
     // CERT-GEOM-01 threshold for geographic CRS: ≤ 1×10⁻⁶ degrees (≈ 0.11 m)
     const threshold = 1e-6;
 
@@ -45,7 +44,7 @@ test.describe('FeatureLayer Popup and Field Access', () => {
       const coords = flattenCoordinates(geom.coordinates);
       if (coords.length === 0) continue;
 
-      // The first coordinate of every seeded geometry is the reference point
+      // The feature within 0.01 degrees of the reference point is the reference feature
       const [lng, lat] = coords[0];
       const deltaLng = Math.abs(lng - refLng);
       const deltaLat = Math.abs(lat - refLat);

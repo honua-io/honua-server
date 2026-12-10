@@ -47,9 +47,13 @@ the canonical passed/total counts and pass rate per suite, including the WFS
   per suite in [`docs/cite-status.md`](../../cite-status.md)).
 
 Some OGC API surfaces have no official CITE executable test suite yet — Styles,
-Maps, Processes, Coverages, and Records. They are shipped as conformant adapters
+Maps, Coverages, and Records. They are shipped as conformant adapters
 proven by targeted integration tests plus accurate `/conformance` declarations,
-and are not part of the 1162/1162 count. See the
+and are not part of the 1162/1162 count. OGC API Processes 1.0 does have an
+official suite (`ets-ogcapi-processes10`): Honua runs it as a release gate
+against each candidate image (last green run
+[2026-11-21](https://github.com/honua-io/honua-server/actions/runs/44841555247)),
+outside the 1162/1162 count. See the
 [OGC API surfaces without an official CITE ETS](../../cite-status.md#ogc-api-surfaces-without-an-official-cite-ets)
 section of the CITE status page.
 

@@ -289,7 +289,7 @@ class AffectedLaneTests(unittest.TestCase):
         step = next(step for step in jobs['changes']['steps'] if step.get('id') == 'specialized')
         self.assertIn("trailing_selective == 'true'", step['env']['SELECTIVE'])
         self.assertIn("full_ci != 'true'", step['env']['SELECTIVE'])
-        for job in ['js-integration-tests', 'esri-leaflet-browser-tests', 'maplibre-compat',
+        for job in ['js-integration-tests', 'maplibre-compat',
                     'docker-build', 'python-integration-tests', 'mcp-certification', 'quickstart-console-smoke']:
             self.assertIn('inputs.selective_base &&', jobs[job]['if'])
             self.assertIn("full_ci == 'true'", jobs[job]['if'])

@@ -16,12 +16,8 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
 
     const loadFired = await page.evaluate(() => (window as any).__loadFired);
 
-    // Skip if the server never responded — capability not implemented yet
-    test.skip(!loadFired && exportRequests.length === 0,
-      'MapServer export endpoint did not respond — capability may not be implemented');
-
     // The layer must have fired load or made export requests to confirm server communication
-    expect(loadFired || exportRequests.length > 0).toBe(true);
+    expect(loadFired || exportRequests.length > 0, 'MapServer export responded').toBe(true);
   });
 
   test('[CERT-DISC-02] DynamicMapLayer metadata discovery via .metadata()', async ({ page, staticUrl, config }) => {
@@ -100,9 +96,8 @@ test.describe('DynamicMapLayer — MapServer Consumption', () => {
       });
     }, { baseUrl, serviceId });
 
-    // Skip if identify failed — don't false-pass on error responses
     const r = result as any;
-    test.skip(!!r.error, `Identify not available: ${r.error}`);
+    expect(r.error, 'MapServer identify error').toBeFalsy();
 
     // Identify must return a GeoJSON FeatureCollection
     expect(r).toHaveProperty('type', 'FeatureCollection');

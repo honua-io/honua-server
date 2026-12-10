@@ -80,8 +80,7 @@ class TestBboxFiltering:
                 "bbox-crs": "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
             },
         )
-        # May or may not support bbox-crs
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -137,8 +136,7 @@ class TestSpatialPredicates:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": filter_expr},
         )
-        # May return 200 or 400 if not supported
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -157,7 +155,7 @@ class TestSpatialPredicates:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": filter_expr},
         )
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -176,7 +174,7 @@ class TestSpatialPredicates:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": filter_expr},
         )
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -195,7 +193,7 @@ class TestSpatialPredicates:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": filter_expr},
         )
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -214,7 +212,7 @@ class TestSpatialPredicates:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": filter_expr},
         )
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -233,7 +231,7 @@ class TestSpatialPredicates:
             f"/ogc/features/collections/{test_collection_id}/items",
             params={"filter": filter_expr},
         )
-        assert response.status_code in [200, 400]
+        assert response.status_code == 200, response.text
 
 
 class TestContentNegotiation:

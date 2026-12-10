@@ -485,6 +485,10 @@ class PostGISFixture:
                     );
                     """
                 )
+                attachment_import_sql = (
+                    MIGRATIONS_DIR / "125_AddImportedAttachmentIdentity.sql"
+                ).read_text()
+                conn.execute(attachment_import_sql.replace("$HonuaSchema$", "honua"))
 
                 conn.execute(
                     """

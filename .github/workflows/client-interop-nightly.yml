@@ -1,29 +1,30 @@
 name: Real-Client Interop Matrix (Nightly)
+run-name: ${{ inputs.lanes && format('Real-Client Interop lanes {0}', inputs.lanes) || 'Real-Client Interop full' }}
 
-# Tier: nightly. Non-PR-blocking. Promote to gating once 30 consecutive
-# nightly passes are observed across all lanes (#806 design).
-#
-# Exercises Honua against the actual GIS clients customers use (QGIS, GDAL,
-# OpenLayers, Cesium, geoservices-rest-stub) and the canonical analyst clients
-# (GeoPandas, OWSLib, DuckDB Spatial, R sf/ows4R, pystac-client — #3392)
-# via Docker harnesses under
-# docker/client-compat/. CITE conformance suites prove spec compliance; this
-# matrix proves real-client compatibility.
+# Tier: nightly. Runs every Docker client lane in
+# docker/client-compat/lanes.json against the client seed, unconditionally,
+# with no affected-area routing: the protocol shards' client lanes, every
+# analyst client and the stub lanes. Non-blocking until the
+# CLIENT_INTEROP_BLOCKS_TRUNK repository variable is set to true; then a red
+# full run on trunk is a trunk-red verdict like a red full CI run, and
+# auto-merge-ready.yml holds pull requests until the next green full run of
+# this workflow and of CI. Per-shard results, the gap report and each lane's
+# evidence are CI artifacts. A dispatch naming a lane subset is titled
+# differently and never counts as the trunk verdict.
 
 on:
   schedule:
-    - cron: '0 7 * * *' # 07:00 UTC, before pyqgis-client-compat (07:30) and windows-client-compat (07:15)
+    - cron: '0 7 * * *' # 07:00 UTC, before pyqgis-client-compat (07:30)
   workflow_dispatch:
     inputs:
       lanes:
-        description: 'Comma-separated lane subset (default = all)'
+        description: 'Comma-separated lane subset; empty runs every lane'
         required: false
-        default: 'gdal,pyqgis,openlayers,cesium,geoservices-rest-stub,geopandas,owslib,duckdb,r-sf,pystac'
+        default: ''
 
 permissions:
-  contents: read    # gap-report is published as a workflow artifact, not pushed to trunk
+  contents: read
   packages: read
-  pull-requests: read
 
 concurrency:
   group: client-interop-nightly-${{ github.ref }}
@@ -33,297 +34,43 @@ jobs:
   prepare:
     name: Resolve lane matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 5
     outputs:
       lanes: ${{ steps.resolve.outputs.lanes }}
-      client_lanes: ${{ steps.resolve.outputs.client_lanes }}
     steps:
-      - name: Resolve lanes input
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docker/client-compat
+            scripts/client-compat
+            .github/ci-shards.json
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve lanes
         id: resolve
-        shell: bash
         env:
-          LANES_INPUT: ${{ github.event.inputs.lanes }}
+          LANES_INPUT: ${{ inputs.lanes }}
         run: |
           set -euo pipefail
-          # Schedule and dispatch-with-empty-input default to the full matrix.
-          default='gdal,pyqgis,openlayers,cesium,geoservices-rest-stub,geopandas,owslib,duckdb,r-sf,pystac'
-          raw="${LANES_INPUT:-}"
-          # Strip whitespace and trailing/leading commas.
-          raw="${raw// /}"
-          raw="${raw#,}"
-          raw="${raw%,}"
-          if [[ -z "$raw" ]]; then
-            raw="$default"
-          fi
-          # Reject anything not in the known lane set so a typo can't silently
-          # produce an empty matrix that "passes".
-          allowed='gdal
-          pyqgis
-          openlayers
-          cesium
-          geoservices-rest-stub
-          geopandas
-          owslib
-          duckdb
-          r-sf
-          pystac'
-          IFS=',' read -ra requested <<<"$raw"
-          for lane in "${requested[@]}"; do
-            if ! grep -Fxq "$lane" <<<"$allowed"; then
-              echo "::error::Unknown lane '$lane'; allowed: $(tr '\n' ',' <<<"$allowed" | sed 's/,$//')" >&2
-              exit 1
-            fi
-          done
-          json=$(jq -cn --arg lanes "$raw" '$lanes | split(",")')
-          echo "lanes=$json" >> "$GITHUB_OUTPUT"
-          echo "Resolved lane matrix: $json"
-
-          # Map each requested lane to its client_lane value (the field on
-          # .cert.json envelopes that the diff script keys on). The mapping
-          # mirrors docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md and the
-          # docker compose service names.
-          declare -A LANE_TO_CLIENT_LANE=(
-            [gdal]="cli"
-            [pyqgis]="desktop-qgis"
-            [openlayers]="js"
-            [cesium]="js-cesium"
-            [geoservices-rest-stub]="geoservices-rest-stub"
-            [geopandas]="py-geopandas"
-            [owslib]="py-owslib"
-            [duckdb]="duckdb"
-            [r-sf]="r-sf"
-            [pystac]="py-pystac"
-          )
-          client_lanes=""
-          for lane in "${requested[@]}"; do
-            mapped="${LANE_TO_CLIENT_LANE[$lane]:-}"
-            if [[ -z "$mapped" ]]; then
-              echo "::error::No client_lane mapping for '$lane'; update LANE_TO_CLIENT_LANE in the prepare job." >&2
-              exit 1
-            fi
-            if [[ -n "$client_lanes" ]]; then client_lanes+=","; fi
-            client_lanes+="$mapped"
-          done
-          echo "client_lanes=$client_lanes" >> "$GITHUB_OUTPUT"
-          echo "Resolved client_lanes filter: $client_lanes"
-
-  matrix:
-    name: ${{ matrix.lane }}
-    needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: ${{ fromJSON(needs.prepare.outputs.lanes) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Configure docker BuildKit
-        run: |
-          mkdir -p ~/.docker
-          echo '{ "features": { "buildkit": "true" } }' > ~/.docker/config.json
-
-      - name: Cache docker buildx layers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/.buildx-cache
-          key: client-compat-${{ matrix.lane }}-${{ hashFiles(format('docker/client-compat/{0}/**', matrix.lane)) }}
-          restore-keys: |
-            client-compat-${{ matrix.lane }}-
-
-      - name: Build honua base image (pre-lane)
-        id: prebuild
-        shell: bash
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set +e
-          mkdir -p artifacts/client-interop/${{ matrix.lane }}
-
-          DOCKER_BUILDKIT=1 docker build \
-            --secret id=github_actor,env=GITHUB_ACTOR \
-            --secret id=github_token,env=GITHUB_TOKEN \
-            --build-arg HONUA_GIT_SHA="${{ github.sha }}" \
-            -t honua-server:client-compat \
-            .
-          build_exit=$?
-          echo "build_exit=${build_exit}" >> "$GITHUB_OUTPUT"
-          # Don't fail the step here so the SBOM step below still runs and
-          # the lane-run step can record the build failure in lane evidence.
-          exit 0
-
-      # Generate an SPDX SBOM for the client-compat image immediately after
-      # the docker build so nightly client interop runs always publish a
-      # bill of materials artifact (audit gate A -> A+).
-      - name: Generate SBOM (SPDX JSON) for honua-server:client-compat
-        if: steps.prebuild.outputs.build_exit == '0'
-        continue-on-error: true
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: honua-server:client-compat
-          format: spdx-json
-          output-file: sbom-honua-server-client-compat-${{ matrix.lane }}.spdx.json
-          artifact-name: sbom-honua-server-client-compat-${{ matrix.lane }}.spdx.json
-          upload-artifact: true
-          upload-release-assets: false
-
-      - name: Run lane against pre-built image
-        id: run
-        shell: bash
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ github.token }}
-          PREBUILD_EXIT: ${{ steps.prebuild.outputs.build_exit }}
-          # Binds every lane's .cert.json receipt to the exact source revision under
-          # test. docker/client-compat/compose.yml forwards this into each canonical
-          # analyst lane as HONUA_<LANE>_SERVER_COMMIT; without it the envelope
-          # records "unknown" and the receipt cannot name the build it certified.
-          HONUA_SERVER_COMMIT: ${{ github.sha }}
-        run: |
-          set +e
-          build_exit="${PREBUILD_EXIT:-1}"
-
-          if [[ "$build_exit" -eq 0 ]]; then
-            docker compose -f docker/client-compat/compose.yml \
-              --profile ${{ matrix.lane }} \
-              build seed ${{ matrix.lane }}
-            build_exit=$?
-          fi
-
-          if [[ "$build_exit" -ne 0 ]]; then
-            exit_code="$build_exit"
+          python3 scripts/client-compat/client_lanes.py check
+          raw="${LANES_INPUT// /}"
+          if [[ -z "${raw}" ]]; then
+            lanes="$(python3 scripts/client-compat/client_lanes.py matrix)"
           else
-            lane_log="artifacts/client-interop/${{ matrix.lane }}/lane.log"
-            # NOTE: do not pass --no-build to `docker compose run`. The flag was
-            # rejected by the docker compose plugin shipped on ubuntu-24.04
-            # runners ("unknown flag: --no-build"), causing every lane to exit
-            # before the honua container could start. Both the honua image
-            # (built above via `docker build -t honua-server:client-compat`) and
-            # the lane image (built via `docker compose build seed <lane>`)
-            # already exist by this point, so compose reuses them without
-            # rebuilding.
-            docker compose -f docker/client-compat/compose.yml \
-              --profile ${{ matrix.lane }} \
-              run --rm \
-              ${{ matrix.lane }} 2>&1 | tee "$lane_log"
-            exit_code=${PIPESTATUS[0]}
-            if [[ "$exit_code" -eq 0 ]]; then
-              rm -f "$lane_log"
-            fi
+            python3 scripts/client-compat/client_lanes.py client-lanes "${raw}" >/dev/null
+            lanes="$(jq -cn --arg lanes "${raw}" '$lanes | split(",") | map(select(length > 0))')"
+            [[ "${lanes}" != "[]" ]] || { echo "::error::The lanes input names no lane"; exit 1; }
           fi
+          echo "lanes=${lanes}" >> "$GITHUB_OUTPUT"
+          echo "Resolved lane matrix: ${lanes}"
 
-          if [[ "$exit_code" -ne 0 ]]; then
-            {
-              echo "lane=${{ matrix.lane }}"
-              echo "exit_code=${exit_code}"
-              echo "run_url=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            } > artifacts/client-interop/${{ matrix.lane }}/lane-exit-code.txt
-            docker compose -f docker/client-compat/compose.yml \
-              --profile ${{ matrix.lane }} \
-              logs --no-color \
-              postgres seed honua ${{ matrix.lane }} \
-              > artifacts/client-interop/${{ matrix.lane }}/compose.log 2>&1 || true
-          fi
-
-          docker compose -f docker/client-compat/compose.yml down --remove-orphans || true
-          echo "exit_code=${exit_code}" >> "$GITHUB_OUTPUT"
-          # Don't fail this job — baseline-diff is the regression gate.
-          exit 0
-
-      - name: Upload lane evidence
-        if: always()
-        uses: ./.github/actions/upload-ci-evidence
-        with:
-          kind: evidence
-          suffix: client-compat-${{ matrix.lane }}
-          path: artifacts/client-interop/${{ matrix.lane }}
-          tier: nightly
-
-      - name: Fail failed lane after preserving evidence
-        if: steps.run.outputs.exit_code != '0'
-        run: |
-          echo "::error::Lane ${{ matrix.lane }} exited with code ${{ steps.run.outputs.exit_code }}"
-          exit 1
-
-  baseline-diff:
-    name: Baseline diff and gap report
-    needs: [prepare, matrix]
-    if: ${{ always() && needs.prepare.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Verify artifact staging controls
-        run: python3 -m unittest discover -s tests/python/unit -p test_client_interop_artifact_staging.py -v
-
-      - name: Download all lane artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: artifacts/client-interop-downloads
-          # Match only the per-lane evidence artifacts (suffix
-          # `evidence-client-compat-<lane>`). The earlier `*-client-compat-*`
-          # pattern also captured the SBOM artifacts
-          # (`sbom-honua-server-client-compat-<lane>.spdx.json`), which the
-          # staging step then mis-parsed as bogus lanes named
-          # `<lane>.spdx.json` and flagged as "empty lanes that produced no
-          # envelopes" — a spurious ::error on every run.
-          pattern: '*evidence-client-compat-*'
-          merge-multiple: false
-
-      - name: Stage current-run envelopes
-        shell: bash
-        env:
-          EXPECTED_LANES: ${{ join(fromJSON(needs.prepare.outputs.lanes), ',') }}
-        run: |
-          scripts/client-compat/stage-artifacts.sh artifacts/client-interop-downloads artifacts/client-interop "$EXPECTED_LANES"
-          python3 scripts/client-compat/validate-envelope-source.py artifacts/client-interop "${{ github.sha }}"
-
-      - name: Compare against baselines and refresh gap report
-        id: diff
-        shell: bash
-        env:
-          CLIENT_LANES: ${{ needs.prepare.outputs.client_lanes }}
-        run: |
-          set +e
-          # CLIENT_LANES carries the client_lane filter for the lanes that
-          # actually ran; on a scheduled (full-matrix) run this equals every
-          # client_lane in expected-pairs.json so the filter is a no-op.
-          # On workflow_dispatch with a lane subset it scopes strict mode to
-          # just the requested lanes — without it, diff-baselines.py would
-          # treat every other baseline/expected-pair as a missing-envelope
-          # failure.
-          python3 scripts/client-compat/diff-baselines.py \
-            --baselines tests/baselines/client-compat \
-            --current artifacts/client-interop \
-            --gap-report artifacts/client-interop/gap-report.md \
-            --client-lanes "$CLIENT_LANES" \
-            --allow-missing-baselines \
-            --strict
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
-          exit 0
-
-      - name: Upload gap report
-        if: always()
-        uses: ./.github/actions/upload-ci-evidence
-        with:
-          kind: evidence
-          suffix: gap-report
-          path: artifacts/client-interop/gap-report.md
-          tier: nightly
-          summary-file: artifacts/client-interop/gap-report.md
-
-      - name: Fail on regressions
-        if: steps.diff.outputs.exit_code != '0'
-        run: |
-          echo "::error::Client-interop matrix detected regressions; see artifacts/client-interop/gap-report.md"
-          exit 1
+  lanes:
+    name: Client lanes
+    needs: prepare
+    uses: ./.github/workflows/client-lanes.yml
+    with:
+      lanes: ${{ needs.prepare.outputs.lanes }}
+      tier: nightly
+    secrets: inherit

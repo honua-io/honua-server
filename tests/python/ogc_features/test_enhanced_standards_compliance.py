@@ -13,6 +13,18 @@ from xml.etree import ElementTree as ET
 from shared.temporal_operator_compliance import ALL_TEMPORAL_COMPLIANCE_CASES
 from shared.spatial_function_compliance import ALL_SPATIAL_FUNCTION_CASES
 
+# The compliance cases name fields the fixture layer lacks, so a parsed filter is refused
+# by field validation (400 "Invalid CQL filter: Field ..."); only after_instant filters a
+# real field. A syntax error would produce a different detail.
+FIXTURE_FILTER_STATUS = {"after_instant": 200}
+
+
+def assert_filter_parsed(response: httpx.Response, name: str) -> None:
+    expected = FIXTURE_FILTER_STATUS.get(name, 400)
+    assert response.status_code == expected, f"{name}: {response.text}"
+    if expected == 400:
+        assert response.json()["detail"].startswith("Invalid CQL filter: Field "), response.text
+
 
 SCHEMA_VALID_FES_TEMPORAL_OPERATORS = {
     "After",
@@ -195,14 +207,7 @@ class TestEnhancedStandardsCompliance:
             params={"filter": expression, "limit": 1},
         )
 
-        # Should parse successfully (200) or return meaningful error
-        assert response.status_code in [200, 400], f"Unexpected status for {name}: {response.status_code}"
-
-        if response.status_code == 400:
-            # If error, should be meaningful filter error, not parsing error
-            error_text = response.text.lower()
-            assert "syntax" not in error_text, f"Syntax error in temporal expression {name}: {expression}"
-            assert "parse" not in error_text, f"Parse error in temporal expression {name}: {expression}"
+        assert_filter_parsed(response, name)
 
     @pytest.mark.integration
     @pytest.mark.ogc
@@ -222,14 +227,7 @@ class TestEnhancedStandardsCompliance:
             params={"filter": expression, "limit": 1},
         )
 
-        # Should parse successfully (200) or return meaningful error
-        assert response.status_code in [200, 400], f"Unexpected status for {name}: {response.status_code}"
-
-        if response.status_code == 400:
-            # If error, should be meaningful filter error, not parsing error
-            error_text = response.text.lower()
-            assert "syntax" not in error_text, f"Syntax error in spatial expression {name}: {expression}"
-            assert "parse" not in error_text, f"Parse error in spatial expression {name}: {expression}"
+        assert_filter_parsed(response, name)
 
     @pytest.mark.integration
     @pytest.mark.ogc

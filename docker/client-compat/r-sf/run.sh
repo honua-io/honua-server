@@ -34,10 +34,10 @@ export HONUA_R_SF_COLLECTION_ID
 export HONUA_R_CERT_DIR=/workspace/docker/client-compat/r-sf/certification
 
 # The driver traps every case individually and always writes both envelopes,
-# including when cases fail; `|| true` keeps a non-zero exit (a hard
-# configuration error) from discarding whatever evidence did reach /output,
-# matching the gdal/pyqgis lanes.
-Rscript /workspace/docker/client-compat/r-sf/certification/run_sf_lane.R || true
+# including when cases fail; its exit status is returned after the listing.
+status=0
+Rscript /workspace/docker/client-compat/r-sf/certification/run_sf_lane.R || status=$?
 
-echo "R sf/ows4R lane complete; output written to /output."
-ls -1 /output || true
+echo "R sf/ows4R lane complete (exit ${status}); output written to /output."
+ls -1 /output
+exit "${status}"

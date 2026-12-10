@@ -8,7 +8,9 @@ name: auto-merge ready pull requests
 # Trunk-red hold: while the newest completed full CI run on trunk is red, a PR is not armed, so a
 # second break cannot stack on the first. The PR gets the trunk-red-hold label instead;
 # trunk-red-hold-release.yml removes it after the next green full run, and that unlabeled event
-# arms it here. A PR labelled trunk-fix is exempt.
+# arms it here. A PR labelled trunk-fix is exempt. When the repository variable
+# CLIENT_INTEROP_BLOCKS_TRUNK is `true`, a red newest full Real-Client Interop
+# Matrix run on trunk holds PRs the same way.
 on:
   pull_request_target:
     types: [opened, ready_for_review, reopened, synchronize, labeled, unlabeled, converted_to_draft, edited]
@@ -42,15 +44,23 @@ jobs:
       - name: Read the newest completed full CI run on trunk
         id: trunk
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
         with:
           script: |
-            // Affected runs verify a range selectively, and a cancelled or skipped full run was
-            // superseded; neither says whether trunk is red.
-            const { data } = await github.rest.actions.listWorkflowRuns({
-              ...context.repo, workflow_id: 'ci.yml', branch: 'trunk', status: 'completed', per_page: 50 });
+            // Affected runs and lane-subset interop runs verify selectively, and a cancelled or
+            // skipped full run was superseded; none says whether trunk is red.
             const verdicts = ['success', 'failure', 'timed_out'];
-            const newest = data.workflow_runs.find(run =>
-              run.display_title.startsWith('CI full') && verdicts.includes(run.conclusion));
+            const newestFull = async (workflow_id, title) => {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id, branch: 'trunk', status: 'completed', per_page: 50 });
+              return data.workflow_runs.find(run => run.display_title.startsWith(title) && verdicts.includes(run.conclusion));
+            };
+            const runs = [await newestFull('ci.yml', 'CI full')];
+            if (process.env.CLIENT_INTEROP_BLOCKS_TRUNK === 'true') {
+              runs.push(await newestFull('client-interop-nightly.yml', 'Real-Client Interop full'));
+            }
+            const newest = runs.find(run => run && run.conclusion !== 'success') ?? runs[0];
             core.setOutput('conclusion', newest?.conclusion ?? 'unknown');
             core.setOutput('url', newest?.html_url ?? '');
       - name: Create repository-scoped bot token

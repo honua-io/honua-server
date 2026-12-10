@@ -19,7 +19,7 @@ import json
 import pytest
 import httpx
 
-from shared.geometry import GeometryGenerator
+from shared.geometry import GeometryGenerator, TestGeometry
 from shared.geoservices import assert_geoservices_error
 
 
@@ -37,6 +37,22 @@ def _get_existing_object_id(
     return int(object_ids[0])
 
 
+def _add_feature(http_client: httpx.Client, layer_path: str, point: TestGeometry) -> int:
+    adds = [{"geometry": point.to_esri_json(), "attributes": {"name": point.name}}]
+    response = http_client.post(f"{layer_path}/applyEdits", data={"adds": json.dumps(adds), "f": "json"})
+    assert response.status_code == 200, response.text
+    add_result = response.json()["addResults"][0]
+    assert add_result["success"] is True, response.text
+    return int(add_result["objectId"])
+
+
+def _assert_attachment_groups(response: httpx.Response, object_id: int) -> None:
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert "error" not in data, data
+    assert [group["parentObjectId"] for group in data["attachmentGroups"]] == [object_id], data
+
+
 class TestQueryAttachments:
     """Tests for the queryAttachments endpoint."""
 
@@ -51,8 +67,7 @@ class TestQueryAttachments:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/queryAttachments",
             params={"objectId": object_id, "f": "json"},
         )
-        # May return 200 or 400 if objectId doesn't exist
-        assert response.status_code in [200, 400, 404]
+        _assert_attachment_groups(response, object_id)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -65,7 +80,7 @@ class TestQueryAttachments:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/queryAttachments",
             data={"objectId": object_id, "f": "json"},
         )
-        assert response.status_code in [200, 400, 404]
+        _assert_attachment_groups(response, object_id)
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -113,25 +128,11 @@ class TestAddAttachment:
         geometry_generator: GeometryGenerator,
     ):
         """Add an attachment to a feature."""
-        # First, create a feature
-        point = geometry_generator.point("attachment_test")
-        adds = [{"geometry": point.to_esri_json(), "attributes": {"name": "Attachment Test"}}]
-
-        add_response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
-            data={"adds": json.dumps(adds), "f": "json"},
+        object_id = _add_feature(
+            http_client,
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}",
+            geometry_generator.point("Attachment Test"),
         )
-
-        if add_response.status_code != 200:
-            pytest.skip("Feature creation not supported")
-
-        add_data = add_response.json()
-        object_id = add_data.get("addResults", [{}])[0].get("objectId")
-
-        if not object_id:
-            pytest.skip("ObjectId not returned")
-
-        # Create a test file
         test_content = b"Test attachment content"
         files = {"attachment": ("test.txt", io.BytesIO(test_content), "text/plain")}
         data = {"f": "json"}
@@ -141,8 +142,10 @@ class TestAddAttachment:
             files=files,
             data=data,
         )
-        # May succeed or fail depending on attachment support
-        assert response.status_code in [200, 400, 404]
+        assert response.status_code == 200, response.text
+        result = response.json()["addAttachmentResult"]
+        assert result["success"] is True, result
+        assert result["objectId"], result
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -172,15 +175,8 @@ class TestAddAttachment:
             files=files,
             data={"f": "json"},
         )
-        # Should return error. PA-070/PA-117 (#2418): a not-found feature now yields
-        # HTTP 200 + {"error": {"code": 404}} per the Esri GeoServices convention;
-        # a legacy 4xx or an addAttachmentResult.success == False is also accepted.
-        assert response.status_code in [400, 404] or (
-            response.status_code == 200 and (
-                isinstance(response.json().get("error"), dict) or
-                response.json().get("addAttachmentResult", {}).get("success") is False
-            )
-        )
+        assert response.status_code == 200, response.text
+        assert_geoservices_error(response, body_codes={404})
 
 
 class TestUpdateAttachment:
@@ -199,15 +195,8 @@ class TestUpdateAttachment:
                 "f": "json",
             },
         )
-        # PA-070/PA-117 (#2418): invalid IDs now yield HTTP 200 + {"error": {...}}
-        # per the Esri GeoServices convention; a legacy 4xx or an
-        # updateAttachmentResult.success == False is also accepted.
-        assert response.status_code in [400, 404] or (
-            response.status_code == 200 and (
-                isinstance(response.json().get("error"), dict) or
-                response.json().get("updateAttachmentResult", {}).get("success") is False
-            )
-        )
+        assert response.status_code == 200, response.text
+        assert_geoservices_error(response, body_codes={404})
 
 
 class TestDeleteAttachments:
@@ -226,8 +215,8 @@ class TestDeleteAttachments:
                 "f": "json",
             },
         )
-        # May handle gracefully or return error
-        assert response.status_code in [200, 400, 404]
+        assert response.status_code == 200, response.text
+        assert_geoservices_error(response, body_codes={404})
 
     @pytest.mark.integration
     @pytest.mark.featureserver
@@ -275,71 +264,45 @@ class TestAttachmentWorkflow:
         geometry_generator: GeometryGenerator,
     ):
         """Test full attachment lifecycle: add, query, download, delete."""
-        # 1. Create a feature
-        point = geometry_generator.point("lifecycle_test")
-        adds = [{"geometry": point.to_esri_json(), "attributes": {"name": "Lifecycle Test"}}]
-
-        add_response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
-            data={"adds": json.dumps(adds), "f": "json"},
+        object_id = _add_feature(
+            http_client,
+            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}",
+            geometry_generator.point("Lifecycle Test"),
         )
-
-        if add_response.status_code != 200:
-            pytest.skip("Feature creation not supported")
-
-        add_data = add_response.json()
-        object_id = add_data.get("addResults", [{}])[0].get("objectId")
-
-        if not object_id:
-            pytest.skip("ObjectId not returned")
-
-        # 2. Add attachment
+        feature_path = f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/{object_id}"
         test_content = b"Test attachment lifecycle content"
         files = {"attachment": ("lifecycle.txt", io.BytesIO(test_content), "text/plain")}
 
         attach_response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/addAttachment",
-            params={"objectId": object_id},
-            files=files,
-            data={"f": "json"},
+            f"{feature_path}/addAttachment", files=files, data={"f": "json"}
         )
+        assert attach_response.status_code == 200, attach_response.text
+        result = attach_response.json()["addAttachmentResult"]
+        assert result["success"] is True, result
+        attachment_id = result["objectId"]
 
-        if attach_response.status_code != 200:
-            pytest.skip("Attachment add not supported")
-
-        attach_data = attach_response.json()
-        result = attach_data.get("addAttachmentResult", {})
-
-        if not result.get("success"):
-            pytest.skip("Attachment add failed")
-
-        attachment_id = result.get("objectId")
-
-        if not attachment_id:
-            pytest.skip("Attachment ID not returned")
-
-        # 3. Query attachments
         query_response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/queryAttachments",
             params={"objectId": object_id, "f": "json"},
         )
-        assert query_response.status_code == 200
+        _assert_attachment_groups(query_response, object_id)
+        attachment_ids = [
+            info["id"]
+            for group in query_response.json()["attachmentGroups"]
+            for info in group["attachmentInfos"]
+        ]
+        assert attachment_ids == [attachment_id], query_response.text
 
-        # 4. Download attachment
-        download_response = http_client.get(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/{object_id}/attachments/{attachment_id}"
-        )
-        if download_response.status_code == 200:
-            assert download_response.content == test_content
+        download_response = http_client.get(f"{feature_path}/attachments/{attachment_id}")
+        assert download_response.status_code == 200, download_response.text
+        assert download_response.content == test_content
 
-        # 5. Delete attachment
         delete_response = http_client.post(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/deleteAttachments",
-            data={
-                "objectId": object_id,
-                "attachmentIds": str(attachment_id),
-                "f": "json",
-            },
+            f"{feature_path}/deleteAttachments",
+            data={"attachmentIds": str(attachment_id), "f": "json"},
         )
-        # Verify deletion
-        assert delete_response.status_code in [200, 400]
+        assert delete_response.status_code == 200, delete_response.text
+        delete_results = delete_response.json()["deleteAttachmentResults"]
+        assert [(r["objectId"], r["success"]) for r in delete_results] == [
+            (attachment_id, True)
+        ], delete_response.text

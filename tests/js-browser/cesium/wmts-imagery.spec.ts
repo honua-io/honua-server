@@ -22,9 +22,8 @@ test.describe('Cesium WMTS imagery', () => {
   });
 
   test('[CERT-RNDR-01] WebMapTileServiceImageryProvider can request a tile', async ({ page, request }) => {
-    // Skip when WMTS is not implemented for this service surface.
     const caps = await request.get(`${WMTS_URL}?SERVICE=WMTS&REQUEST=GetCapabilities`);
-    test.skip(caps.status() !== 200, 'WMTS capabilities not available for browser_compat service.');
+    expect(caps.status(), 'WMTS capabilities for the browser_compat service').toBe(200);
 
     const observer = await observeImageryRequests(page, '**/MapServer/WMTS/**');
 
@@ -71,13 +70,8 @@ test.describe('Cesium WMTS imagery', () => {
 
       await viewer.waitForTilesLoaded();
 
-      // WMTS tile requests may legitimately not fire if no tiles intersect the
-      // current view at the chosen level. Record as skip rather than a false
-      // pass so the cert envelope reflects what actually happened.
-      test.skip(
-        observer.requests.length === 0,
-        'No WMTS tile requests captured; provider initialized but Cesium fetched no tiles.',
-      );
+      // The view covers the seeded points, so Cesium must request tiles there.
+      expect(observer.requests.length, 'WMTS tile requests captured for the seeded view').toBeGreaterThan(0);
       expect(observer.failures).toEqual([]);
       expect(successfulImageResponses(observer).length).toBeGreaterThan(0);
       expect(await viewer.countNonBackgroundPixels({ r: 0, g: 0, b: 0 }))
