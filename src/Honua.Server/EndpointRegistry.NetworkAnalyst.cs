@@ -27,7 +27,7 @@ public static partial class EndpointRegistry
         new("POST", "/rest/services/{serviceId}/NAServer/ClosestFacility/solveClosestFacility"),
         new("POST", "/rest/services/{serviceId}/NAServer/ODCostMatrix/solveODCostMatrix"),
         new("POST", "/rest/services/{serviceId}/NAServer/LocationAllocation/solveLocationAllocation"),
-        // NAServer service and analysis-layer resources read by ArcGIS Pro / arcpy.nax
+        // NAServer service and analysis-layer resources read by desktop GSR clients
         // before they bind a stand-alone routing service
         new("GET", "/rest/services/{serviceId}/NAServer"),
         new("POST", "/rest/services/{serviceId}/NAServer"),

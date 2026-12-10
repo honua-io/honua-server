@@ -14,7 +14,6 @@ tests, not certifications: Honua makes no certification claim for any client.
 
 | Client | Protocols | Tested version | Evidence and guides |
 |---|---|---|---|
-| ArcGIS Pro | GeoServices REST FeatureServer, MapServer | 3.4.0 (2026-04-02 evidence) | [Connect a desktop client](../../guides/connect/geoservices-desktop-clients.md) |
 | QGIS | OGC API Features, WFS 2.0, WMS, WMTS | 3.40.0 (manual smoke) + nightly automated PyQGIS runs | [Connect QGIS](../../guides/connect/qgis.md) |
 | MapLibre GL JS | Vector tiles (MVT), TileJSON, auto-generated styles | 4.7.1 baseline; retested automatically at the installed version | [Publish tiles](../../guides/publish/publish-tiles.md) |
 | Esri Leaflet | FeatureServer, MapServer | 3.0.19 (lockfile-resolved, automated Playwright suite) | Automated browser suite |

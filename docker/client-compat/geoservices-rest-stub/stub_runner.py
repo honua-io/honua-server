@@ -5,8 +5,7 @@ Records pass/fail per CERT-* ID and writes one ``.cert.json`` envelope per
 protocol (``featureserver``, ``mapserver``) to ``GEOSERVICES_STUB_OUTPUT_DIR``.
 
 This is a REST stub. It does not exercise a desktop client. Render CERT IDs
-are recorded as ``skip`` with note ``evidence id desktop-arcgis`` rather
-than ``pass``.
+are recorded as ``skip`` rather than ``pass``.
 """
 from __future__ import annotations
 
@@ -44,8 +43,7 @@ PORTAL_ADMIN_PASSWORD = os.environ.get("GEOSERVICES_STUB_ADMIN_PASSWORD")
 # issuance (generateToken success and bad-credential shapes), the RBAC access
 # projection, named-user token discovery and identity documents, and the OAuth2
 # token endpoint's invalid-grant / invalid-refresh error shapes. Append-only,
-# per the certification matrix ID-stability policy. Desktop evidence id is
-# desktop-arcgis.
+# per the certification matrix ID-stability policy.
 PORTAL_IDS = [
     "CERT-PRTL-INFO-01",
     "CERT-PRTL-SELF-01",
@@ -181,8 +179,7 @@ def _exercise_mapserver(client: httpx.Client) -> dict[str, dict]:
       * CONN/AUTH/DISC/SCHM via /MapServer and /MapServer/{layer}
       * QFLT/PAGE/GEOM via /MapServer/{layer}/query
       * ERRH-01 via an unknown layer id; ERRH-02 via a malformed where clause
-    Render-class IDs (CERT-RNDR-*) stay ``skip`` with note
-    ``evidence id desktop-arcgis``.
+    Render-class IDs (CERT-RNDR-*) stay ``skip``.
     """
     results: dict[str, dict] = {}
 
@@ -417,7 +414,7 @@ def _exercise_portal(client: httpx.Client) -> dict[str, dict]:
 
     Covers info, portals/self, community/self, search, item open, and token
     exchange, including bad-credential and invalid-refresh error shapes.
-    Records one CERT-PRTL-* row each. Desktop evidence id is desktop-arcgis.
+    Records one CERT-PRTL-* row each.
     """
     results: dict[str, dict] = {}
 
@@ -946,7 +943,7 @@ def run() -> int:
     _write_envelope("featureserver", [feature_results[cid] for cid in CORE_IDS], run_id)
 
     # MapServer envelope — separate REST sequence; render-class IDs stay
-    # skip. Desktop evidence id is desktop-arcgis.
+    # skip.
     with httpx.Client(base_url=BASE_URL, timeout=TIMEOUT, follow_redirects=True) as client:
         map_results = _exercise_mapserver(client)
     map_results = _finalize(map_results)

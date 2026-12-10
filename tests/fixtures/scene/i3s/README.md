@@ -35,5 +35,5 @@ SceneServer endpoints, and runs the validator over the responses.
 ## Manual ArcGIS smoke runbook
 
 For SceneServer I3S smoke usage, see the [3D scenes publishing guide](../../../../docs/guides/publish/publish-3d-scenes.md).
-for the manual ArcGIS Pro / `@arcgis/core` `SceneLayer` load probe used to
+for the manual desktop-client / `@arcgis/core` `SceneLayer` load probe used to
 validate render fidelity that no headless harness can assert.

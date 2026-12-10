@@ -853,7 +853,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/attachments")]
     public async Task AttachmentInfos_WithFormPost_ReturnsSameAttachmentInfosAsGet()
     {
-        // ArcGIS Pro lists a feature's attachments with a form-encoded POST.
+        // Desktop GSR clients list a feature's attachments with a form-encoded POST.
         // The GeoServices REST contract is that a resource answers GET and POST alike, so the
         // POST must return the same attachment infos as the GET rather than an error envelope.
         var getResponse = await _fixture.Client.GetAsync(

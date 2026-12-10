@@ -38,7 +38,7 @@ internal static partial class ImageServerSoapEndpoints
             .WithDisplayName("ArcGIS SOAP ImageServer")
             .WithName("GeoServicesSoapImageServer")
             .WithSummary("Read and render an ImageServer through ArcGIS SOAP")
-            .WithDescription("Implements the bounded ArcGIS Pro ImageServer SOAP compatibility surface over Honua's canonical raster service.")
+            .WithDescription("Implements the bounded desktop-client ImageServer SOAP compatibility surface over Honua's canonical raster service.")
             .WithTags("ImageServer")
             .AddOpenApiOperationTransformer((operation, _, _) =>
             {
@@ -372,7 +372,7 @@ internal static partial class ImageServerSoapEndpoints
         IRasterStore rasterStore,
         CancellationToken cancellationToken)
     {
-        // Stock Pro requests an empty VID during service discovery. Honua has no
+        // Desktop GSR clients request an empty VID during service discovery. Honua has no
         // persisted named views: expose only the authorized service's default
         // raster view, never silently substitute it for an unknown named view.
         // ImageView's optional fields and order follow the ArcGIS SOAP XSD.
@@ -699,7 +699,7 @@ internal static partial class ImageServerSoapEndpoints
         }
 
         var raster = referenceRaster.Value;
-        // Pro draws with Compression=LERC (and ExportImage's esriImageLERC). That is a LERC2
+        // Desktop GSR clients draw with Compression=LERC (and ExportImage's esriImageLERC). That is a LERC2
         // block, not the uncompressed 8-bit BIP pixel block.
         var lercDraw = IsLercDraw(request);
         if (!lercDraw)

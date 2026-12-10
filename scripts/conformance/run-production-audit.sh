@@ -336,7 +336,7 @@ run_protocol_agent() {
             "dotnet test Honua.sln --configuration Release --filter 'FullyQualifiedName~OgcFeaturesEndpointTests|FullyQualifiedName~OData|FullyQualifiedName~MapServer|FullyQualifiedName~FeatureServer|FullyQualifiedName~ApiSurfaceComplianceTests'" || return $?
 
         record_skip "protocol" "3" "desktop-gis-client-validation" "optional" \
-            "manual validation required with QGIS, ArcGIS Pro, and web clients"
+            "manual validation required with QGIS, other desktop clients, and web clients"
     fi
 }
 

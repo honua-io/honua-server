@@ -34,4 +34,4 @@ For example, a roads feature class becomes a Dataset of kind Feature type. Publi
 
 Follow [connect and publish existing data](../../guides/workflows/connect-publish-data.md) or [import data](../../guides/workflows/import-data.md), then verify the returned identifiers, record counts, representative attributes, geometry, and effective access. Use the current API reference for literal fields and routes during the [implementation transition](README.md#implementation-transition). This vocabulary reference does not implement object-search aliases in the Console or server, convert source objects, or change a protocol payload.
 
-Source terminology: [geodatabase dataset types](https://doc.esri.com/en/arcgis-pro/latest/help/data/geodatabases/overview/geodatabase-dataset-types.html). See also [Coming from GeoServer](coming-from-geoserver.md).
+See also [Coming from GeoServer](coming-from-geoserver.md).

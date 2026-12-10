@@ -26,7 +26,7 @@ public sealed partial class SharingOAuth2Tests(SharingOAuth2Tests.PortalHost hos
 {
     private const string AdminPassword = WebAppFixture.SharedAdminPassword;
     private const string TokenEndpoint = "/sharing/rest/oauth2/token";
-    private const string ClientId = "arcgispro";
+    private const string ClientId = "desktop-gsr-client";
     private const string RedirectUri = "https://app.example.com/oauth/redirect";
 
     private readonly WebAppFixture _fixture = host.Application;

@@ -1623,7 +1623,7 @@ internal static partial class WmtsRequestHandlers
     private static bool IsDataDerivedTimeStub(WmtsDimensionDefinition[] dimensions)
         => dimensions is [{ Values.Length: 0 }];
 
-    // Continuous resolution is "0". "PT0S" is a zero-length duration, and ArcGIS Pro rejects a dimension declared that way.
+    // Continuous resolution is "0". "PT0S" is a zero-length duration, and desktop GSR clients reject a dimension declared that way.
     private const string ContinuousTemporalResolution = "0";
 
     private static WmtsDimensionDefinition[] GetWmtsDimensionDefinitionsFromRange(

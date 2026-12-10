@@ -11,7 +11,7 @@ internal readonly record struct TemporalAttribute(string Name, object Value, Met
 
 internal static class GeoServicesFieldConventions
 {
-    // String fields never emit a null or non-positive length, because arcpy maps that to 0 and then rejects every insert as field length exceeded.
+    // String fields never emit a null or non-positive length, because the desktop client's scripting module maps that to 0 and then rejects every insert as field length exceeded.
     internal const int DefaultStringFieldLength = 256;
 
     private const string CalendarDateFormat = "yyyy-MM-dd";

@@ -43,7 +43,7 @@ cross-resource relationships; those bindings require separate migration evidence
 
 Honua provides protocol-level compatibility at GeoServices REST paths for
 selected, operation-scoped workflows. Client support is bounded by this matrix;
-it does not imply blanket compatibility with ArcGIS Pro, the ArcGIS SDKs, Esri Leaflet,
+it does not imply blanket compatibility with desktop GSR clients, the ArcGIS SDKs, Esri Leaflet,
 or the ArcGIS API for Python. This page summarizes endpoint-level parity per service;
 the machine-readable source is
 [`docs/gis/data/geoservices-rest-parity.json`](../../gis/data/geoservices-rest-parity.json).
@@ -591,7 +591,7 @@ with XML boolean values (`true`, `false`, `1`, or `0`). It always returns the sc
 job status. A `true` hint is tolerated for client compatibility but does not inline
 progress messages; clients retrieve those through `GetJobMessages`. Malformed,
 duplicate, or nested values are rejected, and the hint is not accepted on other
-job operations. This supports the observed Pro polling request without claiming
+job operations. This supports the observed desktop-client polling request without claiming
 support for an undocumented progress-message response extension.
 
 ## Portal Sharing

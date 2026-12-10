@@ -34,7 +34,7 @@ public sealed partial class GPServerDurableRuntimeTests
             var arguments = $"<ToolName>{areaTool}</ToolName><Values xsi:type=\"tns:GPValues\">" +
                 $"<GPValue xsi:type=\"tns:GPString\"><Value>{PolygonWkb((0, 0), (3, 0), (3, 4), (0, 4), (0, 0))}</Value></GPValue>" +
                 "<GPValue xsi:type=\"tns:GPLong\"><Value>32610</Value></GPValue></Values>" +
-                GPServerSoapRequestFixtures.ArcPyDefaultControls;
+                GPServerSoapRequestFixtures.DefaultSubmissionControls;
             var jobId = (await SendSoapAsync(owner, "SubmitJob", arguments)).Value;
             var store = fixture.GetService<IExecutionJobStore>();
             await WaitForSoapJobSucceededAsync(owner, jobId, store);

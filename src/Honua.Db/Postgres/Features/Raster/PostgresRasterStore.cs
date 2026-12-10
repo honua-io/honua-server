@@ -3407,7 +3407,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
 
         // Clamp the bin count to a sensible range so abusive callers can't
-        // request 100 000-bucket histograms. 256 matches ArcGIS Pro defaults.
+        // request 100 000-bucket histograms. 256 matches desktop GSR client defaults.
         if (binCount <= 0)
         {
             binCount = 256;

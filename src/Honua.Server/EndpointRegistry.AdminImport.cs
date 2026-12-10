@@ -97,7 +97,7 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/admin/import/geoservices-rest/migrations/{runId}/parity"),
         new("GET", "/api/v1/admin/import/geoservices-rest/migrations/{runId}/parity"),
 
-        // v1 admin arcpy/toolbox translation lane
+        // v1 admin toolbox translation lane
         new("POST", "/api/v1/admin/import/toolbox/translation/validate"),
 
         // v1 admin import endpoints (Geoservices)

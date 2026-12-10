@@ -15,7 +15,7 @@ public sealed class MetadataClientParameterTests : IClassFixture<WebAppFixture>
 {
     private const string TestServiceId = "test";
     private const int TestLayerId = 0;
-    private const string GeoServicesProMetadataParameters = "returnFieldGroups=true&returnPbfFeatureEncodings=true&returnAdvancedSymbols=true";
+    private const string DesktopClientMetadataParameters = "returnFieldGroups=true&returnPbfFeatureEncodings=true&returnAdvancedSymbols=true";
 
     private readonly WebAppFixture _fixture;
 
@@ -24,11 +24,11 @@ public sealed class MetadataClientParameterTests : IClassFixture<WebAppFixture>
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer")]
-    public async Task FeatureServer_ServiceMetadata_WithGeoServicesProClientParameters_ReturnsSameAsPlain()
+    public async Task FeatureServer_ServiceMetadata_WithDesktopClientParameters_ReturnsSameAsPlain()
     {
         var plain = await _fixture.Client.GetAsync($"/rest/services/{TestServiceId}/FeatureServer?f=json");
         var withParams = await _fixture.Client.GetAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer?f=json&{GeoServicesProMetadataParameters}");
+            $"/rest/services/{TestServiceId}/FeatureServer?f=json&{DesktopClientMetadataParameters}");
 
         var withParamsBody = await withParams.Content.ReadAsStringAsync();
         withParams.StatusCode.Should().Be(HttpStatusCode.OK, withParamsBody);
@@ -41,12 +41,12 @@ public sealed class MetadataClientParameterTests : IClassFixture<WebAppFixture>
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
-    public async Task FeatureServer_LayerMetadata_WithGeoServicesProClientParameters_ReturnsSameAsPlain()
+    public async Task FeatureServer_LayerMetadata_WithDesktopClientParameters_ReturnsSameAsPlain()
     {
         var plain = await _fixture.Client.GetAsync(
             $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}?f=json");
         var withParams = await _fixture.Client.GetAsync(
-            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}?f=json&{GeoServicesProMetadataParameters}");
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}?f=json&{DesktopClientMetadataParameters}");
 
         var withParamsBody = await withParams.Content.ReadAsStringAsync();
         withParams.StatusCode.Should().Be(HttpStatusCode.OK, withParamsBody);

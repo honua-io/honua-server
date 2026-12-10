@@ -62,8 +62,8 @@ internal static class GeoServicesRequestValueHelpers
             "quantizationParameters",
             "datumTransformation",
             "coordinateEpoch",
-            // Standard Esri layer-query parameters that ArcGIS clients (ArcGIS Pro,
-            // ArcGIS API for Python) send by default. Accepted so those clients can
+            // Standard GSR layer-query parameters that desktop clients and Python
+            // SDKs send by default. Accepted so those clients can
             // query Honua; unsupported ones are ignored rather than rejected.
             "returnAllRecords",
             "datumTransformations",

@@ -26,7 +26,7 @@ public sealed class PortalOAuthRaceConditionTests
         var code = await store.CreateAuthorizationCodeAsync(
             new PortalOAuthAuthorizationCode
             {
-                ClientId = "arcgispro",
+                ClientId = "desktop-gsr-client",
                 RedirectUri = "https://app.example.com/redirect",
                 Principal = TestPrincipal(),
                 ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
@@ -51,7 +51,7 @@ public sealed class PortalOAuthRaceConditionTests
         var code = await store.CreateAuthorizationCodeAsync(
             new PortalOAuthAuthorizationCode
             {
-                ClientId = "arcgispro",
+                ClientId = "desktop-gsr-client",
                 RedirectUri = "https://app.example.com/redirect",
                 Principal = TestPrincipal(),
                 ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
@@ -74,7 +74,7 @@ public sealed class PortalOAuthRaceConditionTests
         var tokenValue = await store.CreateRefreshTokenAsync(
             new PortalOAuthRefreshToken
             {
-                ClientId = "arcgispro",
+                ClientId = "desktop-gsr-client",
                 Principal = TestPrincipal(),
                 ExpiresAt = DateTimeOffset.UtcNow.AddDays(90),
             },
@@ -101,7 +101,7 @@ public sealed class PortalOAuthRaceConditionTests
         var refreshValue = await store.CreateRefreshTokenAsync(
             new PortalOAuthRefreshToken
             {
-                ClientId = "arcgispro",
+                ClientId = "desktop-gsr-client",
                 Principal = TestPrincipal(),
                 ExpiresAt = DateTimeOffset.UtcNow.AddDays(90),
             },
@@ -114,7 +114,7 @@ public sealed class PortalOAuthRaceConditionTests
 
         // The service now tries to exchange the same (already consumed) token.
         var result = await service.ExchangeAsync(
-            RefreshTokenRequest(refreshValue, "arcgispro"),
+            RefreshTokenRequest(refreshValue, "desktop-gsr-client"),
             requestBinding: "https://app.example.com",
             CancellationToken.None);
 
@@ -134,7 +134,7 @@ public sealed class PortalOAuthRaceConditionTests
         var refreshValue = await store.CreateRefreshTokenAsync(
             new PortalOAuthRefreshToken
             {
-                ClientId = "arcgispro",
+                ClientId = "desktop-gsr-client",
                 Principal = TestPrincipal(),
                 ExpiresAt = DateTimeOffset.UtcNow.AddDays(90),
             },
@@ -151,7 +151,7 @@ public sealed class PortalOAuthRaceConditionTests
 
         // The service atomically consumes the token and then calls IssueAsync which throws.
         var act = () => service.ExchangeAsync(
-            RefreshTokenRequest(refreshValue, "arcgispro"),
+            RefreshTokenRequest(refreshValue, "desktop-gsr-client"),
             requestBinding: "https://app.example.com",
             CancellationToken.None);
 
@@ -164,7 +164,7 @@ public sealed class PortalOAuthRaceConditionTests
             "the refresh token must be restored after a transient IssueAsync failure " +
             "so the client can retry without re-authenticating (BH2-024)");
         restored!.Principal.PrincipalId.Should().Be("user@example.com");
-        restored.ClientId.Should().Be("arcgispro");
+        restored.ClientId.Should().Be("desktop-gsr-client");
     }
 
     [UnitTest]
@@ -175,7 +175,7 @@ public sealed class PortalOAuthRaceConditionTests
         var refreshValue = await store.CreateRefreshTokenAsync(
             new PortalOAuthRefreshToken
             {
-                ClientId = "arcgispro",
+                ClientId = "desktop-gsr-client",
                 Principal = TestPrincipal(),
                 ExpiresAt = DateTimeOffset.UtcNow.AddDays(90),
             },
@@ -191,7 +191,7 @@ public sealed class PortalOAuthRaceConditionTests
         var failingService = BuildService(store, failingIssuer, rotateRefreshTokens: true);
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => failingService.ExchangeAsync(
-                RefreshTokenRequest(refreshValue, "arcgispro"),
+                RefreshTokenRequest(refreshValue, "desktop-gsr-client"),
                 "https://app.example.com", CancellationToken.None));
 
         // Second attempt — healthy issuer.
@@ -199,7 +199,7 @@ public sealed class PortalOAuthRaceConditionTests
         var healthyService = BuildService(store, healthyIssuer, rotateRefreshTokens: true);
 
         var retryResult = await healthyService.ExchangeAsync(
-            RefreshTokenRequest(refreshValue, "arcgispro"),
+            RefreshTokenRequest(refreshValue, "desktop-gsr-client"),
             requestBinding: "https://app.example.com",
             CancellationToken.None);
 

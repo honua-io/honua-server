@@ -24,14 +24,6 @@
       "delegation": "This repository does not certify ArcGIS clients."
     },
     {
-      "canonicalClient": "ArcGIS Pro",
-      "delegation": "This repository does not certify ArcGIS clients."
-    },
-    {
-      "canonicalClient": "ArcGIS Pro/arcpy",
-      "delegation": "This repository does not certify ArcGIS clients."
-    },
-    {
       "canonicalClient": "ArcGIS REST contract client",
       "delegation": "This repository does not certify ArcGIS clients."
     },

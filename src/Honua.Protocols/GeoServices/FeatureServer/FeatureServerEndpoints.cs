@@ -29,7 +29,7 @@ internal static partial class FeatureServerEndpoints
             .Produces<FeatureServerResponse>(200, "application/json")
             .Produces(404);
 
-        // Esri clients (ArcGIS Pro, ArcGIS Python SDK) hydrate service metadata by
+        // GSR clients (desktop clients, Python SDKs) hydrate service metadata by
         // POSTing {"f":"json"}; mirror the GET form so discovery succeeds. The POST
         // companion shares the read-only handler and is anonymous by design (access
         // is enforced by the handler via the layer access policy). It deliberately

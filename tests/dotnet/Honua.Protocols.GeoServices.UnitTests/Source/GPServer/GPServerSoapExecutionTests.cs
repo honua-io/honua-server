@@ -89,11 +89,11 @@ public sealed class GPServerSoapExecutionTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /services/{serviceId}/GPServer")]
-    public void Submission_ArcPyDefaultEnvironment_IsNeutralForEveryTaskKind()
+    public void Submission_DocumentedDefaultEnvironment_IsNeutralForEveryTaskKind()
     {
         foreach (var task in new[] { TaskInfo(), FeatureTaskInfo() })
         {
-            var xml = Submission("<Values/>" + GPServerSoapRequestFixtures.ArcPyDefaultControls);
+            var xml = Submission("<Values/>" + GPServerSoapRequestFixtures.DefaultSubmissionControls);
             task.ExecutionType = GPServerExecutionPolicy.AsynchronousExecutionType;
             GPServerSoapExecution.ReadSubmission(xml, task).Should().BeEmpty();
             // A changed setting must reach the shared environment validator rather
@@ -146,10 +146,10 @@ public sealed class GPServerSoapExecutionTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("POST /services/{serviceId}/GPServer")]
-    public void Submission_ArcPyRecordSet_BecomesTheRestFeatureSetOfTheLiteralFeature()
+    public void Submission_CapturedSoapRecordSet_BecomesTheRestFeatureSetOfTheLiteralFeature()
     {
         var parameters = GPServerSoapExecution.ReadSubmission(
-            Submission($"<Values>{ArcPyPolygonRecordSet}<GPValue xsi:type=\"tns:GPString\"><Value>label</Value></GPValue></Values>"),
+            Submission($"<Values>{CapturedPolygonRecordSet}<GPValue xsi:type=\"tns:GPString\"><Value>label</Value></GPValue></Values>"),
             FeatureTaskInfo());
         parameters["field"].Should().Be("label");
         using (var featureSet = JsonDocument.Parse(parameters["input"]))
@@ -202,8 +202,8 @@ public sealed class GPServerSoapExecutionTests
     [InlineData("<ShapeFieldName>Shape</ShapeFieldName>", "<ShapeFieldName>Geometry</ShapeFieldName>")]
     public void Submission_UnrepresentableRecordSet_IsRejected(string find, string replacement)
     {
-        var changed = ArcPyPolygonRecordSet.Replace(find, replacement, StringComparison.Ordinal);
-        changed.Should().NotBe(ArcPyPolygonRecordSet);
+        var changed = CapturedPolygonRecordSet.Replace(find, replacement, StringComparison.Ordinal);
+        changed.Should().NotBe(CapturedPolygonRecordSet);
         var act = () => GPServerSoapExecution.ReadSubmission(Submission($"<Values>{changed}</Values>"), FeatureTaskInfo());
         act.Should().Throw<GeoprocessingValidationException>();
     }
@@ -249,7 +249,7 @@ public sealed class GPServerSoapExecutionTests
         ring.Distinct().Should().BeEquivalentTo(LiteralClockwiseRectangle.Distinct());
         Math.Abs(ShoelaceArea(ring)).Should().Be(3 * 4);
 
-        // ArcPy submits the loaded output back as an input; the round trip keeps values and geometry.
+        // Desktop SOAP clients submit the loaded output back as an input; the round trip keeps values and geometry.
         output.Attribute(XsiType)!.Value = "tns:GPFeatureRecordSetLayer";
         var submitted = GPServerSoapExecution.ReadSubmission(
             Submission($"<Values>{output}<GPValue xsi:type=\"tns:GPString\"><Value>name</Value></GPValue></Values>"), FeatureTaskInfo());
@@ -335,8 +335,8 @@ public sealed class GPServerSoapExecutionTests
 
     private static readonly (double X, double Y)[] LiteralClockwiseRectangle = [(0, 0), (0, 4), (3, 4), (3, 0), (0, 0)];
 
-    // Polygon captured from installed ArcPy 3.7.1 SubmitJob (arcpy.AsShape FeatureSet), with its literal values.
-    private const string ArcPyPolygonRecordSet = """
+    // Polygon captured from a desktop SOAP client's SubmitJob FeatureSet, with its literal values.
+    private const string CapturedPolygonRecordSet = """
         <GPValue xsi:type="tns:GPFeatureRecordSetLayer"><RecordSet xsi:type="tns:RecordSet"><Fields xsi:type="tns:Fields"><FieldArray xsi:type="tns:ArrayOfField">
         <Field xsi:type="tns:Field"><Name>OBJECTID</Name><Type>esriFieldTypeOID</Type><IsNullable>false</IsNullable><Length>4</Length><Precision>0</Precision><Scale>0</Scale><Required>true</Required><Editable>false</Editable><AliasName>OBJECTID</AliasName></Field>
         <Field xsi:type="tns:Field"><Name>label</Name><Type>esriFieldTypeString</Type><IsNullable>true</IsNullable><Length>32</Length><Precision>0</Precision><Scale>0</Scale><AliasName>label</AliasName></Field>

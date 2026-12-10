@@ -11,7 +11,7 @@ internal static class GeoServicesSoapNamespaces
     internal const string Legacy = "http://www.esri.com/schemas/ArcGIS/9.0";
     internal const string Current = "http://www.esri.com/schemas/ArcGIS/10.8";
 
-    // ArcGIS Pro 3.7 negotiates the services catalog with the 9.0 schema even when it consumes a current REST service.
+    // Desktop GSR clients negotiate the services catalog with the 9.0 schema even when they consume a current REST service.
     internal static bool IsSupported(XNamespace value)
         => value == Legacy || value == Current;
 

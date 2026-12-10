@@ -203,7 +203,7 @@ internal sealed class ImageServerMetadataHandler
                 PixelType = MapPixelType(referenceRaster.PixelType),
                 MinPixelSize = MinPixelSize,
                 MaxPixelSize = MaxPixelSize,
-                // ArcGIS Pro will not draw outside these. Zero is the Esri "no limit" sentinel
+                // Desktop GSR clients will not draw outside these. Zero is the GSR "no limit" sentinel
                 // (SOAP GetServiceInfo already advertises it). Omitting the scales, or publishing
                 // a positive minPixelSize, leaves the layer in the contents pane with a legend
                 // and no pixels.

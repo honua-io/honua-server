@@ -6,7 +6,7 @@ resource: "honua://capability/identity.portal-token"
 ---
 # Connect a GeoServices REST desktop client to Honua
 
-Add a Honua-hosted feature layer or map service to a desktop GIS project through the GeoServices REST `/rest/services` endpoints, with optional portal-style token auth. Honua works with ArcGIS Pro and other desktop clients that consume GeoServices REST services; the steps below use ArcGIS Pro's menu names.
+Add a Honua-hosted feature layer or map service to a desktop GIS project through the GeoServices REST `/rest/services` endpoints, with optional portal-style token auth. Honua works with desktop clients that consume GeoServices REST services; menu names below are examples and vary by client.
 
 **Prerequisites:** a running server ([quickstart](../../get-started/quickstart.md)) and a published layer ([publish layers](../publish/publish-layers.md)). Desktop clients and their SDKs keep their own vendor licensing; Honua replaces the server, not the client licence.
 

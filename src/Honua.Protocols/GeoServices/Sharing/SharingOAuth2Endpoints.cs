@@ -502,7 +502,7 @@ internal static class SharingOAuth2Endpoints
         // the access token and the form body an alternative, so a form-encoded POST
         // that carries a bearer header must still be accepted. Returning early on the
         // form values alone rejected exactly that request with invalid_request, which
-        // is the shape ArcGIS Pro and the portal-sharing matrix case both send.
+        // is the shape desktop GSR clients and the portal-sharing matrix case both send.
         if (HttpMethods.IsPost(context.Request.Method) && context.Request.HasFormContentType)
         {
             var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
@@ -598,7 +598,7 @@ internal static class SharingOAuth2Endpoints
             RedirectUri: redirectUri,
             ClientId: clientId,
             RefreshToken: refreshToken,
-            // ArcGIS Pro/Field Maps request a refresh token by sending the issuance
+            // Desktop and mobile GSR clients request a refresh token by sending the issuance
             // expiration on the authorization-code grant; we always offer one for the
             // authorization-code grant so long-lived clients work without a re-login.
             IncludeRefreshToken: true,

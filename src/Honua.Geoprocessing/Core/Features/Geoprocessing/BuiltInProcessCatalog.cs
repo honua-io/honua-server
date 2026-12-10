@@ -412,7 +412,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         // FeatureCollections addressed by data URI — the layer-aware counterparts
         // of the single-WKB geometry.* primitives, so the high-frequency Esri
         // overlay toolset (Clip/Intersect/Union/Erase) works end-to-end and the
-        // arcpy shim can promote those ops. Mirrors the managed analytics
+        // scripting shim can promote those ops. Mirrors the managed analytics
         // executors (spatial-join/buffer-aggregate): FeatureCollection in/out, no
         // Postgres dependency, pure managed geometry.
         // -----------------------------------------------------------------------

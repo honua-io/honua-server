@@ -71,8 +71,12 @@ public sealed class ClientCertificationRosterTests
 
             var affected = note.GetProperty("affectedEntryIds").EnumerateArray()
                 .Select(value => value.GetString()!).ToArray();
-            affected.Should().NotBeEmpty(
-                $"reconciliation note {noteId} must name the entries it accounts for, otherwise it is unused");
+            var removesEntries = note.GetProperty("delta").GetInt32() < 0;
+            if (!removesEntries)
+            {
+                affected.Should().NotBeEmpty(
+                    $"reconciliation note {noteId} must name the entries it accounts for, otherwise it is unused");
+            }
             affected.Should().BeSubsetOf(ids,
                 $"reconciliation note {noteId} must only reference entries that exist in the roster");
         }

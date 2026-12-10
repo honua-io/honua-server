@@ -29,6 +29,6 @@ a mixed-reference catalog does not claim a single shared reference.
 
 This correction is associated with
 [#5238](https://github.com/honua-io/honua-server/issues/5238). It establishes a wire
-contract defect, but does not establish that the defect caused ArcGIS Pro's
+contract defect, but does not establish that the defect caused the desktop client's
 Explore crash. That issue stays open until the corrected candidate is exercised
 through the native Explore workflow. REST tests are not native UI receipts.

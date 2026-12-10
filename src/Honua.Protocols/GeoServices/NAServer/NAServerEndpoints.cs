@@ -138,7 +138,7 @@ internal static class NAServerEndpoints
             .AllowAnonymous();
 
         // Metadata resources: the service resource and the per-solver analysis
-        // layer resources ArcGIS Pro and arcpy.nax read before they will bind a
+        // layer resources desktop GSR clients read before they will bind a
         // stand-alone routing service. They describe the same provider the solves run
         // on and carry no per-tenant data, so they are anonymous for the same reason.
         endpoints.MapMethods(RouteBase, ["GET", "POST"],
@@ -206,8 +206,9 @@ internal static class NAServerEndpoints
 
         var layerName = context.Request.RouteValues["layerName"]?.ToString() ?? string.Empty;
 
-        // Esri's ready-to-use routing tools are addressed against the NAServer URL, not
-        // the utility GPServer: arcpy.nax composes "{naServerUrl}/FindRoutes" and refuses
+        // Ready-to-use routing tools are addressed against the NAServer URL, not the
+        // utility GPServer: GSR clients that compose FindRoutes themselves request
+        // "{naServerUrl}/FindRoutes" and refuse
         // the stand-alone binding when it 404s, with "Portal ... is not configured with
         // the 'Route' web tool". Publishing the task on the GPServer alone was not
         // enough - measured, the client never asks there for it. Same document

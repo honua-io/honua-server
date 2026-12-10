@@ -302,7 +302,7 @@ internal static class GeometryServiceEndpoints
     }
 
     // Minimal ArcGIS REST service descriptor for GeometryServer. The schema matches
-    // Esri's documented response so probing clients (ArcGIS Pro, JS API) can complete
+    // the documented GSR response so probing clients (desktop, browser) can complete
     // their discovery handshake before invoking buffer/simplify/etc.
     private const string GeometryServerInfoJson =
         // No ArcGIS Server version (currentVersion) is advertised — Honua does not impersonate

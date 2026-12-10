@@ -12,7 +12,7 @@
       "parameterMappings": [],
       "unsupportedConstructs": [
         "custom Python execution body",
-        "arcpy.CheckOutExtension('spatial') license dependency"
+        "spatial extension license check-out"
       ]
     },
     {

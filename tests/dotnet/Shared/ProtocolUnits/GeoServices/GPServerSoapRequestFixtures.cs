@@ -5,7 +5,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.GPServer;
 
 internal static class GPServerSoapRequestFixtures
 {
-    internal const string ArcPyDefaultControls = """
+    internal const string DefaultSubmissionControls = """
             <Options><DensifyFeatures>false</DensifyFeatures><TransportType>esriGDSTransportTypeUrl</TransportType>
             <ReturnData>false</ReturnData><UpdateValues>true</UpdateValues></Options>
             <EnvironmentValues><PropertyArray>

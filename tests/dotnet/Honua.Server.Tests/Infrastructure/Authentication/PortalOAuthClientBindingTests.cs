@@ -20,7 +20,7 @@ public sealed class PortalOAuthClientBindingTests
     {
         var store = new InMemoryOAuthClientStore();
 
-        var decision = await AuthorizeAsync(store, "arcgispro", OtherAllowedRedirect);
+        var decision = await AuthorizeAsync(store, "desktop-gsr-client", OtherAllowedRedirect);
 
         Assert.Equal(PortalOAuthClientDecision.Allowed, decision);
     }
@@ -105,7 +105,7 @@ public sealed class PortalOAuthClientBindingTests
     {
         Assert.True(OAuthClientIdentifiers.HasRegistryShape("client_" + new string('A', 24)));
         Assert.False(OAuthClientIdentifiers.HasRegistryShape("client_short"));
-        Assert.False(OAuthClientIdentifiers.HasRegistryShape("arcgispro"));
+        Assert.False(OAuthClientIdentifiers.HasRegistryShape("desktop-gsr-client"));
         Assert.False(OAuthClientIdentifiers.HasRegistryShape("client_" + new string('!', 24)));
     }
 

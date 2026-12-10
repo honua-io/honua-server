@@ -131,7 +131,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
 
         var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        // ArcGIS Pro 3.7's native ImageServer reader requires this REST compatibility
+        // The desktop GSR client's native ImageServer reader requires this REST compatibility
         // selector before it will execute any image operation.
         payload.RootElement.GetProperty("currentVersion").GetDouble().Should().Be(10.8);
         payload.RootElement.TryGetProperty("fullVersion", out _).Should().BeFalse();
@@ -516,7 +516,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.GeoservicesCatalog, "GetMessageVersion")]
     [Endpoint("POST /services")]
-    public async Task PostSoapCatalog_GeoServicesPro37LegacyNamespace_NegotiatesCatalogVersion()
+    public async Task PostSoapCatalog_DesktopClientLegacyNamespace_NegotiatesCatalogVersion()
     {
         const string request = """<?xml version="1.0" encoding="utf-8" ?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://www.esri.com/schemas/ArcGIS/9.0"><soap:Body><tns:GetMessageVersion></tns:GetMessageVersion></soap:Body></soap:Envelope>""";
         using var content = new StringContent(request, Encoding.UTF8, "text/xml");
@@ -537,7 +537,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.ImageServer, "GetVersion")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
-    public async Task PostSoapImageServer_GeoServicesPro37LegacyNamespace_EchoesNegotiatedNamespace()
+    public async Task PostSoapImageServer_DesktopClientLegacyNamespace_EchoesNegotiatedNamespace()
     {
         var fixture = _soapRaster.Application;
 

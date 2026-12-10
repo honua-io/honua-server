@@ -32,7 +32,7 @@ public sealed partial class GPServerSoapEndpointsTests
         jobs.GetGPServerJobAsync("soap-job", "alpha", null, Arg.Any<ClaimsPrincipal>(), Arg.Any<CancellationToken>())
             .Returns(SoapJob() with { Status = ExecutionJobStatus.Succeeded, CurrentPhase = "Completed" });
         using var client = ServiceRbacTestFixture.CreateClient(fixture.JobFactory, "alpha-reader");
-        // Match Pro's measured GetProgressMsg=false request; the response contract
+        // Match the desktop client's measured GetProgressMsg=false request; the response contract
         // remains scalar even for the deliberately tolerated true hint.
         using var response = await PostAsync(client, "GetJobStatus",
             $"<JobID>soap-job</JobID><GetProgressMsg>{progressHint}</GetProgressMsg>");

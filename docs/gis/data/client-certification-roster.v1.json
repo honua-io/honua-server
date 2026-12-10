@@ -6,9 +6,9 @@
     "authority": "repository",
     "authorityStatement": "This file is the authoritative client-certification roster for honua-server. The Claude artifact named above is the historical source that seeded it and is explicitly non-authoritative: it must not be cited as the roster, and any divergence resolves in favour of this file together with docs/gis/data/client-certification-matrix.v1.json.",
     "declaredEntryCount": 41,
-    "artifactEnumeratedEntryCount": 42,
+    "artifactEnumeratedEntryCount": 41,
     "repositoryOnlyEntryCount": 2,
-    "reconciledEntryCount": 44,
+    "reconciledEntryCount": 43,
     "countBasis": "Distinct client identities. declaredEntryCount is the artifact's own headline tally (11 certified live + 4 built-unrun + 22 proposed + 4 out of scope). reconciledEntryCount is the number of entries in this file. Every difference is itemised in reconciliationNotes, and the note deltas must sum to reconciledEntryCount minus declaredEntryCount.",
     "trackingIssue": "https://github.com/honua-io/honua-server/issues/3395",
     "parentIssue": "https://github.com/honua-io/honua-server/issues/3389"
@@ -39,10 +39,9 @@
       "id": "headline-status-split-differs-from-tier-tables",
       "delta": 0,
       "affectedEntryIds": [
-        "desktop-arcgis",
         "esri-dotnet"
       ],
-      "note": "The headline tally claims 4 'Built, unrun' and 22 'Proposed'. The tier tables mark only 2 rows 'Built, unrun' (desktop-arcgis, esri-dotnet) and enumerate 24 unbuilt rows (16 Tier 1 'Proposed' plus 8 Tier 2 'On demand'). The two differences offset exactly, so the 41 total is unchanged. The per-row tier tables are authoritative; the artifact gives no basis for identifying which two additional rows the headline counted as built."
+      "note": "The headline tally claims 4 'Built, unrun' and 22 'Proposed'. The tier tables mark only 2 rows 'Built, unrun' (a desktop client row, removed below, and esri-dotnet) and enumerate 24 unbuilt rows (16 Tier 1 'Proposed' plus 8 Tier 2 'On demand'). The two differences offset exactly, so the 41 total is unchanged. The per-row tier tables are authoritative; the artifact gives no basis for identifying which two additional rows the headline counted as built."
     },
     {
       "id": "certified-live-headline-counts-partial-rows",
@@ -68,6 +67,12 @@
         "js-esri-leaflet"
       ],
       "note": "CROSS_CLIENT_CERTIFICATION_MATRIX.md registers an Esri Leaflet browser sub-lane with its own EL-EXT-01..04 extension IDs, and tests/js-browser/leaflet-client implements it, but the artifact has no row for it. Including it makes the gap visible: no lanes-array row declares EL-EXT-* applicability and no envelope is committed under tests/baselines/client-compat."
+    },
+    {
+      "id": "vendor-desktop-client-row-removed",
+      "delta": -1,
+      "affectedEntryIds": [],
+      "note": "The artifact's tier tables list one vendor desktop GSR client row. Honua does not certify that client, so its row is removed from this roster and from the matrix plannedLanes."
     }
   ],
   "vocabulary": {
@@ -160,18 +165,6 @@
         {
           "id": "stac",
           "reason": "STAC API surface; used by the py-pystac plannedLanes row in client-certification-matrix.v1.json."
-        },
-        {
-          "id": "imageserver",
-          "reason": "Esri ImageServer; used by the desktop-arcgis plannedLanes row."
-        },
-        {
-          "id": "geometryserver",
-          "reason": "Esri GeometryServer; used by the desktop-arcgis plannedLanes row."
-        },
-        {
-          "id": "version-management-server",
-          "reason": "Esri VersionManagementServer; used by the desktop-arcgis plannedLanes row."
         },
         {
           "id": "featureserver-sync",
@@ -352,78 +345,6 @@
       "exclusionRationale": null,
       "coveredAlternative": null,
       "notes": null
-    },
-    {
-      "id": "desktop-arcgis",
-      "displayName": "ArcGIS Pro (arcpy + honua_gp shim parity)",
-      "family": "esri-desktop",
-      "tier": 0,
-      "status": "planned",
-      "targetRelease": "2027.1",
-      "activationState": "awaiting-runtime",
-      "rosterOrigin": "artifact",
-      "sourceStatus": "Built, unrun",
-      "clientVersionPolicy": "This repository does not certify ArcGIS clients.",
-      "protocolSurfaces": [
-        "featureserver",
-        "mapserver",
-        "imageserver",
-        "geometryserver",
-        "version-management-server",
-        "portal",
-        "ogc-features",
-        "wfs",
-        "wms",
-        "wmts"
-      ],
-      "operationApplicability": {
-        "applicable": [
-          "CERT-CONN",
-          "CERT-AUTH",
-          "CERT-DISC",
-          "CERT-SCHM",
-          "CERT-QFLT",
-          "CERT-PAGE",
-          "CERT-GEOM",
-          "CERT-ERRH",
-          "CERT-RNDR",
-          "CERT-PRTL"
-        ],
-        "notApplicable": []
-      },
-      "scenarioFacets": [
-        "positive",
-        "invalid-credential",
-        "insufficient-role",
-        "cross-tenant",
-        "pagination-limit",
-        "metadata",
-        "media-schema"
-      ],
-      "requiredTier": "none",
-      "intendedTierOnActivation": "release",
-      "licensing": {
-        "model": "entitlement-bound",
-        "requiresSeat": true,
-        "notes": "This repository does not certify ArcGIS clients."
-      },
-      "runtime": "windows-license",
-      "fixtureProjection": {
-        "kind": "canonical-client-fixture",
-        "status": "migration-required",
-        "inputs": [],
-        "note": "Esri-owned fixtures must project onto the #3393 canonical fixture before federation."
-      },
-      "evidenceProducer": null,
-      "laneBinding": {
-        "matrixLaneId": "desktop-arcgis",
-        "role": "planned-lane"
-      },
-      "owningIssue": "https://github.com/honua-io/honua-server/issues/3389",
-      "needsOwningIssue": false,
-      "exclusionRationale": null,
-      "coveredAlternative": null,
-      "notes": "This repository does not certify ArcGIS clients."
     },
     {
       "id": "js",
@@ -936,7 +857,7 @@
       "needsOwningIssue": false,
       "exclusionRationale": null,
       "coveredAlternative": null,
-      "notes": "The second of the two rows the tier tables mark 'Built, unrun'. Unblocked by the same Windows host that unblocks desktop-arcgis and the BI lanes, but it has no plannedLanes row in client-certification-matrix.v1.json yet."
+      "notes": "The second of the two rows the tier tables mark 'Built, unrun'. Unblocked by the same Windows host that unblocks the BI lanes, but it has no plannedLanes row in client-certification-matrix.v1.json yet."
     },
     {
       "id": "honua-sdks",
@@ -2567,7 +2488,7 @@
       "needsOwningIssue": true,
       "exclusionRationale": null,
       "coveredAlternative": null,
-      "notes": "End-of-life but still deployed; the customers most motivated to migrate are the ones still on it. Unblocked by the same Windows host as desktop-arcgis. Tier 2 is opportunistic: certified on customer demand, and never a release blocker."
+      "notes": "End-of-life but still deployed; the customers most motivated to migrate are the ones still on it. Unblocked by the same Windows host as the BI lanes. Tier 2 is opportunistic: certified on customer demand, and never a release blocker."
     },
     {
       "id": "mapinfo-pro",

@@ -53,7 +53,7 @@ internal static class FeatureQuantizer
 
         if (root.ValueKind != JsonValueKind.Object)
         {
-            // ArcGIS Pro and the JS API send compatibility-oriented scalar
+            // Desktop and browser GSR clients send compatibility-oriented scalar
             // quantizationParameters values that the backing service does not honor
             // (e.g. "quantizationParameters=1"). These parse as valid JSON but are not
             // quantization documents; rejecting them would break out-of-the-box client

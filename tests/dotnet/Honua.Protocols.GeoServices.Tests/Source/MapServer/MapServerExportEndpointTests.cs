@@ -227,9 +227,9 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
     [Endpoint("POST /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapServer_Export_WithGeoServicesProJsonEnvelope_MatchesCommaEnvelope(bool usePost)
+    public async Task MapServer_Export_WithDesktopClientJsonEnvelope_MatchesCommaEnvelope(bool usePost)
     {
-        // Regression, captured from stock ArcGIS Pro 3.7.1: changing only bbox to CSV made
+        // Regression, captured from a desktop GSR client: changing only bbox to CSV made
         // its blank-map HTTP400 become PNG200. Retain the native precision.
         const string bbox = """
             {"xmin":-122.42168401826947,"ymin":37.765347945206912,"xmax":-122.40797808219641,"ymax":37.786301369864447,"spatialReference":{"wkid":4326,"latestWkid":4326}}

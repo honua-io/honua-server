@@ -162,7 +162,7 @@ internal static class GPServerSoapEndpoints
 
     private static XElement BuildParameterValue(GPParameterInfo parameter)
     {
-        // ArcPy instantiates the parameter from this concrete GPValue object.
+        // Desktop SOAP clients instantiate the parameter from this concrete GPValue object.
         // Omitting it for an unset default leaves the native parameter untyped.
         // Empty typed objects describe unset values; they do not add defaults
         // to the shared process catalog or to REST metadata.

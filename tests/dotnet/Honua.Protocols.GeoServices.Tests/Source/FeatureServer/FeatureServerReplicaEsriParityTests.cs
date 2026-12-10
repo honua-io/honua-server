@@ -440,7 +440,7 @@ public sealed class FeatureServerReplicaEsriParityTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/replicas")]
     public async Task CreateReplica_UnsupportedDataFormat_ReturnsHttp400WithEsriErrorEnvelope(string dataFormat)
     {
-        // ArcGIS Pro's Download Map sends dataFormat=sqlite and reads the transport status alone.
+        // The desktop GSR client's offline map download sends dataFormat=sqlite and reads the transport status alone.
         // An HTTP 200 carrying the rejection read as success: no offline copy and no error shown.
         var before = await ListReplicaIdsAsync();
 

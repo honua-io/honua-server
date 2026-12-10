@@ -26,11 +26,11 @@ internal static class Wcs20Endpoints
             .Produces(StatusCodes.Status501NotImplemented, contentType: Wcs20Utilities.XmlContentType)
             .CacheOutput(policy => policy.NoCache());
 
-        // Esri desktop clients read the service name out of the WCS URL and then ask
+        // Desktop GSR clients read the service name out of the WCS URL and then ask
         // the Admin API for "{serviceName}.MapServer" to validate it. Against the
         // layer-scoped route above they parse the layer id, ask for "0.MapServer",
-        // and get a legitimate 404 that arcpy surfaces as ERROR 999999 - measured by
-        // logging MakeWCSLayer's own request sequence, which goes /rest/info,
+        // and get a legitimate 404 that the scripting module surfaces as ERROR 999999 -
+        // measured by logging the WCS layer tool's own request sequence, which goes /rest/info,
         // /rest/services/{id}/ImageServer, then /rest/admin/{id}.MapServer before it
         // ever reaches the coverage. /rest/admin/test_service.MapServer answers 200,
         // so the only thing missing is a WCS URL that carries the service name.
@@ -73,8 +73,8 @@ internal static class Wcs20Endpoints
             .Produces(StatusCodes.Status501NotImplemented, contentType: Wcs20Utilities.XmlContentType)
             .CacheOutput(policy => policy.NoCache());
 
-        // Same service scope without a "services" segment. ArcGIS Pro reads
-        // {root}/services/{name}/... as an ArcGIS Server site and fails MakeWCSLayer
+        // Same service scope without a "services" segment. Desktop GSR clients read
+        // {root}/services/{name}/... as a GSR site and fail to add the WCS layer
         // on its discovery probes (ADR-0079 amendment).
         endpoints.MapGet("/ogc/wcs/{serviceId}",
                 static (HttpContext context, string serviceId, Wcs20Handler handler) =>
@@ -82,7 +82,7 @@ internal static class Wcs20Endpoints
             .WithDisplayName("WCS 2.0.1 Service (desktop path)")
             .WithName("OgcServiceWcs20DesktopPath")
             .WithSummary("OGC Web Coverage Service 2.0.1")
-            .WithDescription("Service-scoped WCS 2.0.1 endpoint without a services path segment, for ArcGIS Pro WCS connections")
+            .WithDescription("Service-scoped WCS 2.0.1 endpoint without a services path segment, for desktop GSR client WCS connections")
             .WithTags("WCS", "OGC")
             .Produces(StatusCodes.Status200OK, contentType: Wcs20Utilities.XmlContentType)
             .Produces(StatusCodes.Status200OK, contentType: Wcs20Utilities.TiffContentType)

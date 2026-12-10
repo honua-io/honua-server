@@ -81,7 +81,7 @@ public sealed class PortalOAuthStoreAcrossNodesTests(DatabaseFixtureAdapter data
     private static PortalOAuthAuthorizationCode AuthorizationCode()
         => new()
         {
-            ClientId = "arcgispro",
+            ClientId = "desktop-gsr-client",
             RedirectUri = "https://app.example.com/redirect",
             Principal = Principal(),
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
@@ -90,7 +90,7 @@ public sealed class PortalOAuthStoreAcrossNodesTests(DatabaseFixtureAdapter data
     private static PortalOAuthRefreshToken RefreshToken()
         => new()
         {
-            ClientId = "arcgispro",
+            ClientId = "desktop-gsr-client",
             Principal = Principal(),
             IssuedAt = DateTimeOffset.UtcNow,
             ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),

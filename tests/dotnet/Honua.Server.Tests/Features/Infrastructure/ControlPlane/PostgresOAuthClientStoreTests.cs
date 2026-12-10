@@ -68,7 +68,7 @@ public sealed class PostgresOAuthClientStoreTests(DatabaseFixtureAdapter databas
 
         await other.DeleteAsync(created.Record.Id, CancellationToken.None);
         (await other.FindByClientIdAsync(created.Record.ClientId, CancellationToken.None)).Should().BeNull();
-        (await other.FindByClientIdAsync("arcgispro", CancellationToken.None)).Should().BeNull();
+        (await other.FindByClientIdAsync("desktop-gsr-client", CancellationToken.None)).Should().BeNull();
     }
 
     [IntegrationTest]

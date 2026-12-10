@@ -791,8 +791,8 @@ public sealed partial class FeatureServerEndpointTests
 
     // returnDistinctValues=true with a paramless WHERE clause (the canonical ArcGIS
     // "where=1=1" select-all) plus a named outFields must not return HTTP 500 ("Parameter ''
-    // cannot be null") from mis-bound parameters on the unlimited count path. ArcGIS Pro's
-    // Unique Values renderer relies on this exact request.
+    // cannot be null") from mis-bound parameters on the unlimited count path. The desktop
+    // GSR client's Unique Values renderer relies on this exact request.
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
@@ -1595,7 +1595,7 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query?returnAllRecords=true")]
     public async Task QueryFeatures_WithGeoServicesClientParameters_ReturnsOk()
     {
-        // ArcGIS Pro and the ArcGIS API for Python send these by default; they must
+        // Desktop GSR clients and Python SDKs send these by default; they must
         // be accepted (and ignored where unsupported) rather than rejected.
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query" +
@@ -2841,7 +2841,7 @@ public sealed partial class FeatureServerEndpointTests
     {
         await UseIsolatedApplicationAsync();
         // A real Esri FeatureServer always includes per-layer
-        // updateResults and deleteResults (empty arrays when none). arcpy's `da` driver
+        // updateResults and deleteResults (empty arrays when none). The desktop scripting cursor
         // raises without them. An adds-only payload must still emit all three arrays.
         var request = """
             [
