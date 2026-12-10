@@ -155,7 +155,8 @@ RUNTIME = {"status": "ahead", "files": [{"filename": "tests/python/test_cli.py"}
 
 
 def route(runs: list[dict], comparisons: dict[str, dict]):
-    return MODULE.route(runs, HEAD, "trunk", lambda base, head: comparisons.get(base, {"status": "diverged"}))
+    return MODULE.route(MODULE.Snapshot(at("2026-11-15T04:00:00"), runs, HEAD), "trunk",
+                        lambda base, head: comparisons.get(base, {"status": "diverged"}))
 
 
 class RoutingTests(unittest.TestCase):
@@ -183,6 +184,11 @@ class RoutingTests(unittest.TestCase):
                     event="workflow_dispatch"),
                 run(7, "2026-11-15T01:00:00", conclusion="success", head_sha=older)]
         self.assertEqual(route(runs, {OLD: TEST_ONLY, older: TEST_ONLY}), MODULE.Routing(older, 7, HEAD))
+
+    def test_a_success_superseded_by_a_cancelled_run_at_the_same_head_is_not_inherited(self):
+        runs = [run(8, "2026-11-15T02:00:00", conclusion="cancelled"),
+                run(7, "2026-11-15T01:00:00", conclusion="success")]
+        self.assertIsNone(route(runs, {OLD: TEST_ONLY}))
 
     def test_a_routed_run_can_be_inherited(self):
         runs = [run(7, "2026-11-15T01:00:00", conclusion="success", event="workflow_dispatch",

@@ -69,13 +69,14 @@ class Recording:
     def retitle(self, commit: str, run_id: int, title: str) -> None:
         next(row for row in self.runs[commit] if row["id"] == run_id)["display_title"] = title
 
-    def routed(self, commit: str, inherited_sha: str, inherited_run: int, *, skipped=INHERITED_LANES,
-               paths=("tests/python/test_example.py", "scripts/ci/example.py"), receipt=True, **run) -> int:
-        run_id = self.run(commit, skipped=skipped, **run)
+    def routed(self, commit: str, inherited_sha: str, inherited_run: int, **run) -> int:
+        """A routed run with its receipt; `paths` sets the range and `skipped` the inherited lanes."""
+        paths = run.pop("paths", ("tests/python/test_example.py", "scripts/ci/example.py"))
+        skipped = run.setdefault("skipped", INHERITED_LANES)
+        run_id = self.run(commit, **run)
         self.retitle(commit, run_id, f"CI routed {inherited_sha[:12]}..{commit[:12]}")
         self.ranges[(inherited_sha, commit)] = list(paths)
-        if receipt:
-            self.receipts[run_id] = Receipt(run_id, commit, inherited_run, inherited_sha, sorted(paths), sorted(skipped))
+        self.receipts[run_id] = Receipt(run_id, commit, inherited_run, inherited_sha, sorted(paths), sorted(skipped))
         return run_id
 
     def download(self, path: str) -> bytes:
@@ -161,13 +162,13 @@ class RoutedRunTests(unittest.TestCase):
         self.assertEqual((chosen, run["id"]), (self.head, routed))
 
     def test_routed_run_without_a_receipt_never_certifies(self) -> None:
-        self.recording.routed(self.head, self.base, self.full_run, receipt=False)
+        self.recording.receipts.pop(self.recording.routed(self.head, self.base, self.full_run))
         with self.assertRaisesRegex(MODULE.SelectionError, f"no {RECEIPT_ARTIFACT} artifact"):
             choose(self.recording, sha=self.head)
         self.assertEqual(choose(self.recording)[0], self.base, "the walk falls back to the full run's sha")
 
     def test_routed_run_without_a_receipt_does_not_certify_even_with_every_lane_green(self) -> None:
-        self.recording.routed(self.head, self.base, self.full_run, skipped=frozenset(), receipt=False)
+        self.recording.receipts.pop(self.recording.routed(self.head, self.base, self.full_run, skipped=frozenset()))
         with self.assertRaisesRegex(MODULE.SelectionError, "routed run .* does not certify"):
             choose(self.recording, sha=self.head)
 

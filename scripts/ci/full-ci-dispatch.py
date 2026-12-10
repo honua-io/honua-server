@@ -129,13 +129,25 @@ class Routing:
                 "merge_train_nonce": f"{self.base[:12]}..{self.head[:12]}"}
 
 
-def route(runs: list[dict], head: str, branch: str, compare: Callable[[str, str], dict]) -> Routing | None:
-    """A routing over the newest finished full run on `head`'s history when it succeeded and only routable paths changed."""
-    for run in finished_full_runs(runs, head, branch):
+def deciding_run(runs: list[dict], sha: str, branch: str) -> dict | None:
+    """The run the nightly selector judges `sha` by: its newest completed full or routed run, cancelled included."""
+    completed = [run for run in runs
+                 if is_full_run(run, branch) and run.get("status") == "completed" and run.get("head_sha") == sha]
+    return max(completed, key=lambda run: (str(run.get("updated_at") or run.get("created_at") or ""),
+                                           int(run.get("id") or 0)), default=None)
+
+
+def route(history: Snapshot, branch: str, compare: Callable[[str, str], dict]) -> Routing | None:
+    """A routing over the newest finished full run on trunk head's history when it succeeded, is still its
+    sha's deciding run and only routable paths changed."""
+    head = history.trunk_head
+    for run in finished_full_runs(history.runs, head, branch):
         comparison = compare(run["head_sha"], head)
         if comparison.get("status") != "ahead":
             continue
         if run.get("conclusion") != "success" or not routable(changed_paths(comparison)):
+            return None
+        if deciding_run(history.runs, run["head_sha"], branch) is not run:
             return None
         return Routing(run["head_sha"], int(run["id"]), head)
     return None
@@ -194,10 +206,10 @@ class RunHistory:
 
 def routing_for(target: Target, head: str) -> Routing | None:
     """The routing for `head`, or None (full matrix) when the history cannot be read."""
-    since = dt.datetime.now(dt.timezone.utc) - COVERED_BASE_LOOKBACK
+    now = dt.datetime.now(dt.timezone.utc)
     try:
-        runs = RunHistory(gh_json, target).since(since)
-        return route(runs, head, target.branch,
+        runs = RunHistory(gh_json, target).since(now - COVERED_BASE_LOOKBACK)
+        return route(Snapshot(now, runs, head), target.branch,
                      lambda base, tip: gh_json(f"repos/{target.repository}/compare/{base}...{tip}"))
     except DispatchError as exc:
         print(f"::warning::cannot read the routing evidence ({exc}); dispatching the full matrix", file=sys.stderr)

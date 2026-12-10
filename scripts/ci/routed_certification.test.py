@@ -27,10 +27,10 @@ def full_run(**overrides) -> dict:
 
 
 class FakeGitHub:
-    def __init__(self, run: dict, files: list[dict], jobs: list[dict], status: str = "ahead") -> None:
+    def __init__(self, run: dict, files: list[dict], jobs: list[dict]) -> None:
         self.answers = {
             f"repos/{REPOSITORY}/actions/runs/{INHERITED_RUN}": run,
-            f"repos/{REPOSITORY}/compare/{BASE}...{HEAD}": {"status": status, "files": files},
+            f"repos/{REPOSITORY}/compare/{BASE}...{HEAD}": {"status": "ahead", "files": files},
         }
         self.jobs = jobs
 

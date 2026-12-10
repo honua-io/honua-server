@@ -3996,4 +3996,6 @@ jobs:
           name: routed-certification-receipt
           path: ${{ runner.temp }}/receipt/routed-certification-receipt.json
           if-no-files-found: error
+          # A rerun attempt writes its own receipt; the selector reads the newest.
+          overwrite: true
           retention-days: 90
