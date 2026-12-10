@@ -60,14 +60,16 @@ class ClientCompatBootstrapTests(unittest.TestCase):
         self.assertIn("(10, 'WFS-T Insert Scratch'", base)
 
     def test_producer_failure_is_red_after_evidence_upload(self):
-        workflow = (ROOT / ".github/workflows/client-interop-nightly.yml").read_text(encoding="utf-8")
-        upload = workflow.index("- name: Upload lane evidence")
-        failure = workflow.index("- name: Fail failed lane after preserving evidence")
+        lanes = (ROOT / ".github/workflows/client-lanes.yml").read_text(encoding="utf-8")
+        upload = lanes.index("- name: Upload lane evidence")
+        failure = lanes.index("- name: Fail a failed lane after preserving evidence")
         self.assertLess(upload, failure)
-        self.assertIn("exit 1", workflow[failure:workflow.index("  baseline-diff:")])
-        self.assertIn("always() && needs.prepare.result == 'success'", workflow)
-        self.assertIn("--strict", workflow)
-        self.assertNotIn("logs --no-color --tail=", workflow)
+        self.assertIn("if: always()", lanes[upload:failure])
+        self.assertIn("exit 1", lanes[failure:lanes.index("  verdict:")])
+        self.assertIn("--strict", lanes)
+        self.assertNotIn("logs --no-color --tail=", lanes)
+        nightly = (ROOT / ".github/workflows/client-interop-nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("uses: ./.github/workflows/client-lanes.yml", nightly)
         multidim = (ROOT / ".github/workflows/multidim-raster-fixture.yml").read_text(encoding="utf-8")
         self.assertNotIn("logs --no-color --tail=", multidim)
 
