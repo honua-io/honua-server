@@ -100,7 +100,7 @@ public sealed class GeoServicesRestClientSecurityTests
         var client = CreateClient(handler, (_, _) => Task.FromResult(new[] { IPAddress.Parse("93.184.216.34") }));
         var credentials = new GeoservicesCredentialDescriptor
         {
-            Mode = GeoservicesAuthenticationModes.ArcGisToken,
+            Mode = GeoservicesAuthenticationModes.GeneratedToken,
             Username = "gis-editor",
             Password = "secret-pass",
             Referer = "https://console.example.com"
@@ -162,7 +162,7 @@ public sealed class GeoServicesRestClientSecurityTests
                 CancellationToken.None,
                 new GeoservicesCredentialDescriptor
                 {
-                    Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                    Mode = GeoservicesAuthenticationModes.GeneratedToken,
                     Username = "gis-editor",
                     Password = "secret-pass",
                     TokenUrl = "https://internal.example.com/tokens/generateToken"

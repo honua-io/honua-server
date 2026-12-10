@@ -36,7 +36,7 @@ internal sealed class ProjectedCatalogDiscoveryRegistryStore(
 
     public async Task<CatalogEndpointDetail?> GetEndpointAsync(string environmentId, string endpointKey, CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(endpointKey, CatalogDialects.Esri, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(endpointKey, CatalogDialects.GeoServices, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -58,7 +58,7 @@ internal sealed class ProjectedCatalogDiscoveryRegistryStore(
 
     public async Task<CatalogItem?> GetItemAsync(string environmentId, string endpointKey, string itemId, CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(endpointKey, CatalogDialects.Esri, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(endpointKey, CatalogDialects.GeoServices, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -133,9 +133,9 @@ internal sealed class ProjectedCatalogDiscoveryRegistryStore(
 
     private static CatalogEndpoint Endpoint(EnvironmentProjection projection) => new()
     {
-        Key = CatalogDialects.Esri,
+        Key = CatalogDialects.GeoServices,
         Title = "GeoServices catalog",
-        Dialect = CatalogDialects.Esri,
+        Dialect = CatalogDialects.GeoServices,
         Enabled = true,
         AutoDefault = true,
         Url = projection.BaseUrl + "/rest/services",

@@ -67,7 +67,7 @@ public partial class GeoservicesImportEndpointTests
         await _hostFixture.Postgres.DataSource.ClearJobSubstrateAsync();
         await isolatedFixture.InitializeAsync();
 
-        var credentials = new { Mode = GeoservicesAuthenticationModes.ArcGisToken, Username = "console-user", Password = inlinePassword, TokenUrl = customTokenUrl };
+        var credentials = new { Mode = GeoservicesAuthenticationModes.GeneratedToken, Username = "console-user", Password = inlinePassword, TokenUrl = customTokenUrl };
         var jobId = await StartProtectedImportAsync(isolatedFixture.Client, new("test_geoservices_arcgis_token", credentials, inlinePassword));
 
         var requestPayload = (await isolatedFixture.Services.GetRequiredService<IExecutionJobStore>().GetAsync(jobId))!
@@ -81,7 +81,7 @@ public partial class GeoservicesImportEndpointTests
         JobStatusMatches(completed.RootElement.GetProperty("status"), GeoservicesImportStatus.Completed).Should().BeTrue();
 
         var importRequest = isolatedImportService.ImportRequests.Should().ContainSingle().Subject;
-        importRequest.Credentials!.Mode.Should().Be(GeoservicesAuthenticationModes.ArcGisToken);
+        importRequest.Credentials!.Mode.Should().Be(GeoservicesAuthenticationModes.GeneratedToken);
         importRequest.Credentials.Username.Should().Be("console-user");
         importRequest.Credentials.Password.Should().Be(inlinePassword);
         importRequest.Credentials.TokenUrl.Should().Be(customTokenUrl);
@@ -101,7 +101,7 @@ public partial class GeoservicesImportEndpointTests
                 TableName = "test_private_token_url",
                 Credentials = new
                 {
-                    Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                    Mode = GeoservicesAuthenticationModes.GeneratedToken,
                     Username = "editor",
                     Password = "secret",
                     TokenUrl = "https://127.0.0.1/arcgis/tokens/generateToken"

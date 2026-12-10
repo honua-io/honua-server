@@ -6,8 +6,8 @@ import {
   waitForMapIdle,
 } from './support/map-harness.js';
 
-test.describe('Esri client bug-hunt probe', () => {
-  test('esri-leaflet FeatureLayer query returns the seeded Oahu features', async ({ page, staticUrl, config }) => {
+test.describe('GSR identity probe through the Leaflet GSR plugin', () => {
+  test('FeatureLayer query returns the seeded Oahu features', async ({ page, staticUrl, config }) => {
     await initFeatureLayer(page, staticUrl, {
       baseUrl: config.baseUrl,
       serviceId: 'admin_sample',
@@ -35,7 +35,7 @@ test.describe('Esri client bug-hunt probe', () => {
     expect(result.names).toContain('Honolulu Operations Center');
   });
 
-  test('esri-leaflet DynamicMapLayer identify returns a FeatureCollection', async ({ page, staticUrl, config }) => {
+  test('DynamicMapLayer identify returns a FeatureCollection', async ({ page, staticUrl, config }) => {
     await initDynamicMapLayer(page, staticUrl, {
       baseUrl: config.baseUrl,
       serviceId: 'admin_sample',

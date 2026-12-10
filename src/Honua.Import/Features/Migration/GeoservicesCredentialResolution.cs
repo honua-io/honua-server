@@ -117,7 +117,7 @@ internal static class GeoservicesCredentialResolution
                 return ValidateTokenModeRequirements(credentials, policy);
 
             case GeoservicesAuthenticationModes.Basic:
-            case GeoservicesAuthenticationModes.ArcGisToken:
+            case GeoservicesAuthenticationModes.GeneratedToken:
                 return ValidatePasswordModeRequirements(credentials, mode, policy);
 
             case GeoservicesAuthenticationModes.Anonymous:
@@ -154,7 +154,7 @@ internal static class GeoservicesCredentialResolution
         string mode,
         CredentialValidationPolicy policy)
     {
-        var label = mode == GeoservicesAuthenticationModes.ArcGisToken ? "ArcGIS token" : "Basic";
+        var label = mode == GeoservicesAuthenticationModes.GeneratedToken ? "ArcGIS token" : "Basic";
         if (string.IsNullOrWhiteSpace(credentials.Username))
         {
             return $"{label} GeoServices credentials require username.";

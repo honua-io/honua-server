@@ -26,7 +26,7 @@ public sealed class GeoServicesFieldTypeClientContractTests
         advertised.Where(pair => !contract.Contains(pair.GeoServicesType))
             .Select(pair => $"{pair.Type} -> {pair.GeoServicesType}")
             .Should()
-            .BeEmpty("every field type GeoServices advertises must be accepted by the client contract in tests/js/shared/esri-field-types.json");
+            .BeEmpty("every field type GeoServices advertises must be accepted by the client contract in tests/js/shared/gsr-field-types.json");
         contract.Should().Contain(FixedIdentityFieldTypes);
     }
 
@@ -39,7 +39,7 @@ public sealed class GeoServicesFieldTypeClientContractTests
 
     private static HashSet<string> LoadClientContractFieldTypes()
     {
-        var path = RepositoryPaths.Resolve("tests", "js", "shared", "esri-field-types.json");
+        var path = RepositoryPaths.Resolve("tests", "js", "shared", "gsr-field-types.json");
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         return document.RootElement.GetProperty("fieldTypes")
             .EnumerateArray()

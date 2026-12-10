@@ -32,7 +32,7 @@ public static class GeoservicesAuthenticationModes
 
     public const string OAuth = "oauth";
 
-    public const string ArcGisToken = "arcgis-token";
+    public const string GeneratedToken = "arcgis-token";
 
     public const string Denied = "denied";
 
@@ -135,7 +135,7 @@ public sealed record GeoservicesCredentialDescriptor
             GeoservicesAuthenticationModes.Token => GeoservicesAuthenticationModes.Token,
             GeoservicesAuthenticationModes.Basic => GeoservicesAuthenticationModes.Basic,
             GeoservicesAuthenticationModes.OAuth => GeoservicesAuthenticationModes.OAuth,
-            GeoservicesAuthenticationModes.ArcGisToken => GeoservicesAuthenticationModes.ArcGisToken,
+            GeoservicesAuthenticationModes.GeneratedToken => GeoservicesAuthenticationModes.GeneratedToken,
             GeoservicesAuthenticationModes.Denied => GeoservicesAuthenticationModes.Denied,
             GeoservicesAuthenticationModes.ExpiredToken => GeoservicesAuthenticationModes.ExpiredToken,
             GeoservicesAuthenticationModes.AuthRequired => GeoservicesAuthenticationModes.AuthRequired,

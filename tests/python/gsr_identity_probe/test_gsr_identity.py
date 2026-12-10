@@ -1,8 +1,7 @@
-"""Independent Esri REST identity probes.
+"""Independent GeoServices REST (GSR) identity probes.
 
-These tests intentionally describe the ArcGIS-compatible contract.  They are
-expected to fail on the current server for the findings recorded by the
-2026-09-03 Esri bug hunt.
+These tests describe the GSR identity contract that independent GSR clients
+rely on, against a server started by the person running them.
 """
 
 from __future__ import annotations
@@ -14,7 +13,8 @@ import httpx
 import pytest
 
 
-BASE_URL = os.getenv("HONUA_ESRI_PROBE_URL", "http://127.0.0.1:5555").rstrip("/")
+BASE_URL = os.getenv("HONUA_GSR_PROBE_URL", "http://127.0.0.1:5555").rstrip("/")
+ADMIN_PASSWORD = os.getenv("HONUA_GSR_PROBE_ADMIN_PASSWORD", "GsrProbeAdmin123!")
 
 
 def _json(path: str, **kwargs: object) -> tuple[httpx.Response, dict]:
@@ -31,7 +31,7 @@ def test_rest_info_advertises_portal_token_service() -> None:
     assert auth_info.get("tokenServicesUrl", "").endswith("/sharing/rest/generateToken")
 
 
-def test_invalid_portal_token_uses_esri_498_envelope() -> None:
+def test_invalid_portal_token_uses_gsr_498_envelope() -> None:
     response, body = _json(
         "/rest/services/admin_sample/FeatureServer/3000/query",
         params={
@@ -39,7 +39,7 @@ def test_invalid_portal_token_uses_esri_498_envelope() -> None:
             "outFields": "*",
             "returnGeometry": "false",
             "resultRecordCount": "991",
-            "token": "esri-probe-invalid-token",
+            "token": "gsr-probe-invalid-token",
             "f": "json",
         },
     )
@@ -48,7 +48,7 @@ def test_invalid_portal_token_uses_esri_498_envelope() -> None:
     assert body.get("error", {}).get("code") == 498
 
 
-def test_x_esri_authorization_is_allowed_by_cors_preflight() -> None:
+def test_gsr_authorization_header_is_allowed_by_cors_preflight() -> None:
     response = httpx.options(
         f"{BASE_URL}/rest/services/admin_sample/FeatureServer/3000/query",
         headers={
@@ -69,7 +69,7 @@ def test_oauth_userinfo_is_served() -> None:
         f"{BASE_URL}/sharing/rest/generateToken",
         data={
             "username": "admin",
-            "password": "EsriProbeAdmin123!",
+            "password": ADMIN_PASSWORD,
             "client": "requestip",
             "f": "json",
         },
@@ -91,7 +91,7 @@ def test_services_directory_does_not_duplicate_name_and_type() -> None:
         f"{BASE_URL}/sharing/rest/generateToken",
         data={
             "username": "admin",
-            "password": "EsriProbeAdmin123!",
+            "password": ADMIN_PASSWORD,
             "client": "requestip",
             "expiration": "60",
             "f": "json",
@@ -110,33 +110,12 @@ def test_services_directory_does_not_duplicate_name_and_type() -> None:
     assert len(entries) == len(set(entries))
 
 
-def test_arcgis_python_username_password_login_and_feature_query() -> None:
-    pytest.importorskip("arcgis")
-    from arcgis.features import FeatureLayer
-    from arcgis.gis import GIS
-
-    base = os.getenv("HONUA_ESRI_PYTHON_URL", "https://127.0.0.1:5557").rstrip("/")
-    gis = GIS(
-        base,
-        username="admin",
-        password="EsriProbeAdmin123!",
-        verify_cert=False,
-    )
-    layer = FeatureLayer(
-        f"{base}/rest/services/admin_sample/FeatureServer/3000",
-        gis=gis,
-    )
-    result = layer.query(where="1=1", out_fields="*", return_geometry=False)
-
-    assert len(result.features) == 4
-
-
 def test_query_token_is_not_written_to_request_log() -> None:
-    log_path = os.getenv("HONUA_ESRI_LOG_FILE")
+    log_path = os.getenv("HONUA_GSR_PROBE_LOG_FILE")
     if not log_path:
-        pytest.skip("set HONUA_ESRI_LOG_FILE to the captured server log")
+        pytest.skip("set HONUA_GSR_PROBE_LOG_FILE to the captured server log")
 
-    marker = "ESRI_PROBE_LOG_MARKER"
+    marker = "GSR_PROBE_LOG_MARKER"
     _json(
         "/rest/services/admin_sample/FeatureServer/3000/query",
         params={

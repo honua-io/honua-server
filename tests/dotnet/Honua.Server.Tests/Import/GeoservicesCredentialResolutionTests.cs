@@ -190,7 +190,7 @@ public sealed class GeoservicesCredentialResolutionTests
         var error = GeoservicesCredentialResolution.ValidateQueuedCredentialRequest(
             new GeoservicesCredentialDescriptor
             {
-                Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                Mode = GeoservicesAuthenticationModes.GeneratedToken,
                 Username = "editor",
                 Password = "inline-password"
             },
@@ -241,7 +241,7 @@ public sealed class GeoservicesCredentialResolutionTests
         var protectedCredentials = GeoservicesCredentialResolution.ProtectInlineSecretsForJob(
             new GeoservicesCredentialDescriptor
             {
-                Mode = GeoservicesAuthenticationModes.ArcGisToken,
+                Mode = GeoservicesAuthenticationModes.GeneratedToken,
                 Username = "alice",
                 Password = "super-secret-password"
             },
