@@ -24,11 +24,7 @@ function ogcMapUrl(): string {
 test.describe('Cesium OGC API Maps', () => {
   test('[CERT-CONN-01] OGC API Maps endpoint returns PNG image bytes', async ({ request }) => {
     const response = await request.get(ogcMapUrl());
-    test.skip(
-      response.status() === 404,
-      'OGC API Maps endpoint not configured for browser_compat layer; CONN cannot be substantiated.',
-    );
-    expect(response.status()).toBe(200);
+    expect(response.status(), 'OGC API Maps image for the browser_compat layer').toBe(200);
     expect(response.headers()['content-type'] ?? '').toContain('image/png');
     const body = await response.body();
     // PNG signature: 89 50 4E 47 0D 0A 1A 0A
@@ -37,7 +33,7 @@ test.describe('Cesium OGC API Maps', () => {
 
   test('[CERT-RNDR-01] SingleTileImageryProvider mounts an OGC Maps image when raster data is available', async ({ page, request }) => {
     const probe = await request.get(ogcMapUrl());
-    test.skip(probe.status() !== 200, 'OGC API Maps raster fixture is not available for the browser_compat layer.');
+    expect(probe.status(), 'OGC API Maps raster fixture for the browser_compat layer').toBe(200);
 
     const observer = await observeImageryRequests(page, '**/ogc/maps/**');
 

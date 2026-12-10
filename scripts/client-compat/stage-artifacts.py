@@ -8,12 +8,10 @@ import shutil
 import sys
 from pathlib import Path
 
-LANES = {
-    "gdal": "cli", "pyqgis": "desktop-qgis", "openlayers": "js",
-    "cesium": "js-cesium", "geoservices-rest-stub": "geoservices-rest-stub",
-    "geopandas": "py-geopandas", "owslib": "py-owslib", "duckdb": "duckdb",
-    "r-sf": "r-sf", "pystac": "py-pystac", "rustgis": "desktop-rustgis",
-}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from client_lanes import client_lane_of, load_lanes  # noqa: E402
+
+LANES = client_lane_of(load_lanes())
 ARTIFACT_MARKER = "evidence-client-compat-"
 REQUIRED_STUB_PROTOCOLS = {
     "geocode-server", "geometry-service", "image-server", "geoservices-root",

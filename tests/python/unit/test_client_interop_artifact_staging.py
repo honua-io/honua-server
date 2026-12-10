@@ -259,17 +259,20 @@ class SingleArtifactLayoutTests(unittest.TestCase):
             self.assertNotEqual(0, check.returncode)
             self.assertIn("does not match", check.stderr)
 
-    def test_lane_aliases_match_authoritative_workflow_selection(self) -> None:
+    def test_staging_and_workflows_take_lanes_from_the_manifest(self) -> None:
         spec = importlib.util.spec_from_file_location("staging", SCRIPT.with_suffix(".py"))
         assert spec and spec.loader
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        workflow = (ROOT / ".github/workflows/client-interop-nightly.yml").read_text()
-        mappings = dict(re.findall(r'\[([\w-]+)\]="([\w-]+)"', workflow))
-        self.assertEqual(mappings, module.LANES)
-        self.assertIn('EXPECTED_LANES: ${{ join(fromJSON(needs.prepare.outputs.lanes), \',\') }}', workflow)
-        self.assertIn('artifacts/client-interop "$EXPECTED_LANES"', workflow)
-
+        manifest = json.loads((ROOT / "docker/client-compat/lanes.json").read_text())["lanes"]
+        self.assertEqual({lane: entry["client_lane"] for lane, entry in manifest.items()}, module.LANES)
+        nightly = (ROOT / ".github/workflows/client-interop-nightly.yml").read_text()
+        self.assertIn("python3 scripts/client-compat/client_lanes.py matrix", nightly)
+        self.assertIn("uses: ./.github/workflows/client-lanes.yml", nightly)
+        lanes = (ROOT / ".github/workflows/client-lanes.yml").read_text()
+        self.assertIn('LANES: ${{ join(fromJSON(inputs.lanes), \',\') }}', lanes)
+        self.assertIn('artifacts/client-interop "$LANES"', lanes)
+        self.assertIsNone(re.search(r'\[[\w-]+\]="[\w-]+"', nightly + lanes))
 
 if __name__ == "__main__":
     unittest.main()

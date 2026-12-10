@@ -1954,8 +1954,9 @@
         {
           "proofClass": "tool-interoperability",
           "proofMechanism": "Esri Leaflet 3.x Playwright browser suite proving FeatureServer consumption through leaflet + esri-leaflet + esri-leaflet-renderers",
-          "executionLane": "ci:esri-leaflet-browser-tests",
+          "executionLane": "nightly:client-interop-nightly",
           "evidenceLocations": [
+            ".github/workflows/client-interop-nightly.yml",
             "tests/js-browser/leaflet-client/feature-layer-load.spec.ts",
             "tests/js-browser/leaflet-client/support/cert-reporter.ts",
             "tests/js-browser/playwright.config.ts"
@@ -2188,8 +2189,9 @@
         {
           "proofClass": "tool-interoperability",
           "proofMechanism": "Esri Leaflet 3.x Playwright browser suite proving MapServer consumption through leaflet + esri-leaflet DynamicMapLayer",
-          "executionLane": "ci:esri-leaflet-browser-tests",
+          "executionLane": "nightly:client-interop-nightly",
           "evidenceLocations": [
+            ".github/workflows/client-interop-nightly.yml",
             "tests/js-browser/leaflet-client/dynamic-map-layer.spec.ts",
             "tests/js-browser/leaflet-client/support/cert-reporter.ts",
             "tests/js-browser/playwright.config.ts"

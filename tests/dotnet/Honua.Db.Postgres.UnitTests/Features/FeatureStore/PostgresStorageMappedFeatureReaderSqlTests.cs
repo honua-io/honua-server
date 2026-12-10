@@ -796,6 +796,35 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         sql.Should().Contain(", 3857)");
     }
 
+    [UnitTest]
+    public void BuildRawPointSelect_PointPage_GuardsWithPointOrdinatesOnly()
+    {
+        var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000 });
+
+        sql.Should().Contain($"CASE WHEN GeometryType(\"geom\"::geometry) = 'POINT' THEN ST_X({FiniteGeometrySql.NullIfNonFinitePoint("\"geom\"::geometry")})",
+            "ST_X refuses any shape but a point, so the point guard runs only after the type check");
+        sql.Should().NotContain("ST_3DPerimeter", "its planner cost moves a page of points onto a parallel plan");
+        sql.Should().NotContain("ST_Centroid");
+    }
+
+    [UnitTest]
+    public void BuildRawPointSelect_GeographicStorageToProjectedOutput_ChecksRangeBeforeTransform()
+    {
+        var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000, OutputSrid = 32604 }, storageSrid: 4326);
+
+        sql.Should().Contain($"ST_Transform({FiniteGeometrySql.NullIfNonFinitePointOrOutsideGeographicRange("\"geom\"::geometry")}, 32604)");
+        sql.Should().NotContain("ST_3DPerimeter");
+    }
+
+    private static string BuildRawPointSelect(FeatureQuery query, int? storageSrid = null)
+    {
+        var reader = CreateReader(CreateResource(), storageSrid: storageSrid);
+        return typeof(PostgresStorageMappedFeatureReader)
+            .GetMethod("BuildRawPointSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(reader, [query, false])!
+            .ToString()!;
+    }
+
     private static string BuildFeatureSelect(FeatureQuery query, int? storageSrid = null)
     {
         var reader = CreateReader(CreateResource(), storageSrid: storageSrid);

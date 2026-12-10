@@ -7,6 +7,12 @@ GDAL/OGR interoperability test fixtures.
 Provides skip logic, connection-string helpers, a subprocess wrapper,
 and a session-scoped evidence collector that writes a structured JSON
 report at session teardown.
+
+Cases that read the docker/client-compat seed (the GeoServices services, the
+seeded WCS coverage, the ImageServer raster and the published COG) run in the
+Docker GDAL lane, which sets HONUA_BASE_URL. The in-process chain has no such
+seed, so it deselects them instead of letting them skip; in the Docker lane a
+missing seed fails them.
 """
 
 from __future__ import annotations
@@ -317,6 +323,23 @@ def _write_evidence_report():
     _evidence.write_report(report_path)
 
 
+GDAL_TESTS_DIR = Path(__file__).resolve().parent
+CLIENT_SEED_FIXTURES = {"geoservices_service"}
+
+
+def needs_client_seed(item: pytest.Item) -> bool:
+    return item.get_closest_marker("client_seed") is not None or bool(CLIENT_SEED_FIXTURES & set(item.fixturenames))
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if os.getenv("HONUA_BASE_URL"):
+        return
+    deselected = [item for item in items if GDAL_TESTS_DIR in item.path.parents and needs_client_seed(item)]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = [item for item in items if item not in deselected]
+
+
 # ============================================================================
 # Hook: record failures and skips in the evidence collector
 # ============================================================================
@@ -424,12 +447,11 @@ def geoservices_service() -> str:
     """Seeded GeoServices service for the FeatureServer and MapServer cases.
 
     The docker/client-compat lane sets ``HONUA_GDAL_GEOSERVICES_SERVICE`` to the
-    ``browser_compat`` seed (tests/seed/browser-compat.yaml). The in-process
-    chain has no such seed, so these cases skip there.
+    ``browser_compat`` seed (tests/seed/browser-compat.yaml).
     """
     service = os.getenv("HONUA_GDAL_GEOSERVICES_SERVICE")
     if not service:
-        pytest.skip("HONUA_GDAL_GEOSERVICES_SERVICE is not set (docker/client-compat lane only)")
+        pytest.fail("HONUA_GDAL_GEOSERVICES_SERVICE is not set; the client compatibility seed is missing")
     return service
 
 

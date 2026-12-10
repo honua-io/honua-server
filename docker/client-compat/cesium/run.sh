@@ -18,8 +18,9 @@ mkdir -p /output
 
 pushd tests/js-browser/cesium >/dev/null
 npm install --no-audit --no-fund --prefer-offline
+status=0
 HONUA_BASE_URL="${HONUA_BASE_URL}" \
-    npx playwright test --config playwright.config.ts || true
+    npx playwright test --config playwright.config.ts || status=$?
 popd >/dev/null
 
 shopt -s nullglob
@@ -27,4 +28,5 @@ for f in tests/js-browser/test-results/*-js-cesium-*.cert.json; do
     cp "$f" /output/
 done
 
-echo "Cesium lane complete; output written to /output."
+echo "Cesium lane complete (playwright exit ${status}); output written to /output."
+exit "${status}"

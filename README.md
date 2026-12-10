@@ -78,7 +78,7 @@ Every published layer is reachable through every protocol its service enables. T
 | OGC API Records | `/ogc/records` | Catalog / metadata search clients |
 | OGC API Environmental Data Retrieval (EDR) **(Preview; experimental opt-in)** | `/edr` | Environmental and scientific data clients |
 | OGC API Styles | `/ogc/styles` | Style-aware map clients |
-| OGC SensorThings v1.1 **(Preview; experimental opt-in)** | `/sta/v1.1` | IoT / observations clients |
+| OGC SensorThings API, CITE-tested against the 1.0 suite (`ets-sta10`; see [CITE status](docs/cite-status.md)) **(Preview; experimental opt-in)** | `/sta/v1.1` | IoT / observations clients |
 | WMS 1.3 / 1.1.1 | `/ogc/services/{id}/wms`, `/rest/services/{id}/MapServer/WMS` | QGIS, legacy OGC clients |
 | WFS 2.0 / 1.1.0 / 1.0.0 | `/wfs` | QGIS, GDAL/OGR, legacy stacks |
 | WCS 2.0.1 | `/ogc/services/{id}/wcs`, `/ogc/wcs/{id}` ([client-specific alias](docs/reference/compatibility/clients.md)), `/rest/services/{id}/ImageServer/WCS` | Science, elevation, coverage clients |

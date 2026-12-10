@@ -1,0 +1,115 @@
+{
+  "contract": "honua.client-compat-lanes/v1",
+  "_comment": "Every Docker client lane in compose.yml. The Real-Client Interop Matrix nightly runs all of them; the pull request lanes run those named by the `client_lanes` of the protocol shards a change selects in .github/ci-shards.json. client_lane is the lane identity the lane writes into its .cert.json envelopes. skip_allowance is the recorded number of skipped cases across a lane's envelopes; diff-baselines.py fails the lane when a run skips more. Lower an allowance when a lane stops skipping; never raise one to pass a run. paths are the lane's own sources and shared_paths those of every lane: a pull request that changes them runs the affected lanes, so a lane change is proven by the lane itself.",
+  "lanes": {
+    "gdal": {
+      "client_lane": "cli",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/gdal/",
+        "tests/python/gdal_ogr/",
+        "scripts/client-compat/convert-gdal-results.py"
+      ]
+    },
+    "pyqgis": {
+      "client_lane": "desktop-qgis",
+      "skip_allowance": 7,
+      "paths": [
+        "docker/client-compat/pyqgis/",
+        "tests/python/pyqgis/"
+      ]
+    },
+    "openlayers": {
+      "client_lane": "js",
+      "skip_allowance": 44,
+      "paths": [
+        "docker/client-compat/openlayers/",
+        "tests/js/openlayers/",
+        "tests/js-browser/maplibre/"
+      ]
+    },
+    "leaflet-gsr": {
+      "client_lane": "js-leaflet-gsr",
+      "skip_allowance": 17,
+      "paths": [
+        "docker/client-compat/leaflet-gsr/",
+        "tests/js-browser/leaflet-client/",
+        "tests/js-browser/package.json",
+        "tests/js-browser/package-lock.json",
+        "tests/js-browser/playwright.config.ts"
+      ]
+    },
+    "cesium": {
+      "client_lane": "js-cesium",
+      "skip_allowance": 20,
+      "paths": [
+        "docker/client-compat/cesium/",
+        "tests/js-browser/cesium/"
+      ]
+    },
+    "geoservices-rest-stub": {
+      "client_lane": "geoservices-rest-stub",
+      "skip_allowance": 18,
+      "paths": [
+        "docker/client-compat/geoservices-rest-stub/"
+      ]
+    },
+    "geopandas": {
+      "client_lane": "py-geopandas",
+      "skip_allowance": 1,
+      "paths": [
+        "docker/client-compat/geopandas/",
+        "tests/python/geopandas_client/"
+      ]
+    },
+    "owslib": {
+      "client_lane": "py-owslib",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/owslib/",
+        "tests/python/owslib_client/"
+      ]
+    },
+    "duckdb": {
+      "client_lane": "duckdb",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/duckdb/",
+        "tests/python/duckdb_client/"
+      ]
+    },
+    "r-sf": {
+      "client_lane": "r-sf",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/r-sf/"
+      ]
+    },
+    "pystac": {
+      "client_lane": "py-pystac",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/pystac/",
+        "tests/python/stac_client/"
+      ]
+    },
+    "rustgis": {
+      "client_lane": "desktop-rustgis",
+      "skip_allowance": 0,
+      "paths": [
+        "docker/client-compat/rustgis/",
+        "tests/python/rustgis_client/"
+      ]
+    }
+  },
+  "shared_paths": [
+    "docker/client-compat/compose.yml",
+    "docker/client-compat/lanes.json",
+    "docker/client-compat/seed/",
+    "scripts/client-compat/",
+    "tests/seed/",
+    "tests/python/shared/",
+    ".github/workflows/client-lanes.yml",
+    ".github/workflows/protocol-client-lanes.yml"
+  ]
+}
