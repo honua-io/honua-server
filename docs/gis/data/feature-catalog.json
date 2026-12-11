@@ -1935,7 +1935,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordToken_AllowedOrigin_IssuesUsableBearerWithoutCookies",
-        "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BGrpcBrowserSessions.GetSession_InvalidApiKeyWithSessionCookie_PreservesBrowserSession",
+        "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BGrpcBrowserSessions.GetSession_InvalidApiKeyWithSessionCookie_Returns401AndKeepsBrowserSession",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BGrpcBrowserSessions.GetSession_ValidApiKeyWithSessionCookie_IsAuthenticated",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests.AdminOidcSession_RefreshesWithIdpAfterIdTokenExpiry_AndEndsWhenAccountIsDisabled",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests.GetSession_AfterTokenExchange_ReturnsProjectedClaimsWithoutTokens",
@@ -8809,6 +8809,7 @@
         "Honua.Server.Tests.HealthEndpointsTests.LivenessProbe_Always_Returns200AndHealthy",
         "Honua.Server.Tests.HealthEndpointsTests.LivenessProbe_ResponseTime_IsUnder200Ms",
         "Honua.Server.Tests.Infrastructure.Authentication.ApiKeyAuthenticationTests.HealthEndpoint_NoAuth_AlwaysAccessible",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.HealthEndpoint_OidcEnabled_StillAccessible",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.InvalidCapability_IsRejectedBeforeDataAndNeverFallsBackToAdmin",
@@ -8829,6 +8830,7 @@
         "Honua.Server.Tests.Startup.SettingsDocumentCompositionTests.Program_WithUnreadableSettingsDocument_RefusesToStart"
       ],
       "security_tests": [
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.InvalidCapability_IsRejectedBeforeDataAndNeverFallsBackToAdmin"
       ],
       "proof_ledger_surface": "platform-http",
@@ -10088,11 +10090,26 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCql2SpatialClassTests.GetConformance_DeclaresMeterDistanceVendorClass",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesEnhancementsTests.GetConformance_AdvertisesOnlyEvidenceBackedFeaturesClasses",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesEnhancementsTests.GetConformance_DoesNotAdvertiseGmlSf0",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoute_RejectedKeyInAuthorizationHeader_Returns401",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RepeatedApiKeyHeader_IsRefusedWhicheverValueComesFirst",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RestrictedKeyOrMissingSetup_AnswerLikeAnUnknownKey",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_KeyLikeOrConflictingValues_AreRefusedNotAnonymous",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetConformance_ReturnsCacheHeaders",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetConformance_ReturnsValidConformanceDeclarationWithRequiredClasses",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetMetadata_WithCredentials_DoesNotPermitStorage"
       ],
-      "security_tests": [],
+      "security_tests": [
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoute_RejectedKeyInAuthorizationHeader_Returns401",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RepeatedApiKeyHeader_IsRefusedWhicheverValueComesFirst",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RestrictedKeyOrMissingSetup_AnswerLikeAnUnknownKey",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_KeyLikeOrConflictingValues_AreRefusedNotAnonymous",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous"
+      ],
       "proof_ledger_surface": "ogc-api-features",
       "maturity": "implemented",
       "capability": "serve.ogc-api-features"
@@ -11451,10 +11468,14 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_UsesSameRbacFilteredEntriesAsRestDirectory",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous",
         "Honua.Server.Tests.Infrastructure.Middleware.HeadMethodEndpointTests.Head_GeoServicesCatalog_MatchesGetStatusWithEmptyBodyAndContentLength"
       ],
       "security_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
+        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous"
       ],
       "proof_ledger_surface": "geoservices-catalog",
       "maturity": "implemented",
@@ -13798,7 +13819,9 @@
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_WithClassBreaksDef_ReturnsClassBreaksRenderer",
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_WithMalformedClassificationDef_DoesNotLeakJsonParserDetails",
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_WithUniqueValueDef_ReturnsUniqueValueRenderer",
+        "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_WithUnknownWhereField_ReturnsBadRequest",
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_WithUnsupportedClassificationType_ReturnsBadRequest",
+        "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_WithWhere_ClassifiesOnlyMatchingFeatures",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.GenerateRenderer_HiddenUniqueValueField_Returns400",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.GenerateRenderer_VisibleUniqueValueField_StillClassifies",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerWrongKindJsonParameterTests.GenerateRenderer_NonObjectClassificationDef_ReturnsBadRequest",
@@ -14056,8 +14079,8 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_InvalidCoordinateEpoch_ReturnsClientError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithDatumTransformationNotApplicableToReprojection_ReturnsExplicitError",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithGeoJsonFormat_LargeResultSet_UsesStreamingAndReturnsWgs84",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithGeoJsonFormat_NonWgs84OutSr_ReturnsWgs84Coordinates",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithGeoJsonFormat_OnProjectedLayer_ReturnsWgs84Coordinates",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithGeoJsonFormat_RejectsNonWgs84OutSr",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithInSrOutSr_TransformsSpatialFilterAndOutput",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithReprojectionAndNoDatumTransformation_AppliesDefault_Returns200",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerSpatialReferenceTests.Query_WithReturnCentroidOnPolygonLayer_ReturnsCentroidWithoutGeometry",
@@ -15870,6 +15893,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithMalformedLayersDelimiter_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithMalformedSizePair_ReturnsBadRequest",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithMalformedTime_DoesNotLeakInputOrParserDetails",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithMaxFirstYBbox_RendersTheOrderedEnvelope",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithPaddedGeographicEnvelope_ReturnsRequestedImage",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithProjectedBbox_In3857_ReturnsImageJson",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerExportEndpointTests.MapServer_Export_WithSizeExceedingAdvertisedMaximum_ReturnsBadRequest",
@@ -16586,6 +16610,7 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerEndpointTests.VectorTileServer_StyleResource_RootJson_ReturnsGlStyle",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerEndpointTests.VectorTileServer_StyleResource_SpriteOrGlyph_ReturnsNotFound",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerGenerationAddressedTileTests.AdvertisedTileUrls_AfterAnEdit_MoveToTheNewGeneration",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_TwoLayerService_TileAndStyleCarryEveryLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerResourceSharedCacheTests.PublicService_AnonymousRequest_IsSharedWithACdnLifetime",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerResourceSharedCacheTests.SecuredService_AnonymousStyleRequest_IsRefusedAndNeverShared",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerStyleZoomTests.RootStyle_ConfiguredTileLimits_NarrowsEverySource",
@@ -16605,7 +16630,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.DenseLowZoomMvtBudgetEndpointTests.GetTile_DenseZoom0_ReturnsDecodableTileWithinBudget",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ProviderRoutedTileAndH3EndpointTests.VectorTileServer_RootStyleAndTile_UseSameRoutedPrimaryPublication",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.ProviderRoutedTileAndH3EndpointTests.VectorTileServer_RootStyleAndTile_PackEveryRoutedLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.PublicLayerSharedCacheTests.PublicLayer_AnonymousRequest_IsSharedWithACdnLifetime",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.PublicLayerSharedCacheTests.PublicLayer_RequestWithAnyCredential_IsNeverShared",
         "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.PublicLayerSharedCacheTests.SecuredLayer_AnonymousRequest_IsNeverShared",
@@ -16618,10 +16643,10 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AnonymousCallerOnPrivateServiceTile_AnswersUnauthorizedProblem",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AnonymousCallerOnPrivateService_AnswersAuthenticationRequired",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AnonymousCallerWithoutAccessToVectorTileLayer_StyleAndTileUseSameAccessiblePublication",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AuthenticatedCallerWithAccessToVectorTileLayer_StyleAndTileUseVectorTileLayer",
-        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_PrimaryFeatureLayerAndVectorTileLayer_StyleAndTileUseVectorTileLayer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_AuthenticatedCallerWithAccessToEveryLayer_StyleAndTileCarryEveryLayer",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_SignedInCallerOnServiceWithoutLayersTile_AnswersNotFoundProblem",
         "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_SignedInCallerOnServiceWithoutLayers_AnswersNotFound",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer.VectorTileServerPrimaryPublicationTests.VectorTileServer_TwoLayerService_TileAndStyleCarryEveryLayer",
         "Honua.Server.Tests.Features.Protocols.Tiles.VectorTileHiddenFieldTests.ServedTile_OmitsHiddenField"
       ],
       "security_tests": [
@@ -25656,7 +25681,8 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_TenantlessOperatorBearerToolCall_MultiTenant_UsesDefaultTenantAndSucceeds",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_TenantlessOperatorBearerToolCall_UsesDefaultTenantAndSucceeds",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_TenantlessOperatorBearerToolCall_WithoutDefaultTenant_IsDeniedBeforeToolExecution",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_ToolCallAfterSessionApiKeyIsRevoked_EchoesRequestIdInAuthenticationError",
+        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_ToolCallAfterSessionApiKeyIsRevoked_Returns401EchoingRequestId",
+        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_ToolsListWithRevokedOrUnknownApiKey_Returns401NotAnonymousDiscovery",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_WithExpiredBearer_Returns401",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_WithInvalidSignatureBearer_Returns401WithChallengeAndStructuredError",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_WithTokenForDifferentAudience_Returns401",
@@ -28194,6 +28220,7 @@
       "proving_tests": [
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_PostWithClassBreaksDef_ReturnsClassBreaksRenderer",
         "Honua.Server.Tests.FeatureServerEndpointTests.GenerateRenderer_PostWithoutClassificationDef_ReturnsSimpleRenderer",
+        "Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.FeatureServerAnalyticsHiddenFieldTests.GenerateRenderer_WhereNamesHiddenField_Returns400",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_Anonymous_RequiresAuthentication",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_BodyExceedingLimit_Returns413",
         "Honua.Server.Tests.Features.Security.StyleSuggestionSecurityTests.GenerateRenderer_LayerOutsideService_ReturnsNotFound",

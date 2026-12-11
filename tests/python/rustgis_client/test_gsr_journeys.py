@@ -258,10 +258,6 @@ def test_raster_and_tile_services_are_listed_and_drawn(session, raster_endpoint,
         measured["measured_count"] = drawn
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Honua rejects f=geojson with outSR=3857, which the client asks for on MapServer layers.",
-)
 def test_map_service_feature_layer_loads(session, raster_service_root):
     url = f"{raster_service_root}/MapServer"
     layer = add_feature_layer(session, url, "2000")

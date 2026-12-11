@@ -45,12 +45,12 @@ internal static class ODataGeoParquetExport
         var logger = options.Logger;
         var encodingLimits = options.EncodingLimits;
         var objectIdFieldName = resource.FindPrimaryIdField()?.Name ?? FieldNames.ObjectId;
-        var layerSrid = resource.ReadSrid() ?? 4326;
+        var outputSrid = options.OutputSrid ?? resource.ReadSrid() ?? 4326;
         return GeoParquetFeatureWriter.FormatAsGeoParquetStream(result, resource, new GeoParquetStreamEncodingOptions
         {
             ObjectIdFieldName = objectIdFieldName,
             ReturnGeometry = true,
-            OutputSrid = layerSrid,
+            OutputSrid = outputSrid,
             ReturnZ = true,
             ReturnM = false,
             GeometryLimits = geometryLimits,
