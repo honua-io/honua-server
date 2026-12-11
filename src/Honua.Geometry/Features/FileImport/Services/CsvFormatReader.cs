@@ -163,7 +163,7 @@ internal static class CsvFormatReader
         var dataRowNumber = 0;
         var geocodedRows = 0;
 
-        Feature? ProcessRecord(string record)
+        IFeature? ProcessRecord(string record)
         {
             var quotedFields = new HashSet<int>();
             var fields = ParseCsvRecord(record, delimiter, quotedFields);
@@ -188,11 +188,30 @@ internal static class CsvFormatReader
             }
 
             dataRowNumber++;
-            if (fields.Count > headers.Length && fields.Skip(headers.Length).Any(static field => !string.IsNullOrWhiteSpace(field)))
+            var hasExtraValues = fields.Count > headers.Length
+                && fields.Skip(headers.Length).Any(static field => !string.IsNullOrWhiteSpace(field));
+            if (hasExtraValues)
             {
                 diagnostics?.RecordExtraFields();
             }
-            return BuildFeature(headers, fields, quotedFields, mapping, geometryFactory, wktReader, wkbReader, diagnostics);
+
+            var feature = BuildFeature(headers, fields, quotedFields, mapping, geometryFactory, wktReader, wkbReader, diagnostics);
+            if (feature is null)
+            {
+                return null;
+            }
+
+            if (hasExtraValues)
+            {
+                return new RejectedSourceRow(feature.Attributes, ImportRowCategories.UnreadableRow, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"The row has {fields.Count} values but the header has {headers.Length} columns, so its values cannot be matched to columns."));
+            }
+
+            return feature.Geometry is null && !GeocodesAddresses(mapping, options) && HasOnlyBlankGeometryCells(fields, mapping)
+                ? new RejectedSourceRow(feature.Attributes, ImportRowCategories.MissingRequired,
+                    $"The row has no location: its {string.Join(" and ", GeometryCellHeaders(headers, mapping))} cells are empty.")
+                : feature;
         }
 
         async Task ApplyAddressGeocodeAsync(Feature feature)
@@ -237,9 +256,13 @@ internal static class CsvFormatReader
         {
             cancellationToken.ThrowIfCancellationRequested();
             var feature = ProcessRecord(sampleRecord);
+            if (feature is Feature located)
+            {
+                await ApplyAddressGeocodeAsync(located).ConfigureAwait(false);
+            }
+
             if (feature != null)
             {
-                await ApplyAddressGeocodeAsync(feature).ConfigureAwait(false);
                 yield return feature;
             }
         }
@@ -259,9 +282,13 @@ internal static class CsvFormatReader
             }
 
             var feature = ProcessRecord(record);
+            if (feature is Feature located)
+            {
+                await ApplyAddressGeocodeAsync(located).ConfigureAwait(false);
+            }
+
             if (feature != null)
             {
-                await ApplyAddressGeocodeAsync(feature).ConfigureAwait(false);
                 yield return feature;
             }
         }
@@ -309,7 +336,7 @@ internal static class CsvFormatReader
         // attribute so it is never discarded and record the occurrence so the import surfaces
         // a warning. Mirrors GeoParquet's skip/warn behaviour for null geometry.
         // Coordinate columns that failed to parse are restored the same way, including
-        // heuristic lat/lon pairs. Blank cells stay a null geometry with no warning.
+        // heuristic lat/lon pairs.
         var coordinatesUnparseable = geometry == null && HasUnparseableCoordinates(fields, mapping);
         if (geometry == null && (unparseableGeometryValue != null || coordinatesUnparseable))
         {
@@ -515,6 +542,27 @@ internal static class CsvFormatReader
             .Where(index => index < headers.Length)
             .Select(index => headers[index])
             .ToArray();
+
+    private static bool GeocodesAddresses(CsvColumnMapping mapping, CsvImportOptions? options)
+        => mapping.AddressIndex.HasValue && options?.AddressGeocoder is not null;
+
+    // A mapped WKT column or coordinate pair whose cells are all blank: the row has no location to store.
+    private static bool HasOnlyBlankGeometryCells(IReadOnlyList<string> fields, CsvColumnMapping mapping)
+    {
+        var cells = GeometryCellIndexes(mapping);
+        return cells.Length > 0 && Array.TrueForAll(cells, index => string.IsNullOrWhiteSpace(GetField(fields, index)));
+    }
+
+    private static IEnumerable<string> GeometryCellHeaders(string[] headers, CsvColumnMapping mapping)
+        => GeometryCellIndexes(mapping).Where(index => index < headers.Length).Order().Select(index => headers[index]);
+
+    private static int[] GeometryCellIndexes(CsvColumnMapping mapping)
+    {
+        int?[] cells = mapping.LongitudeIndex.HasValue && mapping.LatitudeIndex.HasValue
+            ? [mapping.WktIndex, mapping.LongitudeIndex, mapping.LatitudeIndex]
+            : [mapping.WktIndex];
+        return [.. cells.OfType<int>()];
+    }
 
     private static bool IsGeometrySourceColumn(int index, CsvColumnMapping mapping)
         => mapping.WktIndex == index || mapping.LongitudeIndex == index || mapping.LatitudeIndex == index;
