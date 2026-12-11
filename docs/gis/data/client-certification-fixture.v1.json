@@ -187,7 +187,10 @@
             "layerName": "Browser Points",
             "geometryType": "Point",
             "featureCount": 3,
-            "rasterCount": 1
+            "rasterCount": 1,
+            "rasterValue": 180,
+            "anchorPoint": [-122.4194, 37.7749],
+            "layerExtent": [-122.44, 37.76, -122.4, 37.79]
           },
           {
             "layerId": "2001",

@@ -37,6 +37,11 @@ on:
       - 'scripts/client-compat/compatibility-matrix.config.json'
       - 'tests/python/unit/test_compatibility_matrix.py'
       - 'tests/python/unit/test_generate_capability_matrix.py'
+      - 'scripts/client-compat/generate-fixture-constants.py'
+      - 'docs/gis/data/client-certification-fixture.v1.json'
+      - 'tests/python/shared/canonical_fixture.py'
+      - 'docker/client-compat/r-sf/certification/canonical_fixture.R'
+      - 'tests/js-browser/cesium/support/constants.ts'
       - 'scripts/client-compat/diff-baselines.py'
       - 'scripts/ci/generate-capability-matrix.py'
       - 'scripts/certification/build-client-checklist.py'
@@ -106,6 +111,9 @@ jobs:
 
       - name: Check the public client matrix page against the compatibility matrix
         run: python3 scripts/client-compat/compatibility_matrix.py render --check
+
+      - name: Check the R and Cesium fixture constants against the canonical fixture
+        run: python3 scripts/client-compat/generate-fixture-constants.py --check
 
       - name: Check the compatibility matrix is backed by recent runs
         if: github.event_name == 'schedule'
