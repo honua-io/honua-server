@@ -403,7 +403,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             Column = geometryColumn,
             IsManagedStore = isManagedStore
         };
-        await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
+
+        // One family of a mixed table takes its dimensions from its own rows, read through its view below.
+        var familyView = GeometryFamilyViewFor(validation, requestedOrInferredGeometryType);
+        if (familyView is null)
+        {
+            await ApplySourceDimensionsAsync(request, sourceGeometry, cancellationToken).ConfigureAwait(false);
+        }
 
         // A legacy client may request the single-part spelling for a source that
         // is physically constrained to its multi family. Publish the stored type.
@@ -539,10 +545,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 }
 
                 // One type from a mixed or generic table publishes through its own view, so each type is its own layer.
-                if (!isManagedStore && GeometryFamilyViewFor(validation, requestedOrInferredGeometryType) is { } familyView)
+                if (familyView is not null)
                 {
-                    (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(copyTransaction, familyView, cancellationToken)
+                    (effectiveTable, var familyGeometryType) = await PrepareGeometryFamilyViewAsync(copyTransaction, familyView, cancellationToken)
                         .ConfigureAwait(false);
+                    effectiveGeometryType = isManagedStore ? ManagedCopyGeometryType(familyGeometryType) : familyGeometryType;
                     await ApplySourceDimensionsAsync(request, sourceGeometry with { Table = effectiveTable }, cancellationToken).ConfigureAwait(false);
                 }
 
