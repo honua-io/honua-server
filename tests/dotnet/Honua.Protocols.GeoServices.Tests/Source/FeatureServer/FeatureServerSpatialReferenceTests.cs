@@ -573,8 +573,8 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/applyEdits")]
     public async Task ServiceApplyEdits_WithInSr_ProjectsGeometryIntoLayerSrid()
     {
-        var payload = $$"""
-            [{"id":{{SpatialReferenceTestLayerCatalog.PointLayerId}},"adds":[{"attributes":{"name":"Projected Point"},"geometry":{"x":-122.4194,"y":37.7749}}]}]
+        var payload = $$$"""
+            [{"id":{{{SpatialReferenceTestLayerCatalog.PointLayerId}}},"adds":[{"attributes":{"name":"Projected Point"},"geometry":{"x":-122.4194,"y":37.7749}}]}]
             """;
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         var response = await _fixture.Client.PostAsync(
