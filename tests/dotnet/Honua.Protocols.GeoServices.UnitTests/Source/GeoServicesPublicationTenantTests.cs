@@ -62,10 +62,10 @@ public sealed class GeoServicesPublicationTenantTests
 
     [UnitTheory]
     [Protocol(TestProtocols.VectorTileServer)]
-    [InlineData(null, 1)]
-    [InlineData("tenant-a", 1)]
-    [InlineData("tenant-b", 2)]
-    public async Task VectorTile_PrivatePrimary_SelectsCallerVisibleSource(string? tenantId, int expectedStorageId)
+    [InlineData(null)]
+    [InlineData("tenant-a")]
+    [InlineData("tenant-b")]
+    public async Task VectorTile_PrivatePublication_ReadsOnlyCallerVisibleSources(string? tenantId)
     {
         var tiles = Substitute.For<ITileProvider>();
         tiles.GetMvtTileAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
@@ -80,7 +80,8 @@ public sealed class GeoServicesPublicationTenantTests
 
         context.Response.StatusCode.Should().Be(StatusCodes.Status204NoContent);
         var reads = tiles.ReceivedCalls().Where(call => call.GetMethodInfo().Name == nameof(ITileProvider.GetMvtTileAsync));
-        reads.Should().ContainSingle().Which.GetArguments()[0].Should().Be(expectedStorageId);
+        int[] expected = tenantId == "tenant-b" ? [1, 2] : [1];
+        reads.Select(call => (int)call.GetArguments()[0]!).Should().BeEquivalentTo(expected);
     }
 
     [UnitTheory]

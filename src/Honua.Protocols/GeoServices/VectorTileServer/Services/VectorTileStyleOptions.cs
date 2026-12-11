@@ -18,3 +18,6 @@ internal sealed record VectorTileStyleOptions
     public string? ServiceUrl { get; init; }
     public TileLimits TileLimits { get; init; } = new();
 }
+
+// One service layer in a multi-layer style: its tile layer name, its stored style if any, and its geometry.
+internal sealed record VectorTileStyleLayer(string SourceLayer, string? StoredMapLibreJson, MetadataV2GeometryType GeometryType);
