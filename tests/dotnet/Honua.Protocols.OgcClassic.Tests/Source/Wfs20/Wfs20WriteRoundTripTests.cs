@@ -23,7 +23,7 @@ public sealed class Wfs20WriteRoundTripTests(EditableLayerRoundTrip roundTrip)
 
     public void Dispose() => _client.Dispose();
 
-    private string LocalTypeName => _layer.LayerName.Replace(' ', '_');
+    private string LocalTypeName => EditableLayerRoundTrip.LayerName.Replace(' ', '_');
 
     private string TypeName => $"{_layer.ServiceName}:{LocalTypeName}";
 

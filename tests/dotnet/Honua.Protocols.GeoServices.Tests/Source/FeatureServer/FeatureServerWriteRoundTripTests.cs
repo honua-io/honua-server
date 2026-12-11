@@ -22,6 +22,10 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
 
     public void Dispose() => _client.Dispose();
 
+    private string ServiceUrl => $"/rest/services/{_layer.ServiceName}/FeatureServer";
+
+    private string LayerUrl => $"{ServiceUrl}/{_layer.LayerIndex}";
+
     [IntegrationTest]
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
@@ -29,18 +33,17 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
     [InterfaceOperation(TestProtocols.FeatureServer, "applyEdits")]
     public async Task LayerApplyEdits_InsertUpdateDelete_ReadsBackAndRecordsTheCatalogLayerId()
     {
-        var layerUrl = $"/rest/services/{_layer.ServiceName}/FeatureServer/{_layer.LayerIndex}";
-        var objectIdField = await ObjectIdFieldAsync(layerUrl);
+        var objectIdField = await ObjectIdFieldAsync();
 
-        var objectId = await ApplyLayerEditsAsync(layerUrl, "adds", "addResults", new JsonArray(NewFeature("added")));
-        (await ReadNamesAsync(layerUrl, objectId)).Should().Equal("added");
+        var objectId = await ApplyLayerEditsAsync("adds", "addResults", new JsonArray(NewFeature("added")));
+        (await ReadNamesAsync(objectId)).Should().Equal("added");
 
-        await ApplyLayerEditsAsync(layerUrl, "updates", "updateResults",
+        await ApplyLayerEditsAsync("updates", "updateResults",
             new JsonArray(new JsonObject { ["attributes"] = new JsonObject { [objectIdField] = objectId, ["name"] = "updated" } }));
-        (await ReadNamesAsync(layerUrl, objectId)).Should().Equal("updated");
+        (await ReadNamesAsync(objectId)).Should().Equal("updated");
 
-        await ApplyLayerEditsAsync(layerUrl, "deletes", "deleteResults", objectId.ToString(CultureInfo.InvariantCulture));
-        (await ReadNamesAsync(layerUrl, objectId)).Should().BeEmpty();
+        await ApplyLayerEditsAsync("deletes", "deleteResults", objectId.ToString(CultureInfo.InvariantCulture));
+        (await ReadNamesAsync(objectId)).Should().BeEmpty();
 
         await AssertOutboxCarriesCatalogLayerIdAsync(objectId);
     }
@@ -52,19 +55,17 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
     [InterfaceOperation(TestProtocols.FeatureServer, "applyEdits")]
     public async Task ServiceApplyEdits_InsertUpdateDelete_ReadsBackAndRecordsTheCatalogLayerId()
     {
-        var serviceUrl = $"/rest/services/{_layer.ServiceName}/FeatureServer";
-        var layerUrl = $"{serviceUrl}/{_layer.LayerIndex}";
-        var objectIdField = await ObjectIdFieldAsync(layerUrl);
+        var objectIdField = await ObjectIdFieldAsync();
 
-        var objectId = await ApplyServiceEditsAsync(serviceUrl, "adds", "addResults", new JsonArray(NewFeature("added")));
-        (await ReadNamesAsync(layerUrl, objectId)).Should().Equal("added");
+        var objectId = await ApplyServiceEditsAsync("adds", "addResults", new JsonArray(NewFeature("added")));
+        (await ReadNamesAsync(objectId)).Should().Equal("added");
 
-        await ApplyServiceEditsAsync(serviceUrl, "updates", "updateResults",
+        await ApplyServiceEditsAsync("updates", "updateResults",
             new JsonArray(new JsonObject { ["attributes"] = new JsonObject { [objectIdField] = objectId, ["name"] = "updated" } }));
-        (await ReadNamesAsync(layerUrl, objectId)).Should().Equal("updated");
+        (await ReadNamesAsync(objectId)).Should().Equal("updated");
 
-        await ApplyServiceEditsAsync(serviceUrl, "deletes", "deleteResults", new JsonArray(objectId));
-        (await ReadNamesAsync(layerUrl, objectId)).Should().BeEmpty();
+        await ApplyServiceEditsAsync("deletes", "deleteResults", new JsonArray(objectId));
+        (await ReadNamesAsync(objectId)).Should().BeEmpty();
 
         await AssertOutboxCarriesCatalogLayerIdAsync(objectId);
     }
@@ -82,23 +83,23 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
         ["attributes"] = new JsonObject { ["name"] = name },
     };
 
-    private async Task<string> ObjectIdFieldAsync(string layerUrl)
+    private async Task<string> ObjectIdFieldAsync()
     {
-        using var layer = JsonDocument.Parse(await _client.GetStringAsync($"{layerUrl}?f=json"));
+        using var layer = JsonDocument.Parse(await _client.GetStringAsync($"{LayerUrl}?f=json"));
         return layer.RootElement.GetProperty("objectIdField").GetString()!;
     }
 
-    private async Task<long> ApplyLayerEditsAsync(string layerUrl, string edit, string results, JsonNode value)
+    private async Task<long> ApplyLayerEditsAsync(string edit, string results, JsonNode value)
     {
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["f"] = "json",
             [edit] = value is JsonValue ? value.GetValue<string>() : value.ToJsonString(),
         });
-        return await SucceededObjectIdAsync(await _client.PostAsync($"{layerUrl}/applyEdits", form), results);
+        return await SucceededObjectIdAsync(await _client.PostAsync($"{LayerUrl}/applyEdits", form), results);
     }
 
-    private async Task<long> ApplyServiceEditsAsync(string serviceUrl, string edit, string results, JsonArray value)
+    private async Task<long> ApplyServiceEditsAsync(string edit, string results, JsonArray value)
     {
         var edits = new JsonArray(new JsonObject { ["id"] = _layer.LayerIndex, [edit] = value });
         using var form = new FormUrlEncodedContent(new Dictionary<string, string>
@@ -106,7 +107,7 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
             ["f"] = "json",
             ["edits"] = edits.ToJsonString(),
         });
-        using var response = await _client.PostAsync($"{serviceUrl}/applyEdits", form);
+        using var response = await _client.PostAsync($"{ServiceUrl}/applyEdits", form);
         var payload = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
         using var document = JsonDocument.Parse(payload);
@@ -134,10 +135,10 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
         return result.GetProperty("objectId").GetInt64();
     }
 
-    private async Task<string?[]> ReadNamesAsync(string layerUrl, long objectId)
+    private async Task<string?[]> ReadNamesAsync(long objectId)
     {
         using var query = JsonDocument.Parse(await _client.GetStringAsync(
-            $"{layerUrl}/query?f=json&objectIds={objectId}&outFields=name&returnGeometry=false"));
+            $"{LayerUrl}/query?f=json&objectIds={objectId}&outFields=name&returnGeometry=false"));
         return [.. query.RootElement.GetProperty("features").EnumerateArray()
             .Select(feature => feature.GetProperty("attributes").GetProperty("name").GetString())];
     }

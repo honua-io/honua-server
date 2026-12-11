@@ -19,21 +19,16 @@ using Xunit;
 
 namespace Honua.TestKit.Helpers;
 
-/// <summary>
-/// A managed, editable Layer published through the admin API into a service of its own, so its
-/// service-local index differs from its catalog Layer id the way it does on a real install.
-/// </summary>
-public sealed record PublishedEditableLayer(string ServiceName, int LayerIndex, int CatalogLayerId, string LayerName);
+// Published into a service of its own, so the service-local index differs from the catalog Layer id
+// the way it does on a real install.
+public sealed record PublishedEditableLayer(string ServiceName, int LayerIndex, int CatalogLayerId);
 
-/// <summary>One feature-change outbox row and the change-log row its event joined.</summary>
 public sealed record FeatureChangeOutboxRow(int LayerId, string Operation, int? JoinedChangeLogLayerId);
 
-/// <summary>
-/// Host and catalog for write round-trip tests: every edit protocol writes a feature, reads it back
-/// through the same protocol, and checks the outbox entries it produced.
-/// </summary>
 public sealed class EditableLayerRoundTrip : IAsyncLifetime
 {
+    public const string LayerName = "Round trip points";
+
     private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string _sourceTable = $"write_round_trip_{Guid.NewGuid():N}";
 
@@ -84,7 +79,6 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
         await Host.DisposeAsync();
     }
 
-    /// <summary>Outbox rows for one feature of the published Layer, oldest first.</summary>
     public async Task<IReadOnlyList<FeatureChangeOutboxRow>> ReadOutboxAsync(long objectId)
     {
         await using var connection = await Host.Postgres.GetConnectionAsync();
@@ -117,43 +111,45 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
         var connectionId = await Host.GetTestSecureConnectionIdAsync()
             ?? throw new InvalidOperationException("The fixture's secure connection was not created.");
         var serviceName = $"round_trip_{Guid.NewGuid():N}";
-        var request = new PublishLayerRequest
-        {
-            Schema = "public",
-            Table = _sourceTable,
-            LayerName = "Round trip points",
-            ServiceName = serviceName,
-            GeometryColumn = "geom",
-            GeometryType = "Point",
-            Srid = 4326,
-            PrimaryKey = "id",
-            Fields = ["id", "name"],
-            CreateEditableCopy = true,
-            Capabilities = ["Query", "Create", "Update", "Delete"],
-        };
         using var admin = Host.CreateAdminClient();
         using var response = await admin.PostAsJsonAsync(
-            $"/api/v1/admin/connections/{connectionId}/layers", request, _jsonOptions);
+            $"/api/v1/admin/connections/{connectionId}/layers", EditableCopyRequest(serviceName), _jsonOptions);
         var payload = await response.Content.ReadAsStringAsync();
         if (response.StatusCode != HttpStatusCode.Created)
         {
             throw new InvalidOperationException($"Publishing the editable Layer failed ({(int)response.StatusCode}): {payload}");
         }
 
+        return DistinctIdentityLayer(serviceName, payload);
+    }
+
+    private PublishLayerRequest EditableCopyRequest(string serviceName) => new()
+    {
+        Schema = "public",
+        Table = _sourceTable,
+        LayerName = LayerName,
+        ServiceName = serviceName,
+        GeometryColumn = "geom",
+        GeometryType = "Point",
+        Srid = 4326,
+        PrimaryKey = "id",
+        Fields = ["id", "name"],
+        CreateEditableCopy = true,
+        Capabilities = ["Query", "Create", "Update", "Delete"],
+    };
+
+    private static PublishedEditableLayer DistinctIdentityLayer(string serviceName, string payload)
+    {
         using var document = JsonDocument.Parse(payload);
         var data = document.RootElement.GetProperty("data");
         var layer = new PublishedEditableLayer(
             serviceName,
             data.GetProperty("serviceLayerIndex").GetInt32(),
-            data.GetProperty("storageLayerId").GetInt32(),
-            request.LayerName);
-        if (layer.CatalogLayerId == layer.LayerIndex)
-        {
-            throw new InvalidOperationException(
+            data.GetProperty("storageLayerId").GetInt32());
+        return layer.CatalogLayerId != layer.LayerIndex
+            ? layer
+            : throw new InvalidOperationException(
                 $"The published Layer's catalog id equals its service index ({layer.LayerIndex}); the round trip would not tell them apart.");
-        }
-
-        return layer;
     }
 
     private sealed class TransactionalOutbox : IOutboxCapabilityProvider
