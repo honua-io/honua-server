@@ -97,10 +97,11 @@ internal static partial class SearchEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
         }
 
-        if (!StacPagingParameters.TryParse(limitText, offsetText, out var limit, out var offset, out var pagingError))
+        var (limit, offset, pagingError) = StacPagingParameters.Parse(limitText, offsetText);
+        if (pagingError is not null)
         {
             StacTelemetry.SetFailed(activity, "invalid_paging_parameters");
-            return StandardErrorHelpers.CreateBadRequest(context, pagingError!);
+            return StandardErrorHelpers.CreateBadRequest(context, pagingError);
         }
 
         if (!TryBuildSearchRequestFromGet(

@@ -18,6 +18,8 @@ internal static partial class ODataRouteErrors
 
     private static readonly string[] JsonMediaTypes = ["application/json", ODataUtilityService.ParquetContentType];
 
+    private static readonly string[] NonJsonSegments = ["$metadata", "$count", "$value", "$batch"];
+
     internal static IResult HandleUnmatchedRoute(HttpContext context)
     {
         var request = context.Request;
@@ -32,7 +34,7 @@ internal static partial class ODataRouteErrors
                 StatusCodes.Status405MethodNotAllowed);
         }
 
-        if (TryFindMalformedKey(request.Path, out var malformedSegment))
+        if (FindMalformedKeySegment(request.Path) is { } malformedSegment)
         {
             return ODataUtilityService.CreateODataError(
                 context,
@@ -47,24 +49,34 @@ internal static partial class ODataRouteErrors
             StatusCodes.Status404NotFound);
     }
 
-    internal static RouteHandlerBuilder RequireJsonAccept(this RouteHandlerBuilder builder)
-        => builder.AddEndpointFilter(async (invocation, next) =>
+    internal static async ValueTask<object?> RefuseNonJsonAcceptOnReadsAsync(
+        EndpointFilterInvocationContext invocation,
+        EndpointFilterDelegate next)
+    {
+        var request = invocation.HttpContext.Request;
+        var accept = request.Headers.Accept;
+        if (!HttpMethods.IsGet(request.Method)
+            || ServesNonJsonRepresentation(request.Path)
+            || request.Query.ContainsKey("$format")
+            || string.IsNullOrWhiteSpace(accept.ToString())
+            || ContentNegotiationHelpers.TrySelectBestMediaType(JsonMediaTypes, accept, out _))
         {
-            var request = invocation.HttpContext.Request;
-            var accept = request.Headers.Accept;
-            if (request.Query.ContainsKey("$format")
-                || string.IsNullOrWhiteSpace(accept.ToString())
-                || ContentNegotiationHelpers.TrySelectBestMediaType(JsonMediaTypes, accept, out _))
-            {
-                return await next(invocation).ConfigureAwait(false);
-            }
+            return await next(invocation).ConfigureAwait(false);
+        }
 
-            return ODataUtilityService.CreateODataError(
-                invocation.HttpContext,
-                "NotAcceptable",
-                "This OData resource is available as application/json only.",
-                StatusCodes.Status406NotAcceptable);
-        });
+        return ODataUtilityService.CreateODataError(
+            invocation.HttpContext,
+            "NotAcceptable",
+            "This OData resource is available as application/json only.",
+            StatusCodes.Status406NotAcceptable);
+    }
+
+    private static bool ServesNonJsonRepresentation(PathString path)
+    {
+        var value = path.Value ?? string.Empty;
+        var lastSegment = value[(value.LastIndexOf('/') + 1)..];
+        return NonJsonSegments.Contains(lastSegment, StringComparer.Ordinal);
+    }
 
     private static List<string> FindAllowedMethods(HttpContext context)
     {
@@ -112,33 +124,15 @@ internal static partial class ODataRouteErrors
         return true;
     }
 
-    private static bool TryFindMalformedKey(PathString path, out string malformedSegment)
-    {
-        foreach (var segment in (path.Value ?? string.Empty).Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(1))
-        {
-            var keyed = KeyedSegment().Match(segment);
-            if (!keyed.Success)
-            {
-                continue;
-            }
+    private static string? FindMalformedKeySegment(PathString path)
+        => (path.Value ?? string.Empty)
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Skip(1)
+            .FirstOrDefault(segment => KeyedSegment().Match(segment) is { Success: true } keyed
+                && !IsValidKey(keyed.Groups["set"].Value, keyed.Groups["key"].Value));
 
-            var key = keyed.Groups["key"].Value;
-            var valid = keyed.Groups["set"].Value switch
-            {
-                "Layers" => IsInt(key),
-                "Features" => IsFeatureKey(key),
-                _ => true,
-            };
-            if (!valid)
-            {
-                malformedSegment = segment;
-                return true;
-            }
-        }
-
-        malformedSegment = string.Empty;
-        return false;
-    }
+    private static bool IsValidKey(string entitySet, string key)
+        => entitySet == "Layers" ? IsInt(key) : IsFeatureKey(key);
 
     private static bool IsFeatureKey(string key)
     {

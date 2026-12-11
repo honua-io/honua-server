@@ -13,7 +13,6 @@ internal static partial class ODataEndpoints
         // OData service document
         endpoints.MapGet("/odata",
             (HttpContext context, [FromServices] ODataMetadataHandler handler) => handler.HandleGetServiceDocument(context))
-            .RequireJsonAccept()
             .WithDisplayName("OData Service Document")
             .WithName("ODataServiceDocument")
             .WithSummary("Get OData service document")
@@ -49,7 +48,6 @@ internal static partial class ODataEndpoints
                     query.Count,
                     query.Format,
                     cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Layers Collection")
             .WithName("ODataLayers")
             .WithSummary("Get layers collection with OData query parameters")
@@ -80,7 +78,6 @@ internal static partial class ODataEndpoints
                 [AsParameters] ODataQueryOptions query,
                 CancellationToken cancellationToken) =>
                 handler.HandleGetLayerAsync(context, layerId, query.Select, query.Format, cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Layer")
             .WithName("ODataLayer")
             .WithSummary("Get a single layer by ID")
@@ -112,7 +109,6 @@ internal static partial class ODataEndpoints
                     query.Format,
                     query.Bbox,
                     cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Features Collection")
             .WithName("ODataFeatures")
             .WithSummary("Get features with OData query parameters ($filter, $select, $orderby, $top, $skip, $count, $search, $apply)")
@@ -160,7 +156,6 @@ internal static partial class ODataEndpoints
                     query.Format,
                     query.Bbox,
                     cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Layer Features Collection")
             .WithName("ODataLayerFeatures")
             .WithSummary("Get features for a layer with OData query parameters")
@@ -224,7 +219,6 @@ internal static partial class ODataEndpoints
                     query.Format,
                     query.Bbox,
                     cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Features Collection (Legacy)")
             .WithName("ODataFeaturesLegacy")
             .WithSummary("Legacy layer-scoped features endpoint")
@@ -268,7 +262,6 @@ internal static partial class ODataEndpoints
                 [AsParameters] ODataQueryOptions query,
                 CancellationToken cancellationToken) =>
                 handler.HandleGetSingleFeatureAsync(context, layerId, objectId, query.Select, query.Format, cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Get Feature")
             .WithName("ODataGetFeature")
             .WithSummary("Get a single feature by ID")
@@ -283,7 +276,6 @@ internal static partial class ODataEndpoints
                 [FromServices] ODataCrudHandler handler,
                 CancellationToken cancellationToken) =>
                 handler.HandleGetFeatureReferenceAsync(context, layerId, objectId, cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Get Feature Reference")
             .WithName("ODataGetFeatureReference")
             .WithSummary("Get canonical entity reference for a feature")
@@ -314,7 +306,6 @@ internal static partial class ODataEndpoints
                 [AsParameters] ODataQueryOptions query,
                 CancellationToken cancellationToken) =>
                 handler.HandleGetSingleFeatureAsync(context, layerId, objectId, query.Select, query.Format, cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Get Feature (Layer)")
             .WithName("ODataGetLayerFeature")
             .WithSummary("Get a single feature in a layer")
@@ -331,7 +322,6 @@ internal static partial class ODataEndpoints
                 [AsParameters] ODataQueryOptions query,
                 CancellationToken cancellationToken) =>
                 handler.HandleGetSingleFeatureAsync(context, layerId, objectId, query.Select, query.Format, cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Get Feature (Legacy)")
             .WithName("ODataGetFeatureLegacy")
             .WithSummary("Legacy feature key format")
@@ -482,7 +472,6 @@ internal static partial class ODataEndpoints
                 [AsParameters] ODataQueryOptions query,
                 CancellationToken cancellationToken) =>
                 handler.HandleApplyAsync(context, layerId, query.Apply, query.Filter, query.Format, cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Aggregation")
             .WithName("ODataApply")
             .WithSummary("Aggregate features using $apply transformations (aggregate, groupby, filter, compute)")
@@ -511,7 +500,6 @@ internal static partial class ODataEndpoints
                     query.Count,
                     query.Format,
                     cancellationToken))
-            .RequireJsonAccept()
             .WithDisplayName("OData Search")
             .WithName("ODataSearch")
             .WithSummary("Full-text search across feature attributes using PostgreSQL text search")
@@ -519,9 +507,6 @@ internal static partial class ODataEndpoints
             .Produces<Models.ODataSearchResult>(200, "application/json")
             .Produces(400)
             .Produces(404);
-
-        endpoints.MapFallback(ODataRouteErrors.UnmatchedRoutePattern, ODataRouteErrors.HandleUnmatchedRoute)
-            .ExcludeFromDescription();
 
         return endpoints;
     }

@@ -6,42 +6,26 @@ using System.Globalization;
 namespace Honua.Protocols.Stac;
 
 // limit and offset bind as text so a non-integer value reaches the handler and gets a problem body instead of an empty binding 400.
-internal static class StacPagingParameters
+internal sealed record StacPagingParameters(int? Limit, int? Offset, string? Error)
 {
-    internal static bool TryParse(string? limitText, string? offsetText, out int? limit, out int? offset, out string? error)
+    internal static StacPagingParameters Parse(string? limitText, string? offsetText)
     {
-        offset = null;
-        if (!TryParseInteger(limitText, "limit", out limit, out error)
-            || !TryParseInteger(offsetText, "offset", out offset, out error))
-        {
-            return false;
-        }
-
-        if (offset is < 0)
-        {
-            error = "offset must be greater than or equal to 0.";
-            return false;
-        }
-
-        return true;
+        var limit = ParseInteger(limitText, "limit");
+        var offset = ParseInteger(offsetText, "offset");
+        var error = limit.Error ?? offset.Error
+            ?? (offset.Value < 0 ? "offset must be greater than or equal to 0." : null);
+        return new StacPagingParameters(limit.Value, offset.Value, error);
     }
 
-    private static bool TryParseInteger(string? text, string name, out int? value, out string? error)
+    private static (int? Value, string? Error) ParseInteger(string? text, string name)
     {
-        value = null;
-        error = null;
         if (string.IsNullOrEmpty(text))
         {
-            return true;
+            return (null, null);
         }
 
-        if (int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed))
-        {
-            value = parsed;
-            return true;
-        }
-
-        error = $"{name} must be a valid integer.";
-        return false;
+        return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var parsed)
+            ? (parsed, null)
+            : (null, $"{name} must be a valid integer.");
     }
 }

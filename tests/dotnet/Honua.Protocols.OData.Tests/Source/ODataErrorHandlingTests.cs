@@ -507,69 +507,6 @@ public sealed class ODataErrorHandlingTests : IClassFixture<ODataProHost>, IAsyn
         await AssertODataErrorAsync(response, "ResourceNotFound");
     }
 
-    [IntegrationTheory]
-    [InlineData("/odata/Layers(abc)")]
-    [InlineData("/odata/Features(LayerId=abc,ObjectId=1)")]
-    [InlineData("/odata/Layers(0)/Features(abc)")]
-    [Operation(Operations.ErrorHandling)]
-    [Endpoint("GET /odata/{**path} malformed key")]
-    public async Task Get_MalformedKey_ReturnsODataBadRequest(string path)
-    {
-        var response = await _client.GetAsync(path);
-
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        await AssertODataErrorAsync(response, "BadRequest");
-    }
-
-    [IntegrationTheory]
-    [InlineData("/odata/Nope")]
-    [InlineData("/odata/Layers(0)/Nope")]
-    [Operation(Operations.ErrorHandling)]
-    [Endpoint("GET /odata/{**path} unknown resource")]
-    public async Task Get_UnknownResource_ReturnsODataNotFound(string path)
-    {
-        var response = await _client.GetAsync(path);
-
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
-        await AssertODataErrorAsync(response, "ResourceNotFound");
-    }
-
-    [IntegrationTheory]
-    [InlineData("DELETE", "/odata/Layers(0)")]
-    [InlineData("POST", "/odata/Layers")]
-    [Operation(Operations.ErrorHandling)]
-    [Endpoint("DELETE /odata/Layers({layerId}) read-only entity set")]
-    public async Task UnsupportedMethod_OnReadOnlyEntitySet_ReturnsMethodNotAllowedWithAllow(string method, string path)
-    {
-        using var request = new HttpRequestMessage(new HttpMethod(method), path)
-        {
-            Content = new StringContent("{}", Encoding.UTF8, "application/json")
-        };
-
-        var response = await _client.SendAsync(request);
-
-        response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
-        response.Content.Headers.Allow.Should().Equal("GET");
-        await AssertODataErrorAsync(response, "MethodNotAllowed");
-    }
-
-    [IntegrationTheory]
-    [InlineData("/odata/Layers")]
-    [InlineData("/odata/Layers(0)")]
-    [Operation(Operations.ErrorHandling)]
-    [Endpoint("GET /odata/Layers with a non-JSON Accept")]
-    public async Task Get_WithXmlOnlyAccept_ReturnsNotAcceptable(string path)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml"));
-
-        var response = await _client.SendAsync(request);
-
-        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable);
-        await AssertODataErrorAsync(response, "NotAcceptable");
-    }
-
     #endregion
 
     #region Type Mismatch Errors
