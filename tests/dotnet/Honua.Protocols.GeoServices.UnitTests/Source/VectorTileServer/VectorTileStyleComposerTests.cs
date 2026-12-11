@@ -273,4 +273,43 @@ public sealed class VectorTileStyleComposerTests
             SpriteUrl = SpriteUrl,
             GlyphsUrl = GlyphsUrl
         });
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void ComposeLayers_TwoLayers_BindsEachLayerToItsSourceLayerInOrder()
+    {
+        const string storedLineStyle = """
+            {
+              "version": 8,
+              "sources": { "old": { "type": "vector", "url": "https://old/VectorTileServer" } },
+              "layers": [
+                { "id": "bg", "type": "background", "paint": { "background-color": "#fff" } },
+                { "id": "roads", "type": "line", "source": "old", "source-layer": "layer" }
+              ]
+            }
+            """;
+        var options = new VectorTileStyleOptions
+        {
+            ServiceName = ServiceName,
+            SourceId = SourceId,
+            TileUrl = TileUrl,
+            ServiceUrl = ServiceUrl,
+        };
+
+        var json = VectorTileStyleComposer.ComposeLayers(options,
+        [
+            new VectorTileStyleLayer("roads", storedLineStyle, MetadataV2GeometryType.LineString),
+            new VectorTileStyleLayer("parcels", null, MetadataV2GeometryType.Polygon),
+        ]);
+
+        using var document = JsonDocument.Parse(json);
+        var layers = document.RootElement.GetProperty("layers").EnumerateArray().ToArray();
+        layers.Select(static layer => layer.GetProperty("id").GetString()).Should().Equal(
+            "roads/bg", "roads/roads", "parcels/esri-fill", "parcels/esri-fill-outline");
+        layers.Skip(1).Select(static layer => layer.GetProperty("source-layer").GetString()).Should().Equal(
+            "roads", "parcels", "parcels");
+        layers.Skip(1).Should().OnlyContain(static layer => layer.GetProperty("source").GetString() == SourceId);
+        document.RootElement.GetProperty("sources").EnumerateObject().Select(static source => source.Name)
+            .Should().Contain(SourceId);
+    }
 }

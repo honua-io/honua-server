@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import subprocess
 import sys
@@ -28,11 +29,21 @@ def nightly(run_id: int, **fields) -> dict:
             "html_url": f"https://example.invalid/runs/{run_id}", **fields}
 
 
+MORNING = dt.datetime(2026, 11, 15, 7, 0, tzinfo=dt.timezone.utc)
+
+
 def decide(runs: list[dict], imaged: set[int] = frozenset()) -> tuple[bool, str]:
     return MODULE.decide(SHA, runs, lambda run: run["id"] in imaged)
 
 
 class DecideTests(unittest.TestCase):
+    def test_refuses_a_build_that_would_reach_the_quiet_window(self):
+        for hour, minute in ((10, 45), (12, 30)):
+            dispatch, reason = MODULE.quiet_window_decision(MORNING.replace(hour=hour, minute=minute))
+            self.assertFalse(dispatch)
+            self.assertIn("quiet window", reason)
+        self.assertIsNone(MODULE.quiet_window_decision(MORNING.replace(hour=10, minute=15)))
+
     def test_dispatches_when_no_nightly_run_imaged_the_sha(self):
         dispatch, reason = decide([])
         self.assertTrue(dispatch)

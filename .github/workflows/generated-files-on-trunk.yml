@@ -38,6 +38,13 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      # A failed refresh keeps the committed matrix; the weekly freshness check reports it.
+      - name: Refresh the client compatibility matrix from the newest lane runs
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/client-compat/compatibility_matrix.py refresh
+
       # PR Gate already enforces analyzers. Match the trailing foundation
       # rebuild: compiler errors and generator/input validation remain hard.
       - name: Regenerate repository projections
