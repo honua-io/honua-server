@@ -145,22 +145,16 @@ internal static partial class FeatureServerEndpoints
                 cancellationToken);
         }
 
-        var symbol = BuildSimpleSymbol(geometryType);
-        if (symbol == null)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "Layer geometry type is not supported");
-        }
-
         var renderer = new Dictionary<string, object?>
         {
             ["type"] = "simple",
-            ["symbol"] = symbol
+            ["symbol"] = BuildSimpleSymbol(geometryType)
         };
 
         return Results.Json(renderer, FeatureServerJsonContext.Default.DictionaryStringObject, contentType: "application/json");
     }
 
-    private static Dictionary<string, object?>? BuildSimpleSymbol(MetadataV2GeometryType geometryType)
+    private static Dictionary<string, object?> BuildSimpleSymbol(MetadataV2GeometryType geometryType)
     {
         var strokeColor = new[] { 45, 105, 165, 255 };
         var fillColor = new[] { 45, 105, 165, 64 };
@@ -189,14 +183,14 @@ internal static partial class FeatureServerEndpoints
                 ["color"] = strokeColor,
                 ["width"] = 2
             },
-            MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon => new Dictionary<string, object?>
+            // Polygons, and generic-geometry layers: the fill's outline also draws their lines.
+            _ => new Dictionary<string, object?>
             {
                 ["type"] = "esriSFS",
                 ["style"] = "esriSFSSolid",
                 ["color"] = fillColor,
                 ["outline"] = outline
-            },
-            _ => null
+            }
         };
     }
 

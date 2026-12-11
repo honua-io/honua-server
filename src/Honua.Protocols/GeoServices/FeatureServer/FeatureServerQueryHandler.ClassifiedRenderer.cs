@@ -66,12 +66,6 @@ internal sealed partial class FeatureServerQueryHandler
 
         var queryLayer = layerContext!;
 
-        // Reject geometry types we cannot symbolize (mirrors the simple-renderer path).
-        if (BuildClassifiedSymbol(geometryType, RendererColorRamp[0]) is null)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "Layer geometry type is not supported");
-        }
-
         if (classificationDef.ValueKind != JsonValueKind.Object
             || !classificationDef.TryGetProperty("type", out var typeElement)
             || typeElement.ValueKind != JsonValueKind.String)
@@ -686,7 +680,7 @@ internal sealed partial class FeatureServerQueryHandler
         return sampled;
     }
 
-    private static Dictionary<string, object?>? BuildClassifiedSymbol(MetadataV2GeometryType geometryType, int[] rgb)
+    private static Dictionary<string, object?> BuildClassifiedSymbol(MetadataV2GeometryType geometryType, int[] rgb)
     {
         var strokeColor = new[] { rgb[0], rgb[1], rgb[2], 255 };
         var fillColor = new[] { rgb[0], rgb[1], rgb[2], 130 };
@@ -715,14 +709,14 @@ internal sealed partial class FeatureServerQueryHandler
                 ["color"] = strokeColor,
                 ["width"] = 2
             },
-            MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon => new Dictionary<string, object?>
+            // Polygons, and generic-geometry layers: the fill's outline also draws their lines.
+            _ => new Dictionary<string, object?>
             {
                 ["type"] = "esriSFS",
                 ["style"] = "esriSFSSolid",
                 ["color"] = fillColor,
                 ["outline"] = outline
-            },
-            _ => null
+            }
         };
     }
 
