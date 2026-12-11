@@ -540,7 +540,7 @@ Set `Mcp:SessionMode` to `InMemory` or `Stateless` to override the automatic cho
 
 ### Rate limiting
 
-Rate limiting stays at the edge by default (nginx/ALB/WAF). Requests with an invalid MCP bearer are always throttled per source IP (`RateLimiting:Throttles:InvalidCredentialPerMinute`). The optional general limiter (`RateLimiting:General:Enabled`, off by default) partitions correctly for MCP: by tenant, then the authenticated principal (user/API key), falling back to source IP for anonymous traffic. Opt-in config for the MCP surface:
+Rate limiting stays at the edge by default (nginx/ALB/WAF). Requests with an invalid MCP bearer or API key get 401 and are always throttled per source IP (`RateLimiting:Throttles:InvalidCredentialPerMinute`). The optional general limiter (`RateLimiting:General:Enabled`, off by default) partitions correctly for MCP: by tenant, then the authenticated principal (user/API key), falling back to source IP for anonymous traffic. Opt-in config for the MCP surface:
 
 ```jsonc
 {
