@@ -48,6 +48,60 @@ internal static class VectorTileStyleComposer
         return root.ToJsonString(SerializerOptions);
     }
 
+    // A multi-layer service's style holds each layer's stored (or default) style layers, bound to that layer's
+    // source-layer in the one vector source, in layer order; only the first background layer is kept.
+    public static string ComposeLayers(VectorTileStyleOptions options, IReadOnlyList<VectorTileStyleLayer> layers)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(layers);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.ServiceName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.SourceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(options.TileUrl);
+
+        var root = BuildDefaultStyle(options);
+        var styleLayers = new JsonArray();
+        var hasBackground = false;
+        foreach (var layer in layers)
+        {
+            var stored = TryParseStoredStyle(layer.StoredMapLibreJson)?["layers"] as JsonArray;
+            var source = stored is { Count: > 0 } ? stored : BuildDefaultLayers(options.SourceId, layer.GeometryType);
+            foreach (var styleLayer in source.OfType<JsonObject>())
+            {
+                var copy = (JsonObject)styleLayer.DeepClone();
+                var isBackground = copy["type"] is JsonValue type
+                    && type.TryGetValue(out string? typeName)
+                    && string.Equals(typeName, "background", StringComparison.Ordinal);
+                if (isBackground)
+                {
+                    if (hasBackground)
+                    {
+                        continue;
+                    }
+
+                    hasBackground = true;
+                }
+                else
+                {
+                    copy["source"] = options.SourceId;
+                    copy["source-layer"] = layer.SourceLayer;
+                }
+
+                var id = copy["id"] is JsonValue idValue && idValue.TryGetValue(out string? existingId)
+                    ? existingId
+                    : styleLayers.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                copy["id"] = $"{layer.SourceLayer}/{id}";
+                styleLayers.Add(copy);
+            }
+        }
+
+        root["layers"] = styleLayers;
+        RewriteSources(root, options);
+        ApplySpriteAndGlyphs(root, options.SpriteUrl, options.GlyphsUrl);
+        EnsureVersionAndName(root, options.ServiceName);
+
+        return root.ToJsonString(SerializerOptions);
+    }
+
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
         WriteIndented = false

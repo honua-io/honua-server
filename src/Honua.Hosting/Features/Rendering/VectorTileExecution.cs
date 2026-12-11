@@ -113,6 +113,70 @@ internal static partial class VectorTileExecution
         return Results.Bytes(tileData, MvtContentType);
     }
 
+    // Renders each layer through its own provider and packs the results into one tile under each layer's name. Any
+    // refused query or oversized layer refuses the whole tile; layers with no features in the tile are left out.
+    internal static async Task<IResult> ExecuteComposedAsync(
+        HttpContext context,
+        IReadOnlyList<ComposedTileLayer> layers,
+        int tileCol,
+        int tileRow,
+        int zoomLevel,
+        TileOptions tileOptions,
+        TileLimits tileLimits,
+        string serviceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(layers);
+        if (layers.Any(static layer => layer.Query.IsRefused))
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid query parameters", ["The request references a field that is not available."]);
+        }
+
+        var rendered = new List<NamedMvtTile>(layers.Count);
+        long encodedBytes = 0;
+        foreach (var layer in layers)
+        {
+            byte[]? tileData;
+            try
+            {
+                tileData = await layer.Provider.GetMvtTileAsync(
+                    layer.StorageLayerId,
+                    tileCol,
+                    tileRow,
+                    zoomLevel,
+                    layer.Query.Value,
+                    tileOptions,
+                    tileLimits,
+                    gridGeometry: null,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (TileSizeLimitExceededException ex)
+            {
+                return RefuseOversizedTile(
+                    context, null, layer.StorageLayerId, tileCol, tileRow, zoomLevel, ex.EncodedBytes, tileLimits.MaxTileSize);
+            }
+
+            if (tileData is { Length: > 0 })
+            {
+                encodedBytes += tileData.LongLength;
+                rendered.Add(new NamedMvtTile(layer.Name, tileData));
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (encodedBytes > tileLimits.MaxTileSize)
+        {
+            return RefuseOversizedTile(
+                context, null, layers[0].StorageLayerId, tileCol, tileRow, zoomLevel, encodedBytes, tileLimits.MaxTileSize);
+        }
+
+        UseTilesetLifetime(context, tileOptions, serviceId, layerId: "*", layers[0].StorageLayerId);
+        return rendered.Count == 0
+            ? Results.NoContent()
+            : Results.Bytes(MvtTileComposer.Compose(rendered), MvtContentType);
+    }
+
     private readonly record struct TileResponseContext
     {
         internal required HttpContext HttpContext { get; init; }
@@ -233,3 +297,6 @@ internal static partial class VectorTileExecution
         SharedCacheResponse.UseTileset(context, tileOptions, tileset);
     }
 }
+
+// One layer of a composed tile: the name it carries in the tile and how to render it.
+internal sealed record ComposedTileLayer(string Name, ITileProvider Provider, int StorageLayerId, VectorTileQuery Query);

@@ -133,7 +133,7 @@ internal static partial class VectorTileServerEndpoints
                 transformService,
                 cancellationToken).ConfigureAwait(false);
             var generation = await TileGeneration.AdvertiseAsync(
-                context, GenerationTarget(snapshot, SelectPrimaryPublication(visiblePublications)), cancellationToken).ConfigureAwait(false);
+                context, GenerationTarget(snapshot, NameTileLayers(visiblePublications)), cancellationToken).ConfigureAwait(false);
             response = response with { Tiles = [TileGeneration.Address(VectorTileServerMetadataResponse.RelativeTileTemplate, generation)] };
 
             stopwatch.Stop();
@@ -156,6 +156,12 @@ internal static partial class VectorTileServerEndpoints
     private sealed record VectorTilePublicationDescriptor(
         MetadataV2Layer Publication,
         MetadataV2Object Resource);
+
+    // SourceLayer is the layer's name inside each tile and the style's source-layer for it.
+    private sealed record VectorTileLayer(VectorTilePublicationDescriptor Descriptor, string SourceLayer)
+    {
+        public MetadataV2Object Resource => Descriptor.Resource;
+    }
 
     private static VectorTilePublicationDescriptor[] ResolveVectorTilePublications(
         MetadataV2GraphSnapshot snapshot,

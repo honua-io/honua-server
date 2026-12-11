@@ -24,7 +24,7 @@ Errors use the GeoServices error envelope: the HTTP status is 200 and the body i
 | Operation | Method | Route | Response | Notes |
 |---|---|---|---|---|
 | Service metadata | GET / POST | `/rest/services/{serviceId}/VectorTileServer` | `application/json` | Esri VectorTileServer descriptor: `tiles` template, `tileInfo` (512px WebMercatorQuad), `defaultStyles`, `tileMap`, `capabilities: TilesOnly`, `type: indexedVector`, min/max LOD, full/initial extent. |
-| Tile | GET | `/rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf` | `application/vnd.mapbox-vector-tile` (200), empty (204) | Mapbox Vector Tile for the service's primary tiled layer. Esri `{z}/{y}/{x}` maps directly onto the canonical `(tileCol=x, tileRow=y, zoom=z)` tuple (shared top-left WebMercatorQuad origin). Out-of-range zoom / bad coordinates → 400. |
+| Tile | GET | `/rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf` | `application/vnd.mapbox-vector-tile` (200), empty (204) | Mapbox Vector Tile with one vector layer per readable layer of the service. Esri `{z}/{y}/{x}` maps directly onto the canonical `(tileCol=x, tileRow=y, zoom=z)` tuple (shared top-left WebMercatorQuad origin). Out-of-range zoom / bad coordinates → 400. |
 | Default styles | GET | `/rest/services/{serviceId}/VectorTileServer/resources/styles` | `application/json` | Mapbox GL v8 style (`root.json`) composed from the layer's stored style (or a deterministic geometry-aware default). The vector source is rewritten onto this service: `url` is the service descriptor (from which clients read the full extent and tile map) and `tiles` is the service's tile route. |
 | Style resource | GET | `/rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}` | `application/json` | Serves `root.json` (and the bare path). Any other style sub-resource → 404. |
 | Sprite resource | GET | `/rest/services/{serviceId}/VectorTileServer/resources/sprites/{spriteResource}` | `application/json` / `image/png` | Scoped-minimal: `sprite.json` / `sprite@2x.json` → empty sprite index (`{}`); `sprite.png` / `sprite@2x.png` → 1×1 transparent PNG. Unknown sprite resource → 404. |
@@ -48,16 +48,19 @@ These decisions were ratified under epic **#1776** (VectorTileServer) and its ch
 - **512px WebMercatorQuad gridset.** `tileInfo` advertises a 512×512 pixel tiling scheme on the
   WebMercatorQuad tile matrix set (`wkid 102100` / `latestWkid 3857`), top-left origin, `pbf`
   format, with Esri's 96 DPI scale ladder for 512px tiles (`295828763.7958` at level 0, halved per level).
-- **Single primary source per service.** The composed style emits exactly one vector source
-  (id `esri`) whose `url` is this service's absolute descriptor URL and whose `tiles[]` is its
-  absolute tile template. Clients that resolve the source through the service read the dataset
-  full extent and tile map from the descriptor; clients that use the template fetch tiles
-  directly. A stored source `url` is always replaced. The tile and style handlers share one
-  resolver for the service's **primary** tiled publication, so `root.json` is always composed for
-  the layer the tile route renders. Among the routable publications the caller may read (resource
-  and service access policy, tenant scope), it prefers the `EsriVectorTileLayer` publication, then
-  the publication flagged primary, then the lowest layer index. A caller who cannot read the
-  preferred publication gets the style and the tiles of the next accessible publication.
+- **One vector source, one tile layer per service layer.** The composed style emits exactly one
+  vector source (id `esri`) whose `url` is this service's absolute descriptor URL and whose `tiles[]`
+  is its absolute tile template. Clients that resolve the source through the service read the dataset
+  full extent and tile map from the descriptor; clients that use the template fetch tiles directly. A
+  stored source `url` is always replaced. The tile and style handlers share one resolver for the
+  routable publications the caller may read (resource and service access policy, tenant scope), so
+  `root.json` always describes the layers the tile route renders. A single-layer service's tiles carry
+  one vector layer named `layer`, styled from that layer's stored style. A multi-layer service packs
+  every readable layer into each tile, in layer order, each named for its layer (made unique with a
+  numeric suffix); `root.json` holds each layer's stored style layers (or a default by geometry type)
+  bound to that `source-layer`, with ids prefixed by the layer name. Layers the caller cannot read are
+  left out of both. Only a single-layer service's tiles are generation-addressed, because a generation
+  follows one layer's edits.
 - **`EsriVectorTileLayer` publication type.** VectorTileServer services publish their tiled layer
   under the `EsriVectorTileLayer` Metadata v2 publication type (wire value `esri-vector-tile-layer`),
   which is the preferred publication type the adapter resolves.
