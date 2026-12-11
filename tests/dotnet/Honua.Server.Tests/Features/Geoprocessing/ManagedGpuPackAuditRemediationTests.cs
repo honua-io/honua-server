@@ -187,6 +187,11 @@ public sealed class ManagedGpuPackAuditRemediationTests
         writableRoot.ContainerProperties.ReadonlyRootFilesystem = false;
         Assert.Throws<InvalidOperationException>(() => AwsSdkBatchJobClient.ValidateCredentialFreeGpuDefinition(writableRoot, [], 1));
 
+        // Reject readonlyRootFilesystem without bounded writable /work scratch
+        var noScratch = CreateHardenedGpuJobDefinition();
+        noScratch.ContainerProperties.LinuxParameters.Tmpfs = null;
+        Assert.Throws<InvalidOperationException>(() => AwsSdkBatchJobClient.ValidateCredentialFreeGpuDefinition(noScratch, [], 1));
+
         // Reject missing ExecutionRoleArn
         var noExecRole = CreateHardenedGpuJobDefinition();
         noExecRole.ContainerProperties.ExecutionRoleArn = null;
@@ -1062,7 +1067,11 @@ public sealed class ManagedGpuPackAuditRemediationTests
                 new ResourceRequirement { Type = ResourceType.VCPU, Value = "4" },
                 new ResourceRequirement { Type = ResourceType.MEMORY, Value = "14336" },
             ],
-            LinuxParameters = new LinuxParameters { SharedMemorySize = 8192 },
+            LinuxParameters = new LinuxParameters
+            {
+                SharedMemorySize = 8192,
+                Tmpfs = [new Tmpfs { ContainerPath = "/work", Size = 2048, MountOptions = ["noexec", "nosuid", "nodev"] }],
+            },
             Environment = [new Amazon.Batch.Model.KeyValuePair { Name = "AWS_EC2_METADATA_DISABLED", Value = "true" }],
         },
     };

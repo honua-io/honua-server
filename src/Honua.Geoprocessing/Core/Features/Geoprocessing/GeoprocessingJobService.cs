@@ -843,13 +843,11 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             if (!TryResolveManagedPack(plan, out _, out _)
                 && RasterGpuRoutingPolicy.IsRasterOrSurfacePlan(plan))
             {
-                RasterGpuRoutingPolicy.Evaluate(
+                RasterGpuRoutingPolicy.ValidateEarlySyntax(
                     plan,
                     _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions(),
                     IsGpuRasterEntitled(),
-                    gpuSlotAvailable: true,
-                    protocolMetadata,
-                    isAdminOverride: principal.IsInRole("admin"));
+                    protocolMetadata);
             }
         }
 
@@ -1151,17 +1149,34 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             if (string.Equals(rasterRouting.SelectedRuntime, RuntimeProfiles.GpuPack, StringComparison.Ordinal)
                 && rasterTargetStep is not null)
             {
-                rasterGpuEscalated = true;
-                requiredRuntimeProfile = RuntimeProfiles.GpuPack;
-                (pendingRasterGpuOwnerScope, pendingRasterGpuWorkload, pendingRasterGpuParams) =
-                    await _customCodeGate.PrepareBuiltInRasterGpuAsync(
-                        jobId,
-                        principal,
-                        resolvedSecurityContext,
-                        rasterTargetStep,
-                        rasterGpuOptions,
-                        cancellationToken).ConfigureAwait(false);
-                workload = pendingRasterGpuWorkload;
+                var requiredContractVersion = GeoprocessingSpecBuilder.ResolveRequiredContractVersion(
+                    plan,
+                    CustomCodeJobContract.ContractVersion);
+                if (requiredContractVersion > CustomCodeJobContract.ContractVersion
+                    && !string.Equals(rasterRouting.RoutingReason, RasterGpuRoutingPolicy.ReasonCallerGpuTier, StringComparison.Ordinal))
+                {
+                    specParams[RasterGpuRoutingPolicy.RoutingRuntimeParameterKey] = RuntimeProfiles.Native;
+                    specParams[RasterGpuRoutingPolicy.RoutingReasonParameterKey] =
+                        RasterGpuRoutingPolicy.ReasonGpuContractVersionUnsupportedFallbackNative;
+                    GpuTelemetry.RecordFallbackToCpu(
+                        rasterTargetStep.ProcessId ?? "unknown",
+                        RasterGpuRoutingPolicy.ReasonGpuContractVersionUnsupportedFallbackNative);
+                }
+                else
+                {
+                    rasterGpuEscalated = true;
+                    requiredRuntimeProfile = RuntimeProfiles.GpuPack;
+                    (pendingRasterGpuOwnerScope, pendingRasterGpuWorkload, pendingRasterGpuParams) =
+                        await _customCodeGate.PrepareBuiltInRasterGpuAsync(
+                            jobId,
+                            principal,
+                            resolvedSecurityContext,
+                            rasterTargetStep,
+                            rasterGpuOptions,
+                            cancellationToken,
+                            requiredContractVersion).ConfigureAwait(false);
+                    workload = pendingRasterGpuWorkload;
+                }
             }
         }
 

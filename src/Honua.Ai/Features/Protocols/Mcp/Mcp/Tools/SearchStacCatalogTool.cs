@@ -29,13 +29,13 @@ internal sealed class SearchStacCatalogTool : IMcpTool
               "minItems": 4,
               "maxItems": 4,
               "items": { "type": "number" },
-              "description": "WGS84 bounding box [minLon, minLat, maxLon, maxLat]."
+              "description": "Caller-supplied WGS84 bounding box [minLon, minLat, maxLon, maxLat]."
             },
             "datetime": {
               "type": "string",
               "minLength": 4,
               "maxLength": 128,
-              "description": "RFC 3339 timestamp or start/end interval."
+              "description": "Caller-supplied RFC 3339 timestamp or start/end interval."
             },
             "collections": {
               "type": "array",

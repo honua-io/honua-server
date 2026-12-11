@@ -230,7 +230,8 @@ internal sealed class CustomCodeJobSubmissionGate
             JobSecurityContext securityContext,
             Honua.Core.Features.Geoprocessing.Domain.AnalysisPlanStep step,
             Honua.Core.Configuration.GpuPacksOptions gpuOptions,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            int requiredContractVersion = CustomCodeJobContract.ContractVersion)
     {
         ArgumentNullException.ThrowIfNull(step);
         if (!RasterGpuRoutingPolicy.IsImplemented(step.ProcessId))
@@ -258,12 +259,15 @@ internal sealed class CustomCodeJobSubmissionGate
             definition.Kind == ExecutionJobKind.Geoprocessing
             && definition.TargetKind == BatchComputeTargetKind.AwsBatch
             && string.Equals(definition.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal)
+            && definition.ContractVersion >= requiredContractVersion
             && !string.IsNullOrWhiteSpace(definition.ArtifactReference)
             && definition.ArtifactReference.Contains("@sha256:", StringComparison.Ordinal)
             && definition.Parameters.ContainsKey(GpProcessReleaseAdmission.AwsBatchJobDefinitionParam))
             ?? throw new GeoprocessingValidationException(
-                "Built-in GPU raster execution requires a registered AWS Batch workload with runtime profile "
-                + "'gpu-nvidia', an immutable @sha256 worker image, and a pinned job-definition revision.");
+                requiredContractVersion > CustomCodeJobContract.ContractVersion
+                    ? $"Built-in GPU raster execution with typed raster sources requires a registered AWS Batch GPU workload supporting contract version {requiredContractVersion}."
+                    : "Built-in GPU raster execution requires a registered AWS Batch workload with runtime profile "
+                        + "'gpu-nvidia', an immutable @sha256 worker image, and a pinned job-definition revision.");
 
         var stamped = new Dictionary<string, string>(StringComparer.Ordinal);
         GpProcessReleaseAdmission.ApplyWorkloadManifest(stamped, workload.Parameters);

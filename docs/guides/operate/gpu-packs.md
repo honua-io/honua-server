@@ -76,7 +76,7 @@ If AWS Batch reports `CAPACITY:INSUFFICIENT_INSTANCE_CAPACITY` in a region:
 If AWS Budgets alerts fire (`ACTUAL` 80% / 100% or `FORECASTED` 100%) or an abnormal GPU job spike occurs:
 
 1. **Step 1 — Halt new GPU admissions immediately (no Terraform destroy yet):**
-   - Set `Features:GpuPacks:Enabled = false` and `Features:GpuPacks:RasterGpuEnabled = false` in runtime configuration (or set `ExecutionAdmission:MaxConcurrentGpuJobsGlobal = 0`).
+   - Set `Features:GpuPacks:Enabled = false` and `Features:GpuPacks:RasterGpuEnabled = false` in runtime configuration to refuse all new GPU pack and GPU raster admissions immediately.
    - Cancel queued/runnable runaway jobs via the Honua CLI (`honua gp jobs cancel <jobId>`) or MCP (`honua_cancel_job`).
 2. **Step 2 — Drain active Spot instances before infrastructure teardown:**
    - Wait until the AWS Batch GPU queue shows zero `RUNNABLE`/`STARTING`/`RUNNING` jobs and the compute environment scales back to `desiredvCpus = 0`.

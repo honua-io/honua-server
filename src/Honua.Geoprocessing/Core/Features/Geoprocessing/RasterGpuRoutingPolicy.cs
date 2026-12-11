@@ -29,6 +29,75 @@ internal static class RasterGpuRoutingPolicy
     public const string ReasonBelowPixelThreshold = "below-pixel-threshold";
     public const string ReasonAutoPixelEscalation = "auto-pixel-escalation";
     public const string ReasonGpuConcurrencyFallbackNative = "gpu-concurrency-fallback-native";
+    public const string ReasonGpuContractVersionUnsupportedFallbackNative = "gpu-contract-version-unsupported-fallback-native";
+
+    public static void ValidateEarlySyntax(
+        AnalysisPlan plan,
+        GpuPacksOptions options,
+        bool isEntitled,
+        IReadOnlyDictionary<string, string>? protocolMetadata)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        options ??= new GpuPacksOptions();
+
+        AnalysisPlanStep? targetStep = null;
+        foreach (var step in plan.Steps)
+        {
+            if (step.Kind != AnalysisPlanStepKind.Geoprocess)
+            {
+                continue;
+            }
+
+            RejectRawCallerSizingOverrides(step.Inputs);
+            ValidateComputeTierInput(step);
+
+            if (targetStep is null && !string.IsNullOrWhiteSpace(step.ProcessId))
+            {
+                targetStep = step;
+            }
+        }
+
+        if (targetStep is null || string.IsNullOrWhiteSpace(targetStep.ProcessId))
+        {
+            return;
+        }
+
+        var tier = ResolveNormalizedComputeTier(targetStep);
+        if (!string.Equals(tier, ComputeTierGpu, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!IsEligible(targetStep.ProcessId))
+        {
+            throw new GeoprocessingValidationException(
+                $"Process '{targetStep.ProcessId}' is not eligible for GPU raster execution; computeTier='gpu' is only supported on eligible raster and surface compute processes.");
+        }
+
+        if (protocolMetadata is not null)
+        {
+            RejectRawCallerSizingOverrides(protocolMetadata);
+        }
+
+        if (!options.Enabled || !options.RasterGpuEnabled)
+        {
+            throw new GeoprocessingValidationException(
+                "GPU raster execution is disabled (requires Features:GpuPacks:Enabled and Features:GpuPacks:RasterGpuEnabled).");
+        }
+
+        if (!isEntitled)
+        {
+            throw new GeoprocessingValidationException(
+                "Tenant is not entitled to GPU raster execution (requires gp.gpu-packs entitlement).");
+        }
+
+        if (!IsImplemented(targetStep.ProcessId))
+        {
+            throw new GeoprocessingValidationException(
+                $"Process '{targetStep.ProcessId}' does not yet have an implemented GPU raster kernel; "
+                + "currently implemented GPU raster operations are surface.hillshade, surface.viewshed, and raster.zonal-statistics.");
+        }
+    }
 
     public static readonly FrozenSet<string> ImplementedGpuRasterProcesses = new[]
     {

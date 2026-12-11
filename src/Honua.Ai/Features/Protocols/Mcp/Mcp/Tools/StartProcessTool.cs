@@ -32,11 +32,11 @@ internal sealed class StartProcessTool : IMcpProposingTool
               "type": "string",
               "minLength": 1,
               "maxLength": 128,
-              "description": "Catalog process identifier (for example 'nvidia.geonemo.wildfire_burn_impact')."
+              "description": "Caller-supplied catalog process identifier (for example 'nvidia.geonemo.wildfire_burn_impact')."
             },
             "inputs": {
               "type": "object",
-              "description": "Process inputs validated against the active ProcessDefinition and pack admission limits."
+              "description": "Caller-supplied process inputs validated against the active ProcessDefinition and pack admission limits."
             },
             "idempotencyKey": {
               "type": "string",
@@ -222,9 +222,14 @@ internal sealed class StartProcessTool : IMcpProposingTool
                 : value.GetRawText();
         }
 
+        var idempotencyKey = string.IsNullOrWhiteSpace(parsed.IdempotencyKey) ? null : parsed.IdempotencyKey.Trim();
+        var planId = idempotencyKey is null
+            ? $"start-{definition.ProcessId}-{Guid.NewGuid():N}"
+            : $"start-{definition.ProcessId}-{Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{definition.ProcessId}:{idempotencyKey}")))[..16]}";
+
         var plan = new AnalysisPlan
         {
-            PlanId = $"start-{processId}-{Guid.NewGuid():N}",
+            PlanId = planId,
             IntentId = $"start-process:{definition.ProcessId}",
             Steps =
             [
@@ -240,7 +245,6 @@ internal sealed class StartProcessTool : IMcpProposingTool
         };
 
         var dryRun = _jobService.DryRunPlan(plan, principal);
-        var idempotencyKey = string.IsNullOrWhiteSpace(parsed.IdempotencyKey) ? null : parsed.IdempotencyKey.Trim();
         return (principal, definition.ProcessId, plan, idempotencyKey, dryRun, parsed.ConfirmHeavyOperation == true);
     }
 }

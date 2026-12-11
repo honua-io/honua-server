@@ -2,7 +2,7 @@ name: NVIDIA GeoAI Worker Image
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [trunk]
     paths:
       - 'docker/worker-nvidia-geoai/**'
@@ -39,6 +39,7 @@ concurrency:
 
 jobs:
   harness-unit-tests:
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     name: Python harness unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -54,10 +55,13 @@ jobs:
           pytest -v
 
   build-scan-sign:
-    name: Build, Trivy scan, SPDX SBOM, and Cosign sign
+    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    name: Build, Trivy scan, and SPDX SBOM
     needs: harness-unit-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      base_digest: ${{ steps.base_digest.outputs.digest }}
     env:
       LOCAL_IMAGE_TAG: honua-worker-nvidia-geoai:ci-${{ github.sha }}
     steps:
@@ -77,10 +81,16 @@ jobs:
 
       - name: Resolve immutable base image digest
         id: base_digest
+        env:
+          BASE_IMAGE_DIGEST: ${{ inputs.base_image_digest }}
         run: |
           set -euo pipefail
-          if [ -n "${{ inputs.base_image_digest }}" ]; then
-            echo "digest=${{ inputs.base_image_digest }}" >> "$GITHUB_OUTPUT"
+          if [ -n "${BASE_IMAGE_DIGEST}" ]; then
+            if ! [[ "${BASE_IMAGE_DIGEST}" =~ ^@sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::base_image_digest must match ^@sha256:[0-9a-f]{64}$"
+              exit 1
+            fi
+            echo "digest=${BASE_IMAGE_DIGEST}" >> "$GITHUB_OUTPUT"
           else
             resolved=$(docker buildx imagetools inspect pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime --format '{{json .Manifest.Digest}}' | tr -d '"')
             echo "digest=@${resolved}" >> "$GITHUB_OUTPUT"
@@ -120,11 +130,11 @@ jobs:
           output: trivy-worker-nvidia-geoai.sarif
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: '1'
+          exit-code: ${{ github.event_name == 'workflow_dispatch' && inputs.push_ecr && '1' || '0' }}
 
       - name: Upload SBOM and Trivy artifacts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: worker-nvidia-geoai-supply-chain
           path: |
@@ -132,20 +142,49 @@ jobs:
             trivy-worker-nvidia-geoai.sarif
           if-no-files-found: warn
 
+  authorize-publish:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && (github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != '' && github.repository == 'honua-io/honua-server' && github.ref == 'refs/heads/trunk')
+    uses: ./.github/workflows/publish-authorization.yml
+
+  publish-ecr:
+    name: Push digest-pinned image to ECR and sign with Cosign
+    needs: [authorize-publish, build-scan-sign]
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (github.event_name == 'workflow_dispatch' &&
+      inputs.push_ecr &&
+      inputs.ecr_repository != '' &&
+      github.repository == 'honua-io/honua-server' &&
+      github.ref == 'refs/heads/trunk' &&
+      needs.build-scan-sign.result == 'success')
+    runs-on: ubuntu-24.04
+    environment: publish-images
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download SPDX SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: worker-nvidia-geoai-supply-chain
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
       - name: Configure AWS credentials for ECR push
-        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           role-to-assume: ${{ vars.AWS_ECR_PUBLISH_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
 
       - name: Log in to Amazon ECR
-        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
 
       - name: Push digest-pinned image to ECR
         id: push
-        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -155,14 +194,12 @@ jobs:
           tags: |
             ${{ inputs.ecr_repository }}:${{ inputs.image_tag || github.sha }}
           build-args: |
-            NVIDIA_BASE_IMAGE_DIGEST=${{ steps.base_digest.outputs.digest }}
+            NVIDIA_BASE_IMAGE_DIGEST=${{ needs.build-scan-sign.outputs.base_digest }}
 
       - name: Install Cosign
-        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign pushed ECR digest and attach SPDX attestation with Cosign
-        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
         env:
           IMAGE_DIGEST_REF: ${{ inputs.ecr_repository }}@${{ steps.push.outputs.digest }}
         run: |

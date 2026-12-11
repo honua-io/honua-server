@@ -542,7 +542,11 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
                 new ResourceRequirement { Type = ResourceType.VCPU, Value = "4" },
                 new ResourceRequirement { Type = ResourceType.MEMORY, Value = "14336" },
             ],
-            LinuxParameters = new LinuxParameters { SharedMemorySize = 8192 },
+            LinuxParameters = new LinuxParameters
+            {
+                SharedMemorySize = 8192,
+                Tmpfs = [new Tmpfs { ContainerPath = "/work", Size = 2048, MountOptions = ["noexec", "nosuid", "nodev"] }],
+            },
             Environment = [new Amazon.Batch.Model.KeyValuePair { Name = "AWS_EC2_METADATA_DISABLED", Value = "true" }],
         },
     };

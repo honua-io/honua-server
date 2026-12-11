@@ -97,8 +97,8 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
                 if (options.MaxConcurrentJobsGlobal > 0
                     || options.MaxConcurrentJobsPerPartition > 0
                     || options.MaxCostWeightPerPartition > 0
-                    || options.MaxConcurrentGpuJobsGlobal > 0
-                    || options.MaxConcurrentGpuJobsPerPartition > 0)
+                    || (request.IsGpuJob && (options.MaxConcurrentGpuJobsGlobal > 0
+                        || options.MaxConcurrentGpuJobsPerPartition > 0)))
                 {
                     return Deny(
                         ExecutionAdmissionDimension.Backpressure,

@@ -250,6 +250,7 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         var hasCommandOverride = container?.Command is { Count: > 0 };
         var hasExecutionRole = !string.IsNullOrWhiteSpace(container?.ExecutionRoleArn);
         var hasReadonlyRootFs = container?.ReadonlyRootFilesystem == true;
+        var hasValidScratch = HasValidEphemeralScratch(container);
         var hasForbiddenDefinitionEnv = container?.Environment?.Any(entry =>
             IsCredentialEnvironmentName(entry.Name, entry.Value)
             || IsDangerousGpuEnvironmentName(entry.Name)
@@ -269,21 +270,111 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             !string.Equals(definition.PlatformCapabilities[0].ToString(), "EC2", StringComparison.Ordinal) ||
             definition.EcsProperties is not null || definition.EksProperties is not null || definition.NodeProperties is not null ||
             container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) || !hasExecutionRole ||
-            container.Privileged == true || !hasReadonlyRootFs || hasCommandOverride ||
+            container.Privileged == true || !hasReadonlyRootFs || !hasValidScratch || hasCommandOverride ||
             container.User is not "1001" and not "1001:1001" ||
-            container.Secrets is { Count: > 0 } || container.Volumes is { Count: > 0 } ||
-            container.MountPoints is { Count: > 0 } || hasHostDevices || shmExceedsCap ||
+            container.Secrets is { Count: > 0 } || hasHostDevices || shmExceedsCap ||
             !hasExpectedGpu || !hasImdsDisabled ||
             hasForbiddenDefinitionEnv ||
             hasForbiddenOverride)
         {
             throw new InvalidOperationException(
                 "Managed GPU pack execution requires EC2 (no ecsProperties/eksProperties/nodeProperties), "
-                + "exact release-pinned GPU resource requirement, uid 1001:1001, non-privileged, readonlyRootFilesystem, "
-                + "scoped executionRoleArn, no task jobRoleArn, no command overrides, no secrets/volumes/mountPoints/devices, "
+                + "exact release-pinned GPU resource requirement, uid 1001:1001, non-privileged, readonlyRootFilesystem "
+                + "with bounded ephemeral scratch for /work (no host/EFS/FSx volumes), "
+                + "scoped executionRoleArn, no task jobRoleArn, no command overrides, no secrets or host devices, "
                 + "AWS_EC2_METADATA_DISABLED=true, and zero secret, proxy, loader, or cloud credential variables.");
         }
     }
+
+    private static bool HasValidEphemeralScratch(ContainerProperties? container)
+    {
+        if (container is null)
+        {
+            return false;
+        }
+
+        var writablePaths = new HashSet<string>(StringComparer.Ordinal);
+        if (container.LinuxParameters?.Tmpfs is { Count: > 0 } tmpfsEntries)
+        {
+            foreach (var entry in tmpfsEntries)
+            {
+                if (entry is null || entry.Size is not (> 0 and <= 65_536))
+                {
+                    return false;
+                }
+
+                var path = NormalizeContainerPath(entry.ContainerPath);
+                if (!IsAllowedScratchMountPath(path))
+                {
+                    return false;
+                }
+
+                if (entry.MountOptions?.Any(static opt =>
+                    string.Equals(opt, "exec", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt, "suid", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt, "dev", StringComparison.OrdinalIgnoreCase)) == true)
+                {
+                    return false;
+                }
+
+                writablePaths.Add(path);
+            }
+        }
+
+        var ephemeralVolumes = new HashSet<string>(StringComparer.Ordinal);
+        if (container.Volumes is { Count: > 0 } volumes)
+        {
+            foreach (var volume in volumes)
+            {
+                if (volume is null
+                    || string.IsNullOrWhiteSpace(volume.Name)
+                    || !string.IsNullOrWhiteSpace(volume.Host?.SourcePath)
+                    || volume.EfsVolumeConfiguration is not null)
+                {
+                    return false;
+                }
+
+                ephemeralVolumes.Add(volume.Name);
+            }
+        }
+
+        if (container.MountPoints is { Count: > 0 } mounts)
+        {
+            foreach (var mount in mounts)
+            {
+                if (mount is null
+                    || string.IsNullOrWhiteSpace(mount.SourceVolume)
+                    || !ephemeralVolumes.Contains(mount.SourceVolume))
+                {
+                    return false;
+                }
+
+                var path = NormalizeContainerPath(mount.ContainerPath);
+                if (!IsAllowedScratchMountPath(path))
+                {
+                    return false;
+                }
+
+                if (mount.ReadOnly != true)
+                {
+                    writablePaths.Add(path);
+                }
+            }
+        }
+        else if (ephemeralVolumes.Count > 0)
+        {
+            return false;
+        }
+
+        return writablePaths.Contains("/work")
+            || (writablePaths.Contains("/work/out") && writablePaths.Contains("/work/models"));
+    }
+
+    private static string NormalizeContainerPath(string? path)
+        => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Trim().TrimEnd('/');
+
+    private static bool IsAllowedScratchMountPath(string normalizedPath)
+        => normalizedPath is "/work" or "/work/out" or "/work/models" or "/work/src" or "/tmp";
 
     internal static bool IsCredentialEnvironmentName(string name, string? value = null)
         => (name.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase) &&
