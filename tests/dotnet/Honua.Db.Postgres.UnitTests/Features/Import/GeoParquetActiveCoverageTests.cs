@@ -357,56 +357,63 @@ public sealed partial class GeoParquetActiveCoverageTests
         await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*GeoParquet*XY*XYZ*");
     }
 
-    [UnitTheory]
-    [InlineData("LINESTRING (179 10, -179 10)")]
-    [InlineData("POLYGON ((179 10, -179 10, -179 11, 179 11, 179 10))")]
-    public async Task ImportFileAsync_GeoParquetSphericalEdges_RejectsBeforeDatabaseAccessWithWarning(string wkt)
+    [UnitTest]
+    public async Task ImportFileAsync_GeoParquetSphericalEdgesInProjectedCrs_RejectsBeforeDatabaseAccess()
     {
-        await using var stream = await CreateEdgesStreamAsync("spherical", wkt: wkt);
+        GeoParquetProjJsonCatalog.TryGetProjJson(3857, out var projJson).Should().BeTrue();
+        await using var stream = await CreateEdgesStreamAsync(
+            "spherical",
+            mutateMetadata: geo => ((Dictionary<string, object?>)((Dictionary<string, object?>)geo["columns"]!)["geometry"]!)["crs"] = JsonNode.Parse(projJson!));
         var service = PreviewImportServiceFactory.Create();
 
         var result = await service.ImportFileAsync(new ImportRequest
         {
             FileStream = stream,
-            FileName = "spherical.parquet",
+            FileName = "spherical-3857.parquet",
             TableName = "spherical_geoparquet",
-            TargetSrid = 4326,
+            TargetSrid = 3857,
             LoadMode = ImportLoadMode.Replace
         });
 
         result.Success.Should().BeFalse();
-        result.ErrorMessage.Should().Contain("spherical").And.Contain("planar");
-        result.Warnings.Should().Contain(warning => warning.Contains("spherical") && warning.Contains("planar"));
+        result.ErrorMessage.Should().Contain(GeoParquetReader.SphericalEdgesNeedGeographicCrsMessage);
     }
 
     [UnitTheory]
     [InlineData("LINESTRING (179 10, -179 10)")]
     [InlineData("POLYGON ((179 10, -179 10, -179 11, 179 11, 179 10))")]
-    public async Task PreviewFileAsync_GeoParquetSphericalEdges_RejectsBeforeSampling(string wkt)
+    public async Task PreviewFileAsync_GeoParquetSphericalEdges_SamplesWithEdgeModelWarning(string wkt)
     {
         await using var stream = await CreateEdgesStreamAsync("spherical", wkt: wkt);
         var service = PreviewImportServiceFactory.Create();
 
-        var act = () => service.PreviewFileAsync(stream, "spherical.parquet");
+        var preview = await service.PreviewFileAsync(stream, "spherical.parquet");
 
-        await act.Should().ThrowAsync<NotSupportedException>().WithMessage("*spherical*planar*");
+        preview.TotalFeatureCount.Should().Be(1);
+        preview.DetectedSrid.Should().Be(4326);
+        preview.Warnings.Should().Contain(GeoParquetReader.SphericalEdgesImportedWarning);
     }
 
     [UnitTheory]
     [InlineData("LINESTRING (179 10, -179 10)")]
     [InlineData("POLYGON ((179 10, -179 10, -179 11, 179 11, 179 10))")]
-    public async Task ReadStreamingAsync_GeoParquetSphericalEdges_RejectsBeforeYieldingFeatures(string wkt)
+    public async Task ReadStreamingAsync_GeoParquetSphericalEdges_KeepsVerticesAndMarksEdgesNonPlanar(string wkt)
     {
         await using var stream = await CreateEdgesStreamAsync("spherical", wkt: wkt);
-        var act = async () =>
-        {
-            await foreach (var feature in GeoParquetReader.ReadStreamingAsync(stream, new ImportLimits(), CancellationToken.None))
-            {
-                throw new InvalidOperationException("An unsupported spherical feature must not be yielded.");
-            }
-        };
 
-        await act.Should().ThrowAsync<NotSupportedException>().WithMessage("*spherical*planar*");
+        var metadata = await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
+        metadata.UnsupportedReason.Should().BeNull();
+        metadata.Warnings.Should().Contain(GeoParquetReader.SphericalEdgesImportedWarning);
+
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in GeoParquetReader.ReadStreamingAsync(stream, new ImportLimits(), CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        var row = features.Should().ContainSingle().Subject;
+        row.Geometry.EqualsExact(new WKTReader().Read(wkt)).Should().BeTrue();
+        row.Should().BeAssignableTo<IImportGeometrySource>().Which.HasPlanarEdges.Should().BeFalse();
     }
 
     [UnitTheory]

@@ -294,6 +294,7 @@ internal sealed class ExportJobExecutor(
                             GeometryType = job.GeometryType,
                             OutputSrid = job.OutputSrid,
                             SourceSpatial = job.GeoParquetSpatial,
+                            HasGeodesicGeometry = job.HasGeodesicGeometry,
                             Limits = limits,
                             Logger = logger,
                             Target = GeoParquetExportTarget.StoredArtifact,

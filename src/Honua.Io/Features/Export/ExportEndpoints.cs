@@ -209,7 +209,8 @@ internal static partial class ExportEndpoints
             {
                 ServiceLayerIndex = serviceLayerIndex,
                 StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
-                GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null
+                GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null,
+                HasGeodesicGeometry = resource.HasGeodesicGeometry()
             };
 
             try
@@ -292,6 +293,7 @@ internal static partial class ExportEndpoints
                             GeometryType = geometryType,
                             OutputSrid = outputSrid,
                             SourceSpatial = resource.Spatial,
+                            HasGeodesicGeometry = resource.HasGeodesicGeometry(),
                             Limits = httpContext.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value ?? new LimitsOptions(),
                             Logger = logger,
                             Version = BuiltInExportFormats.GeoParquetVersion(format)
@@ -723,4 +725,5 @@ internal sealed record ExportJob(
     public required int ServiceLayerIndex { get; init; }
     public string? StorageBindingId { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
+    public bool HasGeodesicGeometry { get; init; }
 }

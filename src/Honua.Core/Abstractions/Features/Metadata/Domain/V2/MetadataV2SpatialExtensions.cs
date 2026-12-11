@@ -37,6 +37,10 @@ public static class MetadataV2SpatialExtensions
             || resource.FindPrimaryGeometryField() is not null;
     }
 
+    // A geography column's edges are geodesics on the ellipsoid, not straight lines in the plane.
+    public static bool HasGeodesicGeometry(this MetadataV2Object resource)
+        => resource.FindPrimaryGeometryField()?.Type == MetadataV2FieldType.Geography;
+
     public static MetadataV2Field? FindPrimaryGeometryField(this MetadataV2Object resource)
     {
         ArgumentNullException.ThrowIfNull(resource);

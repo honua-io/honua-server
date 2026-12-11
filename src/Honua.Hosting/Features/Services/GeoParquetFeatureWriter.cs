@@ -43,6 +43,7 @@ public static partial class GeoParquetFeatureWriter
     private const string NativeGeometryMetadataVersion = "2.0.0";
     private const string GeometryEncoding = "WKB";
     private const string GeoMetadataKey = "geo";
+    private const string SphericalEdges = "spherical";
 
     public const string ContentType = "application/vnd.apache.parquet";
 
@@ -454,8 +455,11 @@ public static partial class GeoParquetFeatureWriter
         var coveringPart = includeCovering
             ? $@",""covering"":{{""bbox"":{{""{BboxXMinFieldName}"":[""{bboxColumnName}"",""{BboxXMinFieldName}""],""{BboxYMinFieldName}"":[""{bboxColumnName}"",""{BboxYMinFieldName}""],""{BboxXMaxFieldName}"":[""{bboxColumnName}"",""{BboxXMaxFieldName}""],""{BboxYMaxFieldName}"":[""{bboxColumnName}"",""{BboxYMaxFieldName}""]}}}}"
             : string.Empty;
+        // A geography layer's edges follow the sphere; GeoParquet's only non-planar edge model
+        // that every reader honours is "spherical". Planar output omits the key, which means planar.
+        var edgesPart = resource.HasGeodesicGeometry() ? $@",""edges"":""{SphericalEdges}""" : string.Empty;
         var metadataVersion = version == GeoParquetOutputVersion.V2_0 ? NativeGeometryMetadataVersion : LegacyMetadataVersion;
-        var geoJson = $@"{{""version"":""{metadataVersion}"",""primary_column"":""{geometryColumnName}"",""columns"":{{""{geometryColumnName}"":{{""encoding"":""{GeometryEncoding}"",""geometry_types"":{geometryTypesPart}{crsPart}{epochPart}{coveringPart}}}}}}}";
+        var geoJson = $@"{{""version"":""{metadataVersion}"",""primary_column"":""{geometryColumnName}"",""columns"":{{""{geometryColumnName}"":{{""encoding"":""{GeometryEncoding}"",""geometry_types"":{geometryTypesPart}{crsPart}{epochPart}{edgesPart}{coveringPart}}}}}}}";
 
         metadata[GeoMetadataKey] = geoJson;
 

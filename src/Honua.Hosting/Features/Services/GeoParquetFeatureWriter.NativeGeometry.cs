@@ -10,12 +10,13 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Infrastructure.Services;
 
-// GeoParquet 2.0 stores geometry in a native Parquet GEOMETRY column. The encoder writes plain
-// BYTE_ARRAY WKB, so the footer is edited afterwards: the column gains the GEOMETRY logical type
-// carrying the same CRS as the `geo` metadata, every row group gains geospatial statistics, and the
-// byte-wise min/max statistics, which mean nothing for WKB, are dropped. Arrow readers restore the
-// Arrow schema embedded in the footer ahead of the Parquet logical type, so the Arrow field declares
-// geoarrow.wkb with that CRS too; otherwise PyArrow reads the column as plain binary.
+// GeoParquet 2.0 stores geometry in a native Parquet GEOMETRY column, or GEOGRAPHY when the `geo`
+// metadata declares spherical edges. The encoder writes plain BYTE_ARRAY WKB, so the footer is edited
+// afterwards: the column gains the logical type carrying the same CRS as the `geo` metadata, every row
+// group gains geospatial statistics, and the byte-wise min/max statistics, which mean nothing for WKB,
+// are dropped. Arrow readers restore the Arrow schema embedded in the footer ahead of the Parquet
+// logical type, so the Arrow field declares geoarrow.wkb with that CRS and edge model too; otherwise
+// PyArrow reads the column as plain binary.
 public static partial class GeoParquetFeatureWriter
 {
     private const short FileSchema = 2;
@@ -23,7 +24,10 @@ public static partial class GeoParquetFeatureWriter
     private const short SchemaElementNumChildren = 5;
     private const short SchemaElementLogicalType = 10;
     private const short LogicalTypeGeometry = 17;
-    private const short GeometryTypeCrs = 1;
+    private const short LogicalTypeGeography = 18;
+    private const short GeospatialTypeCrs = 1;
+    private const short GeographyTypeAlgorithm = 2;
+    private const int SphericalEdgeInterpolation = 0;
     private const short ColumnStatistics = 12;
     private static readonly short[] ByteOrderStatisticsFields = [1, 2, 5, 6, 7, 8];
     private const short ColumnGeospatialStatistics = 17;
@@ -31,9 +35,9 @@ public static partial class GeoParquetFeatureWriter
     private const string ArrowExtensionNameKey = "ARROW:extension:name";
     private const string ArrowExtensionMetadataKey = "ARROW:extension:metadata";
     private const string GeoArrowWkbExtensionName = "geoarrow.wkb";
-    private const string Crs84GeoArrowMetadata = @"{""crs"":""OGC:CRS84"",""crs_type"":""authority_code""}";
+    private const string Crs84GeoArrowCrs = @"""crs"":""OGC:CRS84"",""crs_type"":""authority_code""";
 
-    private sealed record NativeGeometryColumn(string Name, string? Crs);
+    private sealed record NativeGeometryColumn(string Name, string? Crs, bool HasSphericalEdges);
 
     private static void WriteNativeGeometryColumn(Stream parquet, Schema schema, NativeGeometryStatistics? statistics)
     {
@@ -43,14 +47,15 @@ public static partial class GeoParquetFeatureWriter
         }
 
         var (metadata, footerStart) = ParquetFooter.Read(parquet);
-        SetGeometryLogicalType(metadata, column);
+        SetGeospatialLogicalType(metadata, column);
         var rowGroups = ParquetFooter.RowGroups(metadata);
         var rowGroupStatistics = statistics?.ForRowGroups(rowGroups.Select(group => group.IntegerField(RowGroupNumRows) ?? 0).ToList());
         for (var rowGroup = 0; rowGroup < rowGroups.Count; rowGroup++)
         {
             var chunk = ParquetFooter.ColumnMetadata(rowGroups[rowGroup], column.Name);
             RemoveByteOrderStatistics(chunk);
-            if (rowGroupStatistics?[rowGroup].ToThrift() is { } geospatial)
+            if (rowGroupStatistics?[rowGroup] is { } groupStatistics
+                && (column.HasSphericalEdges ? groupStatistics.GeometryTypesToThrift() : groupStatistics.ToThrift()) is { } geospatial)
             {
                 chunk.SetStruct(ColumnGeospatialStatistics, geospatial);
             }
@@ -66,7 +71,9 @@ public static partial class GeoParquetFeatureWriter
             return schema;
         }
 
-        var extensionMetadata = column.Crs is { } crs ? $@"{{""crs"":{crs},""crs_type"":""projjson""}}" : Crs84GeoArrowMetadata;
+        var crsMembers = column.Crs is { } crs ? $@"""crs"":{crs},""crs_type"":""projjson""" : Crs84GeoArrowCrs;
+        var edgesMember = column.HasSphericalEdges ? $@",""edges"":""{SphericalEdges}""" : string.Empty;
+        var extensionMetadata = $"{{{crsMembers}{edgesMember}}}";
         var fields = schema.FieldsList
             .Select(field => field.Name == column.Name
                 ? new Field(field.Name, field.DataType, field.IsNullable,
@@ -94,10 +101,10 @@ public static partial class GeoParquetFeatureWriter
         }
 
         var name = root.GetProperty("primary_column").GetString()!;
-        var crs = root.GetProperty("columns").GetProperty(name).TryGetProperty("crs", out var declared)
-            ? declared.GetRawText()
-            : null;
-        return new NativeGeometryColumn(name, crs);
+        var column = root.GetProperty("columns").GetProperty(name);
+        var crs = column.TryGetProperty("crs", out var declared) ? declared.GetRawText() : null;
+        var hasSphericalEdges = column.TryGetProperty("edges", out var edges) && edges.GetString() == SphericalEdges;
+        return new NativeGeometryColumn(name, crs, hasSphericalEdges);
     }
 
     // Min/max over WKB bytes mean nothing; the null count stays.
@@ -116,17 +123,22 @@ public static partial class GeoParquetFeatureWriter
     }
 
     // An omitted Parquet crs means OGC:CRS84, exactly as an omitted `geo` crs does.
-    private static void SetGeometryLogicalType(ThriftCompactStruct metadata, NativeGeometryColumn column)
+    private static void SetGeospatialLogicalType(ThriftCompactStruct metadata, NativeGeometryColumn column)
     {
         var element = TopLevelLeaf(metadata.ListField(FileSchema), column.Name);
-        var geometry = new ThriftCompactStruct();
+        var geospatial = new ThriftCompactStruct();
         if (column.Crs is { } crs)
         {
-            geometry.SetString(GeometryTypeCrs, crs);
+            geospatial.SetString(GeospatialTypeCrs, crs);
+        }
+
+        if (column.HasSphericalEdges)
+        {
+            geospatial.SetI32(GeographyTypeAlgorithm, SphericalEdgeInterpolation);
         }
 
         var logicalType = new ThriftCompactStruct();
-        logicalType.SetStruct(LogicalTypeGeometry, geometry);
+        logicalType.SetStruct(column.HasSphericalEdges ? LogicalTypeGeography : LogicalTypeGeometry, geospatial);
         element.SetStruct(SchemaElementLogicalType, logicalType);
     }
 
@@ -302,17 +314,25 @@ public static partial class GeoParquetFeatureWriter
 
         public ThriftCompactStruct? ToThrift()
         {
+            var statistics = GeometryTypesToThrift();
+            if (statistics is not null && _xMin <= _xMax)
+            {
+                statistics.SetStruct(BoundingBoxField, BoundingBox());
+            }
+
+            return statistics;
+        }
+
+        // A spherical edge can bulge past its vertices toward a pole, so a box over the vertices
+        // would not bound a geography; its row groups state only the geometry types.
+        public ThriftCompactStruct? GeometryTypesToThrift()
+        {
             if (_geometryTypes.Count == 0)
             {
                 return null;
             }
 
             var statistics = new ThriftCompactStruct();
-            if (_xMin <= _xMax)
-            {
-                statistics.SetStruct(BoundingBoxField, BoundingBox());
-            }
-
             statistics.SetI32List(GeometryTypesField, _geometryTypes);
             return statistics;
         }

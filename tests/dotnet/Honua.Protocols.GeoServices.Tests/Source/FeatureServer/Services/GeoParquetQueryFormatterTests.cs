@@ -246,6 +246,28 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             .Should().Equal(returnZ ? "GeometryCollection Z" : "GeometryCollection");
     }
 
+    [UnitTheory]
+    [InlineData(MetadataV2FieldType.Geography, true)]
+    [InlineData(MetadataV2FieldType.Geometry, false)]
+    public async Task FormatAsGeoParquet_PrimaryGeometryFieldType_DeclaresSphericalEdgesOnlyForGeography(
+        MetadataV2FieldType geometryFieldType, bool expectsSphericalEdges)
+    {
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false).Write(new Point(-122.4194, 37.7749));
+        var resource = CreateResource(Field("shape", geometryFieldType));
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            QueryResult<Feature>.Create(1, [Feature.Create(1, wkb, ImmutableDictionary<string, object?>.Empty)]),
+            resource, true, 4326, false, false, new GeometryLimits());
+
+        using var reader = ArrowParquetTestReader.Open(payload);
+        using var geo = JsonDocument.Parse(reader.Schema.Metadata["geo"]);
+        var column = geo.RootElement.GetProperty("columns").GetProperty("geometry");
+        column.TryGetProperty("edges", out var edges).Should().Be(expectsSphericalEdges);
+        if (expectsSphericalEdges)
+        {
+            edges.GetString().Should().Be("spherical");
+        }
+    }
+
     [UnitTest]
     public async Task FormatAsGeoParquet_EmptyXyzPoint_PreservesEmptyGeometryDistinctFromNull()
     {
