@@ -131,6 +131,9 @@ class GeneratedGraphFreshness(unittest.TestCase):
                     (ci / name).write_text('exit 0\n')
                 for name in ('verify-admin-operation-parity.py', 'generate-capability-matrix.py'):
                     (ci / name).write_text('pass\n')
+                client_compat = repo / 'scripts/client-compat'
+                client_compat.mkdir(parents=True)
+                (client_compat / 'compatibility_matrix.py').write_text('pass\n')
                 (ci / 'generate-capability-concepts.py').write_text(
                     'from pathlib import Path\n'
                     'with Path("docs/okf/capabilities/test.md").open("a") as stream:\n'

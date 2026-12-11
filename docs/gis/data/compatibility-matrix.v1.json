@@ -1,0 +1,1263 @@
+{
+  "schema": "honua.compatibility-matrix/v1",
+  "generator": "scripts/client-compat/compatibility_matrix.py",
+  "asOf": "2026-12-11T05:39:24Z",
+  "freshnessDays": 14,
+  "sources": [
+    {
+      "workflow": "client-interop-nightly.yml",
+      "runId": 48721400098,
+      "url": "https://github.com/honua-io/honua-server/actions/runs/48721400098",
+      "headSha": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1"
+    },
+    {
+      "workflow": "ci.yml",
+      "runId": 48708067091,
+      "url": "https://github.com/honua-io/honua-server/actions/runs/48708067091",
+      "headSha": "2209f4844d8fe26d13dd7092d59469f80b9ee256"
+    }
+  ],
+  "implementations": [
+    {
+      "id": "odata-client",
+      "name": "OData Client for .NET",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "desktop-rustgis",
+      "name": "RustGIS",
+      "kind": "desktop client",
+      "independent": true
+    },
+    {
+      "id": "desktop-qgis",
+      "name": "QGIS (PyQGIS)",
+      "kind": "desktop client",
+      "independent": true
+    },
+    {
+      "id": "cli",
+      "name": "GDAL/OGR",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "js-leaflet-gsr",
+      "name": "Leaflet GSR plugin",
+      "kind": "web client",
+      "independent": true
+    },
+    {
+      "id": "js",
+      "name": "OpenLayers and MapLibre GL JS",
+      "kind": "web client",
+      "independent": true
+    },
+    {
+      "id": "js-cesium",
+      "name": "CesiumJS",
+      "kind": "web client",
+      "independent": true
+    },
+    {
+      "id": "py-geopandas",
+      "name": "GeoPandas",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "py-owslib",
+      "name": "OWSLib",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "py-pystac",
+      "name": "pystac-client",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "r-sf",
+      "name": "R sf",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "duckdb",
+      "name": "DuckDB spatial",
+      "kind": "library",
+      "independent": true
+    },
+    {
+      "id": "geoservices-rest-stub",
+      "name": "Honua wire probes",
+      "kind": "first-party probe",
+      "independent": false
+    }
+  ],
+  "rows": [
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "Services directory",
+      "status": "proven",
+      "provenBy": [
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.000164+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "cases": [
+            "CERT-DISC-01",
+            "CERT-DIRECTORY-01"
+          ]
+        },
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "geoservices-root",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.492537+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "cases": [
+            "CERT-DISC-01",
+            "CERT-DIRECTORY-01"
+          ]
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "FeatureServer",
+      "status": "proven",
+      "provenBy": [
+        "GDAL/OGR",
+        "Leaflet GSR plugin",
+        "QGIS (PyQGIS)",
+        "RustGIS"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 6,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.917509+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.000164+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 14,
+          "failed": 0,
+          "skipped": 0
+        },
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.081300+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 14,
+          "failed": 0,
+          "skipped": 9
+        },
+        "js-leaflet-gsr": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "js-leaflet-gsr",
+          "runDate": "2026-12-11T05:38:01.120Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "3.0.19"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 9
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "MapServer",
+      "status": "proven",
+      "provenBy": [
+        "GDAL/OGR",
+        "Leaflet GSR plugin",
+        "OpenLayers and MapLibre GL JS",
+        "RustGIS"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "mapserver",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "mapserver",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.000688+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "mapserver",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.182803+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 14,
+          "failed": 0,
+          "skipped": 9
+        },
+        "js": {
+          "state": "proven",
+          "protocol": "mapserver",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:37:58.802Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0"
+          ],
+          "passed": 8,
+          "failed": 0,
+          "skipped": 6
+        },
+        "js-leaflet-gsr": {
+          "state": "proven",
+          "protocol": "mapserver",
+          "clientLane": "js-leaflet-gsr",
+          "runDate": "2026-12-11T05:38:01.119Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "3.0.19"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 7
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "ImageServer",
+      "status": "proven",
+      "provenBy": [
+        "GDAL/OGR",
+        "RustGIS"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "imageserver",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "imageserver",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.001020+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "image-server",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.489831+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "VectorTileServer",
+      "status": "proven",
+      "provenBy": [
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "vectortileserver",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.001392+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "vector-tile-server",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.596020+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "GeometryServer",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "geometry-service",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.392743+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "GeocodeServer",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "geocode-server",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.369213+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "GPServer",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {}
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "NAServer",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {}
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "VersionManagementServer",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {}
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "SceneServer (I3S)",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "i3s",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.687049+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "Token sign-in (generateToken)",
+      "status": "proven",
+      "provenBy": [
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "featureserver",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.000164+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0,
+          "cases": [
+            "CERT-AUTH-02",
+            "CERT-PRTL-TOKN-01",
+            "CERT-PRTL-TOKN-02"
+          ]
+        },
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "portal",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.355473+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0,
+          "cases": [
+            "CERT-AUTH-02",
+            "CERT-PRTL-TOKN-01",
+            "CERT-PRTL-TOKN-02"
+          ]
+        }
+      }
+    },
+    {
+      "family": "GeoServices REST (GSR)",
+      "resource": "Portal sharing",
+      "status": "unproven",
+      "provenBy": [],
+      "cells": {
+        "geoservices-rest-stub": {
+          "state": "proven",
+          "protocol": "portal",
+          "clientLane": "geoservices-rest-stub",
+          "runDate": "2026-12-11T05:36:38.355473+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "stub-1.0"
+          ],
+          "passed": 13,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OGC API",
+      "resource": "Features",
+      "status": "proven",
+      "provenBy": [
+        "DuckDB spatial",
+        "GDAL/OGR",
+        "GeoPandas",
+        "OWSLib",
+        "OpenLayers and MapLibre GL JS",
+        "QGIS (PyQGIS)",
+        "R sf",
+        "RustGIS"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.916813+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 18,
+          "failed": 0,
+          "skipped": 3
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.002615+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        },
+        "duckdb": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "duckdb",
+          "runDate": "2026-12-11T05:37:19.208854+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "duckdb=1.5.5;spatial=eb1e57c"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        },
+        "js": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:37:54.406Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0"
+          ],
+          "passed": 12,
+          "failed": 0,
+          "skipped": 32
+        },
+        "py-geopandas": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "py-geopandas",
+          "runDate": "2026-12-11T05:36:44.888097+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "geopandas=1.1.2;pyogrio=0.10.0;fiona=1.10.1;GDAL=3.9.1"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        },
+        "py-owslib": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "py-owslib",
+          "runDate": "2026-12-11T05:37:32.085154+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "0.36.0"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        },
+        "r-sf": {
+          "state": "proven",
+          "protocol": "ogc-features",
+          "clientLane": "r-sf",
+          "runDate": "2026-12-11T05:37:29.666033+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "sf=1.1.2;ows4R=0.5;GDAL=3.8.4"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OGC API",
+      "resource": "Maps",
+      "status": "proven",
+      "provenBy": [
+        "CesiumJS",
+        "OpenLayers and MapLibre GL JS"
+      ],
+      "cells": {
+        "js": {
+          "state": "proven",
+          "protocol": "ogc-maps",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:37:54.187Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0"
+          ],
+          "passed": 10,
+          "failed": 0,
+          "skipped": 6
+        },
+        "js-cesium": {
+          "state": "proven",
+          "protocol": "ogc-maps",
+          "clientLane": "js-cesium",
+          "runDate": "2026-12-11T05:38:13.932Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "1.142.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 6
+        }
+      }
+    },
+    {
+      "family": "OGC API",
+      "resource": "Tiles",
+      "status": "proven",
+      "provenBy": [
+        "CesiumJS",
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "ogc-tiles",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.002911+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "js-cesium": {
+          "state": "proven",
+          "protocol": "ogc-tiles",
+          "clientLane": "js-cesium",
+          "runDate": "2026-12-11T05:38:13.932Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "1.142.0"
+          ],
+          "passed": 3,
+          "failed": 0,
+          "skipped": 5
+        }
+      }
+    },
+    {
+      "family": "OGC API",
+      "resource": "Records",
+      "status": "proven",
+      "provenBy": [
+        "OWSLib"
+      ],
+      "cells": {
+        "py-owslib": {
+          "state": "proven",
+          "protocol": "ogc-api-records",
+          "clientLane": "py-owslib",
+          "runDate": "2026-12-11T05:37:32.085682+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "0.36.0"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OGC classic",
+      "resource": "WFS 2.0",
+      "status": "proven",
+      "provenBy": [
+        "GDAL/OGR",
+        "GeoPandas",
+        "OWSLib",
+        "OpenLayers and MapLibre GL JS",
+        "QGIS (PyQGIS)",
+        "R sf",
+        "RustGIS"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.917144+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 12,
+          "failed": 0,
+          "skipped": 4
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.002281+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        },
+        "js": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:37:55.096Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0"
+          ],
+          "passed": 8,
+          "failed": 0,
+          "skipped": 14
+        },
+        "py-geopandas": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "py-geopandas",
+          "runDate": "2026-12-11T05:36:44.888658+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "geopandas=1.1.2;pyogrio=0.10.0;fiona=1.10.1;GDAL=3.9.1"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 1
+        },
+        "py-owslib": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "py-owslib",
+          "runDate": "2026-12-11T05:37:32.085971+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "0.36.0"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        },
+        "r-sf": {
+          "state": "proven",
+          "protocol": "wfs",
+          "clientLane": "r-sf",
+          "runDate": "2026-12-11T05:37:31.159669+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "sf=1.1.2;ows4R=0.5;GDAL=3.8.4"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OGC classic",
+      "resource": "WMS 1.3",
+      "status": "proven",
+      "provenBy": [
+        "CesiumJS",
+        "OWSLib",
+        "OpenLayers and MapLibre GL JS",
+        "QGIS (PyQGIS)",
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "wms",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.917779+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "wms",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.001717+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "js": {
+          "state": "proven",
+          "protocol": "wms",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:37:53.528Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0"
+          ],
+          "passed": 8,
+          "failed": 0,
+          "skipped": 8
+        },
+        "js-cesium": {
+          "state": "proven",
+          "protocol": "wms",
+          "clientLane": "js-cesium",
+          "runDate": "2026-12-11T05:38:13.932Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "1.142.0"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 4
+        },
+        "py-owslib": {
+          "state": "proven",
+          "protocol": "wms",
+          "clientLane": "py-owslib",
+          "runDate": "2026-12-11T05:37:32.086345+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "0.36.0"
+          ],
+          "passed": 8,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OGC classic",
+      "resource": "WMTS 1.0",
+      "status": "proven",
+      "provenBy": [
+        "CesiumJS",
+        "OWSLib",
+        "OpenLayers and MapLibre GL JS",
+        "QGIS (PyQGIS)",
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "wmts",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.917905+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "wmts",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.002008+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "js": {
+          "state": "proven",
+          "protocol": "wmts",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:37:52.201Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0"
+          ],
+          "passed": 8,
+          "failed": 0,
+          "skipped": 8
+        },
+        "js-cesium": {
+          "state": "proven",
+          "protocol": "wmts",
+          "clientLane": "js-cesium",
+          "runDate": "2026-12-11T05:38:13.932Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "1.142.0"
+          ],
+          "passed": 3,
+          "failed": 0,
+          "skipped": 5
+        },
+        "py-owslib": {
+          "state": "proven",
+          "protocol": "wmts",
+          "clientLane": "py-owslib",
+          "runDate": "2026-12-11T05:37:32.086705+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "0.36.0"
+          ],
+          "passed": 8,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OGC classic",
+      "resource": "WCS 2.0",
+      "status": "proven",
+      "provenBy": [
+        "GDAL/OGR"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "wcs",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "Tiles and cloud-native",
+      "resource": "Vector tiles (MVT)",
+      "status": "proven",
+      "provenBy": [
+        "OpenLayers and MapLibre GL JS",
+        "QGIS (PyQGIS)"
+      ],
+      "cells": {
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "mvt",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.917647+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "js": {
+          "state": "proven",
+          "protocol": "mvt",
+          "clientLane": "js",
+          "runDate": "2026-12-11T05:38:07.660Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "10.8.0",
+            "6.9.0"
+          ],
+          "passed": 14,
+          "failed": 0,
+          "skipped": 20
+        }
+      }
+    },
+    {
+      "family": "Tiles and cloud-native",
+      "resource": "PMTiles",
+      "status": "proven",
+      "provenBy": [
+        "RustGIS"
+      ],
+      "cells": {
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "pmtiles",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.003566+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "Tiles and cloud-native",
+      "resource": "Cloud Optimized GeoTIFF",
+      "status": "proven",
+      "provenBy": [
+        "GDAL/OGR",
+        "QGIS (PyQGIS)",
+        "RustGIS"
+      ],
+      "cells": {
+        "cli": {
+          "state": "proven",
+          "protocol": "cog",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T05:39:05.574665+00:00",
+          "serverCommit": null,
+          "clientVersions": [
+            "GDAL 3.14.0dev-d10415fbe508531d4a0d7fd6157623b8e74bf9c5, released 2026/09/05"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-qgis": {
+          "state": "proven",
+          "protocol": "cog",
+          "clientLane": "desktop-qgis",
+          "runDate": "2026-12-11T05:39:24.917349+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "3.44.14-Solothurn"
+          ],
+          "passed": 4,
+          "failed": 0,
+          "skipped": 0
+        },
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "cog",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.003875+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "Tiles and cloud-native",
+      "resource": "Terrain elevation",
+      "status": "proven",
+      "provenBy": [
+        "CesiumJS"
+      ],
+      "cells": {
+        "js-cesium": {
+          "state": "proven",
+          "protocol": "elevation",
+          "clientLane": "js-cesium",
+          "runDate": "2026-12-11T05:38:13.932Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "1.142.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "Tiles and cloud-native",
+      "resource": "Quantized mesh",
+      "status": "proven",
+      "provenBy": [
+        "CesiumJS"
+      ],
+      "cells": {
+        "js-cesium": {
+          "state": "proven",
+          "protocol": "quantized-mesh",
+          "clientLane": "js-cesium",
+          "runDate": "2026-12-11T05:38:13.932Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "1.142.0"
+          ],
+          "passed": 1,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "Catalog",
+      "resource": "STAC API",
+      "status": "proven",
+      "provenBy": [
+        "RustGIS",
+        "pystac-client"
+      ],
+      "cells": {
+        "desktop-rustgis": {
+          "state": "proven",
+          "protocol": "stac",
+          "clientLane": "desktop-rustgis",
+          "runDate": "2026-12-11T05:36:26.003227+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "rustgis=0.10.0"
+          ],
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "py-pystac": {
+          "state": "proven",
+          "protocol": "stac",
+          "clientLane": "py-pystac",
+          "runDate": "2026-12-11T05:36:55.236969+00:00",
+          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
+          "clientVersions": [
+            "pystac=1.15.2;pystac-client=0.9.0"
+          ],
+          "passed": 15,
+          "failed": 0,
+          "skipped": 0
+        }
+      }
+    },
+    {
+      "family": "OData",
+      "resource": "OData v4",
+      "status": "proven",
+      "provenBy": [
+        "OData Client for .NET"
+      ],
+      "cells": {
+        "odata-client": {
+          "state": "proven",
+          "protocol": "odata",
+          "clientLane": "cli",
+          "runDate": "2026-12-11T04:27:16Z",
+          "serverCommit": null,
+          "clientVersions": [
+            "8.4.3.0"
+          ],
+          "passed": 11,
+          "failed": 0,
+          "skipped": 1
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "1.0",
+  "freshnessDays": 14,
+  "sources": [
+    {
+      "workflow": "client-interop-nightly.yml",
+      "runTitlePrefix": "Real-Client Interop full",
+      "artifactPattern": "-evidence-client-compat-"
+    },
+    {
+      "workflow": "ci.yml",
+      "runTitlePrefix": "CI full",
+      "artifactPattern": "-evidence-cli-odata"
+    }
+  ],
+  "implementations": [
+    {"lane": "cli", "protocols": ["odata"], "id": "odata-client", "name": "OData Client for .NET", "kind": "library", "independent": true},
+    {"lane": "desktop-rustgis", "name": "RustGIS", "kind": "desktop client", "independent": true},
+    {"lane": "desktop-qgis", "name": "QGIS (PyQGIS)", "kind": "desktop client", "independent": true},
+    {"lane": "cli", "name": "GDAL/OGR", "kind": "library", "independent": true},
+    {"lane": "js-leaflet-gsr", "name": "Leaflet GSR plugin", "kind": "web client", "independent": true},
+    {"lane": "js", "name": "OpenLayers and MapLibre GL JS", "kind": "web client", "independent": true},
+    {"lane": "js-cesium", "name": "CesiumJS", "kind": "web client", "independent": true},
+    {"lane": "py-geopandas", "name": "GeoPandas", "kind": "library", "independent": true},
+    {"lane": "py-owslib", "name": "OWSLib", "kind": "library", "independent": true},
+    {"lane": "py-pystac", "name": "pystac-client", "kind": "library", "independent": true},
+    {"lane": "r-sf", "name": "R sf", "kind": "library", "independent": true},
+    {"lane": "duckdb", "name": "DuckDB spatial", "kind": "library", "independent": true},
+    {"lane": "geoservices-rest-stub", "name": "Honua wire probes", "kind": "first-party probe", "independent": false}
+  ],
+  "rows": [
+    {"family": "GeoServices REST (GSR)", "resource": "Services directory", "protocols": ["geoservices-root", "featureserver"], "cases": ["CERT-DISC-01", "CERT-DIRECTORY-01"]},
+    {"family": "GeoServices REST (GSR)", "resource": "FeatureServer", "protocols": ["featureserver"]},
+    {"family": "GeoServices REST (GSR)", "resource": "MapServer", "protocols": ["mapserver"]},
+    {"family": "GeoServices REST (GSR)", "resource": "ImageServer", "protocols": ["imageserver", "image-server"]},
+    {"family": "GeoServices REST (GSR)", "resource": "VectorTileServer", "protocols": ["vectortileserver", "vector-tile-server"]},
+    {"family": "GeoServices REST (GSR)", "resource": "GeometryServer", "protocols": ["geometry-service"]},
+    {"family": "GeoServices REST (GSR)", "resource": "GeocodeServer", "protocols": ["geocode-server"]},
+    {"family": "GeoServices REST (GSR)", "resource": "GPServer", "protocols": ["gpserver"]},
+    {"family": "GeoServices REST (GSR)", "resource": "NAServer", "protocols": ["naserver"]},
+    {"family": "GeoServices REST (GSR)", "resource": "VersionManagementServer", "protocols": ["version-management-server"]},
+    {"family": "GeoServices REST (GSR)", "resource": "SceneServer (I3S)", "protocols": ["i3s"]},
+    {"family": "GeoServices REST (GSR)", "resource": "Token sign-in (generateToken)", "protocols": ["portal", "featureserver"], "cases": ["CERT-AUTH-02", "CERT-PRTL-TOKN-01", "CERT-PRTL-TOKN-02"]},
+    {"family": "GeoServices REST (GSR)", "resource": "Portal sharing", "protocols": ["portal"]},
+    {"family": "OGC API", "resource": "Features", "protocols": ["ogc-features"]},
+    {"family": "OGC API", "resource": "Maps", "protocols": ["ogc-maps"]},
+    {"family": "OGC API", "resource": "Tiles", "protocols": ["ogc-tiles"]},
+    {"family": "OGC API", "resource": "Records", "protocols": ["ogc-api-records"]},
+    {"family": "OGC classic", "resource": "WFS 2.0", "protocols": ["wfs"]},
+    {"family": "OGC classic", "resource": "WMS 1.3", "protocols": ["wms"]},
+    {"family": "OGC classic", "resource": "WMTS 1.0", "protocols": ["wmts"]},
+    {"family": "OGC classic", "resource": "WCS 2.0", "protocols": ["wcs"]},
+    {"family": "Tiles and cloud-native", "resource": "Vector tiles (MVT)", "protocols": ["mvt"]},
+    {"family": "Tiles and cloud-native", "resource": "PMTiles", "protocols": ["pmtiles"]},
+    {"family": "Tiles and cloud-native", "resource": "Cloud Optimized GeoTIFF", "protocols": ["cog"]},
+    {"family": "Tiles and cloud-native", "resource": "Terrain elevation", "protocols": ["elevation"]},
+    {"family": "Tiles and cloud-native", "resource": "Quantized mesh", "protocols": ["quantized-mesh"]},
+    {"family": "Catalog", "resource": "STAC API", "protocols": ["stac"]},
+    {"family": "OData", "resource": "OData v4", "protocols": ["odata"]}
+  ]
+}
