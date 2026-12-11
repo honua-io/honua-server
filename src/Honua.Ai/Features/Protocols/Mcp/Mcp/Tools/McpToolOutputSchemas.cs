@@ -240,7 +240,15 @@ internal static class McpToolOutputSchemas
               "type": "array",
               "items": { "type": "string", "enum": {{ArtifactKindEnum}} }
             },
-            "sideEffects": { "type": "array", "items": { "type": "string" } }
+            "sideEffects": { "type": "array", "items": { "type": "string" } },
+            "selectedRuntime": {
+              "type": "string",
+              "description": "Resolved execution runtime profile (e.g. managed, native, gpu-nvidia)."
+            },
+            "routingReason": {
+              "type": "string",
+              "description": "Server-determined reason for the selected runtime profile."
+            }
           }
         }
         """);

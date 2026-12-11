@@ -29,4 +29,8 @@ public sealed record DryRunResult
     public double? EstimatedGpuMinutes { get; init; }
 
     public bool RequiresHeavyOperationConfirmation { get; init; }
+
+    public string? SelectedRuntime { get; init; }
+
+    public string? RoutingReason { get; init; }
 }

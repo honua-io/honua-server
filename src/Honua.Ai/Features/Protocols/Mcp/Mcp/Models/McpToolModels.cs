@@ -1033,6 +1033,12 @@ internal sealed class McpDryRunOutput
 
     [JsonPropertyName("requiresHeavyOperationConfirmation")]
     public bool? RequiresHeavyOperationConfirmation { get; set; }
+
+    [JsonPropertyName("selectedRuntime")]
+    public string? SelectedRuntime { get; set; }
+
+    [JsonPropertyName("routingReason")]
+    public string? RoutingReason { get; set; }
 }
 
 internal sealed class McpStartProcessArgument
