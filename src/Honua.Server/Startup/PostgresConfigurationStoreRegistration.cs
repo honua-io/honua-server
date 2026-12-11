@@ -51,6 +51,10 @@ internal static class PostgresConfigurationStoreRegistration
         services.RemoveAll<IRuntimeCorsSettingsStore>();
         services.AddSingleton<IRuntimeCorsSettingsStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresRuntimeCorsSettingsStore>() : new InMemoryRuntimeCorsSettingsStore());
+        services.TryAddSingleton<PostgresRuntimeServerSettingsStore>();
+        services.RemoveAll<IRuntimeServerSettingsStore>();
+        services.AddSingleton<IRuntimeServerSettingsStore>(provider => HasDatabase(provider)
+            ? provider.GetRequiredService<PostgresRuntimeServerSettingsStore>() : new InMemoryRuntimeServerSettingsStore());
         services.RemoveAll<IClientCertificateTrustStore>();
         services.AddSingleton<IClientCertificateTrustStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresClientCertificateTrustStore>()

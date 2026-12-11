@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Infrastructure.Authentication;
@@ -34,6 +35,7 @@ internal static class ConsoleSessionEndpoints
         [FromServices] ProjectedConsoleContentStore store,
         [FromServices] IConsoleActionEvaluator evaluator,
         [FromServices] ConsolePersistenceNotice persistence,
+        [FromServices] IRuntimeServerSettingsStore serverSettings,
         [FromServices] ILogger<ConsoleSessionEndpointLog> logger,
         HttpContext context,
         [FromQuery] int limit = 25)
@@ -73,6 +75,7 @@ internal static class ConsoleSessionEndpoints
                 },
                 Degraded = degraded,
                 Persistence = persistence,
+                DefaultBasemapUrl = ResolveBasemapUrl(await serverSettings.GetAsync(context.RequestAborted).ConfigureAwait(false)),
             };
 
             ConsoleEndpointsLog.SessionLoaded(logger, response.User.Id, items.Count, entitlements.Count);
@@ -92,6 +95,16 @@ internal static class ConsoleSessionEndpoints
                 detail: "An internal error occurred while assembling the Console session.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    internal static string? ResolveBasemapUrl(RuntimeServerSettings? settings)
+    {
+        if (settings?.DefaultBasemapUrl is not { } url)
+        {
+            return null;
+        }
+
+        return url.Replace("{token}", Uri.EscapeDataString(settings.BasemapToken ?? string.Empty), StringComparison.Ordinal);
     }
 
     private static ConsoleUserProfile BuildUserProfile(ClaimsPrincipal principal)

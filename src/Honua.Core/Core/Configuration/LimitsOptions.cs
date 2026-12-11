@@ -90,6 +90,14 @@ public class QueryLimits
     [Range(100, 10000)]
     public int DefaultRecordCount { get; set; } = 1000;
 
+    internal QueryLimits WithMaxRecordCount(int maxRecordCount)
+    {
+        var limits = (QueryLimits)MemberwiseClone();
+        limits.MaxRecordCount = maxRecordCount;
+        limits.DefaultRecordCount = Math.Min(DefaultRecordCount, maxRecordCount);
+        return limits;
+    }
+
     // Ground area of a query geometry's envelope. Off (0) by default: zoomed-out maps of global layers
     // send whole-world envelopes, and record limits, paging and the query timeout already bound cost.
     [Range(0, 1000000000)]

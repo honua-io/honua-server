@@ -173,6 +173,7 @@ internal static class AdminMutationInventory
         new("updateNetworkDataset", Classification.MigrationBacklog, "Pending ADR 0089 migration (Network Datasets family)."),
         new("updateSceneDataset", Classification.MigrationBacklog, "Pending ADR 0089 migration (Scenes family)."),
         new("updateRuntimeCorsSettings", Classification.ControlPlaneOrAuth, "Platform administrator cross-origin settings; agents are refused."),
+        new("updateRuntimeServerSettings", Classification.ControlPlaneOrAuth, "Platform administrator runtime server settings; agents are refused."),
         new("updateServiceMapServer", Classification.MigrationBacklog, "Pending ADR 0089 migration (Services family)."),
         new("updateShareExport", Classification.MigrationBacklog, "Pending ADR 0089 migration (Share family)."),
         new("uploadLicense", Classification.ControlPlaneOrAuth, "Legacy operator license upload; admin.license.upload covers canonical upload."),

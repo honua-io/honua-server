@@ -26911,6 +26911,99 @@
           }
         }
       }
+    },
+    "/server/settings": {
+      "get": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get Server Settings",
+        "description": "Returns the runtime server settings: whether the public catalog is open, the maximum record count a query returns, the default basemap URL for Maps and whether a basemap provider token is stored. The token itself is never returned. Platform administrators only.",
+        "operationId": "getRuntimeServerSettings",
+        "responses": {
+          "200": {
+            "description": "Effective runtime server settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Update Server Settings",
+        "description": "Changes the runtime server settings on every server task without a restart. A field left out keeps its stored value; an empty basemap URL or token removes it. Unknown fields are refused. The basemap URL must be absolute HTTPS, and the record count cannot exceed the configured Limits:Query:MaxRecordCount. Platform administrators only; agents are refused and every change is audited.",
+        "operationId": "updateRuntimeServerSettings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "publicCatalogEnabled": {
+                    "type": "boolean"
+                  },
+                  "defaultMaxRecordCount": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 1
+                  },
+                  "defaultBasemapUrl": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "basemapToken": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "maxLength": 4096
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated runtime server settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
     }
   },
   "components": {

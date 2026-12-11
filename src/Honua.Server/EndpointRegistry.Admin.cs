@@ -249,6 +249,9 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/admin/security/cors"),
         new("PUT", "/api/v1/admin/security/cors"),
 
+        new("GET", "/api/v1/admin/server/settings"),
+        new("PUT", "/api/v1/admin/server/settings"),
+
         // v1 admin role management endpoints
         new("GET", "/api/v1/admin/roles"),
         new("POST", "/api/v1/admin/roles"),
