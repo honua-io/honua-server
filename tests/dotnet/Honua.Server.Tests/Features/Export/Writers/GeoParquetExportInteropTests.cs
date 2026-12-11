@@ -23,7 +23,7 @@ namespace Honua.Server.Tests.Features.Export.Writers;
 // Writes the files that scripts/ci/verify-geoparquet-export-interop.py opens in GDAL, DuckDB, PyArrow
 // and GeoPandas when HONUA_GEOPARQUET_INTEROP_DIR is set, and re-imports each one here.
 [Protocol(TestProtocols.TestQuality)]
-public sealed class GeoParquetExportInteropTests
+public sealed partial class GeoParquetExportInteropTests
 {
     private const short GeospatialStatisticsField = 17;
     private const long OgcPointType = 1;

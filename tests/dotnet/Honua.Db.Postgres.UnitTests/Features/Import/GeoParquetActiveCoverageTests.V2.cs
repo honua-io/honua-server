@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json.Nodes;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Infrastructure.Crs;
@@ -93,7 +94,36 @@ public sealed partial class GeoParquetActiveCoverageTests
     }
 
     [UnitTheory]
-    [InlineData(0, "spherical", "with-geo")]
+    [InlineData("with-geo")]
+    [InlineData("native-only")]
+    public async Task ReadStreamingAsync_GeoParquet2SphericalGeography_ImportsVerticesWithNonPlanarEdges(string metadataMode)
+    {
+        var includeGeoMetadata = metadataMode == "with-geo";
+        await using var stream = await GeoParquetTestFactory.CreateGeoParquet2StreamAsync(new()
+        {
+            IsGeography = true,
+            GeographyAlgorithm = 0,
+            IncludeGeoMetadata = includeGeoMetadata,
+            GeoEdges = includeGeoMetadata ? "spherical" : null
+        });
+
+        var metadata = await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
+        metadata.UnsupportedReason.Should().BeNull();
+        metadata.Srid.Should().Be(4326);
+        metadata.Warnings.Should().Contain(GeoParquetReader.SphericalEdgesImportedWarning);
+
+        var features = new List<NetTopologySuite.Features.IFeature>();
+        await foreach (var feature in GeoParquetReader.ReadStreamingAsync(stream, new ImportLimits(), CancellationToken.None))
+        {
+            features.Add(feature);
+        }
+
+        var row = features.Should().ContainSingle().Subject;
+        (row.Geometry.Coordinate.X, row.Geometry.Coordinate.Y).Should().Be((-122.4194, 37.7749));
+        row.Should().BeAssignableTo<IImportGeometrySource>().Which.HasPlanarEdges.Should().BeFalse();
+    }
+
+    [UnitTheory]
     [InlineData(1, "vincenty", "native-only")]
     [InlineData(2, "thomas", "with-geo")]
     [InlineData(3, "andoyer", "native-only")]
@@ -121,7 +151,7 @@ public sealed partial class GeoParquetActiveCoverageTests
 
         stream.Position = 0;
         var metadata = await GeoParquetReader.ExtractMetadataAsync(stream, CancellationToken.None);
-        metadata.UnsupportedReason.Should().Contain(algorithmName).And.Contain("planar");
+        metadata.UnsupportedReason.Should().Contain(algorithmName).And.Contain("planar and spherical");
 
         var read = async () =>
         {

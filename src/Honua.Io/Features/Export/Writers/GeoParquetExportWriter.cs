@@ -18,6 +18,7 @@ internal sealed record GeoParquetExportRequest
     public required ExportGeometryType GeometryType { get; init; }
     public required int OutputSrid { get; init; }
     public MetadataV2ObjectSpatial? SourceSpatial { get; init; }
+    public bool HasGeodesicGeometry { get; init; }
     public required LimitsOptions Limits { get; init; }
     public required ILogger Logger { get; init; }
     public GeoParquetExportTarget Target { get; init; } = GeoParquetExportTarget.HttpResponse;
@@ -33,6 +34,7 @@ internal enum GeoParquetExportTarget
 internal static class GeoParquetExportWriter
 {
     private const int CopyBufferBytes = 64 * 1024;
+    private const string GeodesicGeometryFieldName = "geometry";
 
     public static async Task<int> WriteAsync(
         string outputPath,
@@ -107,7 +109,11 @@ internal static class GeoParquetExportWriter
                 Type = MapToMetadataFieldType(field.Type),
                 Nullable = field.Nullable
             })
-            .ToArray();
+            .ToList();
+        if (request.HasGeodesicGeometry && request.GeometryType != ExportGeometryType.None)
+        {
+            schemaFields.Add(new MetadataV2Field { Name = GeodesicGeometryFieldName, Type = MetadataV2FieldType.Geography });
+        }
 
         return new MetadataV2Object
         {
@@ -122,6 +128,7 @@ internal static class GeoParquetExportWriter
                 {
                     GeometryType = MapToMetadataGeometryType(request.GeometryType),
                     SpatialReference = new MetadataV2SpatialReference { Srid = request.OutputSrid },
+                    PrimaryGeometryField = request.HasGeodesicGeometry ? GeodesicGeometryFieldName : null,
                     StorageCrs = request.SourceSpatial?.StorageCrs,
                     StorageCrsCoordinateEpoch = request.SourceSpatial?.StorageCrsCoordinateEpoch
                 },

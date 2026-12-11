@@ -20,18 +20,24 @@ using Honua.Core.Features.Migration.Services;
 using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Core.Features.FileImport.Services;
 
 internal static class GeoParquetReader
 {
     private const int YieldInterval = 256;
+    private const string SphericalEdges = "spherical";
 
     internal const string UnsupportedEncodingMessage =
         "GeoParquet native geometry encodings are valid GeoParquet 1.1, but this importer supports only WKB geometry encoding.";
 
-    internal const string UnsupportedEdgesMessage =
-        "GeoParquet spherical edges are not supported; this importer preserves planar edges only.";
+    internal const string SphericalEdgesImportedWarning =
+        "GeoParquet spherical edges are imported with their vertices unchanged; each edge is stored as a straight "
+        + "segment, so a long edge follows a different path than on the sphere, and an edge crossing the antimeridian is split there.";
+
+    internal const string SphericalEdgesNeedGeographicCrsMessage =
+        "GeoParquet spherical edges require a geographic CRS such as OGC:CRS84; this file declares a projected or missing CRS.";
 
     internal const string UnsupportedMultipleGeometryMessage =
         "GeoParquet multiple geometry columns cannot be preserved by this importer; select a single geometry column before importing.";
@@ -172,7 +178,7 @@ internal static class GeoParquetReader
                     }
                 }
 
-                yield return new GeoParquetSourceFeature(geometry, attributes, declaredZ);
+                yield return new GeoParquetSourceFeature(geometry, attributes, declaredZ, geoMeta.IsPlanar);
 
                 recordCount++;
                 if (recordCount % YieldInterval == 0)
@@ -225,7 +231,7 @@ internal static class GeoParquetReader
 
         if (!geoMeta.IsPlanar)
         {
-            warnings.Add(FormatUnsupportedEdgesMessage(geoMeta.EdgeAlgorithm));
+            warnings.Add(GetUnsupportedEdgesReason(geoMeta) ?? SphericalEdgesImportedWarning);
         }
 
         var schema = reader.Schema;
@@ -251,7 +257,8 @@ internal static class GeoParquetReader
     private sealed class GeoParquetSourceFeature(
         NetTopologySuite.Geometries.Geometry? geometry,
         IAttributesTable attributes,
-        bool declaredZ) : IFeature, IImportGeometrySource
+        bool declaredZ,
+        bool planarEdges) : IFeature, IImportGeometrySource
     {
         private readonly Feature _feature = new(geometry, attributes);
         public NetTopologySuite.Geometries.Geometry? Geometry
@@ -271,7 +278,7 @@ internal static class GeoParquetReader
         }
         public bool HasDeclaredZ => declaredZ;
         public bool HasDeclaredM => false;
-        public bool HasPlanarEdges => true;
+        public bool HasPlanarEdges => planarEdges;
     }
 
     internal sealed record GeoParquetFileMetadata(
@@ -353,7 +360,7 @@ internal static class GeoParquetReader
         var resolvedCrs = GeoParquetCrsResolver.ResolveParquetCrs(primary.Crs, customMetadata);
         var isPlanar = primary.Kind == ParquetGeospatialKind.Geometry;
         var edgeAlgorithm = primary.Kind == ParquetGeospatialKind.Geography
-            ? primary.EdgeAlgorithm ?? "spherical"
+            ? primary.EdgeAlgorithm ?? SphericalEdges
             : "planar";
         return new GeoParquetMetadata
         {
@@ -566,7 +573,7 @@ internal static class GeoParquetReader
                     $"GeoParquet 2.0 column '{columnName}' uses Parquet GEOGRAPHY logical type, which conflicts with planar edges metadata.");
             }
 
-            return (false, nativeColumn.EdgeAlgorithm ?? metadataEdges ?? "spherical");
+            return (false, nativeColumn.EdgeAlgorithm ?? metadataEdges ?? SphericalEdges);
         }
 
         var effectiveEdges = metadataEdges ?? "planar";
@@ -654,13 +661,25 @@ internal static class GeoParquetReader
 
     private static string? GetUnsupportedReason(GeoParquetMetadata metadata) =>
         metadata.Encoding != "WKB" ? UnsupportedEncodingMessage :
-        !metadata.IsPlanar ? FormatUnsupportedEdgesMessage(metadata.EdgeAlgorithm) :
+        GetUnsupportedEdgesReason(metadata) is { } edgesReason ? edgesReason :
         metadata.GeometryColumnCount > 1 ? UnsupportedMultipleGeometryMessage : null;
 
-    private static string FormatUnsupportedEdgesMessage(string? algorithm) =>
-        string.IsNullOrEmpty(algorithm) || string.Equals(algorithm, "spherical", StringComparison.Ordinal)
-            ? UnsupportedEdgesMessage
-            : $"GeoParquet '{algorithm}' edges are not supported; this importer preserves planar edges only.";
+    // Spherical edges keep their vertices; any other non-planar interpolation would need the
+    // edges densified along its own curve, which the importer does not do.
+    private static string? GetUnsupportedEdgesReason(GeoParquetMetadata metadata)
+    {
+        if (metadata.IsPlanar)
+        {
+            return null;
+        }
+
+        if (!string.Equals(metadata.EdgeAlgorithm, SphericalEdges, StringComparison.Ordinal))
+        {
+            return $"GeoParquet '{metadata.EdgeAlgorithm}' edges are not supported; this importer accepts planar and spherical edges only.";
+        }
+
+        return metadata.Srid is int srid && DistanceConversions.IsGeographicSrid(srid) ? null : SphericalEdgesNeedGeographicCrsMessage;
+    }
 
     private static void ThrowIfUnsupported(GeoParquetMetadata metadata)
     {
