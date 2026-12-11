@@ -17,6 +17,7 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Operations.Services;
 using Honua.Server.Features.Operations;
+using Honua.Server.Features.Styling;
 using Microsoft.Extensions.Options;
 using Honua.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -132,10 +133,11 @@ public sealed partial class McpStyleToolTests
         response!.Error.Should().BeNull();
         var styles = response.Result!.Value.GetProperty("structuredContent")
             .GetProperty("styles").EnumerateArray().ToArray();
-        styles.Should().HaveCount(2);
+        // The catalog styles plus the layer's own default, exactly as OGC API - Styles lists them.
         styles.Select(s => s.GetProperty("styleId").GetString())
-            .Should().BeEquivalentTo(PresetStyleId, "style_parcels");
-        styles[0].GetProperty("uri").GetString().Should().Be($"honua://styles/{PresetStyleId}");
+            .Should().BeEquivalentTo(PresetStyleId, "style_parcels", "Parcels Dataset");
+        styles.Single(s => s.GetProperty("styleId").GetString() == PresetStyleId)
+            .GetProperty("uri").GetString().Should().Be($"honua://styles/{PresetStyleId}");
     }
 
     // ---------------------------------------------------------------
@@ -1081,7 +1083,8 @@ public sealed partial class McpStyleToolTests
         OperationPolicyOptions? policyOptions = null,
         IOperationInstanceStore? instanceStore = null,
         TestMetadataV2GraphProvider? graphProvider = null,
-        bool includeGraphSyncRuntime = true)
+        bool includeGraphSyncRuntime = true,
+        IOgcStyleProjection? projection = null)
     {
         var surface = new McpDataAccessSurface(
             [
@@ -1103,8 +1106,16 @@ public sealed partial class McpStyleToolTests
             .Returns(approvalRequired ? ApprovalRequirement.Required("operator.publish") : ApprovalRequirement.NotRequired());
         services.AddSingleton(new OperatorApprovalGate(
             Substitute.For<IOperatorAuthorizationEvaluator>(), approval, NullLogger<OperatorApprovalGate>.Instance));
-        services.AddSingleton<IMetadataV2GraphProvider>(graphProvider ?? BuildGraphProvider());
-        services.AddSingleton(catalog ?? Substitute.For<IStyleCatalog>());
+        var graph = graphProvider ?? BuildGraphProvider();
+        var styleCatalog = catalog ?? Substitute.For<IStyleCatalog>();
+        services.AddSingleton<IMetadataV2GraphProvider>(graph);
+        services.AddSingleton(styleCatalog);
+        services.AddSingleton(projection ?? new OgcStyleProjection(
+            graph,
+            Substitute.For<ILayerStyleService>(),
+            Substitute.For<ILayerStyleCatalog>(),
+            Substitute.For<IGeoServicesStyleConverter>(),
+            styleCatalog));
         services.AddSingleton(graphSync ?? Substitute.For<IMetadataV2StyleGraphSync>());
         services.AddSingleton(renderer ?? Substitute.For<IRasterMapRenderer>());
 

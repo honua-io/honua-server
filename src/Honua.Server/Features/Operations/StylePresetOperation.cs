@@ -84,14 +84,17 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
     public async Task<OperationValidation> ValidateAsync(OperationRequest request, CancellationToken cancellationToken = default)
     {
         _ = await ResolveStorageLayerAsync(request, cancellationToken).ConfigureAwait(false);
+        var styleId = Required(request, "styleId");
         var catalog = services.GetRequiredService<IStyleCatalog>();
-        var style = await catalog.GetStyleAsync(Required(request, "styleId"), cancellationToken).ConfigureAwait(false);
+        var exists = await catalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false) is not null
+            || await services.GetRequiredService<IOgcStyleProjection>()
+                .GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false) is not null;
         _ = services.GetRequiredService<IMetadataV2StyleGraphSync>();
         return new OperationValidation
         {
-            IsValid = style is not null,
-            Status = style is null ? "invalid" : "valid",
-            Messages = style is null ? ["The requested style preset does not exist."] : [],
+            IsValid = exists,
+            Status = exists ? "valid" : "invalid",
+            Messages = exists ? [] : ["The requested style preset does not exist."],
         };
     }
 
@@ -107,7 +110,7 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             var graphSync = services.GetRequiredService<IMetadataV2StyleGraphSync>();
             var styleId = Required(request, "styleId");
             var preset = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
+                ?? await WriteLayerStyleAsync(request, styleId, cancellationToken).ConfigureAwait(false);
 
             string? warning = null;
             try
@@ -154,6 +157,37 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             RecordFailure(activity, exception);
             throw;
         }
+    }
+
+    // A style OGC API - Styles serves outside the catalog, such as another layer's own style, is
+    // applied by writing its document as the target layer's style through the same projection.
+    private async Task<StyleCatalogRecord> WriteLayerStyleAsync(
+        OperationRequest request, string styleId, CancellationToken cancellationToken)
+    {
+        var projection = services.GetRequiredService<IOgcStyleProjection>();
+        var source = await projection.GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
+        var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>()
+            .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var targetStyleId = snapshot.Index.ResourcesById[Required(request, "expectedResourceId")].Metadata.Name;
+        var document = source.CanonicalMapLibreJson ?? source.Content;
+        var written = await projection.UpdateStyleAsync(targetStyleId, document, new OgcStyleWriteOptions(), cancellationToken)
+            .ConfigureAwait(false);
+        if (written.Status != OgcStyleUpdateStatus.Updated)
+        {
+            throw new ArgumentException(
+                written.ErrorMessage ?? $"Style '{styleId}' could not be applied to this layer.", nameof(request));
+        }
+
+        var applied = await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false);
+        return new StyleCatalogRecord
+        {
+            StyleId = styleId,
+            Title = applied?.Title,
+            StyleVersion = applied?.VersionNumber() ?? 0,
+            MapLibreStyleJson = document,
+        };
     }
 
     private static Dictionary<string, string> RecordedDetails(OperationRequest request, StyleCatalogRecord preset, string? warning)

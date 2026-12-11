@@ -114,7 +114,7 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             throw new GeoprocessingValidationException("'styleId' is required and must name a style preset.");
         }
 
-        var styleCatalog = httpContext.RequestServices.GetService<IStyleCatalog>()
+        var projection = httpContext.RequestServices.GetService<IOgcStyleProjection>()
             ?? throw new GeoprocessingStoreUnavailableException("The style catalog is not available on this server.");
         var graphProvider = httpContext.RequestServices.GetService<IMetadataV2GraphProvider>()
             ?? throw new GeoprocessingStoreUnavailableException("The metadata catalog is not available on this server.");
@@ -125,10 +125,10 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             .ConfigureAwait(false);
 
         var styleId = argument.StyleId!.Trim();
-        var preset = await styleCatalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false);
-        if (preset is null)
+        var style = await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false);
+        if (style is null)
         {
-            var available = await styleCatalog.ListStylesAsync(cancellationToken).ConfigureAwait(false);
+            var available = await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false);
             var presetIds = available.Count == 0
                 ? "(none available)"
                 : string.Join(", ", available.Select(s => s.StyleId));
@@ -136,6 +136,14 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
                 $"Unknown style preset '{styleId}'. Valid presets: {presetIds}. "
                 + "List presets with honua_get_style (omit styleId).");
         }
+
+        var preset = new StyleCatalogRecord
+        {
+            StyleId = style.StyleId,
+            Title = style.Title,
+            StyleVersion = style.VersionNumber() ?? 0,
+            MapLibreStyleJson = "{}",
+        };
 
         var request = new OperationRequest
         {

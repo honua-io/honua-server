@@ -119,7 +119,13 @@ public sealed record OgcStyleMetadata(
     string? Description,
     IReadOnlyList<string> Keywords,
     string? License,
-    string? Version);
+    string? Version)
+{
+    public int? VersionNumber()
+        => int.TryParse(Version, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? number
+            : null;
+}
 
 public enum OgcStyleUpdateStatus
 {
