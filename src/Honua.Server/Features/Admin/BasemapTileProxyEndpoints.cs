@@ -28,12 +28,13 @@ internal static class BasemapTileProxyEndpoints
 
     public static void MapBasemapTileProxyEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGroup("/api/v{version:apiVersion}/admin/server/basemap")
+        var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/server/basemap")
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Configuration")
-            .RequireAdminAuthorization()
-            .MapGet("/tiles/{z:int}/{x:int}/{y:int}", HandleGetTile)
+            .RequireAdminAuthorization();
+
+        group.MapGet("/tiles/{z:int}/{x:int}/{y:int}", HandleGetTile)
             .WithName("GetDefaultBasemapTile")
             .WithDisplayName("Get Default Basemap Tile");
     }
