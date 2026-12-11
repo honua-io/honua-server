@@ -39,12 +39,9 @@ public sealed class GrpcWriteRoundTripTests : IClassFixture<EditableLayerRoundTr
         };
     }
 
-    private const string GrpcOutboxCarriesServiceLayerIndex =
-        "gRPC edits resolve the outbox scope from the service-local layer index, so every edit rolls back.";
-
     public void Dispose() => _channel.Dispose();
 
-    [IntegrationTest(Skip = GrpcOutboxCarriesServiceLayerIndex)]
+    [IntegrationTest]
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
     [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
@@ -66,7 +63,7 @@ public sealed class GrpcWriteRoundTripTests : IClassFixture<EditableLayerRoundTr
         await AssertOutboxCarriesCatalogLayerIdAsync(objectId);
     }
 
-    [IntegrationTest(Skip = GrpcOutboxCarriesServiceLayerIndex)]
+    [IntegrationTest]
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyServiceEdits")]
     [Endpoint("POST /geospatial.v1.FeatureService/QueryFeatures")]
