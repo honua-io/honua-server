@@ -8,22 +8,12 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Core.Features.Admin.Domain;
 
-/// <summary>Where a publication lands: its service name (as normalized by the publisher) and its folder.</summary>
-/// <param name="ServiceName">The service the layer is published into; the publisher normalizes a missing name.</param>
-/// <param name="FolderId">The folder a new service is placed in, or null for the root.</param>
 public sealed record LayerPublicationTarget(string? ServiceName, string? FolderId);
 
-/// <summary>
-/// Fingerprints the catalog entries a publication writes or joins: the target service, that service's
-/// layers and the target folder. A change anywhere else in the catalog leaves the fingerprint unchanged,
-/// so a pinned publish proposal stays approvable while people keep working.
-/// </summary>
+// A change outside the target service, its layers and its folder leaves the fingerprint unchanged,
+// so a pinned publish proposal stays approvable while people keep working.
 public static class LayerPublicationScope
 {
-    /// <summary>Computes the fingerprint of <paramref name="target"/> in <paramref name="graph"/>.</summary>
-    /// <param name="graph">The catalog graph.</param>
-    /// <param name="target">The publication target.</param>
-    /// <returns>A lowercase hexadecimal SHA-256 fingerprint.</returns>
     public static string Fingerprint(MetadataV2Graph graph, LayerPublicationTarget target)
     {
         ArgumentNullException.ThrowIfNull(graph);
@@ -62,10 +52,6 @@ public static class LayerPublicationScope
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    /// <summary>Whether <paramref name="service"/> is the one a publication into <paramref name="serviceName"/> joins.</summary>
-    /// <param name="service">A catalog service.</param>
-    /// <param name="serviceName">The requested service name or id.</param>
-    /// <returns>True when the publication joins this service.</returns>
     public static bool NamesService(MetadataV2Service service, string? serviceName)
     {
         ArgumentNullException.ThrowIfNull(service);

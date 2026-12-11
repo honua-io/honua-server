@@ -37,7 +37,8 @@ public sealed class OgcStyleProjectionLayerWriteTests
     [UnitTest]
     public async Task UpdateLayerStyle_NameSharedWithAnotherLayerAndACatalogStyle_WritesOnlyTheAddressedLayer()
     {
-        var result = await Projection().UpdateLayerStyleAsync(SecondLayerId, Style, new OgcStyleWriteOptions { ExpectedVersion = 3 });
+        var result = await Projection().UpdateLayerStyleAsync(
+            new OgcLayerStyleWrite(SecondLayerId, Style, new OgcStyleWriteOptions { ExpectedVersion = 3 }));
 
         result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
         result.StorageLayerId.Should().Be(SecondLayerId);
@@ -51,7 +52,7 @@ public sealed class OgcStyleProjectionLayerWriteTests
     [UnitTest]
     public async Task UpdateLayerStyle_LayerNoLongerInTheCatalog_IsNotFound()
     {
-        var result = await Projection().UpdateLayerStyleAsync(999, Style, new OgcStyleWriteOptions());
+        var result = await Projection().UpdateLayerStyleAsync(new OgcLayerStyleWrite(999, Style, new OgcStyleWriteOptions()));
 
         result.Status.Should().Be(OgcStyleUpdateStatus.NotFound);
         await _styles.DidNotReceiveWithAnyArgs().UpdateMapLibreStyleIfVersionAsync(default!, default!, default);

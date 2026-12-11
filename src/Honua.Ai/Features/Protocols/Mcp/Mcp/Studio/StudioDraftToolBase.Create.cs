@@ -28,14 +28,18 @@ internal sealed record StudioDraftCreation(string PackageKey, StudioPackageEnvel
     public Guid? BaseVersionId { get; init; }
 }
 
+internal sealed record StudioEnvelopeSpec(StudioPackageFamily Family, string? SchemaVersion, JsonElement? Body);
+
+internal sealed record StudioDraftCaller(HttpContext HttpContext, ClaimsPrincipal Principal, string ToolName);
+
 internal abstract partial class StudioDraftToolBase
 {
     private static readonly GuidDraftIdentifierGenerator MapIdentifiers = new();
 
     // An omitted schema version is the family's current one, and an omitted map body is a valid empty map.
-    protected static StudioPackageEnvelope NewEnvelope(
-        IStudioPackageLifecycleService lifecycleService, StudioPackageFamily family, string? schemaVersion, JsonElement? body)
+    protected static StudioPackageEnvelope NewEnvelope(IStudioPackageLifecycleService lifecycleService, StudioEnvelopeSpec spec)
     {
+        var (family, schemaVersion, body) = spec;
         var familyDescriptor = lifecycleService.GetCapabilities().Families
             .FirstOrDefault(descriptor => descriptor.Family == family)
             ?? throw new GeoprocessingValidationException($"Studio package family '{family}' is not available.");
@@ -63,13 +67,46 @@ internal abstract partial class StudioDraftToolBase
         return document.RootElement.Clone();
     }
 
+    private sealed record StudioCreationGrant(string? ActorId, StudioContentItemPointers? Existing);
+
     protected async Task<StudioDraftMutationReceipt<StudioPackageDraft>> CreateDraftAsync(
-        HttpContext httpContext, ClaimsPrincipal principal, StudioDraftCreation creation, string toolName, CancellationToken cancellationToken)
+        StudioDraftCaller caller, StudioDraftCreation creation, CancellationToken cancellationToken)
     {
+        var grant = await AuthorizeCreationAsync(caller, creation, cancellationToken).ConfigureAwait(false);
+        var existingPointers = grant.Existing;
+
+        // A non-admin caller can create only a draft they own. Admins retain
+        // the REST surface's ability to assign an explicit owner.
+        var command = new CreateStudioPackageDraftCommand
+        {
+            ItemId = creation.ItemId,
+            PackageKey = creation.PackageKey,
+            WorkspaceId = creation.WorkspaceId,
+            OwnerId = creation.OwnerId ?? existingPointers?.OwnerId ?? grant.ActorId,
+            ExpectedExistingItemOwnerId = existingPointers?.OwnerId,
+            ExpectedExistingItemPresent = existingPointers is not null,
+            Envelope = creation.Envelope,
+            ActorId = grant.ActorId,
+            BaseVersionId = creation.BaseVersionId,
+        };
+        var receipt = await RunCreateAsync(caller, command, cancellationToken).ConfigureAwait(false);
+        await ThrowIfOwnerConflictAsync(caller.HttpContext, receipt, creation.ItemId).ConfigureAwait(false);
+
+        if (receipt.Value is { } draft)
+        {
+            Audit(caller.Principal, caller.ToolName, draft.DraftId, generationBefore: null, generationAfter: draft.Generation);
+        }
+
+        return receipt;
+    }
+
+    private static async Task<StudioCreationGrant> AuthorizeCreationAsync(
+        StudioDraftCaller caller, StudioDraftCreation creation, CancellationToken cancellationToken)
+    {
+        var (httpContext, principal, _) = caller;
         var lifecycleService = RequireLifecycleService(httpContext);
         var authorization = RequireAuthorizationService(httpContext);
         var actorId = ActorIdFor(authorization, principal);
-        var requestedOwnerId = creation.OwnerId;
         // Match the REST lifecycle boundary: an explicit item id targets an
         // existing content item's recorded owner; otherwise creation is
         // authorized as a new resource owned by the authenticated caller.
@@ -95,34 +132,25 @@ internal abstract partial class StudioDraftToolBase
             httpContext,
             authorization,
             principal,
-            requestedOwnerId,
+            creation.OwnerId,
             StudioAuthorizationOperation.CreateDraft,
             creation.ItemId?.ToString("D"),
             OperatorOperation.Create).ConfigureAwait(false);
+        return new StudioCreationGrant(actorId, existingPointers);
+    }
 
-        // A non-admin caller can create only a draft they own. Admins retain
-        // the REST surface's ability to assign an explicit owner.
-        var ownerId = requestedOwnerId ?? existingPointers?.OwnerId ?? actorId;
-        StudioDraftMutationReceipt<StudioPackageDraft> receipt;
+    private static async Task<StudioDraftMutationReceipt<StudioPackageDraft>> RunCreateAsync(
+        StudioDraftCaller caller, CreateStudioPackageDraftCommand command, CancellationToken cancellationToken)
+    {
+        var (httpContext, principal, _) = caller;
         try
         {
             var mutationRuntime = httpContext.RequestServices.GetRequiredService<IStudioDraftMutationRuntime>();
-            receipt = await mutationRuntime.CreateAsync(
-                new CreateStudioPackageDraftCommand
-                {
-                    ItemId = creation.ItemId,
-                    PackageKey = creation.PackageKey,
-                    WorkspaceId = creation.WorkspaceId,
-                    OwnerId = ownerId,
-                    ExpectedExistingItemOwnerId = existingPointers?.OwnerId,
-                    ExpectedExistingItemPresent = existingPointers is not null,
-                    Envelope = creation.Envelope,
-                    ActorId = actorId,
-                    BaseVersionId = creation.BaseVersionId,
-                },
+            return await mutationRuntime.CreateAsync(
+                command,
                 new StudioDraftMutationContext
                 {
-                    PrincipalId = PolicyPrincipalId(principal, actorId),
+                    PrincipalId = PolicyPrincipalId(principal, command.ActorId),
                     TenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId,
                     SchemaName = httpContext.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
                     CorrelationId = httpContext.TraceIdentifier,
@@ -139,25 +167,22 @@ internal abstract partial class StudioDraftToolBase
             // The store performs this ownership check atomically with creation;
             // map the race outcome to the stable MCP permission channel rather
             // than leaking it as an internal error.
-            throw await OwnerConflictAsync(httpContext, creation.ItemId, ex.Message).ConfigureAwait(false);
+            throw await OwnerConflictAsync(httpContext, command.ItemId, ex.Message).ConfigureAwait(false);
         }
+    }
 
+    private static async Task ThrowIfOwnerConflictAsync(
+        HttpContext httpContext, StudioDraftMutationReceipt<StudioPackageDraft> receipt, Guid? itemId)
+    {
         if (receipt.Operation.Status == OperationHandleStatus.Failed
             && receipt.Operation.Result?.Details.TryGetValue("errorKind", out var errorKind) == true
             && string.Equals(errorKind, "owner-conflict", StringComparison.Ordinal))
         {
             throw await OwnerConflictAsync(
                 httpContext,
-                creation.ItemId,
+                itemId,
                 receipt.Operation.Reason ?? "The existing Studio item is owned by another principal.").ConfigureAwait(false);
         }
-
-        if (receipt.Value is { } draft)
-        {
-            Audit(principal, toolName, draft.DraftId, generationBefore: null, generationAfter: draft.Generation);
-        }
-
-        return receipt;
     }
 
     private static async Task<GeoprocessingAuthorizationException> OwnerConflictAsync(HttpContext httpContext, Guid? itemId, string message)

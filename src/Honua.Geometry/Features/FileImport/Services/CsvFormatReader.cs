@@ -23,7 +23,7 @@ using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-internal static class CsvFormatReader
+internal static partial class CsvFormatReader
 {
     internal const int MaxRecordSizeBytes = 10 * 1024 * 1024;
     private const int DelimiterProbeRecordCount = 5;
@@ -188,40 +188,30 @@ internal static class CsvFormatReader
             }
 
             dataRowNumber++;
-            var hasExtraValues = fields.Count > headers.Length
-                && fields.Skip(headers.Length).Any(static field => !string.IsNullOrWhiteSpace(field));
-            if (hasExtraValues)
+            var row = new CsvDataRow(headers, fields, mapping);
+            if (row.HasExtraValues)
             {
                 diagnostics?.RecordExtraFields();
             }
 
             var feature = BuildFeature(headers, fields, quotedFields, mapping, geometryFactory, wktReader, wkbReader, diagnostics);
-            if (feature is null)
+            return feature is null ? null : RejectUnplaceableRow(feature, row, options);
+        }
+
+        async Task<IFeature?> ReadRecordAsync(string record)
+        {
+            var feature = ProcessRecord(record);
+            if (feature is Feature { Geometry: null } located)
             {
-                return null;
+                await ApplyAddressGeocodeAsync(located).ConfigureAwait(false);
             }
 
-            if (hasExtraValues)
-            {
-                return new RejectedSourceRow(feature.Attributes, ImportRowCategories.UnreadableRow, string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The row has {fields.Count} values but the header has {headers.Length} columns, so its values cannot be matched to columns."));
-            }
-
-            return feature.Geometry is null && !GeocodesAddresses(mapping, options) && HasOnlyBlankGeometryCells(fields, mapping)
-                ? new RejectedSourceRow(feature.Attributes, ImportRowCategories.MissingRequired,
-                    $"The row has no location: its {string.Join(" and ", GeometryCellHeaders(headers, mapping))} cells are empty.")
-                : feature;
+            return feature;
         }
 
         async Task ApplyAddressGeocodeAsync(Feature feature)
         {
             if (mapping.AddressIndex is not { } addressIndex || options?.AddressGeocoder is not { } geocoder)
-            {
-                return;
-            }
-
-            if (feature.Geometry != null)
             {
                 return;
             }
@@ -255,13 +245,7 @@ internal static class CsvFormatReader
         foreach (var sampleRecord in sampleRecords)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var feature = ProcessRecord(sampleRecord);
-            if (feature is Feature located)
-            {
-                await ApplyAddressGeocodeAsync(located).ConfigureAwait(false);
-            }
-
-            if (feature != null)
+            if (await ReadRecordAsync(sampleRecord).ConfigureAwait(false) is { } feature)
             {
                 yield return feature;
             }
@@ -281,13 +265,7 @@ internal static class CsvFormatReader
                 continue;
             }
 
-            var feature = ProcessRecord(record);
-            if (feature is Feature located)
-            {
-                await ApplyAddressGeocodeAsync(located).ConfigureAwait(false);
-            }
-
-            if (feature != null)
+            if (await ReadRecordAsync(record).ConfigureAwait(false) is { } feature)
             {
                 yield return feature;
             }
@@ -542,27 +520,6 @@ internal static class CsvFormatReader
             .Where(index => index < headers.Length)
             .Select(index => headers[index])
             .ToArray();
-
-    private static bool GeocodesAddresses(CsvColumnMapping mapping, CsvImportOptions? options)
-        => mapping.AddressIndex.HasValue && options?.AddressGeocoder is not null;
-
-    // A mapped WKT column or coordinate pair whose cells are all blank: the row has no location to store.
-    private static bool HasOnlyBlankGeometryCells(IReadOnlyList<string> fields, CsvColumnMapping mapping)
-    {
-        var cells = GeometryCellIndexes(mapping);
-        return cells.Length > 0 && Array.TrueForAll(cells, index => string.IsNullOrWhiteSpace(GetField(fields, index)));
-    }
-
-    private static IEnumerable<string> GeometryCellHeaders(string[] headers, CsvColumnMapping mapping)
-        => GeometryCellIndexes(mapping).Where(index => index < headers.Length).Order().Select(index => headers[index]);
-
-    private static int[] GeometryCellIndexes(CsvColumnMapping mapping)
-    {
-        int?[] cells = mapping.LongitudeIndex.HasValue && mapping.LatitudeIndex.HasValue
-            ? [mapping.WktIndex, mapping.LongitudeIndex, mapping.LatitudeIndex]
-            : [mapping.WktIndex];
-        return [.. cells.OfType<int>()];
-    }
 
     private static bool IsGeometrySourceColumn(int index, CsvColumnMapping mapping)
         => mapping.WktIndex == index || mapping.LongitudeIndex == index || mapping.LatitudeIndex == index;

@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Security.Claims;
 using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -81,14 +80,7 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
         var catalogSources = CatalogSources(argument.SourceBindings);
         await EnsureReadableLayersAsync(httpContext, catalogSources, cancellationToken).ConfigureAwait(false);
 
-        var result = _drafts.CreateDraft(new MapDraftRequest
-        {
-            TemplateId = argument.TemplateId,
-            StyleId = argument.StyleId,
-            ThemeId = argument.ThemeId,
-            SourceBindings = MapSourceBindings(argument.SourceBindings?.Where(binding => binding is null || !catalogSources.Contains(binding)).ToList()),
-            InitialView = MapInitialView(argument.InitialView)
-        });
+        var result = _drafts.CreateDraft(NewMapDraftRequest(argument, catalogSources));
 
         if (result.Map is null)
         {
@@ -97,7 +89,8 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
         }
 
         var map = JsonSerializer.SerializeToElement(result.Map, PackagingJsonContext.Default.Map);
-        var studioMap = await PrepareStudioMapAsync(httpContext, map, catalogSources, cancellationToken).ConfigureAwait(false);
+        var studioMap = await PrepareStudioMapAsync(
+            httpContext, new StudioMapSource(result.Map.MapId, map, catalogSources), cancellationToken).ConfigureAwait(false);
 
         // Persist before returning: ADR-0076 promises a package "addressable at
         // its honua://maps/{id} URI", and MapResource can only
@@ -106,9 +99,7 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
         await _draftStore.SaveMapDraftAsync(result.Map, ownerId, cancellationToken).ConfigureAwait(false);
         var studioDraft = studioMap is null
             ? null
-            : (await CreateDraftAsync(
-                    httpContext, studioMap.Principal, new StudioDraftCreation(result.Map.MapId, studioMap.Envelope), ToolName, cancellationToken)
-                .ConfigureAwait(false)).Value;
+            : (await CreateDraftAsync(studioMap.Caller, studioMap.Creation, cancellationToken).ConfigureAwait(false)).Value;
 
         var output = new McpMapDraftOutput
         {
@@ -123,13 +114,26 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
         return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpMapDraftOutput);
     }
 
-    private sealed record StudioMapPlan(ClaimsPrincipal Principal, StudioPackageEnvelope Envelope);
+    private static MapDraftRequest NewMapDraftRequest(
+        McpCreateMapArgument argument, List<McpSourceBindingArgument> catalogSources) => new()
+        {
+            TemplateId = argument.TemplateId,
+            StyleId = argument.StyleId,
+            ThemeId = argument.ThemeId,
+            SourceBindings = MapSourceBindings(argument.SourceBindings?.Where(binding => binding is null || !catalogSources.Contains(binding)).ToList()),
+            InitialView = MapInitialView(argument.InitialView)
+        };
+
+    private sealed record StudioMapSource(string MapId, JsonElement Map, IReadOnlyList<McpSourceBindingArgument> CatalogSources);
+
+    private sealed record StudioMapPlan(StudioDraftCaller Caller, StudioDraftCreation Creation);
+
+    private sealed record LayerReadCheck(HttpContext HttpContext, MetadataV2GraphSnapshot Snapshot);
 
     // Authorized and built before the Map is saved, so a refusal leaves nothing behind; null on a server without Studio.
     private async Task<StudioMapPlan?> PrepareStudioMapAsync(
         HttpContext httpContext,
-        JsonElement map,
-        IReadOnlyList<McpSourceBindingArgument> catalogSources,
+        StudioMapSource source,
         CancellationToken cancellationToken)
     {
         if (httpContext.RequestServices.GetService<IStudioPackageLifecycleService>() is not { } lifecycle)
@@ -141,17 +145,18 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
         var principal = await EnsureAuthorizedAsync(
                 httpContext, OperatorOperation.Create, StudioAuthorizationOperation.CreateDraft, cancellationToken)
             .ConfigureAwait(false);
-        var layers = catalogSources
-            .Select((source, index) => new StudioCompositionLayer
+        var layers = source.CatalogSources
+            .Select((binding, index) => new StudioCompositionLayer
             {
                 Id = string.Create(CultureInfo.InvariantCulture, $"layer-{index + 1}"),
-                SourceId = SourceIdOf(source),
+                SourceId = SourceIdOf(binding),
             })
             .ToList();
         var envelope = StudioCompositionBodyEditor.WriteBody(
-            NewEnvelope(lifecycle, StudioPackageFamily.Map, schemaVersion: null, map),
+            NewEnvelope(lifecycle, new StudioEnvelopeSpec(StudioPackageFamily.Map, SchemaVersion: null, source.Map)),
             StudioCompositionBody.Empty with { Layers = layers });
-        return new StudioMapPlan(principal, envelope);
+        return new StudioMapPlan(
+            new StudioDraftCaller(httpContext, principal, ToolName), new StudioDraftCreation(source.MapId, envelope));
     }
 
     // A catalog layer becomes a map layer only when it is a published layer the caller can read, as honua_list_layers lists it.
@@ -165,10 +170,10 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
 
         var graphProvider = httpContext.RequestServices.GetService<IMetadataV2GraphProvider>()
             ?? throw new GeoprocessingStoreUnavailableException("The metadata catalog is not available on this server.");
-        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var check = new LayerReadCheck(httpContext, await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false));
         foreach (var sourceId in catalogSources.Select(SourceIdOf))
         {
-            if (!await IsReadableLayerAsync(httpContext, snapshot, sourceId, cancellationToken).ConfigureAwait(false))
+            if (!await IsReadableLayerAsync(check, sourceId, cancellationToken).ConfigureAwait(false))
             {
                 throw new GeoprocessingValidationException(
                     $"sourceId '{sourceId}' is not a published layer you can read. Use a studioSourceId from honua_list_layers.");
@@ -177,8 +182,9 @@ internal sealed class CreateMapTool : StudioDraftToolBase, IMcpTool
     }
 
     private static async Task<bool> IsReadableLayerAsync(
-        HttpContext httpContext, MetadataV2GraphSnapshot snapshot, string sourceId, CancellationToken cancellationToken)
+        LayerReadCheck check, string sourceId, CancellationToken cancellationToken)
     {
+        var (httpContext, snapshot) = check;
         if (StudioCatalogSourceIdentity.Parse(sourceId) is not { } identity
             || !snapshot.Index.ServicesById.TryGetValue(identity.ServiceId, out var service)
             || snapshot.FindPublicationByLayerIndex(service.Metadata.Id, identity.LayerIndex) is not { } publication

@@ -105,16 +105,7 @@ public sealed partial class PublishServiceToolTests
         OperationProposalStatus status = OperationProposalStatus.Succeeded,
         IOperationProposalSettlement? settlement = null)
     {
-        var operation = new OperationHandle
-        {
-            OperationInstanceId = "publish-instance",
-            OperationId = PublishServiceTool.PublishOperationId,
-            CorrelationId = "publish-correlation",
-            Status = OperationHandleStatus.Completed,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            ResourceIds = publishedIds,
-        };
+        var operation = PublishOperation(publishedIds);
         var instances = Substitute.For<IOperationInstanceStore>();
         instances.GetAsync(operation.OperationInstanceId, Arg.Any<CancellationToken>()).Returns(operation);
         var store = Substitute.For<IOperationProposalStore>();
@@ -142,4 +133,15 @@ public sealed partial class PublishServiceToolTests
         store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
         return context;
     }
+
+    private static OperationHandle PublishOperation(IReadOnlyDictionary<string, string> publishedIds) => new()
+    {
+        OperationInstanceId = "publish-instance",
+        OperationId = PublishServiceTool.PublishOperationId,
+        CorrelationId = "publish-correlation",
+        Status = OperationHandleStatus.Completed,
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        ResourceIds = publishedIds,
+    };
 }

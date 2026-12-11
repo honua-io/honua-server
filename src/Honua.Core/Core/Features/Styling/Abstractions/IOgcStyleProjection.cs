@@ -45,9 +45,7 @@ public interface IOgcStyleProjection
         CancellationToken cancellationToken = default);
 
     Task<OgcStyleUpdateResult> UpdateLayerStyleAsync(
-        int storageLayerId,
-        string mapLibreStyleJson,
-        OgcStyleWriteOptions options,
+        OgcLayerStyleWrite write,
         CancellationToken cancellationToken = default);
 
     // DrawingInfo is converted to MapLibre on the server; the console does not convert it.
@@ -160,6 +158,8 @@ public sealed record OgcStyleWriteTarget
 
 // The layer row's style revision (0 before its first save) and the MapLibre document it stores.
 public sealed record OgcLayerStyleRevision(int Version, string? MapLibreStyleJson);
+
+public sealed record OgcLayerStyleWrite(int StorageLayerId, string MapLibreStyleJson, OgcStyleWriteOptions Options);
 
 public sealed record OgcStyleWriteOptions
 {

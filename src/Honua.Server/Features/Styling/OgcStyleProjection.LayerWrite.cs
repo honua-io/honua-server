@@ -22,27 +22,25 @@ internal sealed partial class OgcStyleProjection
     }
 
     public async Task<OgcStyleUpdateResult> UpdateLayerStyleAsync(
-        int storageLayerId,
-        string mapLibreStyleJson,
-        OgcStyleWriteOptions options,
+        OgcLayerStyleWrite write,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(mapLibreStyleJson);
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(write);
+        ArgumentNullException.ThrowIfNull(write.MapLibreStyleJson);
+        ArgumentNullException.ThrowIfNull(write.Options);
 
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        return snapshot.Index.ResourcesByStorageLayerId.TryGetValue(storageLayerId, out var resource) && resource is not null
-            ? await WriteLayerMapLibreAsync(resource, storageLayerId, mapLibreStyleJson, options, cancellationToken).ConfigureAwait(false)
+        return snapshot.Index.ResourcesByStorageLayerId.TryGetValue(write.StorageLayerId, out var resource) && resource is not null
+            ? await WriteLayerMapLibreAsync(resource, write, cancellationToken).ConfigureAwait(false)
             : LayerNotFound();
     }
 
     private async Task<OgcStyleUpdateResult> WriteLayerMapLibreAsync(
         MetadataV2Object resource,
-        int storageLayerId,
-        string mapLibreStyleJson,
-        OgcStyleWriteOptions options,
+        OgcLayerStyleWrite write,
         CancellationToken cancellationToken)
     {
+        var (storageLayerId, mapLibreStyleJson, options) = write;
         if (!TryValidateStandaloneMapLibre(mapLibreStyleJson, options.Strict, out var validationError))
         {
             return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, validationError);

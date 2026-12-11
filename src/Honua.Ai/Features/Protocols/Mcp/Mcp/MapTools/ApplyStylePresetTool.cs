@@ -113,8 +113,6 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             throw new GeoprocessingValidationException("'styleId' is required and must name a style preset.");
         }
 
-        var projection = httpContext.RequestServices.GetService<IOgcStyleProjection>()
-            ?? throw new GeoprocessingStoreUnavailableException("The style catalog is not available on this server.");
         var graphProvider = httpContext.RequestServices.GetService<IMetadataV2GraphProvider>()
             ?? throw new GeoprocessingStoreUnavailableException("The metadata catalog is not available on this server.");
 
@@ -124,30 +122,7 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             .ConfigureAwait(false);
 
         var styleId = argument.StyleId!.Trim();
-        // Another layer's own style is a preset only for a caller who may read that layer.
-        var style = await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
-            ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
-            : null;
-        if (style is null)
-        {
-            var available = await StyledLayerAccess.ReadableAsync(
-                httpContext, await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false), cancellationToken)
-                .ConfigureAwait(false);
-            var presetIds = available.Count == 0
-                ? "(none available)"
-                : string.Join(", ", available.Select(s => s.StyleId));
-            throw new GeoprocessingValidationException(
-                $"Unknown style preset '{styleId}'. Valid presets: {presetIds}. "
-                + "List presets with honua_get_style (omit styleId).");
-        }
-
-        var preset = new StyleCatalogRecord
-        {
-            StyleId = style.StyleId,
-            Title = style.Title,
-            StyleVersion = style.VersionNumber() ?? 0,
-            MapLibreStyleJson = "{}",
-        };
+        var preset = await ResolvePresetAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false);
 
         var request = new OperationRequest
         {
@@ -207,6 +182,39 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             ? new(argument, layer.Service.Metadata.Id, preset)
             : ReadCompletion(operation.Result?.Details
                 ?? throw new GeoprocessingPreconditionFailedException("The completed style result is unavailable.")));
+    }
+
+    private static async Task<StyleCatalogRecord> ResolvePresetAsync(
+        HttpContext httpContext,
+        string styleId,
+        CancellationToken cancellationToken)
+    {
+        var projection = httpContext.RequestServices.GetService<IOgcStyleProjection>()
+            ?? throw new GeoprocessingStoreUnavailableException("The style catalog is not available on this server.");
+        // Another layer's own style is a preset only for a caller who may read that layer.
+        var style = await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
+            ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (style is null)
+        {
+            var available = await StyledLayerAccess.ReadableAsync(
+                httpContext, await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false);
+            var presetIds = available.Count == 0
+                ? "(none available)"
+                : string.Join(", ", available.Select(s => s.StyleId));
+            throw new GeoprocessingValidationException(
+                $"Unknown style preset '{styleId}'. Valid presets: {presetIds}. "
+                + "List presets with honua_get_style (omit styleId).");
+        }
+
+        return new StyleCatalogRecord
+        {
+            StyleId = style.StyleId,
+            Title = style.Title,
+            StyleVersion = style.VersionNumber() ?? 0,
+            MapLibreStyleJson = "{}",
+        };
     }
 
     private sealed record StyleCompletion(McpApplyStylePresetArgument Argument, string ServiceId, StyleCatalogRecord Preset);

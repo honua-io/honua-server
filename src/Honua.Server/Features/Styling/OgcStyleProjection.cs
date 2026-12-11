@@ -434,7 +434,8 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             (resource, storageLayerId) = (bound.Value.Resource, bound.Value.StorageLayerId);
         }
 
-        var result = await WriteLayerMapLibreAsync(resource, storageLayerId.Value, mapLibreStyleJson, options, cancellationToken)
+        var result = await WriteLayerMapLibreAsync(
+                resource, new OgcLayerStyleWrite(storageLayerId.Value, mapLibreStyleJson, options), cancellationToken)
             .ConfigureAwait(false);
         return result.Status == OgcStyleUpdateStatus.NotFound
             ? result with { ErrorMessage = $"Style '{styleId}' not found." }

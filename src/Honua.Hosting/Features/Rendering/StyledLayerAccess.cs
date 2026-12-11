@@ -17,7 +17,8 @@ internal static class StyledLayerAccess
     {
         ArgumentNullException.ThrowIfNull(context);
         var snapshot = await CurrentSnapshotAsync(context, cancellationToken).ConfigureAwait(false);
-        return snapshot is null || await CanReadAsync(context, snapshot, styleId, cancellationToken).ConfigureAwait(false);
+        return snapshot is null
+            || await IsStyleReadableAsync(new StyleReadScope(context, snapshot), styleId, cancellationToken).ConfigureAwait(false);
     }
 
     public static async Task<IReadOnlyList<OgcStyleSummary>> ReadableAsync(
@@ -31,10 +32,11 @@ internal static class StyledLayerAccess
             return styles;
         }
 
+        var scope = new StyleReadScope(context, snapshot);
         var readable = new List<OgcStyleSummary>(styles.Count);
         foreach (var style in styles)
         {
-            if (await CanReadAsync(context, snapshot, style.StyleId, cancellationToken).ConfigureAwait(false))
+            if (await IsStyleReadableAsync(scope, style.StyleId, cancellationToken).ConfigureAwait(false))
             {
                 readable.Add(style);
             }
@@ -58,9 +60,11 @@ internal static class StyledLayerAccess
             : null;
     }
 
-    private static async Task<bool> CanReadAsync(
-        HttpContext context, MetadataV2GraphSnapshot snapshot, string styleId, CancellationToken cancellationToken)
+    private sealed record StyleReadScope(HttpContext Context, MetadataV2GraphSnapshot Snapshot);
+
+    private static async Task<bool> IsStyleReadableAsync(StyleReadScope scope, string styleId, CancellationToken cancellationToken)
     {
+        var (context, snapshot) = scope;
         var resource = StyleDocumentWithheldFields.ResolveStyledResource(snapshot, styleId);
         if (resource is null)
         {

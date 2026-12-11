@@ -100,7 +100,7 @@ internal sealed class GetStyleTool : IMcpTool
 
         var encoding = ParseEncoding(argument.Encoding);
         var inlineBody = argument.IncludeStylesheet ?? false
-            ? await ResolveVisibleStylesheetAsync(httpContext, projection, style.StyleId, encoding).ConfigureAwait(false)
+            ? await ResolveVisibleStylesheetAsync(httpContext, style.StyleId, encoding).ConfigureAwait(false)
             : null;
         return McpToolHelpers.SuccessUntrustedResult(
             BuildStyleOutput(style, encoding, inlineBody),
@@ -168,8 +168,9 @@ internal sealed class GetStyleTool : IMcpTool
 
     // The stylesheet without rules, layers or classes that read a field withheld from this caller.
     private static async Task<string?> ResolveVisibleStylesheetAsync(
-        HttpContext httpContext, IOgcStyleProjection projection, string styleId, OgcStyleEncoding encoding)
+        HttpContext httpContext, string styleId, OgcStyleEncoding encoding)
     {
+        var projection = httpContext.RequestServices.GetRequiredService<IOgcStyleProjection>();
         var sheet = await projection.GetPublishedStylesheetAsync(styleId, encoding, httpContext.RequestAborted).ConfigureAwait(false);
         return sheet is null
             ? null

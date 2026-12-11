@@ -92,9 +92,6 @@ public sealed class ApplyStylePresetToolRoleTests
         var styles = Substitute.For<IStyleCatalog>();
         styles.GetStyleAsync(PresetId, Arg.Any<CancellationToken>())
             .Returns(new StyleCatalogRecord { StyleId = PresetId, Title = "Dark", StyleVersion = 1, MapLibreStyleJson = "{}" });
-        var projection = Substitute.For<IOgcStyleProjection>();
-        projection.GetStyleMetadataAsync(PresetId, Arg.Any<CancellationToken>())
-            .Returns(new OgcStyleMetadata(PresetId, "Dark", null, [], null, "1"));
 
         var services = new ServiceCollection();
         services.AddSingleton(authorization);
@@ -103,7 +100,7 @@ public sealed class ApplyStylePresetToolRoleTests
         services.AddSingleton(invoker);
         services.AddSingleton(Substitute.For<IMetadataV2StyleGraphSync>());
         services.AddSingleton(styles);
-        services.AddSingleton(projection);
+        services.AddSingleton(PresetProjection());
         services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphProvider(BuildGraph()));
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         services.AddOptions<RbacOptions>();
@@ -122,6 +119,14 @@ public sealed class ApplyStylePresetToolRoleTests
                 nameType: ClaimTypes.Name,
                 roleType: "roles"))
         };
+    }
+
+    private static IOgcStyleProjection PresetProjection()
+    {
+        var projection = Substitute.For<IOgcStyleProjection>();
+        projection.GetStyleMetadataAsync(PresetId, Arg.Any<CancellationToken>())
+            .Returns(new OgcStyleMetadata(PresetId, "Dark", null, [], null, "1"));
+        return projection;
     }
 
     private static MetadataV2Graph BuildGraph()

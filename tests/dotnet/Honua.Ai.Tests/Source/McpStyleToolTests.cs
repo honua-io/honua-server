@@ -83,7 +83,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             GetStyleTool.ToolName,
             $$"""{ "styleId": "{{PresetStyleId}}", "encoding": "mapbox-style", "includeStylesheet": true }""",
-            catalog: catalog);
+            new() { Catalog = catalog });
 
         response!.Error.Should().BeNull();
         var structured = response.Result!.Value.GetProperty("structuredContent");
@@ -111,7 +111,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             GetStyleTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}} }""",
-            catalog: catalog);
+            new() { Catalog = catalog });
 
         response!.Error.Should().BeNull();
         response.Result!.Value.GetProperty("structuredContent").GetProperty("styleId").GetString()
@@ -128,7 +128,7 @@ public sealed partial class McpStyleToolTests
         catalog.ListStylesAsync(Arg.Any<CancellationToken>())
             .Returns(new[] { Preset(), Preset("style_parcels", 1) });
 
-        var response = await DispatchAsync(GetStyleTool.ToolName, "{}", catalog: catalog);
+        var response = await DispatchAsync(GetStyleTool.ToolName, "{}", new() { Catalog = catalog });
 
         response!.Error.Should().BeNull();
         var styles = response.Result!.Value.GetProperty("structuredContent")
@@ -158,8 +158,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}" }""",
-            catalog: catalog,
-            graphSync: graphSync);
+            new() { Catalog = catalog, GraphSync = graphSync });
 
         response!.Error.Should().BeNull();
         var structured = response.Result!.Value.GetProperty("structuredContent");
@@ -189,8 +188,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "style_missing" }""",
-            catalog: catalog,
-            graphSync: graphSync);
+            new() { Catalog = catalog, GraphSync = graphSync });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -228,8 +226,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}" }""",
-            catalog: catalog,
-            graphSync: graphSync);
+            new() { Catalog = catalog, GraphSync = graphSync });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -259,10 +256,13 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}" }""",
-            catalog: catalog,
-            graphSync: graphSync,
-            adminAuthorized: adminAuthorized,
-            approvalRequired: approvalRequired);
+            new()
+            {
+                Catalog = catalog,
+                GraphSync = graphSync,
+                AdminAuthorized = adminAuthorized,
+                ApprovalRequired = approvalRequired,
+            });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -294,7 +294,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}" }""",
-            catalog: catalog, graphSync: graphSync, policyDecision: policyDecision);
+            new() { Catalog = catalog, GraphSync = graphSync, PolicyDecision = policyDecision });
 
         response!.Error.Should().BeNull();
         response.Result!.Value.GetProperty("isError").GetBoolean().Should().BeTrue();
@@ -351,8 +351,13 @@ public sealed partial class McpStyleToolTests
 
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}", "dryRun": {{(dryRun ? "true" : "false")}} }""",
-            catalog: catalog, graphSync: graphSync,
-            policyDecision: PolicyDecisionKind.RequireApproval, approvalBridge: bridge);
+            new()
+            {
+                Catalog = catalog,
+                GraphSync = graphSync,
+                PolicyDecision = PolicyDecisionKind.RequireApproval,
+                ApprovalBridge = bridge,
+            });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -377,7 +382,7 @@ public sealed partial class McpStyleToolTests
         var graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}","dryRun":true}""",
-            catalog: catalog, graphSync: graphSync, policyDecision: PolicyDecisionKind.DryRunFirst);
+            new() { Catalog = catalog, GraphSync = graphSync, PolicyDecision = PolicyDecisionKind.DryRunFirst });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -406,9 +411,14 @@ public sealed partial class McpStyleToolTests
         var graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync,
-            includeApprovalRuntime: includeApprovalRuntime, includeOperationRuntime: includeOperationRuntime,
-            includeGraphSyncRuntime: includeGraphSyncRuntime);
+            new()
+            {
+                Catalog = catalog,
+                GraphSync = graphSync,
+                IncludeApprovalRuntime = includeApprovalRuntime,
+                IncludeOperationRuntime = includeOperationRuntime,
+                IncludeGraphSyncRuntime = includeGraphSyncRuntime,
+            });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -437,7 +447,7 @@ public sealed partial class McpStyleToolTests
 
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync);
+            new() { Catalog = catalog, GraphSync = graphSync });
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeFalse();
@@ -458,7 +468,7 @@ public sealed partial class McpStyleToolTests
         var graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync);
+            new() { Catalog = catalog, GraphSync = graphSync });
         response!.Result!.Value.GetProperty("isError").GetBoolean().Should().BeTrue();
         await graphSync.DidNotReceiveWithAnyArgs().SyncLayerStylesAsync(default, default);
     }
@@ -486,13 +496,19 @@ public sealed partial class McpStyleToolTests
             });
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync, license: license, approvalBridge: bridge,
-            policyOptions: new OperationPolicyOptions
+            new()
             {
-                Enabled = true,
-                DefaultDecision = PolicyDecisionKind.Allow,
-                Rules = [new OperationPolicyRule { OperationId = StylePresetOperation.OperationId,
-                    Tier = "pro", Decision = PolicyDecisionKind.RequireApproval }],
+                Catalog = catalog,
+                GraphSync = graphSync,
+                License = license,
+                ApprovalBridge = bridge,
+                PolicyOptions = new OperationPolicyOptions
+                {
+                    Enabled = true,
+                    DefaultDecision = PolicyDecisionKind.Allow,
+                    Rules = [new OperationPolicyRule { OperationId = StylePresetOperation.OperationId,
+                        Tier = "pro", Decision = PolicyDecisionKind.RequireApproval }],
+                },
             });
         response!.Result!.Value.GetProperty("structuredContent").GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
         await bridge.Received(1).CreateProposalAsync(Arg.Any<IOperationDescriptor>(), Arg.Any<OperationRequest>(),
@@ -513,7 +529,7 @@ public sealed partial class McpStyleToolTests
         var graphSync = Substitute.For<IMetadataV2StyleGraphSync>();
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync, instanceStore: new UnavailableOperationInstanceStore());
+            new() { Catalog = catalog, GraphSync = graphSync, InstanceStore = new UnavailableOperationInstanceStore() });
         var result = response!.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
         var output = result.GetProperty("structuredContent");
@@ -542,7 +558,7 @@ public sealed partial class McpStyleToolTests
 
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync, instanceStore: instanceStore);
+            new() { Catalog = catalog, GraphSync = graphSync, InstanceStore = instanceStore });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -606,8 +622,14 @@ public sealed partial class McpStyleToolTests
             });
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}},"styleId":"{{PresetStyleId}}"}""",
-            catalog: catalog, graphSync: graphSync, graphProvider: graph,
-            policyDecision: PolicyDecisionKind.RequireApproval, approvalBridge: bridge);
+            new()
+            {
+                Catalog = catalog,
+                GraphSync = graphSync,
+                GraphProvider = graph,
+                PolicyDecision = PolicyDecisionKind.RequireApproval,
+                ApprovalBridge = bridge,
+            });
         response!.Result!.Value.GetProperty("structuredContent").GetProperty("approvalRequired").GetBoolean().Should().BeTrue();
         var replay = capturedReplay ?? throw new InvalidOperationException("The proposal did not capture a replay request.");
         if (mutation is "publication" or "storage")
@@ -767,8 +789,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[-10,-10,10,10] }""",
-            catalog: catalog,
-            renderer: renderer);
+            new() { Catalog = catalog, Renderer = renderer });
 
         response!.Error.Should().BeNull();
         var content = response.Result!.Value.GetProperty("content").EnumerateArray().ToArray();
@@ -792,7 +813,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{PresetStyleId}}" }""",
-            catalog: catalog);
+            new() { Catalog = catalog });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -827,8 +848,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[-10,-10,10,10] }""",
-            catalog: catalog,
-            renderer: renderer);
+            new() { Catalog = catalog, Renderer = renderer });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -871,8 +891,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[-10,-10,10,10] }""",
-            catalog: catalog,
-            renderer: renderer);
+            new() { Catalog = catalog, Renderer = renderer });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
@@ -905,8 +924,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[-10,-10,10,10] }""",
-            catalog: catalog,
-            renderer: renderer);
+            new() { Catalog = catalog, Renderer = renderer });
 
         response!.Error.Should().BeNull();
         captured[0].AppliedStyleJsonByLayerId.Should().BeNull();
@@ -960,8 +978,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":{{LayerIndex}}}], "bbox":[-10,-10,10,10] }""",
-            catalog: catalog,
-            renderer: renderer);
+            new() { Catalog = catalog, Renderer = renderer });
 
         response!.Error.Should().BeNull();
         captured[0].AppliedStyleJsonByLayerId![StorageLayerId].Should().Be(emptyStyle,
@@ -995,8 +1012,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":1},{"serviceId":"{{ServiceId}}","serviceLayerIndex":0}], "bbox":[-10,-10,10,10] }""",
-            renderer: renderer,
-            graphProvider: graph);
+            new() { Renderer = renderer, GraphProvider = graph });
 
         var result = response!.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue(result.ToString());
@@ -1029,8 +1045,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             RenderMapTool.ToolName,
             $$"""{ "layers":[{"serviceId":"{{ServiceId}}","serviceLayerIndex":0},{"serviceId":"{{ServiceId}}","serviceLayerIndex":1}], "bbox":[-10,-10,10,10] }""",
-            renderer: renderer,
-            graphProvider: graph);
+            new() { Renderer = renderer, GraphProvider = graph });
 
         var result = response!.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue(result.ToString());
@@ -1067,25 +1082,31 @@ public sealed partial class McpStyleToolTests
     // harness
     // ---------------------------------------------------------------
 
+    private sealed record StyleDispatchOptions
+    {
+        public IStyleCatalog? Catalog { get; init; }
+        public IMetadataV2StyleGraphSync? GraphSync { get; init; }
+        public IRasterMapRenderer? Renderer { get; init; }
+        public bool AdminAuthorized { get; init; } = true;
+        public bool ApprovalRequired { get; init; }
+        public PolicyDecisionKind PolicyDecision { get; init; } = PolicyDecisionKind.Allow;
+        public IOperationApprovalBridge? ApprovalBridge { get; init; }
+        public bool IncludeApprovalRuntime { get; init; } = true;
+        public bool IncludeOperationRuntime { get; init; } = true;
+        public ILicenseEntitlementService? License { get; init; }
+        public OperationPolicyOptions? PolicyOptions { get; init; }
+        public IOperationInstanceStore? InstanceStore { get; init; }
+        public TestMetadataV2GraphProvider? GraphProvider { get; init; }
+        public bool IncludeGraphSyncRuntime { get; init; } = true;
+        public IOgcStyleProjection? Projection { get; init; }
+    }
+
     private async Task<McpJsonRpcResponse?> DispatchAsync(
         string toolName,
         string argumentsJson,
-        IStyleCatalog? catalog = null,
-        IMetadataV2StyleGraphSync? graphSync = null,
-        IRasterMapRenderer? renderer = null,
-        bool adminAuthorized = true,
-        bool approvalRequired = false,
-        PolicyDecisionKind policyDecision = PolicyDecisionKind.Allow,
-        IOperationApprovalBridge? approvalBridge = null,
-        bool includeApprovalRuntime = true,
-        bool includeOperationRuntime = true,
-        ILicenseEntitlementService? license = null,
-        OperationPolicyOptions? policyOptions = null,
-        IOperationInstanceStore? instanceStore = null,
-        TestMetadataV2GraphProvider? graphProvider = null,
-        bool includeGraphSyncRuntime = true,
-        IOgcStyleProjection? projection = null)
+        StyleDispatchOptions? dispatchOptions = null)
     {
+        var options = dispatchOptions ?? new StyleDispatchOptions();
         var surface = new McpDataAccessSurface(
             [
                 new GetStyleTool(_jobService, NullLogger<GetStyleTool>.Instance),
@@ -1099,25 +1120,25 @@ public sealed partial class McpStyleToolTests
         services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
         var authorization = Substitute.For<IAuthorizationService>();
         authorization.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
-            .Returns(adminAuthorized ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+            .Returns(options.AdminAuthorized ? AuthorizationResult.Success() : AuthorizationResult.Failed());
         services.AddSingleton(authorization);
         var approval = Substitute.For<IOperatorApprovalEvaluator>();
         approval.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
-            .Returns(approvalRequired ? ApprovalRequirement.Required("operator.publish") : ApprovalRequirement.NotRequired());
+            .Returns(options.ApprovalRequired ? ApprovalRequirement.Required("operator.publish") : ApprovalRequirement.NotRequired());
         services.AddSingleton(new OperatorApprovalGate(
             Substitute.For<IOperatorAuthorizationEvaluator>(), approval, NullLogger<OperatorApprovalGate>.Instance));
-        var graph = graphProvider ?? BuildGraphProvider();
-        var styleCatalog = catalog ?? Substitute.For<IStyleCatalog>();
+        var graph = options.GraphProvider ?? BuildGraphProvider();
+        var styleCatalog = options.Catalog ?? Substitute.For<IStyleCatalog>();
         services.AddSingleton<IMetadataV2GraphProvider>(graph);
         services.AddSingleton(styleCatalog);
-        services.AddSingleton(projection ?? new OgcStyleProjection(
+        services.AddSingleton(options.Projection ?? new OgcStyleProjection(
             graph,
             Substitute.For<ILayerStyleService>(),
             Substitute.For<ILayerStyleCatalog>(),
             Substitute.For<IGeoServicesStyleConverter>(),
             styleCatalog));
-        services.AddSingleton(graphSync ?? Substitute.For<IMetadataV2StyleGraphSync>());
-        services.AddSingleton(renderer ?? Substitute.For<IRasterMapRenderer>());
+        services.AddSingleton(options.GraphSync ?? Substitute.For<IMetadataV2StyleGraphSync>());
+        services.AddSingleton(options.Renderer ?? Substitute.For<IRasterMapRenderer>());
 
         // render_map's default result is an artifact reference stored through the
         // shared temp-file pipeline; stub it so the href path resolves in tests.
@@ -1132,30 +1153,30 @@ public sealed partial class McpStyleToolTests
             .Returns("/temp/rendered-map.png");
         services.AddSingleton(temporaryFileService);
 
-        if (license is not null)
+        if (options.License is not null)
         {
-            services.AddSingleton(license);
+            services.AddSingleton(options.License);
         }
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IOperationInvoker>(provider => new OperationDispatcher(
             new OperationCatalog([new ServerOperationDescriptorProvider()], TimeProvider.System),
             [new StylePresetExecutor(provider)],
-            new ConfigurableOperationPolicyDecisionPoint(Options.Create(policyOptions ?? new OperationPolicyOptions
+            new ConfigurableOperationPolicyDecisionPoint(Options.Create(options.PolicyOptions ?? new OperationPolicyOptions
             {
                 Enabled = true,
-                DefaultDecision = policyDecision,
+                DefaultDecision = options.PolicyDecision,
             })),
-            TimeProvider.System, approvalBridge: approvalBridge, instanceStore: instanceStore));
+            TimeProvider.System, approvalBridge: options.ApprovalBridge, instanceStore: options.InstanceStore));
 
-        if (!includeApprovalRuntime)
+        if (!options.IncludeApprovalRuntime)
         {
             services.RemoveAll<OperatorApprovalGate>();
         }
-        if (!includeOperationRuntime)
+        if (!options.IncludeOperationRuntime)
         {
             services.RemoveAll<IOperationInvoker>();
         }
-        if (!includeGraphSyncRuntime)
+        if (!options.IncludeGraphSyncRuntime)
         {
             services.RemoveAll<IMetadataV2StyleGraphSync>();
         }

@@ -176,7 +176,8 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             ?? throw new InvalidOperationException("The target layer no longer exists; no style was applied.");
         var document = source.CanonicalMapLibreJson ?? source.Content;
         var written = await projection.UpdateLayerStyleAsync(
-                storageLayerId, document, new OgcStyleWriteOptions { ExpectedVersion = previous.Version }, cancellationToken)
+                new OgcLayerStyleWrite(storageLayerId, document, new OgcStyleWriteOptions { ExpectedVersion = previous.Version }),
+                cancellationToken)
             .ConfigureAwait(false);
         if (written.Status != OgcStyleUpdateStatus.Updated)
         {

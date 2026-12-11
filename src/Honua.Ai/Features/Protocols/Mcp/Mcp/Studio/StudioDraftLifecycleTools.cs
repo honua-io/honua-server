@@ -63,17 +63,17 @@ internal sealed class CreateStudioDraftTool : StudioDraftToolBase, IMcpTool
             throw new GeoprocessingValidationException("'packageKey' is required.");
         }
 
+        var envelope = NewEnvelope(
+            lifecycleService, new StudioEnvelopeSpec(ParseFamily(argument.Family), argument.SchemaVersion, argument.Body));
         var receipt = await CreateDraftAsync(
-            httpContext,
-            principal,
-            new StudioDraftCreation(argument.PackageKey, NewEnvelope(lifecycleService, ParseFamily(argument.Family), argument.SchemaVersion, argument.Body))
+            new StudioDraftCaller(httpContext, principal, ToolName),
+            new StudioDraftCreation(argument.PackageKey, envelope)
             {
                 ItemId = argument.ItemId,
                 WorkspaceId = argument.WorkspaceId,
                 OwnerId = argument.OwnerId,
                 BaseVersionId = argument.BaseVersionId,
             },
-            ToolName,
             cancellationToken).ConfigureAwait(false);
 
         return McpToolHelpers.SuccessResult(

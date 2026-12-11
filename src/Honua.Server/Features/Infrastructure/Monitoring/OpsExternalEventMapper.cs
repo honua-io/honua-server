@@ -54,8 +54,8 @@ internal static class OpsExternalEventMapper
             return null;
         }
 
-        var resource = Resource(root, detail);
         var costAnomaly = template.Rule == OpsCostAnomaly.Rule ? OpsCostAnomaly.Read(detail) : null;
+        var targetId = costAnomaly is { Service.Length: > 0 } ? costAnomaly.Service : Resource(root, detail);
         var healthEventArn = template.Rule.StartsWith(HealthFamily, StringComparison.Ordinal) ? Text(detail, "eventArn") : "";
         var sourceEventId = healthEventArn.Length > 0 ? healthEventArn
             : costAnomaly is { AnomalyId.Length: > 0 } ? costAnomaly.AnomalyId : externalEvent.Id;
@@ -70,11 +70,7 @@ internal static class OpsExternalEventMapper
             Title = template.Title,
             Explanation = costAnomaly?.Explanation ?? template.Explanation,
             DetectedAt = externalEvent.OccurredAt,
-            Subject = new OpsFindingSubject
-            {
-                TargetId = costAnomaly is { Service.Length: > 0 } ? costAnomaly.Service : resource,
-                OperationId = operationId,
-            },
+            Subject = new OpsFindingSubject { TargetId = targetId, OperationId = operationId },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
     }

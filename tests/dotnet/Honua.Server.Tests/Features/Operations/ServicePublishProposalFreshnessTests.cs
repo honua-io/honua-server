@@ -159,18 +159,6 @@ public sealed class ServicePublishProposalFreshnessTests
 
     private static OperationProposal Proposal(string? pin)
     {
-        var parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
-        {
-            ["schema"] = "public",
-            ["table"] = "parcels",
-            ["layerName"] = "Parcels",
-            ["folderId"] = "folder-1",
-        };
-        if (pin is not null)
-        {
-            parameters[ServicePublishMetadataPin.ScopeKey] = pin;
-        }
-
         var payload = new ServicePublishApprovalPayload
         {
             ConnectionId = "conn-1",
@@ -178,7 +166,7 @@ public sealed class ServicePublishProposalFreshnessTests
             Schema = "public",
             Table = "parcels",
             LayerName = "Parcels",
-            Parameters = parameters,
+            Parameters = PublishParameters(pin),
         };
         var now = DateTimeOffset.UtcNow;
         return new OperationProposal
@@ -198,5 +186,22 @@ public sealed class ServicePublishProposalFreshnessTests
             CreatedAt = now,
             UpdatedAt = now,
         };
+    }
+
+    private static Dictionary<string, string?> PublishParameters(string? pin)
+    {
+        var parameters = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["schema"] = "public",
+            ["table"] = "parcels",
+            ["layerName"] = "Parcels",
+            ["folderId"] = "folder-1",
+        };
+        if (pin is not null)
+        {
+            parameters[ServicePublishMetadataPin.ScopeKey] = pin;
+        }
+
+        return parameters;
     }
 }

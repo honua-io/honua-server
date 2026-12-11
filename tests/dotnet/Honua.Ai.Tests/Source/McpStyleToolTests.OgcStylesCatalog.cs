@@ -30,7 +30,8 @@ public sealed partial class McpStyleToolTests
             .Returns(new OgcStylesheet(OgcListedStyleJson, "application/vnd.mapbox.style+json", OgcStyleEncoding.MapboxStyle));
         projection.GetLayerStyleRevisionAsync(StorageLayerId, Arg.Any<CancellationToken>())
             .Returns(new OgcLayerStyleRevision(CurrentLayerStyleVersion, PreviousLayerStyleJson));
-        projection.UpdateLayerStyleAsync(StorageLayerId, Arg.Any<string>(), Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>())
+        projection.UpdateLayerStyleAsync(
+                Arg.Is<OgcLayerStyleWrite>(write => write.StorageLayerId == StorageLayerId), Arg.Any<CancellationToken>())
             .Returns(new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null) { StorageLayerId = StorageLayerId });
         return projection;
     }
@@ -49,7 +50,7 @@ public sealed partial class McpStyleToolTests
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task ToolsCall_GetStyle_NoArguments_ListsTheStylesOgcStylesServes()
     {
-        var response = await DispatchAsync(GetStyleTool.ToolName, "{}", catalog: EmptyStyleCatalog(), projection: OgcStylesSource());
+        var response = await DispatchAsync(GetStyleTool.ToolName, "{}", new() { Catalog = EmptyStyleCatalog(), Projection = OgcStylesSource() });
 
         response!.Error.Should().BeNull();
         response.Result!.Value.GetProperty("structuredContent").GetProperty("styles").EnumerateArray()
@@ -65,7 +66,7 @@ public sealed partial class McpStyleToolTests
     {
         var response = await DispatchAsync(
             GetStyleTool.ToolName, $$"""{ "styleId": "{{OgcListedStyleId}}" }""",
-            catalog: EmptyStyleCatalog(), projection: OgcStylesSource());
+            new() { Catalog = EmptyStyleCatalog(), Projection = OgcStylesSource() });
 
         response!.Error.Should().BeNull();
         var structured = response.Result!.Value.GetProperty("structuredContent");
@@ -81,7 +82,7 @@ public sealed partial class McpStyleToolTests
     {
         var response = await DispatchAsync(
             GetStyleTool.ToolName, $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}} }""",
-            catalog: EmptyStyleCatalog(), projection: OgcStylesSource());
+            new() { Catalog = EmptyStyleCatalog(), Projection = OgcStylesSource() });
 
         response!.Error.Should().BeNull();
         response.Result!.Value.GetProperty("structuredContent").GetProperty("styleId").GetString()
@@ -99,14 +100,14 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{OgcListedStyleId}}", "dryRun": true }""",
-            catalog: EmptyStyleCatalog(), projection: projection);
+            new() { Catalog = EmptyStyleCatalog(), Projection = projection });
 
         response!.Error.Should().BeNull();
         var result = response.Result!.Value;
         var structured = result.GetProperty("structuredContent");
         structured.GetProperty("styleId").GetString().Should().Be(OgcListedStyleId, result.ToString());
         structured.GetProperty("applied").GetBoolean().Should().BeFalse();
-        await projection.DidNotReceiveWithAnyArgs().UpdateLayerStyleAsync(default, default!, default!, default);
+        await projection.DidNotReceiveWithAnyArgs().UpdateLayerStyleAsync(default!, default);
     }
 
     [UnitTest]
@@ -120,13 +121,14 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{OgcListedStyleId}}" }""",
-            catalog: EmptyStyleCatalog(), projection: projection);
+            new() { Catalog = EmptyStyleCatalog(), Projection = projection });
 
         response!.Error.Should().BeNull();
         var structured = response.Result!.Value.GetProperty("structuredContent");
         structured.GetProperty("styleId").GetString().Should().Be(OgcListedStyleId, response.Result.Value.ToString());
         structured.GetProperty("applied").GetBoolean().Should().BeTrue();
         await projection.Received(1).UpdateLayerStyleAsync(
-            StorageLayerId, OgcListedStyleJson, Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>());
+            Arg.Is<OgcLayerStyleWrite>(write => write.StorageLayerId == StorageLayerId && write.MapLibreStyleJson == OgcListedStyleJson),
+            Arg.Any<CancellationToken>());
     }
 }

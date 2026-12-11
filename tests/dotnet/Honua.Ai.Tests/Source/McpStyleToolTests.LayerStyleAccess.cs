@@ -59,7 +59,12 @@ public sealed partial class McpStyleToolTests
     public async Task ToolsCall_GetStyle_NoArguments_OmitsTheStyleOfALayerTheCallerCannotRead()
     {
         var response = await DispatchAsync(GetStyleTool.ToolName, "{}",
-            catalog: EmptyStyleCatalog(), projection: StylesWithRestrictedLayerStyle(), graphProvider: GraphWithRestrictedLayer());
+            new()
+            {
+                Catalog = EmptyStyleCatalog(),
+                Projection = StylesWithRestrictedLayerStyle(),
+                GraphProvider = GraphWithRestrictedLayer(),
+            });
 
         response!.Error.Should().BeNull();
         response.Result!.Value.GetProperty("structuredContent").GetProperty("styles").EnumerateArray()
@@ -77,7 +82,7 @@ public sealed partial class McpStyleToolTests
 
         var response = await DispatchAsync(GetStyleTool.ToolName,
             $$"""{ "styleId": "{{RestrictedStyleId}}", "includeStylesheet": true }""",
-            catalog: EmptyStyleCatalog(), projection: projection, graphProvider: GraphWithRestrictedLayer());
+            new() { Catalog = EmptyStyleCatalog(), Projection = projection, GraphProvider = GraphWithRestrictedLayer() });
 
         response!.Result!.Value.GetProperty("isError").GetBoolean().Should().BeTrue();
         await projection.DidNotReceiveWithAnyArgs().GetPublishedStylesheetAsync(default!, default, default);
@@ -93,7 +98,7 @@ public sealed partial class McpStyleToolTests
 
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "styleId": "{{RestrictedStyleId}}" }""",
-            catalog: EmptyStyleCatalog(), projection: projection, graphProvider: GraphWithRestrictedLayer());
+            new() { Catalog = EmptyStyleCatalog(), Projection = projection, GraphProvider = GraphWithRestrictedLayer() });
 
         var result = response!.Result!.Value;
         result.GetProperty("isError").GetBoolean().Should().BeTrue();
@@ -101,7 +106,7 @@ public sealed partial class McpStyleToolTests
         text.Should().Contain("Unknown style preset").And.Contain(OgcListedStyleId);
         text.Should().Contain($"Valid presets: {OgcListedStyleId}, {LayerStyleId}.");
         await projection.DidNotReceiveWithAnyArgs().GetPublishedStylesheetAsync(default!, default, default);
-        await projection.DidNotReceiveWithAnyArgs().UpdateLayerStyleAsync(default, default!, default!, default);
+        await projection.DidNotReceiveWithAnyArgs().UpdateLayerStyleAsync(default!, default);
     }
 
     [UnitTest]
@@ -131,8 +136,9 @@ public sealed partial class McpStyleToolTests
         var handle = await executor.SubmitAsync(request, new OperationPolicyContext());
 
         await projection.Received(1).UpdateLayerStyleAsync(
-            StorageLayerId, OgcListedStyleJson,
-            Arg.Is<OgcStyleWriteOptions>(options => options.ExpectedVersion == CurrentLayerStyleVersion),
+            Arg.Is<OgcLayerStyleWrite>(write => write.StorageLayerId == StorageLayerId
+                && write.MapLibreStyleJson == OgcListedStyleJson
+                && write.Options.ExpectedVersion == CurrentLayerStyleVersion),
             Arg.Any<CancellationToken>());
         await projection.DidNotReceiveWithAnyArgs().UpdateStyleAsync(default!, default!, default!, default);
         handle.Result!.Details["previousStyleVersion"].Should().Be("7");
