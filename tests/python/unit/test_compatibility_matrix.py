@@ -27,7 +27,8 @@ CONFIG = {
 }
 
 
-def envelope(lane, protocol, run_date, results):
+def envelope(pair, run_date, results):
+    lane, protocol = pair
     statuses = [status for _, status in results]
     return {
         "client_lane": lane, "protocol": protocol, "run_date": run_date, "client_version": "1.0", "server_commit": "abc",
@@ -47,44 +48,44 @@ class BuildMatrixTests(unittest.TestCase):
         return next(row for row in matrix["rows"] if row["resource"] == resource)
 
     def test_independent_pass_proves_a_row_and_a_row_without_runs_is_unproven(self):
-        matrix = self.build(envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
+        matrix = self.build(envelope(("desktop", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
         self.assertEqual(["Desktop"], self.row(matrix, "FeatureServer")["provenBy"])
         self.assertEqual("unproven", self.row(matrix, "GPServer")["status"])
         self.assertEqual("2026-07-20T00:00:00Z", matrix["asOf"])
 
     def test_first_party_probe_never_proves_a_row(self):
-        matrix = self.build(envelope("probe", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
+        matrix = self.build(envelope(("probe", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
         row = self.row(matrix, "FeatureServer")
         self.assertEqual(("unproven", []), (row["status"], row["provenBy"]))
         self.assertEqual("proven", row["cells"]["probe"]["state"])
 
     def test_any_failed_case_makes_the_row_failing(self):
         matrix = self.build(
-            envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]),
-            envelope("cli", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass"), ("CERT-QFLT-02", "fail")]),
+            envelope(("desktop", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]),
+            envelope(("cli", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass"), ("CERT-QFLT-02", "fail")]),
         )
         self.assertEqual("failing", self.row(matrix, "FeatureServer")["status"])
 
     def test_run_older_than_the_window_is_stale(self):
         matrix = self.build(
-            envelope("desktop", "featureserver", "2026-07-01T00:00:00Z", [("CERT-QFLT-01", "pass")]),
-            envelope("cli", "odata", "2026-07-20T00:00:00Z", [("CERT-CONN-01", "pass")]),
+            envelope(("desktop", "featureserver"), "2026-07-01T00:00:00Z", [("CERT-QFLT-01", "pass")]),
+            envelope(("cli", "odata"), "2026-07-20T00:00:00Z", [("CERT-CONN-01", "pass")]),
         )
         row = self.row(matrix, "FeatureServer")
         self.assertEqual(("unproven", "stale"), (row["status"], row["cells"]["desktop"]["state"]))
 
     def test_case_scoped_row_counts_only_its_cases(self):
-        matrix = self.build(envelope("desktop", "featureserver", "2026-07-20T00:00:00Z",
+        matrix = self.build(envelope(("desktop", "featureserver"), "2026-07-20T00:00:00Z",
                                      [("CERT-QFLT-01", "pass"), ("CERT-AUTH-02", "pass")]))
         cell = self.row(matrix, "Token sign-in")["cells"]["desktop"]
         self.assertEqual((1, 0, "proven"), (cell["passed"], cell["failed"], cell["state"]))
-        without = self.build(envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
+        without = self.build(envelope(("desktop", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
         self.assertEqual({}, self.row(without, "Token sign-in")["cells"])
 
     def test_protocol_scoped_implementation_claims_its_lane_for_that_protocol_only(self):
         matrix = self.build(
-            envelope("cli", "odata", "2026-07-20T00:00:00Z", [("CERT-CONN-01", "pass")]),
-            envelope("cli", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]),
+            envelope(("cli", "odata"), "2026-07-20T00:00:00Z", [("CERT-CONN-01", "pass")]),
+            envelope(("cli", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]),
         )
         self.assertEqual(["OData client"], self.row(matrix, "OData")["provenBy"])
         self.assertEqual(["CLI"], self.row(matrix, "FeatureServer")["provenBy"])
@@ -94,8 +95,8 @@ class BuildMatrixTests(unittest.TestCase):
         CONFIG["rows"] = [{"family": "GSR", "resource": "ImageServer", "protocols": ["image-server", "imageserver"]}]
         try:
             matrix = self.build(
-                envelope("desktop", "image-server", "2026-07-20T00:00:00Z", [("CERT-RNDR-01", "fail")]),
-                envelope("desktop", "imageserver", "2026-07-20T00:00:00Z", [("CERT-RNDR-01", "pass")]),
+                envelope(("desktop", "image-server"), "2026-07-20T00:00:00Z", [("CERT-RNDR-01", "fail")]),
+                envelope(("desktop", "imageserver"), "2026-07-20T00:00:00Z", [("CERT-RNDR-01", "pass")]),
             )
         finally:
             CONFIG["rows"] = config_rows
@@ -104,20 +105,20 @@ class BuildMatrixTests(unittest.TestCase):
 
     def test_a_later_skip_does_not_replace_a_pass_for_a_scoped_case(self):
         matrix = self.build(
-            envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-AUTH-02", "pass")]),
-            envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-AUTH-02", "skip")]),
+            envelope(("desktop", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-AUTH-02", "pass")]),
+            envelope(("desktop", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-AUTH-02", "skip")]),
         )
         self.assertEqual("proven", self.row(matrix, "Token sign-in")["cells"]["desktop"]["state"])
 
     def test_unknown_lane_and_unclaimed_protocol_are_refused(self):
         with self.assertRaises(SystemExit):
-            self.build(envelope("unknown", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
+            self.build(envelope(("unknown", "featureserver"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
         with self.assertRaises(SystemExit):
-            self.build(envelope("desktop", "wfs", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
+            self.build(envelope(("desktop", "wfs"), "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))
 
     def test_future_dated_run_is_refused(self):
         with self.assertRaises(SystemExit):
-            self.build(envelope("desktop", "featureserver", "2999-01-01T00:00:00Z", [("CERT-QFLT-01", "pass")]))
+            self.build(envelope(("desktop", "featureserver"), "2999-01-01T00:00:00Z", [("CERT-QFLT-01", "pass")]))
 
 
 class CommittedMatrixTests(unittest.TestCase):

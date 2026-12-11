@@ -87,35 +87,38 @@ def implementation_id(implementation: dict) -> str:
     return implementation.get("id", implementation["lane"])
 
 
+def new_observation(lane: str, envelope: dict) -> dict:
+    return {"clientLane": lane, "runDate": envelope["run_date"], "serverCommit": envelope.get("server_commit"),
+            "clientVersions": [], "passed": 0, "failed": 0, "skipped": 0, "cases": {}}
+
+
+def absorb(observation: dict, envelope: dict) -> None:
+    if parse_instant(envelope["run_date"]) > parse_instant(observation["runDate"]):
+        observation["runDate"], observation["serverCommit"] = envelope["run_date"], envelope.get("server_commit")
+    version = envelope.get("client_version")
+    if version and version not in observation["clientVersions"]:
+        observation["clientVersions"].append(version)
+    for counter in ("passed", "failed", "skipped"):
+        observation[counter] += int(envelope["summary"].get(counter, 0))
+    for result in envelope.get("results", []):
+        case, status = result["test_case_id"], result["status"]
+        known = observation["cases"].get(case)
+        if known is None or CASE_STATUS_RANK.get(status, 3) < CASE_STATUS_RANK.get(known, 3):
+            observation["cases"][case] = status
+
+
 def collect_observations(config: dict, directories: list[Path]) -> dict[tuple[str, str], dict]:
     observations: dict[tuple[str, str], dict] = {}
-    for directory in directories:
-        for path in sorted(directory.rglob("*.cert.json")):
-            envelope = load_json(path)
-            lane, protocol = envelope["client_lane"], envelope["protocol"]
-            implementation = resolve_implementation(config["implementations"], lane, protocol)
-            if implementation is None:
-                raise SystemExit(f"error: {path.name}: client lane {lane!r} has no implementation in {CONFIG.name}")
-            key = (implementation_id(implementation), protocol)
-            summary = envelope["summary"]
-            if parse_instant(envelope["run_date"]) > dt.datetime.now(dt.timezone.utc):
-                raise SystemExit(f"error: {path.name}: run_date {envelope['run_date']} is in the future")
-            merged = observations.setdefault(key, {"clientLane": lane, "runDate": envelope["run_date"],
-                                                   "serverCommit": envelope.get("server_commit"),
-                                                   "clientVersions": [], "passed": 0, "failed": 0, "skipped": 0,
-                                                   "cases": {}})
-            if parse_instant(envelope["run_date"]) > parse_instant(merged["runDate"]):
-                merged["runDate"], merged["serverCommit"] = envelope["run_date"], envelope.get("server_commit")
-            version = envelope.get("client_version")
-            if version and version not in merged["clientVersions"]:
-                merged["clientVersions"].append(version)
-            for counter in ("passed", "failed", "skipped"):
-                merged[counter] += int(summary.get(counter, 0))
-            for result in envelope.get("results", []):
-                case, status = result["test_case_id"], result["status"]
-                known = merged["cases"].get(case)
-                if known is None or CASE_STATUS_RANK.get(status, 3) < CASE_STATUS_RANK.get(known, 3):
-                    merged["cases"][case] = status
+    for path in sorted(p for directory in directories for p in directory.rglob("*.cert.json")):
+        envelope = load_json(path)
+        lane, protocol = envelope["client_lane"], envelope["protocol"]
+        implementation = resolve_implementation(config["implementations"], lane, protocol)
+        if implementation is None:
+            raise SystemExit(f"error: {path.name}: client lane {lane!r} has no implementation in {CONFIG.name}")
+        if parse_instant(envelope["run_date"]) > dt.datetime.now(dt.timezone.utc):
+            raise SystemExit(f"error: {path.name}: run_date {envelope['run_date']} is in the future")
+        key = (implementation_id(implementation), protocol)
+        absorb(observations.setdefault(key, new_observation(lane, envelope)), envelope)
     for observation in observations.values():
         observation["clientVersions"].sort()
     return observations

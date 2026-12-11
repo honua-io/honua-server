@@ -1,7 +1,7 @@
 {
   "schema": "honua.compatibility-matrix/v1",
   "generator": "scripts/client-compat/compatibility_matrix.py",
-  "asOf": "2026-12-11T05:39:24Z",
+  "asOf": "2026-12-11T05:47:41Z",
   "freshnessDays": 14,
   "sources": [
     {
@@ -12,9 +12,9 @@
     },
     {
       "workflow": "ci.yml",
-      "runId": 48708067091,
-      "url": "https://github.com/honua-io/honua-server/actions/runs/48708067091",
-      "headSha": "2209f4844d8fe26d13dd7092d59469f80b9ee256"
+      "runId": 48715525628,
+      "url": "https://github.com/honua-io/honua-server/actions/runs/48715525628",
+      "headSha": "eeba1cf7e10a5c3c9ebb1664d94a42e0f0b2599a"
     }
   ],
   "implementations": [
@@ -1326,7 +1326,7 @@
       "cells": {
         "odata-client": {
           "clientLane": "cli",
-          "runDate": "2026-12-11T04:27:16Z",
+          "runDate": "2026-12-11T05:47:41Z",
           "serverCommit": null,
           "clientVersions": [
             "8.4.3.0"

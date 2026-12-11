@@ -15,12 +15,12 @@
     "docs/gis/data/geoservices-rest-parity.json",
     "docs/gis/data/capability-keys.v1.json",
     "docs/gis/data/capability-no-surface-allowlist.v1.json",
-    "docs/gis/data/compatibility-matrix.v1.json"
+    "tests/baselines/client-compat/"
   ],
   "evidenceFreshness": {
-    "anchor": "2026-12-11T05:39:24Z",
+    "anchor": null,
     "maxAgeDays": 14,
-    "basis": "asOf of docs/gis/data/compatibility-matrix.v1.json: the newest client-lane run it was built from, so the drift gate stays byte-stable."
+    "basis": "Newest run_date across the committed client-compat envelopes; deterministic by design so the drift gate stays byte-stable (see #2897)."
   },
   "capabilities": [
     {
@@ -1690,9 +1690,9 @@
           "clientLane": "js-cesium",
           "protocol": "elevation",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:13.932Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -1735,18 +1735,18 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "featureserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.081300+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "featureserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:39:05.574665+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -1790,9 +1790,9 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "geocode-server",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.369213+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -1824,9 +1824,9 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "geometry-service",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.392743+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -1861,9 +1861,9 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "image-server",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.489831+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -1898,27 +1898,27 @@
           "clientLane": "js",
           "protocol": "mapserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:58.802Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "geoservices-rest-stub",
           "protocol": "mapserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.182803+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "mapserver",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:39:05.574665+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -1962,9 +1962,9 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "geoservices-root",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.492537+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -1998,9 +1998,9 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "vector-tile-server",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.596020+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2050,9 +2050,9 @@
           "clientLane": "geoservices-rest-stub",
           "protocol": "i3s",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:38.687049+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2078,9 +2078,9 @@
           "clientLane": "cli",
           "protocol": "odata",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T04:27:16Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2177,27 +2177,27 @@
           "clientLane": "js",
           "protocol": "ogc-features",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:54.406Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "desktop-qgis",
           "protocol": "ogc-features",
           "freshness": {
-            "state": "fresh",
-            "ageDays": -1,
-            "runDate": "2026-12-11T05:39:24.916813+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "ogc-features",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:39:05.574665+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
@@ -2236,18 +2236,18 @@
           "clientLane": "js",
           "protocol": "ogc-maps",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:54.187Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "js-cesium",
           "protocol": "ogc-maps",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:13.932Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2273,9 +2273,9 @@
           "clientLane": "py-owslib",
           "protocol": "ogc-api-records",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:32.085682+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2309,9 +2309,9 @@
           "clientLane": "js-cesium",
           "protocol": "ogc-tiles",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:13.932Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2363,9 +2363,9 @@
           "clientLane": "py-pystac",
           "protocol": "stac",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:36:55.236969+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2391,9 +2391,9 @@
           "clientLane": "js-cesium",
           "protocol": "quantized-mesh",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:13.932Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2419,9 +2419,9 @@
           "clientLane": "js",
           "protocol": "mvt",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:07.660Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2455,9 +2455,9 @@
           "clientLane": "cli",
           "protocol": "wcs",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:39:05.574665+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2507,27 +2507,27 @@
           "clientLane": "js",
           "protocol": "wfs",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:55.096Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "desktop-qgis",
           "protocol": "wfs",
           "freshness": {
-            "state": "fresh",
-            "ageDays": -1,
-            "runDate": "2026-12-11T05:39:24.917144+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "cli",
           "protocol": "wfs",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:39:05.574665+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2564,27 +2564,27 @@
           "clientLane": "js",
           "protocol": "wms",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:53.528Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "js-cesium",
           "protocol": "wms",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:13.932Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "desktop-qgis",
           "protocol": "wms",
           "freshness": {
-            "state": "fresh",
-            "ageDays": -1,
-            "runDate": "2026-12-11T05:39:24.917779+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
@@ -2623,27 +2623,27 @@
           "clientLane": "js",
           "protocol": "wmts",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:37:52.201Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "js-cesium",
           "protocol": "wmts",
           "freshness": {
-            "state": "fresh",
-            "ageDays": 0,
-            "runDate": "2026-12-11T05:38:13.932Z"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         },
         {
           "clientLane": "desktop-qgis",
           "protocol": "wmts",
           "freshness": {
-            "state": "fresh",
-            "ageDays": -1,
-            "runDate": "2026-12-11T05:39:24.917905+00:00"
+            "state": "unknown",
+            "ageDays": null,
+            "runDate": null
           }
         }
       ],
