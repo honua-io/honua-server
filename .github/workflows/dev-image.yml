@@ -17,7 +17,15 @@ on:
     # CI runs dispatched with GITHUB_TOKEN never raise workflow_run, so trunk's affected runs are
     # polled as well; a sha that already has its dev image is skipped.
     - cron: '*/15 * * * *'
+  # CI's affected trunk runs hand their green sha over here (ci.yml dev-image-handoff), because
+  # scheduled polls are delivered late or not at all.
   workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Trunk commit to build; empty builds the newest green affected trunk run'
+        required: false
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -60,9 +68,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCHED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
           sha="${EVENT_SHA}"
+          if [ -n "${DISPATCHED_SHA}" ]; then
+            if ! [[ "${DISPATCHED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::sha must be a full commit sha"
+              exit 1
+            fi
+            status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/trunk...${DISPATCHED_SHA}" --jq .status)"
+            if [ "${status}" != behind ] && [ "${status}" != identical ]; then
+              echo "::error::${DISPATCHED_SHA} is not on trunk (${status})"
+              exit 1
+            fi
+            sha="${DISPATCHED_SHA}"
+          fi
           if [ -z "${sha}" ]; then
             sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&event=workflow_dispatch&status=success&per_page=30" \
               --jq '[.workflow_runs[] | select(.display_title | startswith("CI affected ")) | select(.head_repository.full_name == "'"${GITHUB_REPOSITORY}"'")][0].head_sha // empty')"

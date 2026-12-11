@@ -113,6 +113,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('startswith("CI affected ")', find["run"])
         self.assertIn("status=success", find["run"])
 
+    def test_green_affected_trunk_runs_hand_their_sha_over_by_dispatch(self):
+        dispatch_input = self.workflow["on"]["workflow_dispatch"]["inputs"]["sha"]
+        self.assertEqual(dispatch_input["required"], "false")
+        find = next(step for step in self.jobs["resolve"]["steps"] if step.get("id") == "sha")
+        self.assertEqual(find["env"]["DISPATCHED_SHA"], "${{ inputs.sha }}")
+        self.assertIn("compare/trunk...${DISPATCHED_SHA}", find["run"])
+        ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        handoff = ci["jobs"]["dev-image-handoff"]
+        self.assertEqual(handoff["needs"], "ci-gate")
+        for clause in ("needs.ci-gate.result == 'success'", "github.ref == 'refs/heads/trunk'",
+                       "inputs.selective_base != ''", "!inputs.full_ci", "!inputs.inherit_verdict_from"):
+            self.assertIn(clause, handoff["if"])
+        self.assertEqual(handoff["permissions"], {"actions": "write"})
+        self.assertIn('gh workflow run dev-image.yml', handoff["steps"][0]["run"])
+        self.assertIn('-f sha="${GITHUB_SHA}"', handoff["steps"][0]["run"])
+
     def test_a_published_dev_image_notifies_the_updater_named_only_by_variables(self):
         notify = self.jobs["notify"]
         self.assertEqual(notify["needs"], ["resolve", "manifest"])
