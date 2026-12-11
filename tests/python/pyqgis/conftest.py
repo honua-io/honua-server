@@ -37,6 +37,7 @@ from shared.process_ports import server_port
 from .day1_cert_helpers import (  # noqa: F401
     DAY1_PROTOCOL_VERSIONS,
     featureserver_evidence,
+    mapserver_evidence,
     mvt_evidence,
     resolve_protocol_collector,
     wms_evidence,

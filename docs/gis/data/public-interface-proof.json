@@ -2714,12 +2714,12 @@
         {
           "proofClass": "real-client-certification",
           "proofMechanism": "Active PyQGIS provider certification exercises OGC API Features against the live seeded server and emits a versioned client envelope.",
-          "executionLane": "nightly:pyqgis-client-compat-nightly",
+          "executionLane": "nightly:client-interop-nightly",
           "clientLanes": [
             "desktop-qgis"
           ],
           "evidenceLocations": [
-            ".github/workflows/pyqgis-client-compat-nightly.yml",
+            ".github/workflows/client-interop-nightly.yml",
             "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md"
           ],
           "ownerRepo": "honua-server",
@@ -3508,12 +3508,12 @@
         {
           "proofClass": "real-client-certification",
           "proofMechanism": "Active PyQGIS provider certification exercises WFS 2.0 against the live seeded server and emits a versioned client envelope.",
-          "executionLane": "nightly:pyqgis-client-compat-nightly",
+          "executionLane": "nightly:client-interop-nightly",
           "clientLanes": [
             "desktop-qgis"
           ],
           "evidenceLocations": [
-            ".github/workflows/pyqgis-client-compat-nightly.yml",
+            ".github/workflows/client-interop-nightly.yml",
             "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md"
           ],
           "ownerRepo": "honua-server",
@@ -3814,7 +3814,7 @@
           "executionLane": "ci:client-compat-pyqgis",
           "evidenceLocations": [
             "tests/python/pyqgis/test_cog_client_compat.py",
-            ".github/workflows/pyqgis-client-compat-nightly.yml"
+            ".github/workflows/client-interop-nightly.yml"
           ],
           "ownerRepo": "honua-server",
           "status": "planned",
