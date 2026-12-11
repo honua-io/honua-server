@@ -325,6 +325,23 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         export.Extent.Ymax.Should().BeApproximately(4500000, 0.01);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_WithMaxFirstYBbox_RendersTheOrderedEnvelope()
+    {
+        var response = await Fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox=-13600000,4500000,-13500000,4400000&bboxSR=3857&imageSR=3857&size=64,64&f=json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var export = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportImageResponse);
+        export.Should().NotBeNull(content);
+        export!.Extent.Should().NotBeNull(content);
+        export.Extent!.Ymin.Should().BeApproximately(4400000, 0.01);
+        export.Extent.Ymax.Should().BeApproximately(4500000, 0.01);
+    }
+
     [IntegrationTheory]
     [InlineData("{")]
     [InlineData("{}")]

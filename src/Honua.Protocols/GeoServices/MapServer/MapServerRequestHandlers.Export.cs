@@ -612,7 +612,12 @@ internal static partial class MapServerEndpoints
             return false;
         }
 
-        if (minY >= maxY)
+        // The positional form may list the y values max-first (a GSR dynamic map layer does);
+        // it names the same envelope.
+        if (minY > maxY)
+            (minY, maxY) = (maxY, minY);
+
+        if (!(minY < maxY))
             return false;
 
         if (minX >= maxX && !CoordinateTransformer.IsWrappedGeographicExtent(new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY)))

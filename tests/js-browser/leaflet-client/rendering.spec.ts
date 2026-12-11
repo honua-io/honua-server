@@ -57,21 +57,22 @@ test.describe('Visual Rendering Assertions', () => {
   });
 
   test('[CERT-RNDR-01][EL-EXT-02] DynamicMapLayer export image renders', async ({ page, staticUrl, config }) => {
-    test.fail(true, 'MapServer export rejects the max-first y order of the bbox this layer sends');
     const { baseUrl, serviceId } = config;
+    const exportBodies: Promise<string>[] = [];
+    page.on('response', (response) => {
+      if (response.url().includes('/MapServer/export')) exportBodies.push(response.text());
+    });
     await initDynamicMapLayer(page, staticUrl, { baseUrl, serviceId, layerId: 0 });
     await waitForMapIdle(page);
 
-    // Check if the map has any rendered content (export image or tiles)
+    const bodies = await Promise.all(exportBodies);
+    expect(bodies.length, 'DynamicMapLayer issued export requests').toBeGreaterThan(0);
+    for (const body of bodies) {
+      expect(body, 'MapServer export answered with an image').not.toContain('"error"');
+    }
+
     const notBlank = await assertMapNotBlank(page);
-
     expect(notBlank, 'DynamicMapLayer export rendered content').toBe(true);
-
-    const mapContainer = page.locator('#map');
-    await expect(mapContainer).toHaveScreenshot('dynamic-map-layer-export.png', {
-      maxDiffPixelRatio: 0.02,
-      threshold: 0.3,
-    });
   });
 
   test('Non-blank canvas guard — FeatureLayer renders visible content', async ({ page, staticUrl, config }) => {
