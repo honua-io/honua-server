@@ -63,8 +63,19 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
                 using var response = await client.SendAsync(request);
 
                 var body = await response.Content.ReadAsStringAsync();
-                response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path}: {body}");
-                response.Headers.WwwAuthenticate.Should().NotBeEmpty();
+                if (path == GeoServicesCatalog)
+                {
+                    // GeoServices answers in its own error envelope: an authentication code, never the catalog.
+                    using var document = System.Text.Json.JsonDocument.Parse(body);
+                    document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().BeOneOf(401, 498, 499);
+                    document.RootElement.TryGetProperty("services", out _).Should().BeFalse();
+                }
+                else
+                {
+                    response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path}: {body}");
+                    response.Headers.WwwAuthenticate.Should().NotBeEmpty();
+                }
+
                 body.Should().NotContain(key);
                 bodies.Add(Normalize(body));
             }
