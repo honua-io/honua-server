@@ -106,7 +106,7 @@ public sealed partial class ImportDatumTransformationTests(PostgresFixture fixtu
         """;
 
     // A single NAD83 (EPSG:4269) point near Denver. NAD83 and WGS84 coincide to ~1 m,
-    // so the Esri-default null transformation lands essentially on the input coordinate.
+    // so the GSR-default null transformation lands essentially on the input coordinate.
     private const double Nad83Lon = -104.9903;
     private const double Nad83Lat = 39.7392;
     private static readonly string PointGeoJson = $$"""
@@ -126,7 +126,7 @@ public sealed partial class ImportDatumTransformationTests(PostgresFixture fixtu
         {
             await EnsureImportFunctionsAsync();
 
-            // The real catalog resolves NAD83->WGS84 to the Esri-default null transformation
+            // The real catalog resolves NAD83->WGS84 to the GSR-default null transformation
             // (+proj=noop), so the import must succeed and land on the input coordinate.
             var service = CreateService(schema, GeoServicesDatumTransformationCatalog.Create());
             var result = await ImportPointAsync(service, schema, "datum_real", sourceSrid: 4269, targetSrid: 4326);
@@ -281,7 +281,7 @@ public sealed partial class ImportDatumTransformationTests(PostgresFixture fixtu
         }
     }
 
-    // FileGDB NAD83 / California zone 3 (ftUS), stored as ESRI WKT without an
+    // FileGDB NAD83 / California zone 3 (ftUS), stored as GSR WKT without an
     // AUTHORITY node, requires the explicit SourceSrid to preserve State Plane feet.
     private static readonly string StatePlaneGdbPath = Path.Join(
         AppContext.BaseDirectory, "Features", "Import", "Fixtures", "FileGdb", "stateplane-parcels.gdb.zip");

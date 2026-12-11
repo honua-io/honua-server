@@ -10,8 +10,8 @@ using NetTopologySuite.IO;
 
 namespace Honua.Core.Tests.Features.Import;
 
-// EsriJSON and WKB must both be recognised on the import path instead of falling through to null
-// (WKB -> generic multipart error) or being silently treated as GeoJSON (EsriJSON).
+// GSR JSON and WKB must both be recognised on the import path instead of falling through to null
+// (WKB -> generic multipart error) or being silently treated as GeoJSON (GSR JSON).
 public sealed class GeoServicesJsonWkbFormatDetectionTests
 {
     private readonly FileFormatDetectionService _service =

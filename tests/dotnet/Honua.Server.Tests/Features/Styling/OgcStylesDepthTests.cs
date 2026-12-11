@@ -120,7 +120,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             response.Content.Headers.ContentType?.MediaType.Should().Be(SldMediaType);
         }
 
-        // A more-specific q=0 excludes Esri even though the wildcard accepts other
+        // A more-specific q=0 excludes GSR even though the wildcard accepts other
         // representations. MapLibre remains the server-preferred wildcard fallback.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
@@ -143,7 +143,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         }
 
         // A positive exact JSON alias outranks a lower-quality application wildcard.
-        // The wildcard must not overwrite the alias before the Esri candidate is ranked.
+        // The wildcard must not overwrite the alias before the GSR candidate is ranked.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation(
@@ -155,7 +155,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         }
 
         // An explicit exclusion of the emitted GL style representation is more specific
-        // than its JSON compatibility alias, so the acceptable Esri representation wins.
+        // than its JSON compatibility alias, so the acceptable GSR representation wins.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation(
@@ -168,7 +168,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
 
         // A versioned SLD range is more specific than the same unversioned media type.
         // Its q=0 exclusion vetoes SLD 1.0 only; the unversioned range still accepts
-        // SLD 1.1, which outranks the lower-quality Esri representation.
+        // SLD 1.1, which outranks the lower-quality GSR representation.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation(
@@ -316,7 +316,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     [Endpoint("POST /ogc/styles")]
     public async Task PostStyle_EsriDrawingInfoContentType_Returns415()
     {
-        // POST (create) deliberately accepts only MapLibre JSON; the Esri
+        // POST (create) deliberately accepts only MapLibre JSON; the GSR
         // drawingInfo request encoding is a PUT-only capability.
         var client = _fixture.CreateAdminClient();
 
@@ -486,7 +486,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
-    // --- Esri drawingInfo round trips through PUT ---
+    // --- GSR drawingInfo round trips through PUT ---
 
     [IntegrationTest]
     [Operation(Operations.Update)]
@@ -519,7 +519,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             layerTypes.Should().Contain("circle", "an esriSMS point renderer projects to a MapLibre circle layer");
         }
 
-        // Esri read-back: drawingInfo is back-generated from the stored MapLibre.
+        // GSR read-back: drawingInfo is back-generated from the stored MapLibre.
         using var esriRequest = new HttpRequestMessage(HttpMethod.Get, path);
         esriRequest.Headers.TryAddWithoutValidation("Accept", GeoServicesDrawingInfoMediaType);
         var esriResponse = await client.SendAsync(esriRequest);

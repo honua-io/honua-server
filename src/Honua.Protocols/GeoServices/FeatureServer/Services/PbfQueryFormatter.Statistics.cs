@@ -11,7 +11,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 internal sealed partial class PbfQueryFormatter
 {
     // outStatistics with f=pbf: a FeatureResult with the statistics fields and one attribute-only
-    // feature per group, as ArcGIS returns it.
+    // feature per group, as GSR returns it.
     public static (byte[] response, string contentType) FormatStatisticsAsPbf(QueryResponse statistics)
     {
         var fields = statistics.Fields ?? [];

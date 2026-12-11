@@ -81,7 +81,7 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     public async Task MapServer_Export_WithEmptyShowSelection_RendersEveryLayer()
     {
         // Layers=show: was rejected with "layers parameter contains an empty
-        // layer id." That is exactly what stock QGIS sends when its ArcGIS REST Server
+        // layer id." That is exactly what stock QGIS sends when its GeoServices REST Server
         // connection is pointed at a MapServer's "(All layers)" entry - captured from
         // QGIS 3.44.14's own arcgismapserver provider, which means "no restriction" by
         // it. The service's layers each render individually, and an empty layers= already
@@ -153,13 +153,13 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     public async Task MapServer_Export_WithJpgPngFormat_ReturnsPngImage()
     {
         // Format=jpgpng was rejected with "Output format 'jpgpng' is not
-        // supported." That is the Image Encoding QGIS's ArcGIS REST Server connection
+        // supported." That is the Image Encoding QGIS's GeoServices REST Server connection
         // defaults to, so a stock QGIS user adding a Honua MapServer saw an empty canvas
         // and "Error 400: Bad Request" while identify, legend and the service document
         // all worked - found by driving QGIS 3.44.14 against the certification fixture.
         //
         // ImageServerExportHandler.TryResolveOutputFormat already accepted jpgpng and
-        // normalised it to PNG. The two services must not disagree about a format Esri
+        // normalised it to PNG. The two services must not disagree about a format GSR
         // defines identically for both, so MapServer now does the same: PNG preserves
         // transparency and is the safe lossless choice for the combined token.
         var response = await Fixture.Client.GetAsync(
@@ -688,7 +688,7 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
             bytes.Should().NotBeNull();
             using var archive = new ZipArchive(new MemoryStream(bytes!), ZipArchiveMode.Read);
 
-            // Esri exploded-cache layout: conf.xml + _alllayers/Lzz/Rrrrrrrrr/Cccccccc.png
+            // GSR exploded-cache layout: conf.xml + _alllayers/Lzz/Rrrrrrrrr/Cccccccc.png
             archive.Entries.Should().Contain(entry => entry.FullName.EndsWith("/conf.xml", StringComparison.Ordinal));
             archive.Entries.Should().Contain(entry => entry.FullName.EndsWith("/conf.cdi", StringComparison.Ordinal));
             var tileEntry = archive.Entries.FirstOrDefault(entry =>
@@ -978,7 +978,7 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         content.Should().NotContain("System.Text.Json");
     }
 
-    // Accept the Esri layerDefs array form [{"layerId":N,"where":...}].
+    // Accept the GSR layerDefs array form [{"layerId":N,"where":...}].
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]

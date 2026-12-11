@@ -85,7 +85,7 @@ internal static class StacConstants
         {
             // "offset" is a Honua extension kept for backward compatibility.
             // "next" carries the offset:N cursor. "token" stays allowed so an
-            // ArcGIS portal credential on the query string is not rejected.
+            // GSR portal credential on the query string is not rejected.
             "f", "limit", "offset", "token", "next", "bbox", "datetime", "collections", "ids",
             "intersects", "fields", "sortby", "filter", "filter-lang", "filter-crs"
         };

@@ -42,7 +42,7 @@ internal static class GeoServicesJsonWkbWriter
 
         if (element.TryGetProperty("x", out var xProp) && element.TryGetProperty("y", out var yProp))
         {
-            // ArcGIS REST represents empty points as {"x":null} or {"x":"NaN"}.
+            // GeoServices REST represents empty points as {"x":null} or {"x":"NaN"}.
             // Treat either form as a null geometry (feature retained with attributes).
             if (!TryReadPointOrdinate(xProp, out var x) || !TryReadPointOrdinate(yProp, out var y))
             {
@@ -201,7 +201,7 @@ internal static class GeoServicesJsonWkbWriter
 
         EnsureRingsShape(rings);
 
-        // ArcGIS encodes all parts of a multi-part polygon in one rings[] array:
+        // GSR encodes all parts of a multi-part polygon in one rings[] array:
         // exterior (shell) rings have clockwise winding; hole rings are counter-clockwise.
         // Classify by signed area, assign holes to their containing shell via a
         // point-in-polygon test, then emit WKB Polygon when only one shell is present
@@ -209,7 +209,7 @@ internal static class GeoServicesJsonWkbWriter
         return WritePolygonRingsClassified(rings);
     }
 
-    // Reads all rings from the Esri rings[] array into flat coordinate arrays.
+    // Reads all rings from the GSR rings[] array into flat coordinate arrays.
     // Returns a parallel array of (coords, ringBuffer) tuples together with
     // a pre-computed signed area for each ring.
     private readonly struct RingData
@@ -251,7 +251,7 @@ internal static class GeoServicesJsonWkbWriter
         return result;
     }
 
-    // Esri convention: clockwise winding = exterior shell (negative signed area in
+    // GSR convention: clockwise winding = exterior shell (negative signed area in
     // standard math convention where Y increases upward). Counter-clockwise = hole.
     // The signed shoelace area gives the right sign regardless of CRS orientation.
     private static double SignedArea(ReadOnlySpan<(double X, double Y)> coords)
@@ -325,7 +325,7 @@ internal static class GeoServicesJsonWkbWriter
         {
             var ring = allRings[i];
             var area = SignedArea(ring.Coords);
-            // Negative area → CW → exterior shell in Esri convention.
+            // Negative area → CW → exterior shell in GSR convention.
             // Use <= 0 so that degenerate (zero-area) rings fall into shells.
             if (area <= 0.0)
             {
@@ -428,7 +428,7 @@ internal static class GeoServicesJsonWkbWriter
 
     // Reads an x or y ordinate from a top-level point property.
     // Returns false (empty geometry) when the value is JSON null, the string "NaN",
-    // or a non-finite double — matching how ArcGIS REST encodes empty points.
+    // or a non-finite double — matching how GeoServices REST encodes empty points.
     private static bool TryReadPointOrdinate(JsonElement prop, out double value)
     {
         value = 0.0;

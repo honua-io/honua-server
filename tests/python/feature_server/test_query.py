@@ -556,7 +556,7 @@ class TestQueryFormat:
         assert response.status_code == 200
         data = response.json()
         assert "features" in data
-        # Esri JSON uses "attributes" not "properties"
+        # GSR JSON uses "attributes" not "properties"
         if data["features"]:
             assert "attributes" in data["features"][0]
 
@@ -629,7 +629,7 @@ class TestQueryGeometry:
         for feature in features:
             geometry = feature.get("geometry")
             if geometry is not None:
-                # Esri geometry uses x/y for points, rings for polygons, paths for lines
+                # GSR geometry uses x/y for points, rings for polygons, paths for lines
                 has_point = "x" in geometry and "y" in geometry
                 has_rings = "rings" in geometry
                 has_paths = "paths" in geometry

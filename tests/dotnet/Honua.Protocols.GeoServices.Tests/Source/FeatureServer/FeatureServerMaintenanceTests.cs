@@ -613,7 +613,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    // validateSQL must accept the Esri `sql` parameter
+    // validateSQL must accept the GSR `sql` parameter
     // (with optional `sqlType`) and support both GET and a POST companion route.
     [IntegrationTest]
     [Operation(Operations.ValidateSql)]
@@ -642,9 +642,9 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
-    // The layer-level validateSQL must accept the same canonical Esri
+    // The layer-level validateSQL must accept the same canonical GSR
     // clause-type sqlType enum (esriSQLTypeWhere/OrderBy/Expression) and short forms
-    // (where/orderBy/expression) that real ArcGIS clients and the service-level endpoint use,
+    // (where/orderBy/expression) that real GSR clients and the service-level endpoint use,
     // in addition to the SQL-dialect aliases (standard/native).
     [IntegrationTest]
     [Operation(Operations.ValidateSql)]
@@ -698,7 +698,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         document.RootElement.GetProperty("isValidSQL").GetBoolean().Should().BeTrue();
     }
 
-    // The ArcGIS API for Python sends sqlType=statement; treat it as expression validation.
+    // The GSR API for Python sends sqlType=statement; treat it as expression validation.
     [IntegrationTest]
     [Operation(Operations.ValidateSql)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/validateSQL")]
@@ -745,7 +745,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         document.RootElement.GetProperty("isValidSQL").GetBoolean().Should().BeTrue();
     }
 
-    // Esri's canonical validateSQL is at the SERVICE level (no layerId) and takes
+    // the GSR canonical validateSQL is at the SERVICE level (no layerId) and takes
     // sql + sqlType (one of where, orderBy, expression).
     [IntegrationTest]
     [Operation(Operations.ValidateSql)]
@@ -808,7 +808,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         document.RootElement.GetProperty("isValidSQL").GetBoolean().Should().BeTrue();
     }
 
-    // Real Esri clients send the canonical sqlType enum
+    // Real GSR clients send the canonical sqlType enum
     // (esriSQLTypeWhere / esriSQLTypeOrderBy / esriSQLTypeExpression). These must be
     // accepted in addition to the short forms.
     [IntegrationTest]
@@ -859,7 +859,7 @@ public sealed class FeatureServerMaintenanceTests : IClassFixture<FeatureServerM
         document.RootElement.GetProperty("isValidSQL").GetBoolean().Should().BeTrue();
     }
 
-    // The ArcGIS API for Python sends sqlType=statement; both endpoints map it to
+    // The GSR API for Python sends sqlType=statement; both endpoints map it to
     // expression validation.
     [IntegrationTest]
     [Operation(Operations.ValidateSql)]

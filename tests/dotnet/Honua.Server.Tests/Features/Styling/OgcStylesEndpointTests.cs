@@ -617,7 +617,7 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
         };
         (await client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        // The Esri encoding is derived from the canonical MapLibre style that was just PUT,
+        // The GSR encoding is derived from the canonical MapLibre style that was just PUT,
         // so it must reflect the new geometry rather than the drawingInfo cached at create.
         using var esriRequest = new HttpRequestMessage(HttpMethod.Get, $"/ogc/styles/{Uri.EscapeDataString(styleId)}");
         esriRequest.Headers.Accept.Add(MediaTypeWithQualityHeaderValue.Parse(GeoServicesDrawingInfoMediaType));
@@ -754,7 +754,7 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
         mapLibreDocument.RootElement.GetProperty("layers").EnumerateArray()
             .Should().Contain(layer => layer.GetProperty("type").GetString() == "circle");
 
-        // ...and reading the Esri encoding back derives the same symbolizer family.
+        // ...and reading the GSR encoding back derives the same symbolizer family.
         using var esriRequest = new HttpRequestMessage(HttpMethod.Get, $"/ogc/styles/{Uri.EscapeDataString(styleId)}");
         esriRequest.Headers.Accept.Add(MediaTypeWithQualityHeaderValue.Parse(GeoServicesDrawingInfoMediaType));
         var esriResponse = await client.SendAsync(esriRequest);

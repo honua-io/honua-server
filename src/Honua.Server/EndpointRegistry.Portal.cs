@@ -19,11 +19,11 @@ public static partial class EndpointRegistry
         new("GET", "/rest/admin/{folderName}/{serviceName}.{serviceType}"),
         new("POST", "/rest/admin/{folderName}/{serviceName}.{serviceType}"),
 
-        // ArcGIS Portal Sharing token issuance.
+        // GSR Portal Sharing token issuance.
         new("POST", "/sharing/rest/generateToken"),
         new("GET", "/sharing/rest/generateToken"),
 
-        // ArcGIS Portal Sharing read surface.
+        // GSR Portal Sharing read surface.
         new("GET", "/sharing/rest"),
         new("GET", "/sharing/rest/info"),
         new("GET", "/sharing/rest/portals/self"),
@@ -35,7 +35,7 @@ public static partial class EndpointRegistry
         new("GET", "/sharing/rest/content/items/{id}"),
         new("GET", "/sharing/rest/content/items/{id}/data"),
 
-        // ArcGIS Portal OAuth2 named-user bridge.
+        // GSR Portal OAuth2 named-user bridge.
         new("GET", "/sharing/rest/oauth2/authorize"),
         new("GET", "/sharing/rest/oauth2/callback"),
         new("POST", "/sharing/rest/oauth2/token"),
@@ -49,7 +49,7 @@ public static partial class EndpointRegistry
         // OAuth2 RFC 7009 per-token revocation.
         new("POST", "/sharing/rest/oauth2/revoke"),
 
-        // ArcGIS Portal community group + item sharing surface.
+        // GSR Portal community group + item sharing surface.
         new("POST", "/sharing/rest/community/createGroup"),
         new("GET", "/sharing/rest/community/groups/{groupId}"),
         new("GET", "/sharing/rest/content/groups/{groupId}"),

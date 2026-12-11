@@ -249,7 +249,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
 
         if (encoding == OgcStyleEncoding.GeoServicesDrawingInfo)
         {
-            // Esri renderer is a server-side projection of the canonical MapLibre style (ADR-0002): the style
+            // GSR renderer is a server-side projection of the canonical MapLibre style (ADR-0002): the style
             // service back-generates drawingInfo from the stored MapLibre. A saved presentation is served as
             // saved, as the MapLibre and SLD encodings above derive from it.
             var drawingInfo = SavedPresentation(resource, storageLayerId) ?? await _styleService
@@ -327,7 +327,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
 
         if (encoding == OgcStyleEncoding.GeoServicesDrawingInfo)
         {
-            // ADR-0002: the canonical document is the stored MapLibre style, so the Esri
+            // ADR-0002: the canonical document is the stored MapLibre style, so the GSR
             // renderer is always back-generated from it here rather than served from the
             // catalog's cached drawingInfo column — a cache written by an earlier edit must
             // never shadow the canonical style a later MapLibre PUT replaced it with.
@@ -498,7 +498,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         var (resource, storageLayerId, _) = await ResolveStyledResourceAsync(styleId, cancellationToken).ConfigureAwait(false);
         if (resource is null || !storageLayerId.HasValue)
         {
-            // Phase 2: catalog styles accept the negotiated Esri encoding on write too, so
+            // Phase 2: catalog styles accept the negotiated GSR encoding on write too, so
             // the console's drawingInfo authoring mode reaches them.
             var bound = await ResolveMirroredLayerStyleAsync(styleId, cancellationToken).ConfigureAwait(false);
             if (bound is null)
@@ -509,7 +509,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             (resource, storageLayerId) = (bound.Value.Resource, bound.Value.StorageLayerId);
         }
 
-        // Convert Esri drawingInfo -> canonical MapLibre server-side (ADR-0002), capturing lossy symbolizers.
+        // Convert GSR drawingInfo -> canonical MapLibre server-side (ADR-0002), capturing lossy symbolizers.
         var geometryType = resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
         var conversion = _geoServicesConverter.Convert(
             drawingInfo,
@@ -636,10 +636,10 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             : NothingStored(styleId, options);
     }
 
-    // Phase 2 write path: update a standalone catalog style from an Esri drawingInfo
+    // Phase 2 write path: update a standalone catalog style from a GSR drawingInfo
     // renderer. The renderer is converted server-side (ADR-0002) and only the resulting
     // canonical MapLibre style is stored, so MapLibre stays the single source of truth and
-    // the Esri encoding is re-derived on read.
+    // the GSR encoding is re-derived on read.
     private async Task<OgcStyleUpdateResult> UpdateCatalogStyleFromDrawingInfoAsync(
         string styleId,
         JsonElement drawingInfo,
@@ -751,7 +751,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
     // descriptive metadata and letting the store increment style_version. The cached
     // drawingInfo column is rewritten in the same statement from the document being
     // stored, so it can never outlive the canonical style it mirrors. Reads still derive
-    // the Esri encoding from the canonical style rather than trusting that cache.
+    // the GSR encoding from the canonical style rather than trusting that cache.
     // Returns the layers associated with the style, or null when the store has no such style.
     private async Task<IReadOnlyList<int>?> PersistCatalogStyleAsync(
         CatalogStyleDocument document,

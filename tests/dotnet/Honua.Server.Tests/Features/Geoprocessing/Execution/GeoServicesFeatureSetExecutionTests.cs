@@ -81,7 +81,7 @@ public sealed class GeoServicesFeatureSetExecutionTests
     {
         // Geometry.project declares fromSrid/toSrid but no 'srid'. The GPServer adapter translates
         // an esriGeometry without adding one (the task declares none), and the spatial reference travels
-        // inside the EWKB, which the executor checks against fromSrid. 102100 is Esri's Web Mercator alias.
+        // inside the EWKB, which the executor checks against fromSrid. 102100 is the GSR Web Mercator alias.
         var (x, y, fromSrid, toSrid) = esriWkid == 4326
             ? (-118.15, 33.8, 4326, 3857)
             : (MercatorX(-118.15), MercatorY(33.8), 3857, 4326);

@@ -432,7 +432,7 @@ public sealed partial class LayerSourceExecutionProofTests
             temporal.Temporal?.StartTimeField.Should().BeNullOrEmpty("the negative proof needs a layer without temporal fields");
         }
 
-        // The row policy in the form the production row policy source emits: an ArcGIS SQL
+        // The row policy in the form the production row policy source emits: a GSR SQL
         // predicate translated through the canonical filter service for this resource.
         var filterService = _fixture.GetService<IFilterExpressionService>();
         var parsed = filterService.Parse(FilterLanguage.GeoServicesSql, "owner = 'ops'");

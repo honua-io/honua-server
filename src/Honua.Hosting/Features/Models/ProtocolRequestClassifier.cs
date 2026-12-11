@@ -82,7 +82,7 @@ internal static class ProtocolRequestClassifier
         }
 
         // /ogc/wcs/{serviceId}: the same service-scoped WCS without a "services"
-        // segment, for clients that read /services/ as an ArcGIS Server site (ADR-0079).
+        // segment, for clients that read /services/ as the reference GSR server site (ADR-0079).
         if (path.StartsWithSegments("/ogc/wcs", out var aliasRemaining))
         {
             var span = aliasRemaining.Value.AsSpan();

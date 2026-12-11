@@ -108,7 +108,7 @@ public sealed class GpJobWorkerCompositionRootTests(DatabaseFixtureAdapter datab
             var resultRoot = resultDoc.RootElement;
             resultRoot.GetProperty("paramName").GetString().Should().Be("outputFeatureLayer");
             resultRoot.GetProperty("dataType").GetString().Should().Be("GPFeatureRecordSetLayer");
-            // Esri GPFeatureRecordSetLayer URL results use an object containing url:
+            // GSR GPFeatureRecordSetLayer URL results use an object containing url:
             // https://developers.arcgis.com/rest/services-reference/enterprise/gp-data-types/#feature-service-output
             var value = resultRoot.GetProperty("value");
             value.ValueKind.Should().Be(JsonValueKind.Object);

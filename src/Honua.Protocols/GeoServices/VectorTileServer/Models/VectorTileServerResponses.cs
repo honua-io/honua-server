@@ -9,8 +9,8 @@ internal sealed record VectorTileServerMetadataResponse
 {
     internal const string RelativeTileTemplate = "tile/{z}/{y}/{x}.pbf";
 
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
 
     [JsonPropertyName("name")]

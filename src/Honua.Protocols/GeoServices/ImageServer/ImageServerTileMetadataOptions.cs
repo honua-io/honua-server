@@ -5,7 +5,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace Honua.Protocols.GeoServices.ImageServer;
 
-// Tile-cache advertisement stays off by default because the ArcGIS Maps SDK for .NET treats singleFusedMapCache as a cached service and then rejects dynamic exportImage.
+// Tile-cache advertisement stays off by default because the GSR client SDKs treats singleFusedMapCache as a cached service and then rejects dynamic exportImage.
 public sealed class ImageServerTileMetadataOptions
 {
     public const string SectionName = "GeoServices:ImageServer:TileMetadata";

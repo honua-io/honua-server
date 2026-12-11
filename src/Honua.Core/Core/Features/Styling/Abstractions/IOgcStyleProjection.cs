@@ -7,7 +7,7 @@ public interface IOgcStyleProjection
 {
     Task<IReadOnlyList<OgcStyleSummary>> ListStylesAsync(CancellationToken cancellationToken = default);
 
-    // MapLibre is served from storage; SLD and Esri drawingInfo are derived on demand from that canonical style.
+    // MapLibre is served from storage; SLD and GSR drawingInfo are derived on demand from that canonical style.
     Task<OgcStylesheet?> GetStylesheetAsync(
         string styleId,
         OgcStyleEncoding encoding,

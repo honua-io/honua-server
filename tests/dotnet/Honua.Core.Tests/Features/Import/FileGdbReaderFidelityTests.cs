@@ -250,7 +250,7 @@ public sealed class FileGdbReaderFidelityTests
             return new ExtractedGdb(root);
         }
 
-        // Models a feature class deleted in ArcGIS: its catalog row is marked deleted in the
+        // Models a feature class deleted in GSR: its catalog row is marked deleted in the
         // index and its data files are gone, while later tables keep their file numbers.
         public void DeleteFeatureClass(int catalogObjectId)
         {
@@ -265,7 +265,7 @@ public sealed class FileGdbReaderFidelityTests
             }
         }
 
-        // Models a row deleted in ArcGIS: its index entry is cleared and the row keeps no ObjectID.
+        // Models a row deleted in GSR: its index entry is cleared and the row keeps no ObjectID.
         public void DeleteRow(int fileNumber, int objectId)
         {
             var indexPath = System.IO.Path.Join(Path, $"a{fileNumber:x8}.gdbtablx");

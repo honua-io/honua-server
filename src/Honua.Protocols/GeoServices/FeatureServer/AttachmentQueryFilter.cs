@@ -64,7 +64,7 @@ internal readonly record struct AttachmentQueryFilter
                 return true;
             }
 
-            // Esri accepts file extensions (e.g. "jpg,png") as well as MIME types.
+            // GSR accepts file extensions (e.g. "jpg,png") as well as MIME types.
             var extension = type.StartsWith('.') ? type : "." + type;
             if (attachment.Filename.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
             {

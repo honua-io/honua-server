@@ -476,7 +476,7 @@ class TestApplyEditsErrors:
             data={"adds": "not valid json", "f": "json"},
         )
         # PA-070/PA-117 (#2418): GeoServices REST signals errors with HTTP 200 and
-        # an {"error": {"code": N}} body. Esri still returns an error object for
+        # an {"error": {"code": N}} body. GSR still returns an error object for
         # unparseable input, so a bare success can never satisfy this assertion.
         assert_geoservices_error(response, body_codes={400})
 

@@ -581,7 +581,7 @@ internal static class NAServerParameterTranslation
             return trimmed;
         }
 
-        // Esri travel-mode object: { "name": "Driving Time", "type": ... }. Use the
+        // GSR travel-mode object: { "name": "Driving Time", "type": ... }. Use the
         // name as the mode token so SDK clients that POST the full object resolve to
         // the same advertised mode as a bare token.
         try
@@ -651,7 +651,7 @@ internal static class NAServerParameterTranslation
         {
             var root = doc.RootElement;
 
-            // Esri FeatureSet: { "features": [ { "geometry": {...} }, ... ] }.
+            // GSR FeatureSet: { "features": [ { "geometry": {...} }, ... ] }.
             if (root.ValueKind == JsonValueKind.Object &&
                 root.TryGetProperty("features", out var features) &&
                 features.ValueKind == JsonValueKind.Array)
@@ -726,7 +726,7 @@ internal static class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' polygon geometry must have a 'rings' array.");
         }
 
-        // Esri rings collapse to a single GeoJSON Polygon whose ring list is taken
+        // GSR rings collapse to a single GeoJSON Polygon whose ring list is taken
         // as-is. Barrier semantics only need the area for ST_Intersects, so exact
         // outer/hole winding is not material to edge exclusion.
         var builder = new System.Text.StringBuilder();
@@ -965,7 +965,7 @@ internal static class NAServerParameterTranslation
             $"'{key}' value '{value}' is not a valid WKID or spatial-reference object.");
     }
 
-    // latestWkid is read before wkid because a legacy Esri wkid such as 102067 has no PostGIS transform.
+    // latestWkid is read before wkid because a legacy GSR wkid such as 102067 has no PostGIS transform.
     private static bool TryReadWkid(JsonElement spatialReference, bool preferLatestWkid, out int wkid)
     {
         wkid = 0;

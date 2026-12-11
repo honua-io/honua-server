@@ -255,7 +255,7 @@ internal static partial class StyleDocumentWithheldFields
         return true;
     }
 
-    // Esri metadata rule: a field-reference property naming the field, or an Arcade, label, template or SQL where reference.
+    // GSR metadata rule: a field-reference property naming the field, or an Arcade, label, template or SQL where reference.
     public static bool NamesWithheldField(string? propertyName, string value, IReadOnlySet<string> withheld)
     {
         ArgumentNullException.ThrowIfNull(value);

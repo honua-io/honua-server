@@ -33,7 +33,7 @@ namespace Honua.Protocols.GeoServices.VectorTileServer;
 
 internal static partial class VectorTileServerEndpoints
 {
-    // The single vector source id emitted in the composed style. Esri vector tile styles
+    // The single vector source id emitted in the composed style. GSR vector tile styles
     // conventionally use "esri"; clients bind layers to this source.
     private const string StyleSourceId = "esri";
 

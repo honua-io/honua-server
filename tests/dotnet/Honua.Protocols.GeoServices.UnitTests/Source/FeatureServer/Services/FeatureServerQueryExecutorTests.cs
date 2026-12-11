@@ -579,7 +579,7 @@ public sealed partial class FeatureServerQueryExecutorTests
         var json = await ReadResponseAsync(context);
         using var document = JsonDocument.Parse(json);
         document.RootElement.GetProperty("features").GetArrayLength().Should().Be(2);
-        // Esri's query contract always emits exceededTransferLimit, including the false case.
+        // the GSR query contract always emits exceededTransferLimit, including the false case.
         document.RootElement.TryGetProperty("exceededTransferLimit", out var exceeded).Should().BeTrue();
         exceeded.GetBoolean().Should().BeFalse();
     }
@@ -939,7 +939,7 @@ public sealed partial class FeatureServerQueryExecutorTests
     [Operation(Operations.Query)]
     public async Task StreamIdsAsync_FederatedGeoServicesLayer_RequestsIdsOnlyAndStopsAtCeiling()
     {
-        // An anonymous returnIdsOnly query on a federated ArcGIS layer must ask the
+        // An anonymous returnIdsOnly query on a federated GSR layer must ask the
         // upstream for ids only (never features or geometry) and stop at a hard ceiling,
         // reporting exceededTransferLimit, instead of materialising the whole upstream layer.
         var upstreamTotal = FeatureServerQueryExecutor.MaxNonStreamingObjectIds + 5_000;

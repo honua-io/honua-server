@@ -311,7 +311,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [IntegrationTest]
     public async Task DetectFromPrjAsync_WithEsriUtmName_ReturnsComputedSrid()
     {
-        // Typical ArcGIS-authored .prj: no AUTHORITY/ID node at all; the projected CRS name
+        // Typical GSR-authored .prj: no AUTHORITY/ID node at all; the projected CRS name
         // encodes datum + UTM zone + hemisphere (NAD_1983_UTM_Zone_17N => EPSG:26917).
         var esriPrj = """
             PROJCS["NAD_1983_UTM_Zone_17N",
@@ -336,7 +336,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [IntegrationTest]
     public async Task DetectFromPrjAsync_WithEsriWebMercatorName_ReturnsSrid()
     {
-        // ArcGIS Web Mercator .prj name maps to EPSG:3857 via the explicit ESRI-name table.
+        // GSR Web Mercator .prj name maps to EPSG:3857 via the explicit GSR-name table.
         var esriPrj = """
             PROJCS["WGS_1984_Web_Mercator_Auxiliary_Sphere",
                 GEOGCS["GCS_WGS_1984",
@@ -361,7 +361,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     public async Task DetectFromPrjAsync_WithNad83HarnUtmName_DoesNotComputePlainNad83Srid()
     {
         // NAD83(HARN) is a distinct datum realization from plain NAD83. Its UTM zone codes are NOT
-        // 26900+zone (that is plain NAD83), so the ESRI UTM zone-arithmetic branch must NOT match a
+        // 26900+zone (that is plain NAD83), so the GSR UTM zone-arithmetic branch must NOT match a
         // "_HARN" name and silently return 26917. The made-up name/body has no
         // spatial_ref_sys match, so detection falls through to null rather than a wrong datum.
         var harnPrj = """
@@ -395,7 +395,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [InlineData("GDA_1994_Australia_Albers", 3577)]
     public async Task DetectFromPrjAsync_WithEsriProjectedNameWithoutAuthority_ReturnsEpsg(string name, int epsg)
     {
-        // Desktop GIS and the Shapefile driver write ESRI WKT1 with no AUTHORITY node.
+        // Desktop GIS and the Shapefile driver write GSR WKT1 with no AUTHORITY node.
         var prj = $"""
             PROJCS["{name}",
                 GEOGCS["GCS_Base",
@@ -541,7 +541,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     public async Task DetectFromPrjAsync_EsriProjectedWithoutAuthority_MatchesEpsgByParameters(string fixture, int expected)
     {
         var prj = (string)typeof(EsriProjectedPrj).GetField(fixture)!.GetValue(null)!;
-        // Known ESRI names resolve before parameter matching. Replace only the projected name
+        // Known GSR names resolve before parameter matching. Replace only the projected name
         // so these cases exercise the PostGIS parameter fallback with the original CRS definition.
         var nameStart = prj.IndexOf('"');
         var nameEnd = prj.IndexOf('"', nameStart + 1);

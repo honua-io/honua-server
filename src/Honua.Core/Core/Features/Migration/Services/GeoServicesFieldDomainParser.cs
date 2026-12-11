@@ -126,7 +126,7 @@ public static class GeoServicesFieldDomainParser
         }
 
         // A truncated domain is not persisted: keeping a half-domain would let an
-        // Esri client believe the lookup is complete. Report the cap instead.
+        // GSR client believe the lookup is complete. Report the cap instead.
         if (truncated)
         {
             return new GeoServicesFieldDomainParseResult(Domain: null, Truncated: true, DomainName: name);
@@ -162,7 +162,7 @@ public static class GeoServicesFieldDomainParser
                 values.Add(value.Clone());
             }
 
-            // A well-formed Esri range domain carries exactly [min, max]. Anything
+            // A well-formed GSR range domain carries exactly [min, max]. Anything
             // else is left null so serving omits an ambiguous range.
             if (values.Count == 2)
             {

@@ -278,7 +278,7 @@ public sealed class NAServerPgRoutingEndToEndTests : IClassFixture<PgRoutingFixt
             await response.Content.ReadAsStringAsync(CancellationToken.None));
         var feature = document.RootElement.GetProperty("routes").GetProperty("features")[0];
         feature.GetProperty("attributes").GetProperty("FacilityRank").GetInt32().Should().Be(1);
-        // Facility index 0 (vertex 2, 1 hop) is closest -> Esri 1-based FacilityID 1.
+        // Facility index 0 (vertex 2, 1 hop) is closest -> GSR 1-based FacilityID 1.
         feature.GetProperty("attributes").GetProperty("FacilityID").GetInt32().Should().Be(1);
         feature.GetProperty("geometry").GetProperty("paths").GetArrayLength().Should().BeGreaterThan(0);
     }

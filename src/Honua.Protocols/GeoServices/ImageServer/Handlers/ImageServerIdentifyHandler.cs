@@ -74,7 +74,7 @@ internal sealed class ImageServerIdentifyHandler
 
             // Parse geometry coordinates. Point geometries identify at the point; envelope and
             // polygon geometries identify at their centroid (the representative pixel for the
-            // AOI), matching how ArcGIS resolves a single identify value for an area geometry.
+            // AOI), matching how GSR resolves a single identify value for an area geometry.
             var (x, y, srid) = ParseGeometry(request);
             if (!x.HasValue || !y.HasValue)
             {
@@ -121,7 +121,7 @@ internal sealed class ImageServerIdentifyHandler
             }
 
             // CONTRACT CHANGE: when a renderingRule is supplied, identify returns the
-            // RENDERED pixel value (post clip/stretch/colormap), matching Esri ImageServer's
+            // RENDERED pixel value (post clip/stretch/colormap), matching GSR ImageServer's
             // identify-with-renderingRule behaviour, instead of the raw source value. When no
             // renderingRule is supplied the raw-value contract is preserved unchanged. The same
             // Stretch/Colormap/Clip the exportImage path executes are applied at the sampled
@@ -200,9 +200,9 @@ internal sealed class ImageServerIdentifyHandler
 
             if (selectedRasters.Length == 0)
             {
-                // ArcGIS ImageServer identify returns a 200 NoData document (not a 404) when the
+                // GSR ImageServer identify returns a 200 NoData document (not a 404) when the
                 // requested location does not intersect any raster, mirroring getSamples which
-                // returns an empty 200. Returning 404 here breaks the ArcGIS JS/Python SDK
+                // returns an empty 200. Returning 404 here breaks the GSR JS/Python SDK
                 // imageService.identify call for out-of-extent or no-data points.
                 ImageServerLog.NoRastersFound(_logger, layerId);
                 var noDataResponse = new IdentifyResponse
@@ -259,7 +259,7 @@ internal sealed class ImageServerIdentifyHandler
                     mosaicRule.ToAttributeSort(),
                     cancellationToken));
 
-            // returnGeometry controls whether catalog item footprints are emitted. ArcGIS
+            // returnGeometry controls whether catalog item footprints are emitted. GSR
             // returns a polygon footprint on each participating catalog feature when
             // returnGeometry=true (the default) and omits it when false.
             var includeFootprint = request.ReturnGeometry != false;
@@ -404,7 +404,7 @@ internal sealed class ImageServerIdentifyHandler
         return Results.Json(response, ImageServerJsonContext.Default.IdentifyResponse);
     }
 
-    // Translates an Esri renderingRule into the canonical RasterIdentifyRendering threaded
+    // Translates a GSR renderingRule into the canonical RasterIdentifyRendering threaded
     // onto the identify call. Reuses the shared raster-function planner so identify honours the
     // exact same Stretch/Colormap/Clip support matrix (and 400/501 error semantics) as
     // exportImage and computeClass.
@@ -483,7 +483,7 @@ internal sealed class ImageServerIdentifyHandler
             }
         }
 
-        // The native ArcGIS REST raster provider sends a two-key point literal.
+        // The native GeoServices REST raster provider sends a two-key point literal.
         // Reuse MapServer's finite-coordinate parser without relaxing general JSON.
         if ((string.IsNullOrWhiteSpace(request.GeometryType) ||
              request.GeometryType.Equals(PointGeometryType, StringComparison.OrdinalIgnoreCase)) &&
@@ -494,7 +494,7 @@ internal sealed class ImageServerIdentifyHandler
 
         // Handle JSON geometry: point ({x,y}), envelope, or polygon (rings). For area
         // geometries the centroid of the bounding envelope is the representative identify
-        // location. ImageServerGeometryHelpers centralises the Esri-JSON envelope math so the
+        // location. ImageServerGeometryHelpers centralises the GSR JSON envelope math so the
         // geometry parsing stays consistent with the compute/getSamples operations.
         if (request.Geometry.TrimStart().StartsWith('{'))
         {
@@ -513,7 +513,7 @@ internal sealed class ImageServerIdentifyHandler
         return (null, null, null);
     }
 
-    // Esri identify reports the pixel as the band values in band order joined by ", "
+    // GSR identify reports the pixel as the band values in band order joined by ", "
     // ("17, 22, 39, 45"), or "NoData" when no band holds a value. Values are formatted
     // with the invariant culture so a client splitting on "," always recovers one value per band.
     private static string FormatPixelValues(Dictionary<int, object?> bandValues)
@@ -569,7 +569,7 @@ internal sealed class ImageServerIdentifyHandler
         return WithoutNulls(properties);
     }
 
-    // Esri identify "properties" is a flat name/value bag; native readers reject a JSON null
+    // GSR identify "properties" is a flat name/value bag; native readers reject a JSON null
     // where they expect a value, so a member without a value is omitted rather than written null
     // (e.g. a NoData band, or an SRID the request did not state).
     private static Dictionary<string, object?> WithoutNulls(Dictionary<string, object?> properties)

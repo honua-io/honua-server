@@ -16,7 +16,7 @@ public static partial class EndpointRegistry
         new("GET", "/rest/services/{serviceId}/FeatureServer/{layerId}/query"),
         new("POST", "/rest/services/{serviceId}/FeatureServer/{layerId}/query"),
         new("GET", "/rest/services/{serviceId}/FeatureServer/query"),
-        // Esri clients POST large layerDefs/layers arrays that exceed URL limits, so the
+        // GSR clients POST large layerDefs/layers arrays that exceed URL limits, so the
         // service-level query operation accepts both GET and POST.
         new("POST", "/rest/services/{serviceId}/FeatureServer/query"),
         new("POST", "/rest/services/{serviceId}/FeatureServer/applyEdits"),
@@ -33,7 +33,7 @@ public static partial class EndpointRegistry
         new("POST", "/rest/services/{serviceId}/FeatureServer/synchronizeReplica"),
         new("POST", "/rest/services/{serviceId}/FeatureServer/unRegisterReplica"),
 
-        // GeoServices VersionManagementServer — Esri-style branch versioning (ADR-0051).
+        // GeoServices VersionManagementServer — GSR-style branch versioning (ADR-0051).
         new("GET", "/rest/services/{serviceId}/VersionManagementServer"),
         new("POST", "/rest/services/{serviceId}/VersionManagementServer"),
         new("GET", "/rest/services/{serviceId}/VersionManagementServer/versions"),

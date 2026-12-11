@@ -72,7 +72,7 @@ internal static class AnalyticsFeatureQueryFactory
 
         var filterService = services.GetRequiredService<IFilterExpressionService>();
 
-        // ----- where (ArcGIS SQL) -----
+        // ----- where (GSR SQL) -----
         var where = selection.Where;
         FilterExpression? whereExpression = null;
         if (!string.IsNullOrWhiteSpace(where))

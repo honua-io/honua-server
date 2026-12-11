@@ -146,7 +146,7 @@ public sealed class ImportZmRoundTripTests
     [Fact]
     public void ConvertEsriGeometryToGeoJson_PolygonZ_CarriesZ()
     {
-        // Esri polygon ring with Z (single CW shell). Z values are the third ordinate.
+        // GSR polygon ring with Z (single CW shell). Z values are the third ordinate.
         const string esriJson = """
         {
           "hasZ": true,

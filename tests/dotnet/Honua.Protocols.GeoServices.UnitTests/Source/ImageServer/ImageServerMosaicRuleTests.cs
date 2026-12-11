@@ -137,7 +137,7 @@ public class ImageServerMosaicRuleTests
     }
 
     // Service metadata advertises exactly the methods the parser executes. Every advertised
-    // token, sent back as its esriMosaic* rule, must classify as executable; the Esri methods the
+    // token, sent back as its esriMosaic* rule, must classify as executable; the GSR methods the
     // service cannot execute (501 on a multi-raster request) must not be advertised.
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]

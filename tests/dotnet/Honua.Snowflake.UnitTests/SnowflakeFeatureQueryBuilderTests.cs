@@ -401,7 +401,7 @@ public partial class SnowflakeFeatureQueryBuilderTests
     }
 
     [Theory]
-    // Esri esriSpatialRelWithin/Contains: filter geometry is within/contains the feature. The
+    // GSR esriSpatialRelWithin/Contains: filter geometry is within/contains the feature. The
     // filter geometry must be the FIRST operand (ST_WITHIN(filter, feature)); leading with the
     // feature column inverts the relationship and returns the wrong (empty) set.
     [InlineData(SpatialRelationship.Within, "ST_WITHIN")]

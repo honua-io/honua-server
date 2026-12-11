@@ -110,7 +110,7 @@ def geojson_to_esri(geojson: dict[str, Any]) -> dict[str, Any]:
         }
 
     elif geom_type == "GeometryCollection":
-        # Esri doesn't support GeometryCollection directly
+        # GSR doesn't support GeometryCollection directly
         # Return the first geometry or None
         geometries = geojson.get("geometries", [])
         if geometries:

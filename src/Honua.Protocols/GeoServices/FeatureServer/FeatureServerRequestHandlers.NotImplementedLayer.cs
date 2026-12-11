@@ -12,7 +12,7 @@ using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
-// Asset, 3D, and metadata-update operations return the Esri response shape with an honest error when Honua has no store for them, rather than a fabricated success.
+// Asset, 3D, and metadata-update operations return the GSR response shape with an honest error when Honua has no store for them, rather than a fabricated success.
 internal static partial class FeatureServerEndpoints
 {
     private static async Task<IResult> HandleHasAssets(

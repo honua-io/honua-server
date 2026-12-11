@@ -246,7 +246,7 @@ class TestDownloadAttachment:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/999999999/attachments/999999999"
         )
         # PA-070/PA-117 (#2418): a missing attachment now yields HTTP 200 +
-        # {"error": {"code": 404}} per the Esri GeoServices convention.
+        # {"error": {"code": 404}} per the GSR GeoServices convention.
         assert_geoservices_error(response, body_codes={404})
 
 

@@ -9,7 +9,7 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
 
-// Esri JSON feature sets must parse into features with their geometry and attributes rather than
+// GSR JSON feature sets must parse into features with their geometry and attributes rather than
 // being mis-read as GeoJSON.
 public sealed class GeoServicesJsonFormatReaderTests
 {
@@ -51,7 +51,7 @@ public sealed class GeoServicesJsonFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    // ArcGIS commonly emits a legacy Esri-only wkid with no latestWkid; these must map to the
+    // GSR commonly emits a legacy GSR-only wkid with no latestWkid; these must map to the
     // EPSG code (3857) rather than pass through verbatim and fail import SRID validation.
     [InlineData("{\"spatialReference\":{\"wkid\":102100},\"features\":[]}", 3857)]
     [InlineData("{\"spatialReference\":{\"wkid\":102113},\"features\":[]}", 3857)]

@@ -49,7 +49,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
     private const string OgcFeaturesProtocolName = "OgcFeatures";
 
     // Open-protocol feature mutations are Community: no entitlement gate here. The
-    // Pro editing gate applies only to the Esri GeoServices FeatureServer write surface.
+    // Pro editing gate applies only to the GSR GeoServices FeatureServer write surface.
 
     public async Task<IResult> HandleBatchOperationAsync(
         string collectionId,

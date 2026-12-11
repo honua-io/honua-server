@@ -97,7 +97,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Query features with WHERE clause, spatial filters, and pagination via POST body")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri query POST (mirrors the GET form); access is enforced
+            // Read-only GSR query POST (mirrors the GET form); access is enforced
             // by the handler via the layer access policy.
             .AllowAnonymous()
             .Produces<QueryResponse>(200, "application/json")
@@ -122,7 +122,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(400)
             .Produces(404);
 
-        // Esri services accept BOTH GET and POST for the service-level query operation;
+        // GSR services accept BOTH GET and POST for the service-level query operation;
         // clients POST large layerDefs/layers arrays that exceed URL limits.
         // The POST companion shares the read-only handler and is
         // anonymous by design (per-layer access is enforced by the handler).
@@ -159,7 +159,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Generates a renderer definition based on classification parameters via POST body")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri renderer POST (mirrors the GET form); access is enforced
+            // Read-only GSR renderer POST (mirrors the GET form); access is enforced
             // by the handler via the layer access policy.
             .AllowAnonymous()
         .Produces(400)
@@ -249,7 +249,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Returns features from a related layer based on relationship definitions via POST body")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri query POST; access is enforced by the handler.
+            // Read-only GSR query POST; access is enforced by the handler.
             .AllowAnonymous()
         .Produces<QueryRelatedRecordsResponse>(200, "application/json")
         .Produces(400)
@@ -366,7 +366,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(400)
             .Produces(404);
 
-        // calculate is a bulk field rewrite, so it is POST-only like the ArcGIS REST contract
+        // calculate is a bulk field rewrite, so it is POST-only like the GeoServices REST contract
         // and every other FeatureServer edit route: a GET mapping let a cross-site
         // top-level navigation carrying a SameSite=Lax session cookie rewrite layer data, and
         // bypassed the degraded-startup write block, which only refuses unsafe methods.
@@ -413,7 +413,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Returns top N features per group based on a topFilter specification")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri query POST; access is enforced by the handler.
+            // Read-only GSR query POST; access is enforced by the handler.
             .AllowAnonymous();
 
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/{layerId:int}/queryDateBins", HandleQueryDateBinsGet)
@@ -431,7 +431,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Groups features into temporal bins and returns aggregate statistics per bin")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri query POST; access is enforced by the handler.
+            // Read-only GSR query POST; access is enforced by the handler.
             .AllowAnonymous();
 
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/{layerId:int}/temporalExtent", (Delegate)HandleTemporalExtent)
@@ -462,7 +462,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Groups features into bins using various algorithms and returns aggregate statistics per bin")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri query POST; access is enforced by the handler.
+            // Read-only GSR query POST; access is enforced by the handler.
             .AllowAnonymous();
 
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/queryDomains", HandleQueryDomains)
@@ -475,7 +475,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(400)
             .Produces(404);
 
-        // Esri services accept BOTH GET and POST for queryDomains; clients POST large
+        // GSR services accept BOTH GET and POST for queryDomains; clients POST large
         // layers arrays that exceed URL limits. The POST companion
         // shares the read-only handler and is anonymous by design (per-layer access is
         // enforced by the handler).
@@ -500,7 +500,7 @@ internal static partial class FeatureServerEndpoints
             .Produces(400)
             .Produces(404);
 
-        // Service-level validateSQL: Esri's canonical validateSQL is at the
+        // Service-level validateSQL: the GSR canonical validateSQL is at the
         // FeatureServer service root and takes sql + sqlType (where|orderBy|expression),
         // reusing the shared SQL validation against a representative service layer. The
         // layer-level route below is retained.
@@ -519,7 +519,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Validates a SQL string (sql parameter) of the given sqlType (where, orderBy, or expression) against the service schema and returns whether it is valid")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri validation POST; access is enforced by the handler.
+            // Read-only GSR validation POST; access is enforced by the handler.
             .AllowAnonymous();
 
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/{layerId:int}/validateSQL", HandleValidateSql)
@@ -537,7 +537,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Validates a SQL expression (sql parameter; where tolerated as an alias) against a layer schema and returns whether it is syntactically valid")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri validation POST; access is enforced by the handler.
+            // Read-only GSR validation POST; access is enforced by the handler.
             .AllowAnonymous();
 
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/{layerId:int}/queryH3", HandleQueryH3Get)
@@ -555,7 +555,7 @@ internal static partial class FeatureServerEndpoints
             .WithDescription("Groups features into H3 cells at a configurable resolution and returns aggregate statistics per cell")
             .WithTags("FeatureServer")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            // Read-only Esri query POST; access is enforced by the handler.
+            // Read-only GSR query POST; access is enforced by the handler.
             .AllowAnonymous();
 
         endpoints.MapGet("/tiles/{layerId:int}/h3/{z:int}/{x:int}/{y:int}.mvt", HandleH3Tile)

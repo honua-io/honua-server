@@ -53,7 +53,7 @@ internal static class GeoServicesSpatialFilterBuilder
             };
         }
 
-        // Esri semantics: a `distance` (+ optional `units`) supplied alongside the default
+        // GSR semantics: a `distance` (+ optional `units`) supplied alongside the default
         // intersects relationship buffers the input geometry by that distance before the
         // spatial test, matching every feature within the buffer. Without this, the distance
         // was silently ignored and an exact intersects against a point returned nothing.

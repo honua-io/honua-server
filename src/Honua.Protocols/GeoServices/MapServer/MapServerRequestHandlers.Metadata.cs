@@ -312,7 +312,7 @@ internal static partial class MapServerEndpoints
             // would let capabilities claim an output the service cannot produce.
             SupportedImageFormatTypes = "PNG,PNG8,PNG24,PNG32,JPG",
             // The current MapServer implementation only accepts a narrow dynamicLayers subset
-            // for interoperability; do not advertise the full ArcGIS dynamic-layer contract.
+            // for interoperability; do not advertise the full GSR dynamic-layer contract.
             SupportsDynamicLayers = false,
             SingleFusedMapCache = cachedDrawing,
             ExportTilesAllowed = cachedDrawing,
@@ -391,9 +391,9 @@ internal static partial class MapServerEndpoints
         {
             var resolution = CalculateTileResolution(z);
 
-            // Esri tiling-scheme convention: scale derives from the declared dpi
+            // GSR tiling-scheme convention: scale derives from the declared dpi
             // (z0 = 591657527.591555 for WebMercator), not the OGC 0.28mm pixel
-            // (which yields 559082264.03, ~5.5% off the scheme every Esri client
+            // (which yields 559082264.03, ~5.5% off the scheme every GSR client
             // compares against, toggling minScale/maxScale visibility one LOD off).
             var scale = CalculateTileScale(z);
             lods[z] = new LevelOfDetail
@@ -737,15 +737,15 @@ internal static partial class MapServerEndpoints
     private static MapServerFieldInfo MapFieldInfoV2(MetadataV2Field field, string objectIdFieldName)
     {
         // The layer's object-id field must be typed esriFieldTypeOID regardless of its
-        // SQL type so Esri clients can locate the OID field by type.
+        // SQL type so GSR clients can locate the OID field by type.
         var isObjectId = field.Name.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase);
         return new()
         {
             Name = field.Name,
             Type = isObjectId ? "esriFieldTypeOID" : GeoServicesFieldConventions.MapFieldType(field.Type),
             Alias = field.Alias ?? field.Title ?? field.Name,
-            // Esri clients require a positive length on string fields (a null length is
-            // mapped to 0 and breaks inserts/updates). Fall back to the Esri-conventional
+            // GSR clients require a positive length on string fields (a null length is
+            // mapped to 0 and breaks inserts/updates). Fall back to the GSR-conventional
             // default when the column declares none.
             Length = !isObjectId && field.Type == MetadataV2FieldType.String
                 ? GeoServicesFieldConventions.ResolveStringFieldLength(field.Length)

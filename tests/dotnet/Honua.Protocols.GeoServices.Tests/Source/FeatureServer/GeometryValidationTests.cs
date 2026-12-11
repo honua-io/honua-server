@@ -250,7 +250,7 @@ public sealed class GeometryValidationTests : IAsyncLifetime
     public async Task ApplyEdits_WithPolygonGeometryOnPointLayer_Rejected()
     {
         // Arrange - a polygon geometry against a point layer (test/0 is esriGeometryPoint).
-        // Esri FeatureServers reject geometry whose type does not match the layer's
+        // GSR FeatureServers reject geometry whose type does not match the layer's
         // geometryType; the edit is rejected per-feature (HTTP 200, success:false).
         var editsRequest = new ApplyEditsRequest
         {

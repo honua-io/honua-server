@@ -1007,7 +1007,7 @@ public sealed partial class GeoParquetQueryFormatterTests(ITestOutputHelper outp
             new WKBWriter().Write(new Point(0.0, 0.0) { SRID = 102100 }),
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
-        // 102100 is the Esri Web Mercator alias; it must resolve to the canonical EPSG:3857 CRS.
+        // 102100 is the GSR Web Mercator alias; it must resolve to the canonical EPSG:3857 CRS.
         var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
             QueryResult<Feature>.Create(1, [feature]),
             layer,

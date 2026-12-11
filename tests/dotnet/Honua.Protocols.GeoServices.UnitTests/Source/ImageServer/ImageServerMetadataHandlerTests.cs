@@ -129,7 +129,7 @@ public class ImageServerMetadataHandlerTests
     public async Task GetServiceInfoAsync_GeographicRaster_AdvertisesNoScaleOrPixelSizeLimit()
     {
         // Desktop GSR clients draw an image service only inside minPixelSize..maxPixelSize and
-        // minScale..maxScale. ArcGIS Server publishes 0 for all four ("no limit"). A positive
+        // minScale..maxScale. the reference GSR server publishes 0 for all four ("no limit"). A positive
         // minPixelSize in geographic units hides Client Compat Coverage at 1:339,824: the map
         // cell is ~0.001 degrees and the service was advertising 0.1. Export of the
         // same bbox still returns pixels; the client never requests them.
@@ -150,7 +150,7 @@ public class ImageServerMetadataHandlerTests
     [Operation(Operations.GetServiceInfo)]
     public async Task GetServiceInfoAsync_ResponseEmitsNonNullFieldsWithOid()
     {
-        // The ArcGIS Maps SDK for JavaScript calls fields.find(...) during
+        // The GSR client SDKs calls fields.find(...) during
         // ImageryLayer.load(); a null fields array makes it throw. Assert the
         // metadata emits the standard raster-catalog fields including the OID.
         SetupSuccessfulMetadata();
@@ -302,7 +302,7 @@ public class ImageServerMetadataHandlerTests
     {
         // The native .NET ImageServiceRaster.LoadAsync ALWAYS fetches the
         // ImageServer config (served at both the root descriptor and conf.json) and
-        // parses it with a strict reader. Verified against a public Esri ImageServer,
+        // parses it with a strict reader. Verified against a public GSR ImageServer,
         // a dynamic (non-fused-cache) service:
         //   * populates fullExtent/initialExtent,
         //   * OMITS storageInfo and the root blockWidth/blockHeight (those belong to a
@@ -327,14 +327,14 @@ public class ImageServerMetadataHandlerTests
         info.InitialExtent!.XMin.Should().Be(-180);
         info.InitialExtent.YMax.Should().Be(90);
 
-        // Dynamic service: no fused cache, no tile-cache storage block (matches Esri).
+        // Dynamic service: no fused cache, no tile-cache storage block (matches GSR).
         info.SingleFusedMapCache.Should().BeFalse();
         info.TileInfo.Should().BeNull();
         info.StorageInfo.Should().BeNull();
         info.BlockWidth.Should().BeNull();
         info.BlockHeight.Should().BeNull();
 
-        // Esri serializes allowedMosaicMethods as a comma-separated string, not an array, using
+        // GSR serializes allowedMosaicMethods as a comma-separated string, not an array, using
         // the unprefixed method vocabulary.
         info.AllowedMosaicMethods.Should().BeOfType<string>();
         info.AllowedMosaicMethods.Should().Be("None,NorthWest,LockRaster,ByAttribute,Nadir,Seamline");
@@ -433,7 +433,7 @@ public class ImageServerMetadataHandlerTests
     [Operation(Operations.GetServiceInfo)]
     public async Task GetServiceInfoAsync_TileMetadataDisabled_OmitsTileInfoAndCache()
     {
-        // Default (conf.json-safe) contract: the ArcGIS Maps SDK for .NET native runtime
+        // Default (conf.json-safe) contract: the GSR client SDKs native runtime
         // reads this same descriptor from conf.json and rejects a service that
         // advertises a cache. Tiled advertising must stay off unless opted in.
         SetupSuccessfulMetadata();
@@ -465,7 +465,7 @@ public class ImageServerMetadataHandlerTests
         tileInfo.Rows.Should().Be(256);
         tileInfo.Cols.Should().Be(256);
 
-        // WebMercator (Esri 102100 / EPSG 3857) spatial reference.
+        // WebMercator (GSR 102100 / EPSG 3857) spatial reference.
         tileInfo.SpatialReference.Wkid.Should().Be(102100);
         tileInfo.SpatialReference.LatestWkid.Should().Be(3857);
 

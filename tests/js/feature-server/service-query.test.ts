@@ -26,7 +26,7 @@ describe('Service Query', () => {
   });
 
   it('should support POST requests on the service query route', async () => {
-    // POST is intentionally supported (#1847/#1825) so Esri clients can submit large
+    // POST is intentionally supported (#1847/#1825) so GSR clients can submit large
     // layerDefs/layers arrays that exceed URL length limits — it returns 200, not 405.
     const response = await fetch(
       `${config.baseUrl}/rest/services/${config.serviceId}/FeatureServer/query`,
