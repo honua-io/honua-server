@@ -215,15 +215,31 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
         first.Span.SequenceEqual(second!.Span).Should().BeTrue("the same data always yields the same tile");
     }
 
-    [IntegrationTheory]
-    [InlineData(false, "point-grid-64")]
-    [InlineData(true, "full")]
-    public async Task GetMvtTilePooled_StatisticsShowADensePointTile_SamplesWithoutCountingRowsUnlessFiltered(
-        bool filtered,
-        string expectedStrategy)
+    [IntegrationTest]
+    public async Task GetMvtTilePooled_StatisticsShowADensePointTile_SamplesWithoutCountingRows()
     {
-        // The statistics describe 40,000 points; all but ten points far apart are then deleted without a
-        // fresh ANALYZE. Only a tile classified from the statistics samples; a counted tile encodes in full.
+        var remaining = await InsertPointsThenDeleteAllButTenAfterAnalyzeAsync();
+
+        using var tile = await ReadStalePointTileAsync(new FeatureQuery());
+
+        tile!.EncodingStrategy.Should().Be("point-grid-64", "only the statistics, not the ten remaining rows, call this tile dense");
+        TileObjectIds(tile).Should().Equal(remaining, "each remaining point lies in its own sample cell, so none is dropped");
+    }
+
+    [IntegrationTest]
+    public async Task GetMvtTilePooled_FilteredReadOfAStatisticallyDenseTile_CountsRowsAndEncodesInFull()
+    {
+        var remaining = await InsertPointsThenDeleteAllButTenAfterAnalyzeAsync();
+
+        using var tile = await ReadStalePointTileAsync(new FeatureQuery { ObjectIds = ImmutableArray.Create(remaining) });
+
+        tile!.EncodingStrategy.Should().Be("full", "table statistics say nothing about a filtered read");
+        TileObjectIds(tile).Should().Equal(remaining);
+    }
+
+    // The statistics describe 40,000 points; all but ten points far apart are then deleted without a fresh ANALYZE.
+    private async Task<long[]> InsertPointsThenDeleteAllButTenAfterAnalyzeAsync()
+    {
         await _fixture.ExecuteAsync($"""
             TRUNCATE {_schema}.dense_features;
             ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
@@ -235,27 +251,26 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             ANALYZE {_schema}.dense_features;
             DELETE FROM {_schema}.dense_features WHERE objectid % 4001 <> 0;
             """);
-        var remaining = Enumerable.Range(0, 40_000).Where(id => id % 4001 == 0).Select(id => (long)id).ToArray();
-        var reader = CreateReader(new FixtureConnectionProvider(_fixture.ConnectionString), MetadataV2GeometryType.Point);
-        var request = new MvtTileRequest
-        {
-            LayerId = 1,
-            X = 0,
-            Y = 0,
-            Z = 0,
-            Query = filtered ? new FeatureQuery { ObjectIds = ImmutableArray.Create(remaining) } : new FeatureQuery(),
-            TileOptions = Options,
-            TileLimits = new TileLimits { MaxTileSize = 512_000, MaxFeaturesPerTile = 50_000 },
-        };
-
-        using var tile = await reader.GetMvtTilePooledAsync(request);
-
-        tile!.EncodingStrategy.Should().Be(expectedStrategy);
-        MvtTileDecoder.Decode(tile.Span.ToArray()).Layer("layer").Features
-            .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
-            .Order()
-            .Should().Equal(remaining, "each remaining point lies in its own sample cell, so none is dropped");
+        return Enumerable.Range(0, 40_000).Where(id => id % 4001 == 0).Select(id => (long)id).ToArray();
     }
+
+    private Task<PooledTileData?> ReadStalePointTileAsync(FeatureQuery query)
+        => CreateReader(new FixtureConnectionProvider(_fixture.ConnectionString), MetadataV2GeometryType.Point)
+            .GetMvtTilePooledAsync(new MvtTileRequest
+            {
+                LayerId = 1,
+                X = 0,
+                Y = 0,
+                Z = 0,
+                Query = query,
+                TileOptions = Options,
+                TileLimits = new TileLimits { MaxTileSize = 512_000, MaxFeaturesPerTile = 50_000 },
+            });
+
+    private static IEnumerable<long> TileObjectIds(PooledTileData tile)
+        => MvtTileDecoder.Decode(tile.Span.ToArray()).Layer("layer").Features
+            .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
+            .Order();
 
     [IntegrationTest]
     public async Task BuildMvtTileQuery_ManagedPointLayerDenserThanTheThreshold_ProbesThenSamplesOnePointPerCell()

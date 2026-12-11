@@ -565,10 +565,11 @@ internal sealed partial class ODataQueryHandler(
                 featureQuery = featureQuery with { Limit = featureQuery.Limit.Value + 1 };
             }
 
-            var parquetOutputSrid = ResolveParquetOutputSrid(format, resource);
-            if (parquetOutputSrid is { } reprojectedSrid && reprojectedSrid != resource.ReadSrid())
+            if (ODataUtilityService.IsParquetFormat(format)
+                && ParquetOutputSrid(resource) is var parquetSrid
+                && parquetSrid != resource.ReadSrid())
             {
-                featureQuery = featureQuery with { OutputSrid = reprojectedSrid };
+                featureQuery = featureQuery with { OutputSrid = parquetSrid };
             }
 
             var canCache = ResponseCacheUtilities.ShouldCache(context, _cacheOptions) &&
@@ -617,7 +618,7 @@ internal sealed partial class ODataQueryHandler(
             if (ODataUtilityService.IsParquetFormat(format))
             {
                 HonuaTelemetry.SetSuccess(featureActivity, queryResult.Items.Length);
-                return WriteGeoParquetResult(context, resource, queryResult, select, parquetOutputSrid!.Value);
+                return WriteGeoParquetResult(context, resource, queryResult, select);
             }
 
             // Process $expand for related entities
@@ -898,18 +899,16 @@ internal sealed partial class ODataQueryHandler(
 
     // Same rule as the admin export and GeoServices f=parquet: keep the layer CRS when a
     // PROJJSON definition exists for it, otherwise write WGS84 and say so in Content-Crs.
-    private static int? ResolveParquetOutputSrid(string? format, MetadataV2Object resource)
-        => ODataUtilityService.IsParquetFormat(format)
-            ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(resource.ReadSrid() ?? SpatialReference.WGS84.Wkid)
-            : null;
+    private static int ParquetOutputSrid(MetadataV2Object resource)
+        => GeoParquetFeatureWriter.ResolveDefaultOutputSrid(resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
 
     private IResult WriteGeoParquetResult(
         HttpContext context,
         MetadataV2Object resource,
         QueryResult<Feature> queryResult,
-        string? select,
-        int outputSrid)
+        string? select)
     {
+        var outputSrid = ParquetOutputSrid(resource);
         var limitsOptions = context.RequestServices.GetService<IOptions<LimitsOptions>>();
         var geometryLimits = limitsOptions?.Value?.Geometry ?? new GeometryLimits();
         var selectedFields = ODataUtilityService.ParseSelect(select);

@@ -135,13 +135,37 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             return false;
         }
 
+        var sql = BuildPlannerDensityEstimate(spec);
+        if (sql is null)
+        {
+            return false;
+        }
+
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_point_density_estimate");
+        try
+        {
+            var estimate = await ExecuteScalarWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+            return estimate is double rows && rows >= MvtTileBudgetStep.EstimatedDensePointRows;
+        }
+        catch (PostgresException)
+        {
+            // PostGIS refuses an estimate when the column's statistics hold no spatial histogram; the exact count
+            // then decides and reports any error that is not about statistics.
+            return false;
+        }
+    }
+
+    // The estimate reads the stored column's statistics, so it only applies when the tile filters that column
+    // in its own CRS; otherwise null.
+    private SqlBuilder? BuildPlannerDensityEstimate(TileBuildSpec spec)
+    {
         var sql = new SqlBuilder();
         var tableName = sql.AddParameter(_qualifiedTableName);
         var columnName = sql.AddParameter(_mapping.GeometryColumn!);
         var expressions = BuildTileGeometryExpressions(sql, spec, MvtTileBudgetStep.Full);
         if (!string.Equals(expressions.FilterGeometry, expressions.Geometry, StringComparison.Ordinal))
         {
-            return false;
+            return null;
         }
 
         sql.Append(CultureInfo.InvariantCulture, $"""
@@ -156,18 +180,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
                           WHERE s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = a.attname)
             """);
 
-        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_point_density_estimate");
-        try
-        {
-            var estimate = await ExecuteScalarWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-            return estimate is double rows && rows >= MvtTileBudgetStep.EstimatedDensePointRows;
-        }
-        catch (PostgresException)
-        {
-            // PostGIS refuses an estimate when the column's statistics hold no spatial histogram; the exact count
-            // then decides and reports any error that is not about statistics.
-            return false;
-        }
+        return sql;
     }
 
     private bool HasRowFilter(FeatureQuery query)
