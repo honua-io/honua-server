@@ -46,8 +46,8 @@ internal static class ImageServerMultidimensionalDefinition
 
         using (document)
         {
-            // Esri accepts either a bare array of constraints or an object that wraps the array
-            // under "dimensions"; support both so ArcGIS clients round-trip cleanly.
+            // GSR accepts either a bare array of constraints or an object that wraps the array
+            // under "dimensions"; support both so GSR clients round-trip cleanly.
             var array = document.RootElement;
             if (array.ValueKind == JsonValueKind.Object && array.TryGetProperty("dimensions", out var nested))
             {
@@ -129,7 +129,7 @@ internal static class ImageServerMultidimensionalDefinition
                 continue;
             }
 
-            // Esri also encodes time coordinates as ISO-8601 strings; accept those as epoch ms.
+            // GSR also encodes time coordinates as ISO-8601 strings; accept those as epoch ms.
             if (value.ValueKind == JsonValueKind.String &&
                 DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
             {

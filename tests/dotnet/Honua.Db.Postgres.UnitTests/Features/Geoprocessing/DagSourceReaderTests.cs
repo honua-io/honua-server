@@ -32,7 +32,7 @@ namespace Honua.Db.Postgres.Tests.Features.Geoprocessing;
 public sealed class DagSourceReaderTests
 {
     // -------------------------------------------------------------------------
-    // source.esri-featureserver — wraps GeoServicesRestClient paging + Esri->GeoJSON
+    // source.esri-featureserver — wraps GeoServicesRestClient paging + GSR->GeoJSON
     // -------------------------------------------------------------------------
 
     [UnitTest]
@@ -69,7 +69,7 @@ public sealed class DagSourceReaderTests
         var features = await CollectAsync(reader.ReadAsync(request));
 
         features.Should().HaveCount(3);
-        // Geometry round-trips to GeoJSON points through the reused Esri->GeoJSON converter.
+        // Geometry round-trips to GeoJSON points through the reused GSR->GeoJSON converter.
         var firstGeometry = new GeoJsonReader().Read<Geometry>(features[0].GeometryGeoJson!) as Point;
         var point = firstGeometry ?? throw new InvalidOperationException("Expected a Point geometry.");
         point.X.Should().BeApproximately(10.0, 1e-9);

@@ -64,9 +64,9 @@ public sealed class GeoServicesTemporalQueryBuilderTests
     [InlineData("esriTimeRelationOverlaps")]
     [InlineData("esriTimeRelationOverlapsStartWithinEnd")]
     [Operation(Operations.Query)]
-    public void BuildTemporalExpression_StandardEsriTimeRelations_ProduceAPredicate(string timeRelation)
+    public void BuildTemporalExpression_StandardGsrTimeRelations_ProduceAPredicate(string timeRelation)
     {
-        // All six standard Esri start/end-relative timeRelation spellings must map onto the
+        // All six standard GSR start/end-relative timeRelation spellings must map onto the
         // interval engine and produce a real predicate (not throw ArgumentException -> 400).
         var resource = BuildTemporalResource();
 
@@ -110,7 +110,7 @@ public sealed class GeoServicesTemporalQueryBuilderTests
         bool hasStart,
         bool hasEnd)
     {
-        // The ArcGIS API for Python sends a layer's timeInfo.timeExtent as a JSON array.
+        // The GSR API for Python sends a layer's timeInfo.timeExtent as a JSON array.
         // 1672527600000 ms is 2022-12-31T23:00:00Z (2023-01-01T00:00:00Z = 1672531200000, less
         // one hour) and 1728950400000 ms is 2024-10-15T00:00:00Z (2024-01-01 = 1704067200000,
         // plus 288 days).

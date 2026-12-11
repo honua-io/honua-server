@@ -1467,7 +1467,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         var response = await fixture.Client.GetAsync(
             $"/rest/services/{TestLayerId}/ImageServer/999?f=json");
 
-        // GeoServices errors use HTTP 200 and carry the status in the Esri error body.
+        // GeoServices errors use HTTP 200 and carry the status in the GSR error body.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = JsonElement.Parse(await response.Content.ReadAsStringAsync());
         body.GetProperty("error").GetProperty("code").GetInt32().Should().Be(404);
@@ -2711,7 +2711,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     [Endpoint("GET /rest/services/{id}/ImageServer/exportImage")]
     public async Task BandIds_ZeroBasedOnStatisticsHistogramsAndExportImage_AddressTheSameBand()
     {
-        // ExportImage, computeStatisticsHistograms, and computeHistograms use Esri
+        // ExportImage, computeStatisticsHistograms, and computeHistograms use GSR
         // zero-based bandIds; the same selection must reach the raster store as
         // the same one-based band on all three paths.
         var store = CreateRasterStoreSubstitute(bandCount: 3);
@@ -3528,7 +3528,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     [Operation(Operations.Metadata)]
     public async Task KeyProperties_Post_ReturnsNonEmptyBandProperties()
     {
-        // The ArcGIS API for Python ImageryLayer.key_properties() issues an HTTP POST.
+        // The GSR API for Python ImageryLayer.key_properties() issues an HTTP POST.
         // Without a POST route the server returns 405 and the SDK surfaces an empty {}.
         var fixture = await UseRasterStoreAsync(CreateRasterStoreSubstitute(bandCount: 3));
         try
@@ -3559,10 +3559,10 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     [Operation(Operations.Metadata)]
     public async Task KeyProperties_Get_ReturnsEsriConformantKeyPropertyShape()
     {
-        // The ArcGIS API for Python ImageryLayer.key_properties() expects the
-        // canonical Esri raster key-properties document: a flat object whose
+        // The GSR API for Python ImageryLayer.key_properties() expects the
+        // canonical GSR raster key-properties document: a flat object whose
         // BandProperties entries carry a BandName, plus cell-size and config
-        // keyword properties. See ArcGIS REST "Key Properties" reference.
+        // keyword properties. See GeoServices REST "Key Properties" reference.
         var fixture = await UseRasterStoreAsync(CreateRasterStoreSubstitute(bandCount: 2));
         try
         {
@@ -3573,7 +3573,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
             var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = json.RootElement;
 
-            // Canonical Esri keyProperties keys must be present.
+            // Canonical GSR keyProperties keys must be present.
             root.TryGetProperty("BandProperties", out var bands).Should().BeTrue();
             root.TryGetProperty("HighCellSize", out _).Should().BeTrue();
             root.TryGetProperty("LowCellSize", out _).Should().BeTrue();
@@ -3624,7 +3624,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
         layers.GetArrayLength().Should().BeGreaterThan(0);
     }
 
-    // The ArcGIS API for Python ImageryLayer.legend() (and the JS API)
+    // The GSR API for Python ImageryLayer.legend() (and the JS API)
     // POST to /legend. The POST mirror must return the same payload as GET.
     [IntegrationTest]
     [Endpoint("POST /rest/services/{id}/ImageServer/legend")]
@@ -3838,7 +3838,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     }
 
     // For a hasMultidimensions:true service the /slices route must be mapped (GET and
-    // POST) and return the Esri slices document, not 404; with no enumerable
+    // POST) and return the GSR slices document, not 404; with no enumerable
     // multidimensional coverage it honestly returns a spec-shaped { "slices": [] }.
     [IntegrationTest]
     [Endpoint("GET /rest/services/{id}/ImageServer/slices")]
@@ -3886,10 +3886,10 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
     [Operation(Operations.GetServiceInfo)]
     public async Task ConfJson_ReturnsServiceDescriptor_InGeoServicesRuntimeCompatibleShape()
     {
-        // The ArcGIS Maps SDK for .NET ImageServiceRaster
+        // The GSR client SDKs ImageServiceRaster
         // unconditionally fetches conf.json while loading and parses it strictly.
-        // conf.json must return the service descriptor (like a real Esri ImageServer),
-        // and that descriptor must use the Esri wire shape the native parser accepts:
+        // conf.json must return the service descriptor (like a real GSR ImageServer),
+        // and that descriptor must use the GSR wire shape the native parser accepts:
         // allowedMosaicMethods as a comma-separated STRING (not an array) and no
         // tile-cache storageInfo for a dynamic service. Any of these trips
         // LoadAsync with "could not read configuration data" / "Invalid configuration file".
@@ -3902,7 +3902,7 @@ public class ImageServerEndpointsTests : IClassFixture<PostgresFixture>,
 
         var root = JsonElement.Parse(await response.Content.ReadAsStringAsync());
 
-        // conf.json returns the service descriptor. Honua does not advertise an ArcGIS
+        // conf.json returns the service descriptor. Honua does not advertise a GSR
         // Server version (see NoGeoServicesServerVersionTests).
         root.TryGetProperty("currentVersion", out _).Should().BeFalse();
         root.TryGetProperty("extent", out _).Should().BeTrue();

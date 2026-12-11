@@ -230,7 +230,7 @@ public sealed class GPServerParameterTranslationTests
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public void TranslateInbound_GPChoice_AcceptsAllowedValueCaseInsensitivelyAndNormalizesToCatalogSpelling()
     {
-        // Esri's GP framework matches value lists case-insensitively, so the
+        // the GSR GP framework matches value lists case-insensitively, so the
         // adapter does too — but a value the adapter accepted must stay
         // EXECUTABLE. Canonical validators and executors compare ordinally, so
         // the accepted choice is rewritten to its catalog spelling.
@@ -385,7 +385,7 @@ public sealed class GPServerParameterTranslationTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}/results/{paramName}")]
-    public void ToEsriDataType_MapsArtifactKindsCorrectly()
+    public void ToGsrDataType_MapsArtifactKindsCorrectly()
     {
         GPServerParameterTranslation.ToEsriDataType(ArtifactKind.FeatureLayer)
             .Should().Be("GPFeatureRecordSetLayer");
@@ -414,7 +414,7 @@ public sealed class GPServerParameterTranslationTests
     [InlineData(ProcessParameterValueType.Wkb, "GPString")]
     [InlineData(ProcessParameterValueType.WkbArray, "GPMultiValue:GPString")]
     [Operation(Operations.Query)]
-    public void ToEsriDataType_AdvertisesInlineWkbAsString(ProcessParameterValueType type, string expected)
+    public void ToGsrDataType_AdvertisesInlineWkbAsString(ProcessParameterValueType type, string expected)
     {
         GPServerParameterTranslation.ToEsriDataType(type).Should().Be(expected);
     }

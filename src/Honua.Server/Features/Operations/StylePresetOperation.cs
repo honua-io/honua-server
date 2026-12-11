@@ -169,7 +169,7 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
     private async Task<AppliedStyle> WriteLayerStyleAsync(int storageLayerId, string styleId, CancellationToken cancellationToken)
     {
         var projection = services.GetRequiredService<IOgcStyleProjection>();
-        var source = await projection.GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
+        var source = await projection.GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
         var previous = await projection.GetLayerStyleRevisionAsync(storageLayerId, cancellationToken).ConfigureAwait(false)

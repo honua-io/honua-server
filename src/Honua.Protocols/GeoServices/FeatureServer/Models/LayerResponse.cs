@@ -8,8 +8,8 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
 public sealed class LayerResponse
 {
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
 
     public required int Id { get; init; }
@@ -102,7 +102,7 @@ public sealed class LayerResponse
 
     public bool HasAttachments { get; init; }
 
-    // The layer root emits supportsQueryAttachments as true when the layer has attachments, because the ArcGIS Maps SDK for JavaScript refuses the operation when the root flag is absent or false.
+    // The layer root emits supportsQueryAttachments as true when the layer has attachments, because the GSR client SDKs refuses the operation when the root flag is absent or false.
     public bool SupportsQueryAttachments { get; init; }
 
     public bool SupportsAttachmentKeywords { get; init; }
@@ -113,7 +113,7 @@ public sealed class LayerResponse
 
     public bool SupportsQueryRelated { get; init; }
 
-    // Supported query formats are a comma-delimited string because the ArcGIS Maps SDK for JavaScript calls split on the value.
+    // Supported query formats are a comma-delimited string because the GSR client SDKs calls split on the value.
     [System.Text.Json.Serialization.JsonConverter(typeof(CommaDelimitedStringArrayConverter))]
     public string[] SupportedQueryFormats { get; init; } = ["JSON", "GeoJSON"];
 
@@ -127,7 +127,7 @@ public sealed class LayerResponse
     [System.Text.Json.Serialization.JsonConverter(typeof(CommaDelimitedStringArrayConverter))]
     public string[] SupportedSqlFormats { get; init; } = ["none", "standard", "native"];
 
-    // supportsReturningQueryExtent is also emitted on the layer root because the ArcGIS Maps SDK for JavaScript reads it from the layer object, not only from the nested capabilities.
+    // supportsReturningQueryExtent is also emitted on the layer root because the GSR client SDKs reads it from the layer object, not only from the nested capabilities.
     public bool SupportsReturningQueryExtent { get; init; }
 
     public bool SupportsCoordinatesQuantization { get; init; } = true;

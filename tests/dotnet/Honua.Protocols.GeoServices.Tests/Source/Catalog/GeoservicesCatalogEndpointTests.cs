@@ -90,7 +90,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
 
         var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
         payload.RootElement.TryGetProperty("currentVersion", out _).Should().BeFalse();
         payload.RootElement.TryGetProperty("fullVersion", out _).Should().BeFalse();
         payload.RootElement.TryGetProperty("folders", out var folders).Should().BeTrue();
@@ -147,7 +147,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
     [Endpoint("POST /rest/services")]
     public async Task PostServicesDirectory_WithFormBody_ReturnsCatalogPayload()
     {
-        // Esri clients POST to the catalog roots during connection and token
+        // GSR clients POST to the catalog roots during connection and token
         // negotiation, and the GeoServices REST contract is that a resource answers either verb.
         using var form = new FormUrlEncodedContent([new KeyValuePair<string, string>("f", "json")]);
         var response = await _fixture.Client.PostAsync("/rest/services", form);
@@ -334,7 +334,7 @@ public sealed partial class GeoservicesCatalogEndpointTests
                 .ToArray();
 
             imageServerUrls.Should().NotBeEmpty();
-            // ImageServer URLs are service-name scoped (canonical ArcGIS addressing,
+            // ImageServer URLs are service-name scoped (canonical GSR addressing,
             // matching every other service type), not numeric-layer-id scoped.
             imageServerUrls.Should().OnlyContain(url =>
                 !string.IsNullOrWhiteSpace(url) &&

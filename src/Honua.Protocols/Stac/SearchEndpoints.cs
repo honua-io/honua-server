@@ -124,7 +124,7 @@ internal static partial class SearchEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, requestError ?? "Invalid search parameters.");
         }
 
-        // GET pages with "next=offset:N". A query "token" is an ArcGIS portal
+        // GET pages with "next=offset:N". A query "token" is a GSR portal
         // credential unless it is exactly that cursor, in which case it is still
         // accepted. Any other token value is ignored here so it can authenticate.
         int effectiveOffset;

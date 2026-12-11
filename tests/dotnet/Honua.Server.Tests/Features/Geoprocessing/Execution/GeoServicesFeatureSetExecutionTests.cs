@@ -26,7 +26,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing.Execution;
 public sealed class GeoServicesFeatureSetExecutionTests
 {
     [UnitTest]
-    public async Task Clip_EsriFeatureSets_ExecutesAndReturnsExpectedGeometryAndAttributes()
+    public async Task Clip_GsrFeatureSets_ExecutesAndReturnsExpectedGeometryAndAttributes()
     {
         var definition = new BuiltInProcessCatalog().GetProcess("overlay.clip")!;
         var parameters = definition.Parameters.Where(parameter => parameter.AcceptsGeoJsonDataUri)
@@ -77,11 +77,11 @@ public sealed class GeoServicesFeatureSetExecutionTests
     [UnitTheory]
     [InlineData(4326)]
     [InlineData(102100)]
-    public async Task Project_EsriGeometryWithoutSridInput_ExecutesWithExpectedMercatorOrdinates(int esriWkid)
+    public async Task Project_GsrGeometryWithoutSridInput_ExecutesWithExpectedMercatorOrdinates(int esriWkid)
     {
         // Geometry.project declares fromSrid/toSrid but no 'srid'. The GPServer adapter translates
         // an esriGeometry without adding one (the task declares none), and the spatial reference travels
-        // inside the EWKB, which the executor checks against fromSrid. 102100 is Esri's Web Mercator alias.
+        // inside the EWKB, which the executor checks against fromSrid. 102100 is the GSR Web Mercator alias.
         var (x, y, fromSrid, toSrid) = esriWkid == 4326
             ? (-118.15, 33.8, 4326, 3857)
             : (MercatorX(-118.15), MercatorY(33.8), 3857, 4326);
@@ -115,7 +115,7 @@ public sealed class GeoServicesFeatureSetExecutionTests
     }
 
     [UnitTest]
-    public async Task GeometryFormat_EsriGeometryWithoutSridInput_ExecutesAndKeepsTheSpatialReference()
+    public async Task GeometryFormat_GsrGeometryWithoutSridInput_ExecutesAndKeepsTheSpatialReference()
     {
         // Conversion.geometry-format declares no 'srid'; the esriGeometry spatial reference must
         // still reach the executor through the EWKB and come back on the result envelope.
@@ -402,7 +402,7 @@ public sealed class GeoServicesFeatureSetExecutionTests
     [InlineData(ArtifactKind.File)]
     [InlineData(ArtifactKind.Raster)]
     [InlineData(ArtifactKind.FeatureLayer)]
-    public void Output_StoredArtifact_ReturnsEsriUrlObject(ArtifactKind kind)
+    public void Output_StoredArtifact_ReturnsGsrUrlObject(ArtifactKind kind)
     {
         var value = GPServerEsriOutputTranslation.Translate(kind, "https://example.test/result", 4326);
         value.GetProperty("url").GetString().Should().Be("https://example.test/result");

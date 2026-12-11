@@ -18,7 +18,7 @@ public sealed class WatermarkExtractPlannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void PlanEsri_NullWatermark_PlansFullPull()
+    public void PlanGsr_NullWatermark_PlansFullPull()
     {
         var query = WatermarkExtractPlanner.PlanEsri(watermark: null, editField: "last_edited_date");
 
@@ -29,7 +29,7 @@ public sealed class WatermarkExtractPlannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void PlanEsri_WithWatermark_PlansChangedSincePredicate()
+    public void PlanGsr_WithWatermark_PlansChangedSincePredicate()
     {
         var since = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
         var query = WatermarkExtractPlanner.PlanEsri(TimestampWatermark(since), "last_edited_date");
@@ -41,7 +41,7 @@ public sealed class WatermarkExtractPlannerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void PlanEsri_MissingEditField_FallsBackToFullPull()
+    public void PlanGsr_MissingEditField_FallsBackToFullPull()
     {
         var since = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
         var query = WatermarkExtractPlanner.PlanEsri(TimestampWatermark(since), editField: null);

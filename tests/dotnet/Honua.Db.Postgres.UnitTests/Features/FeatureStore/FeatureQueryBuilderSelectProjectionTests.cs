@@ -216,7 +216,7 @@ public sealed class FeatureQueryBuilderSelectProjectionTests
         // FeatureDataAccess.AddQueryParameters binds pagination too, which would leave more bound
         // parameters than SQL placeholders. On the prepared-statement cache path that misalignment
         // leaves a pagination placeholder unbound -> "Parameter cannot be null" -> HTTP 500 on the
-        // advertised WFS type. The sibling Esri-JSON builder is covered above; this locks the GML
+        // advertised WFS type. The sibling GSR JSON builder is covered above; this locks the GML
         // path (the one the WFS JS suite hits).
         var queryBuilder = CreateQueryBuilder();
         var query = new FeatureQuery

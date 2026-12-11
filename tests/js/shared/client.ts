@@ -1,5 +1,5 @@
 /**
- * HTTP client utilities for Esri Feature Server tests.
+ * HTTP client utilities for GSR Feature Server tests.
  *
  * Provides typed request/response handling for FeatureServer endpoints.
  */
@@ -25,13 +25,13 @@ export const config = {
 // Types
 // =============================================================================
 
-/** Esri feature with attributes and geometry */
+/** GSR feature with attributes and geometry */
 export interface EsriFeature {
   attributes: Record<string, unknown>;
   geometry?: Record<string, unknown> | null;
 }
 
-/** Esri FeatureSet response */
+/** GSR FeatureSet response */
 export interface EsriFeatureSet {
   objectIdFieldName?: string;
   globalIdFieldName?: string;
@@ -132,7 +132,7 @@ export interface QueryParams {
 // =============================================================================
 
 /**
- * HTTP client for Esri Feature Server endpoints.
+ * HTTP client for GSR Feature Server endpoints.
  */
 export class FeatureServerClient {
   private readonly baseUrl: string;
@@ -391,7 +391,7 @@ export const client = new FeatureServerClient();
 // =============================================================================
 
 /**
- * Assert that a response is a valid Esri FeatureSet.
+ * Assert that a response is a valid GSR FeatureSet.
  */
 export function assertEsriFeatureSet(response: { status: number; data: unknown }): EsriFeatureSet {
   expect(response.status).toBe(200);
@@ -437,12 +437,12 @@ export function assertError(response: { status: number; data: unknown }, expecte
  * Assert a GeoServices REST/tiles error response.
  *
  * PA-070 / PA-117 (honua-server #2418) aligned the GeoServices REST surface
- * (paths under `/rest/services` and `/tiles`) with the Esri ArcGIS REST
+ * (paths under `/rest/services` and `/tiles`) with the GSR GeoServices REST
  * convention: operation errors are signalled with **HTTP 200** and an
  * `{"error": {"code": N, ...}}` JSON body rather than a non-2xx HTTP status.
  * Modern OGC API (RFC 7807) error paths were intentionally left untouched.
  *
- * This helper accepts either the Esri 200 + `{"error": {...}}` body contract
+ * This helper accepts either the GSR 200 + `{"error": {...}}` body contract
  * or a legacy `>= 400` status, and FAILS on a success-shaped body — mirroring
  * `tests/python/shared/geoservices.py::assert_geoservices_error` and the .NET
  * `Honua.TestKit.Extensions.GeoServicesErrorAssertions`.

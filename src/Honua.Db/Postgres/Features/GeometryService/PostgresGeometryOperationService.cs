@@ -134,7 +134,7 @@ internal sealed class PostgresGeometryOperationService(
 
         wkb = ClampSourceForWebMercator(wkb, fromSrid, toSrid);
 
-        // Honor the explicit (Esri-parity) datum-transformation pipeline through the shared
+        // Honor the explicit (GSR-parity) datum-transformation pipeline through the shared
         // chokepoint that emits ST_TransformPipeline. The pipeline string is
         // catalog-sourced (never user input), so it is embedded as a literal exactly as the
         // feature-query builders do.

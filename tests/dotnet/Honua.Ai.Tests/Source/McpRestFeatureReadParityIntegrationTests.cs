@@ -138,7 +138,7 @@ public sealed class McpRestFeatureReadParityIntegrationTests : IAsyncLifetime
 
         // The same principal reading the DENIED layer is refused on both surfaces
         // and receives no records from either.
-        // GeoServices reports denials as an Esri error envelope carried on HTTP 200,
+        // GeoServices reports denials as a GSR error envelope carried on HTTP 200,
         // so the refusal is asserted on error.code rather than the transport status.
         using var restDenied = await reader.GetAsync(QueryUrl(DeniedLayerId, "1=1"));
         var restDeniedBody = await restDenied.Content.ReadAsStringAsync();

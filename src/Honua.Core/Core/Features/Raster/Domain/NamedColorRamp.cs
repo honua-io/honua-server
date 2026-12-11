@@ -7,7 +7,7 @@ namespace Honua.Core.Features.Raster.Domain;
 
 public static class NamedColorRamp
 {
-    // Esri's named ramps are authored over the post-stretch 8-bit display range. The
+    // the GSR named ramps are authored over the post-stretch 8-bit display range. The
     // anchors below are spread linearly across 0..255 so a single-band stretched raster
     // (the renderingRule's typical Stretch -> Colormap chain) renders the ramp end to end.
     private const double RangeMin = 0;
@@ -22,7 +22,7 @@ public static class NamedColorRamp
             ["Elevation #1"] = ElevationAnchors,
             ["Surface"] = ElevationAnchors,
 
-            // Single-hue and divergent ramps Esri exposes by default.
+            // Single-hue and divergent ramps GSR exposes by default.
             ["Black to White"] = [[0, 0, 0], [255, 255, 255]],
             ["White to Black"] = [[255, 255, 255], [0, 0, 0]],
             ["Gray"] = [[0, 0, 0], [255, 255, 255]],

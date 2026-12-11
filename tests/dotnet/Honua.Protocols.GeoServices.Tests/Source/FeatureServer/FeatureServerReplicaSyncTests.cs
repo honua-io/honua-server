@@ -774,7 +774,7 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
     public async Task ServiceMetadata_SyncEnabled_AdvertisesSyncCapabilities()
     {
         // Conformance: a sync-enabled service advertises its sync capabilities (supported sync
-        // directions, sync models, rollbackOnFailure, and supportedSyncDataOptions) so Esri clients can
+        // directions, sync models, rollbackOnFailure, and supportedSyncDataOptions) so GSR clients can
         // discover the offline replica behavior before attempting createReplica / synchronizeReplica.
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer?f=json");
@@ -1134,7 +1134,7 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
     public async Task SynchronizeReplica_BidirectionalReturnIdsForAdds_MapsServerIdsWithoutEchoingOwnAdds()
     {
         // A bidirectional sync must hand the client the server-assigned ids of its uploaded adds
-        // (Esri returnIdsForAdds -> addResults) and must not echo those adds back in the download half,
+        // (GSR returnIdsForAdds -> addResults) and must not echo those adds back in the download half,
         // otherwise the client cannot map its local rows and creates duplicates.
         var createRoot = await CreateReplicaWithResponseAsync("BidirectionalReturnIds", "0");
         var replicaId = createRoot.GetProperty("replicaID").GetString()!;
@@ -1284,7 +1284,7 @@ public sealed partial class FeatureServerReplicaSyncTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task SynchronizeReplica_UploadKeyReusedForDifferentEdits_RejectsWithoutApplying(bool keyInHeader)
     {
-        // A client key (Idempotency-Key header or Esri editsUploadID) replays its upload, and the
+        // A client key (Idempotency-Key header or GSR editsUploadID) replays its upload, and the
         // same key carrying different edits is refused instead of silently replaying or applying them.
         var replicaId = await CreateReplicaAsync($"UploadKey-{keyInHeader}", "0");
         const string key = "field-upload-0001";

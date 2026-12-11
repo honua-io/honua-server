@@ -52,7 +52,7 @@ public sealed class GeometryServiceTests
     [Fact]
     public void ConvertWkbToGeoJson_WithClockwiseExteriorPolygon_EmitsCounterClockwiseExterior()
     {
-        // Stored clockwise-exterior polygon (common via Esri applyEdits / shapefile imports).
+        // Stored clockwise-exterior polygon (common via GSR applyEdits / shapefile imports).
         var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);
         var cwPolygon = factory.CreatePolygon(new Coordinate[]
         {

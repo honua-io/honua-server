@@ -22,7 +22,7 @@ public sealed class FileGdbSourceSridTests
         AppContext.BaseDirectory, "Features", "Import", "Fixtures", "FileGdb", "stateplane-parcels.gdb.zip");
 
     [UnitTest]
-    public async Task Reader_ProjectedEsriWktWithoutAuthority_LeavesSridUnknownInsteadOf4326()
+    public async Task Reader_ProjectedGsrWktWithoutAuthority_LeavesSridUnknownInsteadOf4326()
     {
         using var extracted = ExtractedGdb.Create();
 
@@ -45,7 +45,7 @@ public sealed class FileGdbSourceSridTests
     }
 
     [UnitTest]
-    public async Task Preview_ProjectedEsriWktWithoutAuthority_ResolvesThroughCrsDetectionService()
+    public async Task Preview_ProjectedGsrWktWithoutAuthority_ResolvesThroughCrsDetectionService()
     {
         var crs = new StatePlaneCrsDetectionService();
         var service = CreateService(crs);

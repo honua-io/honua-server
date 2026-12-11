@@ -272,7 +272,7 @@ def assert_geojson_feature(feature: dict):
     return feature
 
 
-def assert_esri_feature_set(response: httpx.Response):
+def assert_gsr_feature_set(response: httpx.Response):
     """Assert that a response contains a valid Esri FeatureSet."""
     assert response.status_code == 200
     data = response.json()

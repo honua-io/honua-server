@@ -35,7 +35,7 @@ internal static class ImageServerEndpoints
 
         var group = app.MapGroup("/rest/services/{id:int}/ImageServer")
             .WithTags("ImageServer")
-            // Read-only Esri ImageServer surface; access is enforced by the
+            // Read-only GSR ImageServer surface; access is enforced by the
             // handlers via the layer access policy.
             .AllowAnonymous()
             .AddEndpointFilter(ApplyLimitsTimeoutToken);
@@ -50,7 +50,7 @@ internal static class ImageServerEndpoints
             .Produces(404)
             .CacheOutput("ImageServerMetadata")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
-        // Esri clients hydrate metadata by POSTing {"f":"json"}; mirror the GET
+        // GSR clients hydrate metadata by POSTing {"f":"json"}; mirror the GET
         // root so discovery succeeds. The group is already AllowAnonymous and the
         // POST companion omits CacheOutput to match the other POST variants.
         group.MapPost("", GetServiceInfo)
@@ -62,11 +62,11 @@ internal static class ImageServerEndpoints
             .Produces(404);
 
         // Tile-cache configuration document. Honua's ImageServer is a dynamic
-        // (non-fused-cache) service, but the ArcGIS Maps SDK for .NET native
+        // (non-fused-cache) service, but the GSR client SDKs native
         // runtime (ImageServiceRaster.LoadAsync) unconditionally probes
         // `conf.json` while reading raster configuration and treats a bare/empty
         // 404 as a fatal "Failed to read configuration data". Serving the
-        // Esri-shaped "no fused cache" document here lets LoadAsync proceed down
+        // GSR-shaped "no fused cache" document here lets LoadAsync proceed down
         // the dynamic path instead of erroring.
         group.MapGet("/conf.json", GetTileCacheConf)
             .WithDisplayName("Get Image Service Tile Cache Configuration")
@@ -153,7 +153,7 @@ internal static class ImageServerEndpoints
             .Produces(404)
             .CacheOutput(policy => policy.NoCache());
 
-        // Catalog query endpoint - exposes raster catalog as Esri features
+        // Catalog query endpoint - exposes raster catalog as GSR features
         group.MapGet("/query", QueryCatalogGet)
             .WithDisplayName("Query Image Catalog (GET)")
             .WithName("QueryImageCatalogGet")
@@ -526,7 +526,7 @@ internal static class ImageServerEndpoints
             .Produces<KeyPropertiesResponse>(StatusCodes.Status200OK, JsonContentType)
             .Produces(404);
 
-        // POST mirror of keyProperties. The ArcGIS API for Python ImageryLayer.key_properties()
+        // POST mirror of keyProperties. The GSR API for Python ImageryLayer.key_properties()
         // issues an HTTP POST; without this route the SDK receives a 405 and surfaces an empty {}.
         group.MapPost("/keyProperties", KeyPropertiesPost)
             .WithDisplayName("Get Key Properties (POST)")
@@ -547,7 +547,7 @@ internal static class ImageServerEndpoints
             .Produces(400)
             .Produces(404);
 
-        // POST mirror of legend. The ArcGIS API for Python ImageryLayer.legend() and the JS API
+        // POST mirror of legend. The GSR API for Python ImageryLayer.legend() and the JS API
         // POST to /legend; without this route the SDK receives a 405.
         group.MapPost("/legend", GetLegendPost)
             .WithDisplayName("Get Image Server Legend (POST)")
@@ -578,8 +578,8 @@ internal static class ImageServerEndpoints
             .Produces(400)
             .Produces(404);
 
-        // Compute class statistics - public ArcGIS route. The internal raster-function
-        // analyzer is not exposed here because /computeClass is not an ArcGIS ImageServer
+        // Compute class statistics - public GSR route. The internal raster-function
+        // analyzer is not exposed here because /computeClass is not a GSR ImageServer
         // contract.
         group.MapGet("/computeClassStatistics", ComputeClassStatisticsGet)
             .WithDisplayName("Compute Class Statistics (GET)")
@@ -639,7 +639,7 @@ internal static class ImageServerEndpoints
 
         // Read-only raster metadata child resources: statistics, histograms,
         // rasterAttributeTable, rasterFunctionInfos. GET + POST mirrors are provided
-        // because ArcGIS SDK clients hydrate several of these resources via POST.
+        // because GSR SDK clients hydrate several of these resources via POST.
         group.MapGet("/statistics", GetStatisticsResource)
             .WithDisplayName("Get Raster Statistics")
             .WithName("GetImageServerStatistics")
@@ -706,7 +706,7 @@ internal static class ImageServerEndpoints
 
         var serviceGroup = app.MapGroup("/rest/services/{serviceId:regex(^(?!\\d+$).+$)}/ImageServer")
             .WithTags("ImageServer")
-            // Read-only Esri ImageServer surface; access is enforced by the
+            // Read-only GSR ImageServer surface; access is enforced by the
             // handlers via the layer access policy.
             .AllowAnonymous()
             .AddEndpointFilter(ApplyLimitsTimeoutToken);
@@ -1324,10 +1324,10 @@ internal static class ImageServerEndpoints
         return resolution.ErrorResult ?? await GetServiceInfo(resolution.LayerId, f, context, handler, cancellationToken);
     }
 
-    // On a real Esri ImageServer, `…/ImageServer/conf.json` returns the SAME
+    // On a real GSR ImageServer, `…/ImageServer/conf.json` returns the SAME
     // service-descriptor document as `…/ImageServer?f=json` (verified against a
-    // public Esri ImageServer: conf.json yields the extent/
-    // spatialReference/… service info, not a tile-cache schema). The ArcGIS
+    // public GSR ImageServer: conf.json yields the extent/
+    // spatialReference/… service info, not a tile-cache schema). The GSR
     // Maps SDK for .NET native runtime reads this while loading an
     // ImageServiceRaster; a 404 here makes LoadAsync fail with
     // "could not read configuration data". Serve the service descriptor (always
@@ -3265,7 +3265,7 @@ internal static class ImageServerEndpoints
         return resolution.ErrorResult ?? await GetLegend(resolution.LayerId, f, context, handler, cancellationToken);
     }
 
-    // POST mirror of /legend. The ArcGIS API for Python ImageryLayer.legend() and the JS API
+    // POST mirror of /legend. The GSR API for Python ImageryLayer.legend() and the JS API
     // POST to /legend; without this route the SDK receives a 405. Merge form/body over
     // the query like the other dual-method ImageServer operations so f and renderingRule can
     // arrive via either transport, then defer to the same legend handler as GET.
@@ -3601,7 +3601,7 @@ internal static class ImageServerEndpoints
 
     // Read-only raster metadata child resources. Each GET validates the f format and the
     // layer, then delegates to the shared handler; each POST mirror reads the body solely to
-    // honour the f parameter (ArcGIS SDK clients hydrate these resources via POST {"f":"json"}).
+    // honour the f parameter (GSR SDK clients hydrate these resources via POST {"f":"json"}).
     private static Task<IResult> GetStatisticsResource(
         int id, string? f, HttpContext context, ImageServerRasterMetadataHandler handler, CancellationToken cancellationToken = default)
         => ExecuteRasterMetadataAsync(id, f, context, (l, ct) => handler.GetStatisticsAsync(context, l, ct), cancellationToken);
@@ -3871,7 +3871,7 @@ internal static class ImageServerEndpoints
     // Thumbnail is a small rendered preview of one raster item. It reuses the shared export
     // pipeline (no new data pathway): the item is locked via mosaicRule and a small default size
     // is applied when the client does not request one. Unlike the item image resource, thumbnail
-    // defaults to returning image bytes (f=image) so the resource behaves like the Esri thumbnail
+    // defaults to returning image bytes (f=image) so the resource behaves like the GSR thumbnail
     // preview, while still honouring an explicit f=json/pjson for an href envelope.
     private const string DefaultThumbnailSize = "200,200";
 

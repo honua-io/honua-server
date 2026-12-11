@@ -556,7 +556,7 @@ public sealed partial class CapabilityManifestEndpointTests
         // from "advertises a real version".
         GetTransport(root, "grpc").TryGetProperty("contractVersion", out _).Should().BeFalse();
 
-        // The rolled-up contract version is NOT an ArcGIS Server/Portal version: the
+        // The rolled-up contract version is NOT the reference GSR server/Portal version: the
         // GeoServices wire models still carry no currentVersion/fullVersion
         // (NoGeoServicesServerVersionTests), and this field lives on the capability manifest,
         // not on any GeoServices service-info response.

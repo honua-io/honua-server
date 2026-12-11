@@ -58,7 +58,7 @@ public sealed class TilePackageWriterTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public void BuildTileEntryPath_UsesEsriZeroPaddedHexSegments()
+    public void BuildTileEntryPath_UsesGsrZeroPaddedHexSegments()
     {
         var path = TilePackageWriter.BuildTileEntryPath("Layers", level: 12, row: 2730, column: 1364, extension: "png");
         path.Should().Be("v101/Layers/_alllayers/L12/R00000aaa/C00000554.png");

@@ -47,7 +47,7 @@ public static partial class EndpointRegistry
         new("GET", "/scenes/{sceneId}/copc"),
         new("HEAD", "/scenes/{sceneId}/copc"),
 
-        // Esri I3S SceneServer serving at the canonical GeoServices path
+        // GSR I3S SceneServer serving at the canonical GeoServices path
         // (Enterprise-gated). The /scenes/{sceneId}/SceneServer routes
         // below are retained as documented aliases.
         new("GET", "/rest/services/{sceneId}/SceneServer"),

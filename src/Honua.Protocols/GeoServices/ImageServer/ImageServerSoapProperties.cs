@@ -719,7 +719,7 @@ internal static partial class ImageServerSoapEndpoints
     private static XElement BuildKeyPropertiesResult(KeyPropertiesResponse properties, XElement? rasterInfo = null)
     {
         XNamespace xsi = XmlSchemaInstanceNamespace;
-        // ArcGIS SOAP exposes the band-property IArray as ArrayOfArgument;
+        // GSR SOAP exposes the band-property IArray as ArrayOfArgument;
         // each Argument remains a typed PropertySet for native deserialization.
         var items = new List<XElement>
         {

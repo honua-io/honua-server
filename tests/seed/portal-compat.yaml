@@ -2,9 +2,9 @@ version: 1
 # Portal/Sharing facade compatibility fixture (epic #1240, child #1372/#1373).
 #
 # Seeds three FeatureServer services whose RBAC access policy spans the full
-# public/org/private ladder the ArcGIS Portal facade projects onto the Esri
-# `access` string (public / org / private). The client-compat arcgis-stub lane
-# and the licensed ArcGIS Pro / Field Maps evidence runs discover these through
+# public/org/private ladder the GSR portal facade projects onto the GSR
+# `access` string (public / org / private). The client-compat GSR stub lane
+# and the licensed desktop and field client evidence runs discover these through
 # /sharing/rest/search + /sharing/rest/content/items/{id}, and the projected
 # `access` must reflect the exported RBAC decision — an anonymous caller sees
 # only the public tier, a named user (generateToken / OAuth2) additionally sees

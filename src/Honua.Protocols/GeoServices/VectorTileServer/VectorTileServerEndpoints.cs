@@ -4,7 +4,7 @@
 // Read-only GeoServices REST VectorTileServer surface; anonymous by design. The
 // service-name route resolves the GeoServices service by NAME (not a numeric layer
 // id) via ValidateServiceV2Async, mirroring MapServer. GET + POST share the metadata
-// handler because Esri clients hydrate service metadata by POSTing {"f":"json"}.
+// handler because GSR clients hydrate service metadata by POSTing {"f":"json"}.
 //
 // This is the metadata FOUNDATION: the tile / resources / tileMap routes are
 // declared here but their handlers live in partial files (*.Tile.cs / *.Resources.cs /
@@ -50,7 +50,7 @@ internal static partial class VectorTileServerEndpoints
             .CacheOutput("ServiceMetadata")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
-        // Esri clients hydrate metadata by POSTing {"f":"json"}; mirror the GET form so
+        // GSR clients hydrate metadata by POSTing {"f":"json"}; mirror the GET form so
         // discovery succeeds. Anonymous by design and without the CacheOutput companion,
         // matching the MapServer metadata POST variant.
         endpoints.MapPost("/rest/services/{serviceId}/VectorTileServer",

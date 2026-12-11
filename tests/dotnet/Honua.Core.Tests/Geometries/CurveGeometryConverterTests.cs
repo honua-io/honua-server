@@ -69,7 +69,7 @@ public sealed class CurveGeometryConverterTests
     [UnitTest]
     public void Densify_ThreePointArc_ProducesVerticesOnCircumcircle()
     {
-        // Esri's c[1] is an interior point, not the center. These three points define a circle
+        // the GSR c[1] is an interior point, not the center. These three points define a circle
         // centered at (0.5, 0.5) with radius sqrt(0.5), sweeping through (0,0).
         var json = """
         {
@@ -108,7 +108,7 @@ public sealed class CurveGeometryConverterTests
     [UnitTest]
     public void Densify_CircularArc_MidpointLiesOnArc()
     {
-        // The halfway point of this semicircle is Esri's declared interior point (0,0).
+        // The halfway point of this semicircle is the GSR declared interior point (0,0).
         var json = """
         {
             "curvePaths": [

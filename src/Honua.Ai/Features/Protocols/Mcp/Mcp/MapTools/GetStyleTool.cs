@@ -212,12 +212,12 @@ internal sealed class GetStyleTool : IMcpTool
     {
         if (string.IsNullOrWhiteSpace(encoding))
         {
-            return OgcStyleEncoding.MapboxStyle;
+            return OgcStyleEncoding.GlStyle;
         }
 
         return encoding.Trim().ToLowerInvariant() switch
         {
-            "mapbox-style" => OgcStyleEncoding.MapboxStyle,
+            "mapbox-style" => OgcStyleEncoding.GlStyle,
             "sld-1.0.0" => OgcStyleEncoding.Sld10,
             "sld-1.1.0" => OgcStyleEncoding.Sld11,
             "esri-drawing-info" => OgcStyleEncoding.GeoServicesDrawingInfo,
@@ -231,7 +231,7 @@ internal sealed class GetStyleTool : IMcpTool
     // in advertise order: canonical MapLibre first, then the derived encodings.
     private static readonly (OgcStyleEncoding Encoding, string Wire, string MediaType)[] SupportedEncodings =
     [
-        (OgcStyleEncoding.MapboxStyle, "mapbox-style", "application/vnd.mapbox.style+json"),
+        (OgcStyleEncoding.GlStyle, "mapbox-style", "application/vnd.mapbox.style+json"),
         (OgcStyleEncoding.GeoServicesDrawingInfo, "esri-drawing-info", "application/vnd.esri.drawinginfo+json"),
         (OgcStyleEncoding.Sld10, "sld-1.0.0", "application/vnd.ogc.sld+xml;version=1.0"),
         (OgcStyleEncoding.Sld11, "sld-1.1.0", "application/vnd.ogc.sld+xml;version=1.1"),

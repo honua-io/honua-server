@@ -39,7 +39,7 @@ internal static class BasemapTileProxyEndpoints
             .WithDisplayName("Get Default Basemap Tile");
     }
 
-    private static async Task<IResult> HandleGetTile([AsParameters] BasemapTileRequest request, HttpContext context)
+    private static async Task<IResult> HandleGetTile([AsParameters] BasemapTileQuery request, HttpContext context)
     {
         var tile = new TileCoordinate(request.Z, request.X, request.Y);
         if (!tile.IsInRange(MaxZoom))
@@ -141,7 +141,7 @@ internal readonly record struct TileCoordinate(int Z, int X, int Y)
     }
 }
 
-internal sealed class BasemapTileRequest
+internal sealed class BasemapTileQuery
 {
     [FromRoute(Name = "z")]
     public int Z { get; init; }
