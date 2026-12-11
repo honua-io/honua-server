@@ -139,66 +139,23 @@ internal static partial class FeatureServerEndpoints
             return await classifiedHandler.HandleGenerateClassifiedRendererAsync(
                 serviceId,
                 layerId,
-                classificationDocument.RootElement,
+                new FeatureServerQueryHandler.RendererClassification(classificationDocument.RootElement, GetValueString(values, "where")),
                 geometryType,
                 context,
                 cancellationToken);
         }
 
-        var symbol = BuildSimpleSymbol(geometryType);
-        if (symbol == null)
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, "Layer geometry type is not supported");
-        }
-
         var renderer = new Dictionary<string, object?>
         {
             ["type"] = "simple",
-            ["symbol"] = symbol
+            ["symbol"] = BuildSimpleSymbol(geometryType)
         };
 
         return Results.Json(renderer, FeatureServerJsonContext.Default.DictionaryStringObject, contentType: "application/json");
     }
 
-    private static Dictionary<string, object?>? BuildSimpleSymbol(MetadataV2GeometryType geometryType)
-    {
-        var strokeColor = new[] { 45, 105, 165, 255 };
-        var fillColor = new[] { 45, 105, 165, 64 };
-        var outline = new Dictionary<string, object?>
-        {
-            ["type"] = "esriSLS",
-            ["style"] = "esriSLSSolid",
-            ["color"] = strokeColor,
-            ["width"] = 1
-        };
-
-        return geometryType switch
-        {
-            MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint => new Dictionary<string, object?>
-            {
-                ["type"] = "esriSMS",
-                ["style"] = "esriSMSCircle",
-                ["color"] = strokeColor,
-                ["size"] = 6,
-                ["outline"] = outline
-            },
-            MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString => new Dictionary<string, object?>
-            {
-                ["type"] = "esriSLS",
-                ["style"] = "esriSLSSolid",
-                ["color"] = strokeColor,
-                ["width"] = 2
-            },
-            MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon => new Dictionary<string, object?>
-            {
-                ["type"] = "esriSFS",
-                ["style"] = "esriSFSSolid",
-                ["color"] = fillColor,
-                ["outline"] = outline
-            },
-            _ => null
-        };
-    }
+    private static Dictionary<string, object?> BuildSimpleSymbol(MetadataV2GeometryType geometryType)
+        => RendererSymbols.Build(geometryType, [45, 105, 165], fillAlpha: 64);
 
     private static bool TryParseJsonDocument(string payload, out JsonDocument? document, out string? error)
     {

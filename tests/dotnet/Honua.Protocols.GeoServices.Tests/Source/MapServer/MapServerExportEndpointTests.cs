@@ -326,6 +326,29 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     }
 
     [IntegrationTheory]
+    [InlineData("-13600000,4500000,-13500000,4400000", 3857)]
+    [InlineData("10,50,20,40", 4326)]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapServer_Export_WithMaxFirstYBbox_RendersTheOrderedEnvelope(
+        string bbox, int srid)
+    {
+        var parts = bbox.Split(',');
+        var ys = new[] { parts[1], parts[3] }.Select(y => double.Parse(y, CultureInfo.InvariantCulture)).ToArray();
+        var response = await Fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox={bbox}&bboxSR={srid}&imageSR={srid}&size=64,64&f=json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        var export = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportImageResponse);
+        export.Should().NotBeNull(content);
+        export!.Extent.Should().NotBeNull(content);
+        export.Extent!.Ymin.Should().BeApproximately(ys.Min(), 0.01);
+        export.Extent.Ymax.Should().BeApproximately(ys.Max(), 0.01);
+        export.Extent.Xmin.Should().BeLessThan(export.Extent.Xmax);
+    }
+
+    [IntegrationTheory]
     [InlineData("{")]
     [InlineData("{}")]
     [InlineData("{\"xmin\":-123,\"ymin\":37,\"xmax\":-122}")]

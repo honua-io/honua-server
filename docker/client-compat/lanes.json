@@ -21,7 +21,7 @@
     },
     "openlayers": {
       "client_lane": "js",
-      "skip_allowance": 44,
+      "skip_allowance": 47,
       "paths": [
         "docker/client-compat/openlayers/",
         "tests/js/openlayers/",

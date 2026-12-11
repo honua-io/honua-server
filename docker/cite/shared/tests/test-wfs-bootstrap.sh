@@ -39,9 +39,19 @@ for suite in wfs10 wfs11 wfs20; do
   [[ "$suite" == wfs20 ]] && expected=2
   actual="$("${compose[@]}" exec -T postgres psql -U postgres -d honua_cite -Atc 'SELECT count(*) FROM honua.layers')"
   [[ "$actual" == "$expected" ]]
-  curl --fail --silent --show-error --max-time 15 "http://localhost:${endpoint##*:}/wfs?service=WFS&version=2.0.0&request=GetCapabilities" > /tmp/"$project"-capabilities.xml
-  grep -q 'admin_boundaries' /tmp/"$project"-capabilities.xml
-  rm /tmp/"$project"-capabilities.xml
+  # The server picks up the seeded catalog on its next configuration-generation poll.
+  capabilities=/tmp/"$project"-capabilities.xml
+  deadline=$((SECONDS + 30))
+  until curl --fail --silent --show-error --max-time 15 "http://localhost:${endpoint##*:}/wfs?service=WFS&version=2.0.0&request=GetCapabilities" > "$capabilities" \
+    && grep -q 'admin_boundaries' "$capabilities"; do
+    if (( SECONDS >= deadline )); then
+      echo "ERROR: $suite capabilities never listed admin_boundaries; last layer names:" >&2
+      grep -o '<[A-Za-z:]*Name>[^<]*</[A-Za-z:]*Name>' "$capabilities" >&2 || true
+      exit 1
+    fi
+    sleep 1
+  done
+  rm "$capabilities"
   if [[ "$suite" == wfs20 ]]; then
     "${compose[@]}" up --wait --wait-timeout 120 cite-auth-proxy
     endpoint="$("${compose[@]}" port honua-server 8080)"

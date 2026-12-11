@@ -39,9 +39,16 @@ export function createStaticServer(): { server: Server; close: () => Promise<voi
           res.setHeader('Content-Type', contentType);
         }
 
-        const body = Buffer.from(await upstreamResponse.arrayBuffer());
         res.writeHead(upstreamResponse.status);
-        res.end(body);
+        if (contentType?.includes('json')) {
+          // Export answers carry an image href on the server's own origin, which the browser
+          // cannot reach; point it at this proxy, which forwards /temp/.
+          const body = await upstreamResponse.text();
+          res.end(body.replaceAll(new URL(upstreamBaseUrl).origin, `http://${req.headers.host}`));
+          return;
+        }
+
+        res.end(Buffer.from(await upstreamResponse.arrayBuffer()));
       } catch {
         res.writeHead(502);
         res.end('Upstream proxy request failed');
@@ -150,24 +157,30 @@ export async function assertMapNotBlank(page: Page): Promise<boolean> {
     const svgPaths = mapEl.querySelectorAll('svg path');
     if (svgPaths.length > 0) return true;
 
-    // Check for canvas with non-blank pixels
-    const canvases = mapEl.querySelectorAll('canvas');
-    for (const canvas of canvases) {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
-      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-      for (let i = 3; i < data.length; i += 4) {
-        if (data[i] > 0) return true; // Non-transparent pixel found
+    // Canvases, plus tile images and image overlays copied onto one (Leaflet puts the
+    // leaflet-image-layer class on the img itself; a transparent export draws nothing).
+    const canvases = [...mapEl.querySelectorAll('canvas')];
+    for (const img of mapEl.querySelectorAll<HTMLImageElement>('.leaflet-tile-container img, img.leaflet-image-layer')) {
+      if (!img.complete || img.naturalWidth === 0) continue;
+      const copy = Object.assign(document.createElement('canvas'), { width: img.naturalWidth, height: img.naturalHeight });
+      copy.getContext('2d')?.drawImage(img, 0, 0);
+      canvases.push(copy);
+    }
+
+    // A cross-origin image taints its copy, and reading a tainted canvas throws.
+    const hasPaint = (canvas: HTMLCanvasElement): boolean => {
+      try {
+        const data = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data ?? [];
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 0) return true;
+        }
+      } catch {
+        return false;
       }
-    }
+      return false;
+    };
 
-    // Check for tile images
-    const tileImages = mapEl.querySelectorAll('.leaflet-tile-container img, .leaflet-image-layer img');
-    for (const img of tileImages) {
-      if ((img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0) return true;
-    }
-
-    return false;
+    return canvases.some(hasPaint);
   });
 }
 
