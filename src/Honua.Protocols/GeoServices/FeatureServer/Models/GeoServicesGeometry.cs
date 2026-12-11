@@ -52,5 +52,5 @@ public sealed class GeoServicesGeometry
     [JsonPropertyName("curveRings")]
     public JsonElement[][]? CurveRings { get; init; }
 
-    public GeoServicesSpatialReference? SpatialReference { get; init; }
+    public GeoServicesSpatialReference? SpatialReference { get; set; }
 }

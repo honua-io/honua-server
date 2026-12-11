@@ -532,7 +532,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
     [Endpoint("POST /rest/services/{locatorName}/GeocodeServer/geocodeAddresses")]
     public async Task BatchGeocode_Post_WithEsriAddressesParameter_ReturnsLocationsArray()
     {
-        // The ArcGIS API for Python batch_geocode and ArcGIS Pro send the batch payload under
+        // Python SDK batch geocoding and desktop GSR clients send the batch payload under
         // the "addresses" parameter (addresses={"records":[{"attributes":{...}}]}), not "records".
         using var client = _fixture.BatchApplication.CreateClient();
 
@@ -556,8 +556,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         Assert.True(locations[0].TryGetProperty("score", out _));
     }
 
-    // The ArcGIS Maps SDK for JavaScript locator.addressesToLocations
-    // (and ArcGIS Pro) serialize a configured output spatial reference as the canonical
+    // Browser SDK batch geocoding (and desktop GSR clients) serialize a configured output spatial reference as the canonical
     // Esri JSON object, e.g. outSR={"wkid":4326}, not a bare WKID integer. The batch
     // geocodeAddresses op must accept that JSON spatial-reference shape rather than
     // rejecting it with "Invalid outSR parameter." (HTTP 400).
@@ -572,7 +571,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["addresses"] = addresses,
-            // Canonical Esri spatial-reference JSON object, as the JS SDK / Pro send it.
+            // Canonical Esri spatial-reference JSON object, as browser and desktop GSR clients send it.
             ["outSR"] = """{"wkid":4326}""",
             ["f"] = "json"
         });

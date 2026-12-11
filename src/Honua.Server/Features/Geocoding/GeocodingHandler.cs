@@ -609,7 +609,7 @@ internal sealed class GeocodingHandler(
                 "Batch geocoding is not supported by the configured geocode provider.");
         }
 
-        // Esri clients (ArcGIS API for Python batch_geocode, ArcGIS Pro) send the batch payload
+        // GSR clients (Python SDK batch geocoding, desktop clients) send the batch payload
         // under the "addresses" parameter, e.g. addresses={"records":[{"attributes":{...}}]}.
         // Accept that as the primary name and fall back to "records" for direct callers.
         var recordsJson = GetValue(values, "addresses") ?? GetValue(values, "records");
@@ -1514,9 +1514,9 @@ internal sealed class GeocodingHandler(
         return projected;
     }
 
-    // Parses the GeoServices outSR parameter. Esri clients (ArcGIS Maps SDK for
-    // JavaScript locator.addressesToLocations, ArcGIS Pro) serialize a configured
-    // output spatial reference as the canonical Esri JSON object —
+    // Parses the GeoServices outSR parameter. GSR clients (browser SDK batch
+    // geocoding, desktop clients) serialize a configured output spatial reference
+    // as the canonical GSR JSON object —
     // outSR={"wkid":4326} or {"latestWkid":...} — not just a bare WKID integer.
     // Delegate to the shared SpatialReferenceHelpers parser so both the bare-int
     // and JSON spatial-reference forms are accepted consistently with the rest of

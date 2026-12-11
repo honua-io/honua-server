@@ -207,6 +207,24 @@ public sealed class CsvPreviewTests
         features[0].Attributes[longHeader].Should().Be("value");
     }
 
+    [Fact]
+    public async Task PreviewFileAsync_CsvWithRowsTheImportRejects_SamplesAndCountsOnlyImportableRows()
+    {
+        var csv = """
+            name,lat,lon
+            Blank coords,,
+            Extra cols,21.32,-157.87,unexpected
+            Kahala,21.27,-157.77
+            """;
+
+        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(csv));
+
+        var preview = await CreateService().PreviewFileAsync(stream, "messy.csv");
+
+        preview.TotalFeatureCount.Should().Be(1);
+        preview.SampleProperties["name"].Should().Be("Kahala");
+    }
+
     private static IFileImportService CreateService() =>
         PreviewImportServiceFactory.Create();
 

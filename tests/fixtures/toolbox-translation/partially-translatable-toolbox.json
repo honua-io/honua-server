@@ -15,7 +15,7 @@
         { "sourceName": "report_units", "targetParameter": "outputUnits", "sourceDataType": "GPString" }
       ],
       "unsupportedConstructs": [
-        "arcpy.env.workspace assignment in tool execute()"
+        "workspace environment assignment in tool execute()"
       ]
     }
   ]

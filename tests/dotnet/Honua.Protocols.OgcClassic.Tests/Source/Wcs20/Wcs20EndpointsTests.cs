@@ -771,7 +771,7 @@ public sealed partial class Wcs20EndpointsTests : IClassFixture<Wcs20EndpointsTe
     [Endpoint("GET /ogc/wcs/{serviceId}")]
     public async Task Wcs_GetCapabilities_DesktopPath_AdvertisesOperationsWithoutServicesSegment()
     {
-        // ArcGIS Pro treats any {root}/services/{name}/ URL as an ArcGIS Server site,
+        // Desktop GSR clients treat any {root}/services/{name}/ URL as a GSR site,
         // so every operation URL a client follows must stay on this form.
         var response = await _fixture.Client.GetAsync(
             $"/ogc/wcs/{WebAppFixture.TestServiceId}?SERVICE=WCS&REQUEST=GetCapabilities&VERSION=2.0.1");

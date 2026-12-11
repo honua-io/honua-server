@@ -259,7 +259,7 @@ public sealed class BranchVersioningMetadataTests(ITestOutputHelper output) : IA
                 $"/rest/services/{BranchVersioningPublicationFixture.ServiceName}/FeatureServer/{layer.GetProperty("id").GetInt32()}?f=json");
             metadata.RootElement.GetProperty("isDataVersioned").GetBoolean().Should().Be(expectedData);
             metadata.RootElement.GetProperty("isDataBranchVersioned").GetBoolean().Should().Be(expectedData,
-                "native ArcPy distinguishes branch-versioned feature classes using layer metadata");
+                "the desktop client's scripting module distinguishes branch-versioned feature classes using layer metadata");
         }
 
         using var admin = await ReadAsync($"/admin/services/{BranchVersioningPublicationFixture.ServiceName}.MapServer?f=json");

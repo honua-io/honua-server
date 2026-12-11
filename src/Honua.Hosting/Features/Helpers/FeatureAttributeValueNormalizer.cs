@@ -7,7 +7,7 @@ namespace Honua.Infrastructure.Helpers;
 
 internal static class FeatureAttributeValueNormalizer
 {
-    // A value advertised as a string must be a JSON string, because ArcGIS Pro drops the whole cursor when that field arrives as an object or array.
+    // A value advertised as a string must be a JSON string, because desktop GSR clients drop the whole cursor when that field arrives as an object or array.
     public static object? Normalize(object? value)
         => NormalizeBoolean(value) switch
         {

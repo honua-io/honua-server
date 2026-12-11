@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.OData;
 
 [Collection("Database")]
 [Protocol(TestProtocols.ODataV4)]
-public sealed class ODataParquetFormatTests : IAsyncLifetime
+public sealed partial class ODataParquetFormatTests : IAsyncLifetime
 {
     private readonly WebAppFixture _fixture = new();
     private const int TestLayerId = 0;

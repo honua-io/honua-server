@@ -13,7 +13,6 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -43,7 +42,7 @@ internal static partial class FeatureServerEndpoints
         public LayerChanges[] LegacyLayerChanges => [.. Layers.Select(static layer => layer.Changes)];
     }
 
-    // async=true, a non-JSON dataFormat, an unknown transportType, and returnAttachments=true are rejected, a URL transport is answered as embedded, and createReplica uses HTTP 400 for an unsupported dataFormat because ArcGIS Pro's Download Map treats a 200 rejection as success.
+    // async=true, a non-JSON dataFormat, an unknown transportType, and returnAttachments=true are rejected, a URL transport is answered as embedded, and createReplica uses HTTP 400 for an unsupported dataFormat because the desktop GSR client's offline map download treats a 200 rejection as success.
     private static IResult? ValidateReplicaTransportParameters(
         HttpContext context,
         IReadOnlyDictionary<string, StringValues> values,
@@ -410,7 +409,7 @@ internal static partial class FeatureServerEndpoints
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
         var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-        var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+        var limits = EffectiveLimits.For(context.RequestServices);
         var maxChangesPerLayer = Math.Max(1, limits.Replica.MaxChangesPerLayer);
         var pageSize = Math.Max(1, limits.Query.MaxRecordCount);
 

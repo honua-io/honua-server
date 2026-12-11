@@ -237,6 +237,7 @@
 - Compatibility
   - [OGC conformance](reference/compatibility/ogc-conformance.md)
   - [CITE status](cite-status.md)
+  - [Client compatibility matrix](reference/compatibility/client-matrix.md)
   - [Clients & known limitations](reference/compatibility/clients.md)
   - [GeoServices REST parity](reference/compatibility/geoservices-parity.md)
   - [Datum transformation parity](reference/compatibility/datum-transformation-parity.md)

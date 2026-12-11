@@ -307,9 +307,9 @@ public sealed class GeoservicesSoapCatalogDiscoveryTests : IClassFixture<Geoserv
         descriptions.Should().OnlyContain(entry => entry.SoapUrl.StartsWith(publicBaseUrl, StringComparison.Ordinal));
     }
 
-    // Captured verbatim from ArcGIS Pro 3.7.1 adding an ArcGIS Server connection:
+    // Captured verbatim from a desktop GSR client adding a GSR server connection:
     // the operation is qualified, its argument is unqualified (elementFormDefault="unqualified").
-    private const string GeoServicesPro371GetServiceDescriptionsEx = """
+    private const string CapturedDesktopGetServiceDescriptionsEx = """
         <?xml version="1.0" encoding="utf-8" ?>
         <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
                        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -327,14 +327,14 @@ public sealed class GeoservicesSoapCatalogDiscoveryTests : IClassFixture<Geoserv
     [Operation(Operations.GetMetadata)]
     [InterfaceOperation(TestProtocols.GeoservicesCatalog, "GetServiceDescriptionsEx")]
     [Endpoint("POST /services")]
-    public async Task PostSoapCatalog_GeoServicesPro371CapturedGetServiceDescriptionsEx_ReturnsServiceDescriptions()
+    public async Task PostSoapCatalog_CapturedDesktopGetServiceDescriptionsEx_ReturnsServiceDescriptions()
     {
         using var client = _publicCatalog.Factory.CreateClient();
         using var baseline = await PostSoapAsync(client);
         var expected = ReadSoapEntries(XDocument.Parse(await baseline.Content.ReadAsStringAsync()));
         expected.Should().NotBeEmpty();
 
-        using var content = new StringContent(GeoServicesPro371GetServiceDescriptionsEx, Encoding.UTF8, "text/xml");
+        using var content = new StringContent(CapturedDesktopGetServiceDescriptionsEx, Encoding.UTF8, "text/xml");
         using var response = await client.PostAsync("/services", content);
 
         var body = await response.Content.ReadAsStringAsync();

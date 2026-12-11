@@ -14,8 +14,26 @@ on:
     types: [completed]
   schedule:
     - cron: '41 5 * * *'
+    # CI runs dispatched with GITHUB_TOKEN never raise workflow_run, so trunk's affected runs are
+    # polled as well; a sha that already has its dev image is skipped.
+    - cron: '*/15 * * * *'
+  # CI's affected trunk runs hand their green sha over here (ci.yml dev-image-handoff), because
+  # scheduled polls are delivered late or not at all.
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: 'Trunk commit to build; empty builds the newest green affected trunk run'
+        required: false
+        type: string
+        default: ''
 
 permissions: {}
+
+# Polls run one at a time and never cancel each other, so a long build is not replaced by the next
+# poll for the same sha; at most one poll waits behind it.
+concurrency:
+  group: ${{ github.event_name == 'workflow_run' && format('dev-image-run-{0}', github.run_id) || 'dev-image-poll' }}
+  cancel-in-progress: false
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -25,33 +43,67 @@ jobs:
     name: Resolve the dev image
     if: >-
       github.repository == 'honua-io/honua-server'
-      && github.event_name == 'workflow_run'
-      && github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.head_branch == 'trunk'
-      && github.event.workflow_run.head_repository.full_name == github.repository
-      && github.event.workflow_run.event == 'workflow_dispatch'
-      && startsWith(github.event.workflow_run.display_title, 'CI affected ')
+      && (github.event_name == 'workflow_dispatch'
+        || github.event_name == 'schedule' && github.event.schedule != '41 5 * * *'
+        || github.event_name == 'workflow_run'
+          && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.head_branch == 'trunk'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+          && github.event.workflow_run.event == 'workflow_dispatch'
+          && startsWith(github.event.workflow_run.display_title, 'CI affected '))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
       packages: read
     outputs:
-      sha: ${{ github.event.workflow_run.head_sha }}
+      sha: ${{ steps.sha.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
       tag_key: ${{ steps.version.outputs.tag_key }}
       published: ${{ steps.existing.outputs.published }}
     steps:
+      - name: Find the newest green affected trunk sha
+        id: sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCHED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          sha="${EVENT_SHA}"
+          if [ -n "${DISPATCHED_SHA}" ]; then
+            if ! [[ "${DISPATCHED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::sha must be a full commit sha"
+              exit 1
+            fi
+            status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/trunk...${DISPATCHED_SHA}" --jq .status)"
+            if [ "${status}" != behind ] && [ "${status}" != identical ]; then
+              echo "::error::${DISPATCHED_SHA} is not on trunk (${status})"
+              exit 1
+            fi
+            sha="${DISPATCHED_SHA}"
+          fi
+          if [ -z "${sha}" ]; then
+            sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&event=workflow_dispatch&status=success&per_page=30" \
+              --jq '[.workflow_runs[] | select(.display_title | startswith("CI affected ")) | select(.head_repository.full_name == "'"${GITHUB_REPOSITORY}"'")][0].head_sha // empty')"
+          fi
+          if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::no green affected trunk run to build"
+            exit 1
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ steps.sha.outputs.sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
 
       - name: Resolve the dev version and tag
         id: version
         env:
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ steps.sha.outputs.sha }}
         run: python3 scripts/ci/container-version.py --sha "${SHA}" --dev >> "$GITHUB_OUTPUT"
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -84,8 +136,8 @@ jobs:
     if: needs.resolve.outputs.published == 'false'
     runs-on: ${{ matrix.runner }}
     environment: publish-images
-    # Every CI completion starts this workflow, so only a qualifying build joins the group: a newer
-    # green merge cancels the build still running for an older one and replaces one still pending.
+    # Only a qualifying build joins the group: a newer green merge cancels the build still running
+    # for an older one and replaces one still pending.
     concurrency:
       group: dev-image-build-${{ matrix.arch }}
       cancel-in-progress: true
@@ -221,9 +273,48 @@ jobs:
             echo "- Source: \`${SHA}\`, version \`${VERSION}\`"
           } >> "${GITHUB_STEP_SUMMARY}"
 
+  # Tells the dev stack updater a new dev image exists, so the stack follows within minutes instead of
+  # waiting for the updater's own schedule. The event type is the repository variable
+  # DEV_IMAGE_DISPATCH_EVENT; the receiving repository is the secret DEV_IMAGE_DISPATCH_REPOSITORY, so
+  # every log line masks it. With either unset nothing is sent.
+  notify:
+    name: Notify the dev stack updater
+    needs: [resolve, manifest]
+    if: needs.resolve.outputs.published == 'false' && vars.DEV_IMAGE_DISPATCH_EVENT != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      TARGET: ${{ secrets.DEV_IMAGE_DISPATCH_REPOSITORY }}
+    steps:
+      - name: Mint the bot GitHub App token for the receiving repository
+        id: token
+        if: env.TARGET != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.TARGET }}
+          # contents: POST /repos/{owner}/{repo}/dispatches.
+          permission-contents: write
+
+      - name: Send the dev image dispatch
+        if: env.TARGET != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          EVENT: ${{ vars.DEV_IMAGE_DISPATCH_EVENT }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          TAG: ${{ needs.resolve.outputs.tag_key }}
+        run: |
+          set -euo pipefail
+          gh api --method POST "repos/${GITHUB_REPOSITORY_OWNER}/${TARGET}/dispatches" \
+            -f event_type="${EVENT}" -f "client_payload[sha]=${SHA}" -f "client_payload[tag]=${TAG}" >/dev/null
+          echo "Sent ${EVENT} for ${TAG}."
+
   prune:
     name: Prune dev images older than seven days
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'schedule' && github.event.schedule == '41 5 * * *'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

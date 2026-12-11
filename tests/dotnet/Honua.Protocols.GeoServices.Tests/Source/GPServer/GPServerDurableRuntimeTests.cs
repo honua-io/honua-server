@@ -346,7 +346,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
                 <GPValue xsi:type="tns:GPString"><Value>{Convert.ToBase64String(bytes.ToArray())}</Value></GPValue>
                 <GPValue xsi:type="tns:GPLong"><Value>32610</Value></GPValue></Values>
                 """;
-            arguments += GPServerSoapRequestFixtures.ArcPyDefaultControls;
+            arguments += GPServerSoapRequestFixtures.DefaultSubmissionControls;
             var result = await SendSoapAsync(client, operation, arguments);
             if (operation == "SubmitJob")
             {
@@ -466,7 +466,7 @@ public sealed partial class GPServerDurableRuntimeTests(WebAppFixture featureSch
     {
         var submitted = await SendSoapAsync(client, "SubmitJob",
             $"<ToolName>{toolName}</ToolName><Values xsi:type=\"tns:GPValues\">{values}</Values>" +
-            GPServerSoapRequestFixtures.ArcPyDefaultControls);
+            GPServerSoapRequestFixtures.DefaultSubmissionControls);
         var jobId = submitted.Value;
         await WaitForSoapJobSucceededAsync(client, jobId);
         return await SendSoapAsync(client, "GetJobResult",

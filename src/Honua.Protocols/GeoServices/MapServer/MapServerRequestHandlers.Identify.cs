@@ -23,7 +23,6 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
 using static Honua.Infrastructure.Helpers.DelimitedParameterHelpers;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
@@ -249,7 +248,7 @@ internal static partial class MapServerEndpoints
                     geometrySrid,
                     AxisOrder.EastNorth,
                     SpatialReference.Create(geometrySrid).IsGeographic);
-            // ArcGIS JS SDK and arcpy send mapExtent as an Esri JSON envelope
+            // Browser and desktop GSR clients send mapExtent as a GSR JSON envelope
             // ({"xmin":..,"ymin":..,"xmax":..,"ymax":..,"spatialReference":..}).
             // Normalize that to the comma form before the shared bbox parser, which
             // also keeps the existing "xmin,ymin,xmax,ymax" string form working.
@@ -288,7 +287,7 @@ internal static partial class MapServerEndpoints
 
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var maxIdentifyResults = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query.MaxRecordCount;
+            var maxIdentifyResults = EffectiveLimits.For(context.RequestServices).Query.MaxRecordCount;
 
             var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
                 context.RequestServices.GetService<ICrsRegistry>(),

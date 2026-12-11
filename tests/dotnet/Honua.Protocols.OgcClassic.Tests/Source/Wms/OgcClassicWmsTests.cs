@@ -413,9 +413,9 @@ public sealed class OgcClassicWmsTests : IClassFixture<WebAppFixture>
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
-    public async Task Wms_GetMap_GeoServicesProFullPrecisionBbox_ReturnsImage()
+    public async Task Wms_GetMap_DesktopClientFullPrecisionBbox_ReturnsImage()
     {
-        // Exact BBOX serialization observed from ArcGIS Pro 3.7.1 GetMap.
+        // Exact BBOX serialization observed from a desktop GSR client's GetMap.
         const string bbox = "-122.43000000000000682121,37.7599999999999980104803,-122.400000000000005684342,37.7899999999999991473487";
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=CRS:84&BBOX={bbox}&WIDTH=390&HEIGHT=390&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&EXCEPTIONS=XML&FORMAT=image/png&BGCOLOR=0xFEFFFF&TRANSPARENT=TRUE");
@@ -1214,7 +1214,7 @@ public sealed class OgcClassicWmsTests : IClassFixture<WebAppFixture>
     // route ONLY — the /rest/services/{id}/MapServer/WMS alias above belongs to the
     // GeoServices MapServer key, so none of the GetMap/GetFeatureInfo depth above counts as
     // proving evidence for `serve.wms`. Before this block the OGC route had GetCapabilities
-    // coverage and nothing else: the operations an OGC client (QGIS, ArcGIS Pro, a browser
+    // coverage and nothing else: the operations an OGC client (QGIS, a desktop GSR client, a browser
     // map) actually calls were unproven on the route Honua advertises as WMS 1.3. These
     // tests drive GetMap, GetFeatureInfo and the OGC exception path through that route with
     // MapServer switched off, so they also prove the protocol-gated path end to end.

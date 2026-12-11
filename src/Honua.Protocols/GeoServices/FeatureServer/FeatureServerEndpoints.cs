@@ -4,6 +4,7 @@
 using System;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Metadata.Caching;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Capabilities;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Middleware;
@@ -29,7 +30,7 @@ internal static partial class FeatureServerEndpoints
             .Produces<FeatureServerResponse>(200, "application/json")
             .Produces(404);
 
-        // Esri clients (ArcGIS Pro, ArcGIS Python SDK) hydrate service metadata by
+        // GSR clients (desktop clients, Python SDKs) hydrate service metadata by
         // POSTing {"f":"json"}; mirror the GET form so discovery succeeds. The POST
         // companion shares the read-only handler and is anonymous by design (access
         // is enforced by the handler via the layer access policy). It deliberately
@@ -68,6 +69,8 @@ internal static partial class FeatureServerEndpoints
             .Produces<LayerResponse>(200, "application/json")
             .Produces(404)
             .Produces(StatusCodes.Status422UnprocessableEntity);
+
+        MapFeatureResourceEndpoint(endpoints);
 
         endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/{layerId:int}/query", HandleQueryFeaturesGet)
             .WithMetadata(GeoServicesQueryGeometryMetadata.Instance)
@@ -570,5 +573,20 @@ internal static partial class FeatureServerEndpoints
         MapFeatureServerNotImplementedEndpoints(endpoints);
 
         return endpoints;
+    }
+
+    private static void MapFeatureResourceEndpoint(IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet("/rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}",
+                static (string serviceId, int layerId, long featureId, HttpContext context) =>
+                    GeoServicesFeatureResource.HandleAsync(
+                        new GeoServicesFeatureResourceRequest(serviceId, layerId, featureId), ServiceProtocols.FeatureServer, context))
+            .WithDisplayName("Get FeatureServer Feature")
+            .WithName("FeatureServerFeatureResource")
+            .WithSummary("Get a single feature by object id")
+            .WithDescription("Returns a single feature identified by its object id from a FeatureServer layer")
+            .WithTags("FeatureServer")
+            .Produces(200, contentType: "application/json")
+            .Produces(404);
     }
 }

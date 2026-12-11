@@ -304,13 +304,13 @@ authorization failures retain WCS XML exception responses.
 
 ### Connecting desktop GIS clients
 
-Add the WCS server connection (or run `MakeWCSLayer`) with
+Add the WCS server connection with
 `https://server.example.com/ogc/wcs/{serviceId}`, not the `/ogc/services/{serviceId}/wcs`
-form. Over HTTPS, desktop GIS clients that Honua works with, such as ArcGIS Pro 3.7, read a URL containing `/services/{name}/` as a GeoServices REST
+form. Over HTTPS, some desktop GIS clients that Honua works with read a URL containing `/services/{name}/` as a GeoServices REST
 Server site. It probes discovery resources such as `{root}/rest/info` and
 `{root}/rest/services/`, and when those are not GeoServices REST server resources it fails with
 `ERROR 999999`. The `/ogc/wcs/{serviceId}` form serves the same service, access policy
-and bytes, and its `GetCapabilities` advertises operation URLs in the same form, so Pro
+and bytes, and its `GetCapabilities` advertises operation URLs in the same form, so the client
 never re-enters the `/services/` shape.
 
 ## WMTS operations

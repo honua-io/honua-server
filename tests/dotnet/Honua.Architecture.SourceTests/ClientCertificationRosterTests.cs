@@ -9,10 +9,6 @@ namespace Honua.Architecture.Tests;
 
 public sealed class ClientCertificationRosterTests
 {
-    private static readonly Regex ProseEntryPattern = new(
-        @"^### `(?<id>[a-z0-9-]+)` - ",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.Multiline);
-
     private static readonly Regex KebabCasePattern = new(
         @"^[a-z0-9]+(-[a-z0-9]+)*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -71,8 +67,12 @@ public sealed class ClientCertificationRosterTests
 
             var affected = note.GetProperty("affectedEntryIds").EnumerateArray()
                 .Select(value => value.GetString()!).ToArray();
-            affected.Should().NotBeEmpty(
-                $"reconciliation note {noteId} must name the entries it accounts for, otherwise it is unused");
+            var removesEntries = note.GetProperty("delta").GetInt32() < 0;
+            if (!removesEntries)
+            {
+                affected.Should().NotBeEmpty(
+                    $"reconciliation note {noteId} must name the entries it accounts for, otherwise it is unused");
+            }
             affected.Should().BeSubsetOf(ids,
                 $"reconciliation note {noteId} must only reference entries that exist in the roster");
         }
@@ -381,24 +381,6 @@ public sealed class ClientCertificationRosterTests
                 $"{id} is not both active and activated, so it must be structurally incapable of passing " +
                 "or blocking any gate");
         }
-    }
-
-    [ArchitectureTest]
-    public void Roster_ProseProjectionDocumentsExactlyTheSameIdentities()
-    {
-        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        using var roster = ReadRoster(root);
-        var jsonIds = Entries(roster.RootElement).Select(Id).ToHashSet(StringComparer.Ordinal);
-
-        var prose = File.ReadAllText(
-            ArchitectureTestHelpers.CombinePath(root, "docs", "gis", "CLIENT_CERTIFICATION_ROSTER.md"));
-        var proseIds = ProseEntryPattern.Matches(prose)
-            .Select(match => match.Groups["id"].Value).ToHashSet(StringComparer.Ordinal);
-
-        proseIds.Should().BeEquivalentTo(jsonIds,
-            "the published roster and its machine-readable source must document the same identities in both directions");
-        prose.Should().Contain("non-authoritative",
-            "the prose projection must also demote the external artifact");
     }
 
     [ArchitectureTest]

@@ -381,6 +381,7 @@ PUT /api/v{version:apiVersion}/admin/scenes/{id:guid}
 PUT /api/v{version:apiVersion}/admin/security/client-certificates/profiles/{profileId}
 PUT /api/v{version:apiVersion}/admin/security/client-certificates/profiles/{profileId}/mappings/{mappingId}
 PUT /api/v{version:apiVersion}/admin/security/cors
+PUT /api/v{version:apiVersion}/admin/server/settings
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/access-policy
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/discovery
 PUT /api/v{version:apiVersion}/admin/services/{serviceName}/folder

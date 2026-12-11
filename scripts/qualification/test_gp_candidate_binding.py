@@ -106,7 +106,7 @@ class CandidateBindingTests(unittest.TestCase):
             "recovery": {"substrates": [{"store": store, "original_destroyed": True,
                                          "restored_into_empty_store": True,
                                          "files_before": "checksum file", "files_after": "checksum file"}
-                                        for store in ("postgres", "data-protection-keys", "gp-output")]}}
+                                        for store in ("postgres", "gp-output")]}}
         self.assertEqual(pin, binding.verify(pin, summary)["candidate"])
         with self.assertRaisesRegex(ValueError, "another candidate"):
             binding.verify({**pin, "server_image": "server@sha256:" + "4" * 64}, summary)
@@ -118,7 +118,7 @@ class CandidateBindingTests(unittest.TestCase):
             elif mutation == "retained-original":
                 proof["recovery"]["substrates"][1]["original_destroyed"] = False
             elif mutation == "legacy-store":
-                proof["recovery"]["substrates"].append({"store": "unsupported-store"})
+                proof["recovery"]["substrates"].append({"store": "data-protection-keys"})
             elif mutation == "corrupt-bytes":
                 proof["artifact"]["sha256_after"] = "b" * 64
             elif mutation == "wrong-worker":

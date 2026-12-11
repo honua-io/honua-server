@@ -328,7 +328,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
             new long[] { 1, 3 }
         };
 
-        // ArcGIS Pro and arcpy send start/end-relative ArcObjects esriTimeRelation
+        // Desktop GSR clients send start/end-relative esriTimeRelation
         // spellings. The feature interval is [timestamp, COALESCE(event_date, timestamp)];
         // a single query time sets queryStart == queryEnd.
 

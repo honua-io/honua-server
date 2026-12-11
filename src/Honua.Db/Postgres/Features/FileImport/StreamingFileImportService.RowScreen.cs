@@ -32,8 +32,9 @@ internal sealed partial class StreamingFileImportService
 
     // Rejects rows that cannot be stored as written before any of them reaches a batch: coordinates outside the
     // range of their geographic coordinate system, a WKT/EWKT value whose own SRID contradicts the declared source,
-    // and values that do not parse as the type the first rows gave their column. The first rows are held until
-    // that type is decided, then released in file order. Each rejected row is listed in the import report.
+    // values that do not parse as the type the first rows gave their column, and rows the reader marked rejected.
+    // The first rows are held until that type is decided, then released in file order. Each rejected row is listed
+    // in the import report.
     private sealed class SourceRowScreen(RowScreenSource source, ImportTypedColumnInference inference)
     {
         private const int SampleRows = 1_000;
@@ -114,7 +115,7 @@ internal sealed partial class StreamingFileImportService
 
         private async ValueTask<bool> PassesAsync(IFeature feature, int row, CancellationToken cancellationToken)
         {
-            if ((CoordinateRejection(feature) ?? ValueRejection(feature)) is not { } rejection)
+            if ((SourceRejection(feature) ?? CoordinateRejection(feature) ?? ValueRejection(feature)) is not { } rejection)
             {
                 return true;
             }
@@ -140,6 +141,11 @@ internal sealed partial class StreamingFileImportService
 
             return false;
         }
+
+        private static RowRejection? SourceRejection(IFeature feature)
+            => feature is RejectedSourceRow rejected
+                ? new RowRejection(GateIssue.Rejected(rejected.Category, rejected.Reason), null)
+                : null;
 
         private RowRejection? CoordinateRejection(IFeature feature)
         {

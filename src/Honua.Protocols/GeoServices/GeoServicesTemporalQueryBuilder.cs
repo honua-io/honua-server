@@ -30,7 +30,7 @@ internal static class GeoServicesTemporalQueryBuilder
         OverlapsEndWithinStart,
 
         // Esri start/end-relative relations (ArcObjects esriTimeRelation vocabulary).
-        // ArcGIS clients (ArcGIS Pro, the ArcGIS API for Python, Maps SDKs) send these
+        // GSR clients (desktop clients, Python and mobile SDKs) send these
         // spellings on time-aware queries; map them onto the interval engine so the
         // queries succeed instead of returning HTTP 400. The feature interval is
         // [start, COALESCE(end, start)] and the query interval is [queryStart, queryEnd].

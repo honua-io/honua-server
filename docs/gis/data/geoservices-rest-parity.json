@@ -543,6 +543,20 @@
             "notes": ""
           },
           {
+            "name": "Feature child resource",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/FeatureServer/{layerId}/{featureId}"
+            ],
+            "honuaEndpoints": [
+              "GET /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}"
+            ],
+            "capabilityMaturity": [
+              "implemented"
+            ],
+            "notes": "Shares the MapServer feature resource handler over the layer query pipeline."
+          },
+          {
             "name": "Add Attachment",
             "status": "implemented",
             "geoServicesPaths": [
@@ -869,6 +883,25 @@
             "featureKey": "analytics.density"
           },
           "notes": "Hex or square grid binning over Web Mercator. cellSize is meters and is clamped to [Limits.Analytics.MinDensityCellSizeMeters, Limits.Analytics.MaxDensityCellSizeMeters]. Output rows include cellId and featureCount; optional weightField adds a weighted sum column named weight. Shared filters include where, objectIds, geometry/geometryType/inSR/spatialRel, and time/timeRelation; distance-based esri spatial relationships are rejected because distance is operation-specific on the analytics slice. Returns application/geo\u002Bjson with WGS84 coordinates, numberReturned = features.length, and metadata.operation/inputTruncated/resultTruncated/maxInputFeatures/maxOutputRows. FeatureServer-style f is accepted for parity but does not change the response media type; unsupported POST content types return HTTP 415 Unsupported Media Type. Output bounded by Limits.Analytics.MaxDensityCells. Requires the active analytics.density entitlement (ADR-0024); requests without it return HTTP 402 Payment Required. Deployments without a PostGIS-backed analytics reader (for example the DuckDB read-only provider) return HTTP 501 Not Implemented via TryGetAnalyticsReader."
+        },
+        {
+          "name": "Replica conflict receipt (Honua extension)",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}"
+          ],
+          "honuaEndpoints": [
+            "GET /rest/services/{serviceId}/FeatureServer/replicas/{replicaId}/conflicts/{conflictId}"
+          ],
+          "capabilityMaturity": [
+            "preview"
+          ],
+          "honuaExtension": {
+            "extension": "honua-offline-sync",
+            "edition": "Pro",
+            "featureKey": "fieldops.offline-sync"
+          },
+          "notes": "Owner-scoped, read-only status receipt for a single replica conflict. Enforces strict authenticated replica-owner isolation (no admin override, masked 404 for non-owners) and omits operator-only review details so field workers can confirm finalized resolution of their exact held conflict ID before reopening the site."
         },
         {
           "name": "Query H3 (Honua extension)",
@@ -2572,7 +2605,6 @@
         "Mapbox GL style resource composed from the stored layer style"
       ],
       "knownGaps": [
-        "tiles carry only the service\u0027s primary tiled Layer, not every layer packed per tile",
         "tilemap availability is grid arithmetic and never consults the tile store",
         "no sprite store: sprite resources are content-free placeholders",
         "glyphs come from one bundled sans-serif face substituted for every served fontstack, Basic Latin and Latin-1 only",
@@ -2608,7 +2640,21 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "Composes a Mapbox GL v8 style document from the layer\u0027s stored MapLibre style through the shared style projection, rewriting source, sprite, and glyph URLs onto this service (each vector source carries the service URL and the tile template); falls back to a deterministic default style when the layer has none stored."
+            "notes": "Composes a Mapbox GL v8 style document from each layer\u0027s stored MapLibre style through the shared style projection, rewriting source, sprite, and glyph URLs onto this service (each vector source carries the service URL and the tile template); falls back to a deterministic default style when the layer has none stored."
+          },
+          {
+            "name": "Tile",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/VectorTileServer/tile/{z}/{y}/{x}.pbf"
+            ],
+            "honuaEndpoints": [
+              "GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf"
+            ],
+            "capabilityMaturity": [
+              "implemented"
+            ],
+            "notes": "Renders genuine MVT through the canonical tile provider with zoom and coordinate validation. A multi-layer service packs every readable layer into each tile, one vector layer per service layer."
           }
         ],
         "partial": [
@@ -2654,20 +2700,6 @@
               "implemented"
             ],
             "notes": "Only the empty path and root.json resolve, both to the composed style document above; every other style sub-resource returns 404."
-          },
-          {
-            "name": "Tile",
-            "status": "partial",
-            "geoServicesPaths": [
-              "/VectorTileServer/tile/{z}/{y}/{x}.pbf"
-            ],
-            "honuaEndpoints": [
-              "GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf"
-            ],
-            "capabilityMaturity": [
-              "implemented"
-            ],
-            "notes": "Renders genuine MVT through the canonical tile provider with zoom and coordinate validation, but serves only the service\u0027s single primary tiled Layer \u2014 a multi-layer service returns one layer\u0027s data per tile, where a GeoServices REST vector-tile cache packs every layer into the tile."
           },
           {
             "name": "Tilemap",
@@ -3351,7 +3383,7 @@
             "capabilityMaturity": [
               "preview"
             ],
-            "notes": "Returns task metadata projected from the built-in IProcessCatalog, including parameter descriptions and Esri data types. Implemented in #723. Every GP service also resolves the NetworkAnalysisUtilities tasks GetTravelModes and GetToolInfo by name (synchronous, anonymous projections of the routing provider, deliberately absent from the task list because they have no SOAP or job form) so ArcGIS Pro and arcpy can bind the NAServer next to it (#5035)."
+            "notes": "Returns task metadata projected from the built-in IProcessCatalog, including parameter descriptions and Esri data types. Implemented in #723. Every GP service also resolves the NetworkAnalysisUtilities tasks GetTravelModes and GetToolInfo by name (synchronous, anonymous projections of the routing provider, deliberately absent from the task list because they have no SOAP or job form) so desktop GSR clients can bind the NAServer next to it (#5035)."
           },
           {
             "name": "Execute Task (generic, sync)",
@@ -3824,7 +3856,7 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "GET and POST return the Esri network analysis layer resource for Route, ServiceArea, ClosestFacility, ODCostMatrix and LocationAllocation: impedance and travel modes projected from the active network dataset\u0027s travel profiles, network attributes and sources, input network classes and the configured service limits. Unknown or unsupported layers answer 404. Together with the GetTravelModes/GetToolInfo utility tasks every GPServer resolves, this is the stand-alone binding surface ArcGIS Pro and arcpy read (#5035); a native Pro replay is still pending."
+            "notes": "GET and POST return the Esri network analysis layer resource for Route, ServiceArea, ClosestFacility, ODCostMatrix and LocationAllocation: impedance and travel modes projected from the active network dataset\u0027s travel profiles, network attributes and sources, input network classes and the configured service limits. Unknown or unsupported layers answer 404. Together with the GetTravelModes/GetToolInfo utility tasks every GPServer resolves, this is the stand-alone binding surface desktop GSR clients read (#5035); a native desktop replay is still pending."
           }
         ],
         "partial": [
@@ -3841,7 +3873,7 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "GET and POST execute the same bounded adapter as GPServer/FindRoutes/execute: input-order stops, Minutes-only travel time, provider-validated modes and barriers. Unsupported units, stop optimization, unknown options and conflicting aliases return errors before solving. There is no submitJob form; full arcpy.nax binding remains open in #5192."
+            "notes": "GET and POST execute the same bounded adapter as GPServer/FindRoutes/execute: input-order stops, Minutes-only travel time, provider-validated modes and barriers. Unsupported units, stop optimization, unknown options and conflicting aliases return errors before solving. There is no submitJob form; full binding by GSR clients that compose FindRoutes themselves remains open in #5192."
           },
           {
             "name": "GenerateServiceAreas synchronous subset",
@@ -3856,7 +3888,7 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "GET and POST execute the same synchronous adapter as GPServer/GenerateServiceAreas/execute: point facilities, Minutes-only breaks, provider-validated travel modes and directions, canonical polygon output, FacilityOID and input names. GP env:outSR/context.outSR and the NAServer outSR alias forward output projection; malformed or conflicting controls are rejected. Unsupported units, nondefault per-facility solve settings, unknown options and other GP environments return errors before solving. There is no submitJob form; stock arcpy.nax binding and native Route/ServiceArea solve evidence remain open in #5192."
+            "notes": "GET and POST execute the same synchronous adapter as GPServer/GenerateServiceAreas/execute: point facilities, Minutes-only breaks, provider-validated travel modes and directions, canonical polygon output, FacilityOID and input names. GP env:outSR/context.outSR and the NAServer outSR alias forward output projection; malformed or conflicting controls are rejected. Unsupported units, nondefault per-facility solve settings, unknown options and other GP environments return errors before solving. There is no submitJob form; stock desktop-client binding and native Route/ServiceArea solve evidence remain open in #5192."
           },
           {
             "name": "LocationAllocation solveLocationAllocation",
@@ -3898,7 +3930,7 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "GET reads the shared durable GP job state and advertises named results after successful completion. Direct HTTP tests cover both submission methods and terminal status through the NAServer alias, including queued pgRouting solves on the seeded lattice (#5949, #5950, #5951). Stock arcpy.nax acceptance remains open in #5192."
+            "notes": "GET reads the shared durable GP job state and advertises named results after successful completion. Direct HTTP tests cover both submission methods and terminal status through the NAServer alias, including queued pgRouting solves on the seeded lattice (#5949, #5950, #5951). Stock desktop-client acceptance remains open in #5192."
           },
           {
             "name": "Ready-to-use routing job results",
@@ -3912,7 +3944,7 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "GET reads the same stored named result packages as the GPServer alias for successful routing jobs. HTTP tests verify the documented output parameter names, identities and canonical feature-set envelopes, including queued pgRouting results on the seeded lattice (#5949, #5950, #5951). Stock arcpy.nax acceptance remains open in #5192."
+            "notes": "GET reads the same stored named result packages as the GPServer alias for successful routing jobs. HTTP tests verify the documented output parameter names, identities and canonical feature-set envelopes, including queued pgRouting results on the seeded lattice (#5949, #5950, #5951). Stock desktop-client acceptance remains open in #5192."
           },
           {
             "name": "Ready-to-use routing job submission",
@@ -3927,7 +3959,7 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "GET and POST submit FindClosestFacilities, GenerateOriginDestinationCostMatrix and SolveLocationAllocation through the same canonical durable job runtime as their GPServer aliases. Provider capability, input identity, spatial reference, units and supported travel-mode settings are validated before solving. Queued jobs on the seeded pgRouting lattice are proved for closest facilities, OD cost matrix, and location-allocation (#5949, #5950, #5951). Stock arcpy.nax binding and native solves remain open in #5192."
+            "notes": "GET and POST submit FindClosestFacilities, GenerateOriginDestinationCostMatrix and SolveLocationAllocation through the same canonical durable job runtime as their GPServer aliases. Provider capability, input identity, spatial reference, units and supported travel-mode settings are validated before solving. Queued jobs on the seeded pgRouting lattice are proved for closest facilities, OD cost matrix, and location-allocation (#5949, #5950, #5951). Stock desktop-client binding and native solves remain open in #5192."
           }
         ],
         "stub": [],

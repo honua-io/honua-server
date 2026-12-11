@@ -79,9 +79,9 @@ public sealed class NAServerMetadataTests
     [UnitTest]
     public void FindRoutes_IsResolvedByName_AndAdvertisesEsriParameterNames()
     {
-        // arcpy.nax does not call NAServer/Route/solve. It resolves Esri's ready-to-use
-        // routing tool on the utility service and refuses the stand-alone binding when it
-        // is absent: "Portal .../NAServer/FindRoutes is not configured with the 'Route'
+        // GSR clients that compose FindRoutes themselves do not call NAServer/Route/solve.
+        // They resolve the ready-to-use routing tool on the utility service and refuse the
+        // stand-alone binding when it is absent: "Portal .../NAServer/FindRoutes is not configured with the 'Route'
         // web tool". The parameter names are matched on, so they are pinned.
         NAServerMetadata.IsUtilityTask(NAServerMetadata.FindRoutesTask).Should().BeTrue();
 
@@ -93,7 +93,7 @@ public sealed class NAServerMetadataTests
         var names = info["parameters"]!.AsArray()
             .Select(p => p!["name"]!.GetValue<string>()).ToArray();
         names.Should().Contain(GeoServicesFindRoutesParameters,
-            "arcpy.nax matches Esri's published parameter names when it resolves the tool");
+            "GSR clients match the published parameter names when they resolve the tool");
 
         var stops = info["parameters"]!.AsArray()
             .Single(p => p!["name"]!.GetValue<string>() == "Stops")!;

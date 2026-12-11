@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Infrastructure.Resilience;
 using Honua.Core.Features.Metadata.Caching;
 using Honua.Infrastructure.Models;
@@ -34,6 +35,12 @@ internal static partial class ConfigurationRuntimeMiddleware
             {
                 context.Items[RequestConfigurationGeneration.ContextKey] =
                     await CaptureGenerationAsync(context).ConfigureAwait(false);
+                // Query validation reads the runtime record count synchronously, so the settings follow
+                // the generation before the request runs; an unchanged generation costs no database read.
+                if (context.RequestServices.GetService<IRuntimeServerSettingsStore>() is { } serverSettings)
+                {
+                    _ = await serverSettings.GetAsync(context.RequestAborted).ConfigureAwait(false);
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
             {

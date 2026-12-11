@@ -137,11 +137,11 @@ public sealed class ImageServerMultidimensionalSoapTests
     [Operation(Operations.GetServiceInfo)]
     [InterfaceOperation(TestProtocols.ImageServer, "GetMultidimensionalInfo")]
     [Endpoint("POST /services/{serviceId}/ImageServer")]
-    public async Task CapturedGeoServicesProRequest_ReturnsReferenceShapedPropertySets()
+    public async Task CapturedDesktopRequest_ReturnsReferenceShapedPropertySets()
     {
-        // Pro's exact bytes must still be the ones the licensed lane captured.
-        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(CapturedProRequest)))
-            .Should().Be(CapturedProRequestSha256);
+        // The desktop client's exact bytes must still be the ones the licensed lane captured.
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(CapturedDesktopRequest)))
+            .Should().Be(CapturedDesktopRequestSha256);
         var fixture = new WebAppFixture().ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH", "false");
@@ -160,7 +160,7 @@ public sealed class ImageServerMultidimensionalSoapTests
                 try
                 {
                     await store.UpdateMetadataAsync(registration.Id, Metadata());
-                    var sets = AssertShape(await PostAsync(fixture, envelope: CapturedProRequest));
+                    var sets = AssertShape(await PostAsync(fixture, envelope: CapturedDesktopRequest));
 
                     Keys(Property(sets[0], "temperature")).Should().NotBeEmpty().And.BeSubsetOf(ReferenceVariableKeys);
                     var attributes = Property(sets[1], "temperature");
@@ -178,12 +178,12 @@ public sealed class ImageServerMultidimensionalSoapTests
         finally { await fixture.DisposeAsync(); }
     }
 
-    // Verbatim ArcGIS Pro 3.7.2 request from the licensed capture.
-    private const string CapturedProRequest =
+    // Verbatim desktop GSR client request from the licensed capture.
+    private const string CapturedDesktopRequest =
         """<?xml version="1.0" encoding="utf-8" ?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://www.esri.com/schemas/ArcGIS/10.8"><soap:Body><tns:GetMultidimensionalInfo></tns:GetMultidimensionalInfo></soap:Body></soap:Envelope>""";
-    private const string CapturedProRequestSha256 = "6905eea88938ed1e916ad9bc82de521929db6278ced75fd5131109587dc77b5a";
+    private const string CapturedDesktopRequestSha256 = "6905eea88938ed1e916ad9bc82de521929db6278ced75fd5131109587dc77b5a";
 
-    // Keys the Esri reference SeaTemperature ImageServer returned to Pro in the same capture.
+    // Keys the Esri reference SeaTemperature ImageServer returned to the desktop client in the same capture.
     private static readonly string[] ReferenceVariableKeys = ["Unit", "Description"];
     private static readonly string[] ReferenceDimensionKeys =
         ["Description", "Unit", "Count", "Minimum", "Maximum", "Interval", "IntervalUnit", "HasRegularIntervals", "HasRanges"];

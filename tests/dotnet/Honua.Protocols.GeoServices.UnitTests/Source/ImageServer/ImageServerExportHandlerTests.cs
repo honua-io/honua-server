@@ -196,9 +196,9 @@ public class ImageServerExportHandlerTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public async Task ExportImageAsync_ProLercQuality_ReturnsLercBytes()
+    public async Task ExportImageAsync_DesktopLercQuality_ReturnsLercBytes()
     {
-        // Pro's draw sends compressionQuality 10000 with LERC. That is a maxZError scale, not a
+        // The desktop client's draw sends compressionQuality 10000 with LERC. That is a maxZError scale, not a
         // JPEG quality, and must not 400 while a PNG of the same bbox succeeds.
         var raster = CreateTestRasterInfo() with { PixelType = "8BUI", BandCount = 1, Width = 2, Height = 2 };
         _rasterStore.QueryRastersAsync(default, default, default).ReturnsForAnyArgs([raster]);

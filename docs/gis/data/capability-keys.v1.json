@@ -1027,16 +1027,6 @@
         "capability": "serve.wmts"
       },
       {
-        "clientLane": "desktop-arcgis",
-        "protocol": "featureserver",
-        "capability": "serve.geoservices-featureserver"
-      },
-      {
-        "clientLane": "desktop-arcgis",
-        "protocol": "mapserver",
-        "capability": "serve.geoservices-mapserver"
-      },
-      {
         "clientLane": "geoservices-rest-stub",
         "protocol": "featureserver",
         "capability": "serve.geoservices-featureserver"

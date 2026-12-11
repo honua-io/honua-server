@@ -750,7 +750,7 @@ internal sealed partial class ImageServerExportHandler
             if (quality.HasValue &&
                 (quality.Value < MinCompressionQuality || quality.Value > MaxCompressionQuality))
             {
-                // Pro's ExportImage sends 10000 with LERC. That is a maxZError scale, not a
+                // The desktop GSR client's ExportImage sends 10000 with LERC. That is a maxZError scale, not a
                 // JPEG quality. The LERC block is lossless and does not use the value.
                 if (!isLerc)
                 {

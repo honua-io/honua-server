@@ -354,7 +354,7 @@ internal sealed partial class PortalOAuthTokenService(
         // issued without a registered code_challenge is rejected outright. Combined
         // with the authorize-endpoint guard this guarantees every code flow has had
         // PKCE — closing the authorization-code interception window for native
-        // clients (ArcGIS Pro / Field Maps) that lack a confidential client secret.
+        // clients (desktop and mobile GSR clients) that lack a confidential client secret.
         if (_tokenOptions.OAuth2.RequirePkce && string.IsNullOrWhiteSpace(record.CodeChallenge))
         {
             return PortalOAuthTokenResult.Failure("invalid_grant", "PKCE is required: no code_challenge was registered for this authorization code.");

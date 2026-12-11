@@ -12,12 +12,6 @@ import httpx
 
 from shared.geoservices import assert_geoservices_error
 
-GENERIC_GEOMETRY_REFUSED = pytest.mark.xfail(
-    strict=True,
-    reason="generateRenderer refuses the fixture's generic-geometry layer",
-)
-
-
 def assert_renderer(response: httpx.Response, renderer_type: str) -> dict:
     assert response.status_code == 200, response.text
     data = response.json()
@@ -31,7 +25,6 @@ class TestGenerateRenderer:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @GENERIC_GEOMETRY_REFUSED
     def test_generate_renderer_returns_response(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -47,7 +40,6 @@ class TestGenerateRenderer:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @GENERIC_GEOMETRY_REFUSED
     def test_generate_renderer_unique_value(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -69,7 +61,6 @@ class TestGenerateRenderer:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @GENERIC_GEOMETRY_REFUSED
     def test_generate_renderer_class_breaks(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
@@ -92,10 +83,6 @@ class TestGenerateRenderer:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generateRenderer rejects where and refuses the fixture's generic-geometry layer",
-    )
     def test_generate_renderer_with_where(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):

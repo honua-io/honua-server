@@ -167,7 +167,7 @@ public sealed class MapServerIdentifyEndpointTests : MapServerEndpointTestBase
             $"{geometryType} identify tolerance applies around the geometry boundary");
     }
 
-    // The ArcGIS JS SDK and arcpy send mapExtent as an Esri JSON
+    // Browser and desktop GSR clients send mapExtent as a GSR JSON
     // envelope ({"xmin":..,"ymin":..,"xmax":..,"ymax":..}); it must be accepted, not 400.
     [IntegrationTest]
     [Operation(Operations.Identify)]

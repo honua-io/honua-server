@@ -23,7 +23,7 @@ public sealed partial class GPServerSoapEndpointsTests(GPServerSoapMetadataFixtu
     [IntegrationTest]
     [Operation(Operations.GetMetadata)]
     [Endpoint("POST /services/{serviceId}/GPServer")]
-    public async Task GetToolInfos_ArcPyToolIdentifiers_AreValidUniqueAndRoundTrip()
+    public async Task GetToolInfos_ToolIdentifiers_AreValidUniqueAndRoundTrip()
     {
         using var client = ServiceRbacTestFixture.CreateClient(fixture.Factory, "alpha-reader");
         using var response = await PostAsync(client, "GetToolInfos");
@@ -33,7 +33,7 @@ public sealed partial class GPServerSoapEndpointsTests(GPServerSoapMetadataFixtu
         names.Should().OnlyHaveUniqueItems();
         foreach (var name in names)
         {
-            // ArcPy 3.7 generates `def <Name>(...)` directly. Dots and hyphens
+            // The desktop client's scripting module generates `def <Name>(...)` directly. Dots and hyphens
             // in a canonical process id caused SyntaxError in the real import.
             name.Should().MatchRegex("^[A-Za-z_][A-Za-z0-9_]*$");
         }
@@ -42,7 +42,7 @@ public sealed partial class GPServerSoapEndpointsTests(GPServerSoapMetadataFixtu
         foreach (var parameter in tasks.SelectMany(task => task.Element("ParameterInfo")!.Elements("GPParameterInfo")))
         {
             var value = parameter.Element("Value");
-            value.Should().NotBeNull("ArcPy needs a concrete parameter value even when its default is unset");
+            value.Should().NotBeNull("desktop SOAP clients need a concrete parameter value even when its default is unset");
             value!.Attribute(XName.Get("type", "http://www.w3.org/2001/XMLSchema-instance"))!.Value
                 .Should().Be("tns:" + parameter.Element("DataType")!.Value);
             if (parameter.Element("DataType")!.Value == "GPMultiValue")
@@ -67,7 +67,7 @@ public sealed partial class GPServerSoapEndpointsTests(GPServerSoapMetadataFixtu
     [Operation(Operations.GetMetadata)]
     [Endpoint("POST /services/{serviceId}/GPServer")]
     [InterfaceOperation(TestProtocols.GPServer, "GetToolInfos")]
-    public async Task GetToolInfos_ArcPyEnvelope_ReturnsCanonicalTaskAndParameterMetadata(string soap, string contentType, string arcGis)
+    public async Task GetToolInfos_DesktopSoapEnvelope_ReturnsCanonicalTaskAndParameterMetadata(string soap, string contentType, string arcGis)
     {
         using var client = ServiceRbacTestFixture.CreateClient(fixture.Factory, "alpha-reader");
         using var response = await PostAsync(client, "GetToolInfos", soap: soap, contentType: contentType, arcGis: arcGis);
@@ -248,7 +248,7 @@ public sealed partial class GPServerSoapEndpointsTests(GPServerSoapMetadataFixtu
     private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string operation, string arguments = "",
         string soap = Soap11, string contentType = "text/xml", string arcGis = GeoServices)
     {
-        // Same qualified operation / unqualified argument shape captured from ArcPy 3.7.
+        // Same qualified operation / unqualified argument shape captured from the desktop client's scripting module.
         var xml = $"""
             <?xml version="1.0" encoding="utf-8" ?><soap:Envelope xmlns:soap="{soap}" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="{arcGis}"><soap:Body><tns:{operation}>{arguments}</tns:{operation}></soap:Body></soap:Envelope>
             """;

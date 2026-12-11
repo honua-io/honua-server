@@ -250,7 +250,7 @@ internal static partial class GPServerEndpoints
             // The NetworkAnalysisUtilities tasks (GetTravelModes, GetToolInfo) resolve on
             // every GP service by name but are deliberately NOT listed here: the
             // listing is the callable-name set SOAP GetTaskNames must equal, and the
-            // utility tasks have no SOAP or job form. ArcGIS Pro / arcpy.nax address them
+            // utility tasks have no SOAP or job form. Desktop GSR clients address them
             // directly on the "utilityUrl" GP service rather than discovering them.
             Tasks = [.. BuildPublishedTaskNames(processCatalog)]
         };

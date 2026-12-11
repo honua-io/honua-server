@@ -100,7 +100,7 @@ public sealed class GeoServicesFieldSerializationTests
             var field = queryResponse.Fields!.Single(f => f.Name == fieldName);
             field.Type.Should().Be("esriFieldTypeString");
             field.Length.Should().Be(DefaultStringLength,
-                "string fields must report a positive length so arcpy does not map null -> 0");
+                "string fields must report a positive length so desktop GSR clients do not map null -> 0");
         }
     }
 
@@ -456,7 +456,7 @@ public sealed class GeoServicesFieldSerializationTests
 
         attributes.GetProperty("tags").ValueKind.Should().Be(JsonValueKind.String,
             "GeoServices has no array or object type, so a value published as "
-            + "esriFieldTypeString must be a JSON string; an arcpy cursor selecting a "
+            + "esriFieldTypeString must be a JSON string; a desktop client cursor selecting a "
             + "field whose value disagrees with its declared type returns zero rows and "
             + "raises nothing (#5171)");
         attributes.GetProperty("tags").GetString().Should().Be(rawJson);
@@ -472,9 +472,9 @@ public sealed class GeoServicesFieldSerializationTests
     public async Task Json_ComplexValue_IsAStringOnEveryQueryPath(string path, string rawJson)
     {
         // The buffered path was fixed first and the streaming path was not, which hid the
-        // defect: a probe issuing a plain query saw a string, while ArcGIS Pro - which
-        // sends orderByFields and resultOffset, and so takes the streaming path - still
-        // received an array and silently stopped reading at that row. Pin all three.
+        // defect: a probe issuing a plain query saw a string, while desktop GSR clients - which
+        // send orderByFields and resultOffset, and so takes the streaming path - still
+        // receive an array and silently stop reading at that row. Pin all three.
         var resource = CreateResource(
             new MetadataV2Field { Name = FieldNames.ObjectId, Type = MetadataV2FieldType.Integer, Nullable = false },
             new MetadataV2Field { Name = "tags", Type = MetadataV2FieldType.String });
@@ -510,7 +510,7 @@ public sealed class GeoServicesFieldSerializationTests
         var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
         attributes.GetProperty("tags").ValueKind.Should().Be(JsonValueKind.String,
             "an esriFieldTypeString value must be a JSON string on every query path; "
-            + "ArcGIS Pro stops reading the feature array at the first row that is not (#5171)");
+            + "desktop GSR clients stop reading the feature array at the first row that is not (#5171)");
         attributes.GetProperty("tags").GetString().Should().Be(rawJson);
     }
 

@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.Sharing;
 [Operation(Operations.Security)]
 public sealed class SharingOAuth2TokenBodyOnlyTests : IAsyncLifetime
 {
-    private const string ClientId = "arcgispro";
+    private const string ClientId = "desktop-gsr-client";
     private const string RedirectUri = "https://app.example.com/oauth/redirect";
     private const string Verifier = "test-pkce-verifier-value-0123456789-abcdefghij";
 

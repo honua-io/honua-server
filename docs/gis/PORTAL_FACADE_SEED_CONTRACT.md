@@ -5,7 +5,7 @@ _Epic #1240 (ArcGIS Portal/Sharing facade) · child #1372 (conformance) · child
 This document is the **server-owned contract** that downstream consumers — the
 `honua-sdk-js` repoint path, the `honua-sdk-dotnet` /
 `honua-sdk-python` clients, the `geoservices-rest-stub` `portal` conformance lane, and the
-licensed ArcGIS Pro / Field Maps evidence runs — target when validating that a
+licensed desktop and Field Maps evidence runs — target when validating that a
 packaged Esri client can discover and open Honua content as Portal items.
 
 Per the repo ownership split (`AGENTS.md`): **honua-server owns the seed +
@@ -49,7 +49,7 @@ spanning the access ladder:
 ## Bootstrap / discovery sequence (the contract SDK CI targets)
 
 A client repoints by pointing at `<base>/sharing/rest` and following the same
-sequence ArcGIS Pro "Add Portal" and Field Maps issue:
+sequence desktop GSR clients ("Add Portal") and Field Maps issue:
 
 1. `GET /sharing/rest/info?f=json`
    → `{ "authInfo": { "isTokenBasedSecurity": true, "tokenServicesUrl": "<base>/sharing/rest/generateToken" } }`
@@ -85,8 +85,7 @@ Errors follow the Esri envelope `{ "error": { "code", "message", "details" } }`.
 - **Contract/integration (server):**
   `tests/dotnet/Honua.Server.Tests/Features/Sharing/PortalFacadeDiscoveryContractTests.cs`
   asserts the tiered projection and Esri wire shapes in-process.
-- **Desktop client:** ArcGIS Pro / Field Maps compatibility is nominative. The
-  evidence identifier remains `client_lane: "desktop-arcgis"`.
+- **Desktop client:** desktop and Field Maps compatibility is nominative.
   No desktop receipt is linked (#1372/#1096).
 
 ## Consuming repos

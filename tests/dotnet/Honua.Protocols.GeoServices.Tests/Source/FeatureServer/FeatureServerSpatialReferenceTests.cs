@@ -199,7 +199,7 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task Query_WithWebMercatorAliasOutSr_AgainstWebMercatorLayer_EchoesAliasWithoutTransform()
     {
-        // ArcGIS Pro / the ArcGIS JS API request outSR=102100 (a Web
+        // Desktop and browser GSR clients request outSR=102100 (a Web
         // Mercator alias of EPSG:3857). The srid-test point layer is stored as 3857, so the query
         // must (1) accept 102100 rather than rejecting it as an invalid outSR, (2) NOT reproject
         // (same CRS after alias normalization — the geometry stays in stored 3857 metres), and
@@ -306,20 +306,29 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task Query_WithGeoJsonFormat_RejectsNonWgs84OutSr()
+    public async Task Query_WithGeoJsonFormat_NonWgs84OutSr_ReturnsWgs84Coordinates()
     {
+        // geometryPrecision is in outSR units; applied to the WGS84 output it would round to whole degrees.
         var requestUri = $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/query" +
-                         $"?where=objectid%20%3D%20{_pointObjectId}&f=geojson&outSR=3857";
+                         $"?where=objectid%20%3D%20{_pointObjectId}&f=geojson&outSR=3857&geometryPrecision=0&maxAllowableOffset=1000";
 
         var response = await _fixture.Client.GetAsync(requestUri);
 
-        await response.AssertGeoServicesErrorAsync(400);
+        response.Be200Ok();
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/geo+json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var coordinates = document.RootElement.GetProperty("features")[0].GetProperty("geometry").GetProperty("coordinates");
+
+        coordinates[0].GetDouble().Should().BeApproximately(-122.4194, CoordinateTolerance);
+        coordinates[1].GetDouble().Should().BeApproximately(37.7749, CoordinateTolerance);
     }
 
     [IntegrationTest]
     [Operation(Operations.ApplyEdits)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
-    public async Task ApplyEdits_WithLineGeometry_MismatchedSrid_ReturnsError()
+    public async Task ApplyEdits_WithLineGeometryInWgs84_ProjectsIntoLayerSrid()
     {
         var linePath = new[]
         {
@@ -357,17 +366,14 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
         var applyResponse = JsonSerializer.Deserialize(responseContent, FeatureServerJsonContext.Default.ApplyEditsResponse);
 
         applyResponse.Should().NotBeNull();
-        applyResponse!.Success.Should().BeFalse();
-        applyResponse.AddResults.Should().NotBeNull();
-        applyResponse.AddResults![0].Success.Should().BeFalse();
-        applyResponse.AddResults[0].Error.Should().NotBeNull();
-        applyResponse.AddResults[0].Error!.Description.Should().Contain("does not match layer SRID");
+        applyResponse!.Success.Should().BeTrue(responseContent);
+        applyResponse.AddResults![0].ObjectId.Should().BePositive();
     }
 
     [IntegrationTest]
     [Operation(Operations.ApplyEdits)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
-    public async Task ApplyEdits_WithPolygonHole_MismatchedSrid_ReturnsError()
+    public async Task ApplyEdits_WithPolygonHoleInWgs84_ProjectsIntoLayerSrid()
     {
         var outerRing = EnsureClockwise(new[]
         {
@@ -417,11 +423,8 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
         var applyResponse = JsonSerializer.Deserialize(responseContent, FeatureServerJsonContext.Default.ApplyEditsResponse);
 
         applyResponse.Should().NotBeNull();
-        applyResponse!.Success.Should().BeFalse();
-        applyResponse.AddResults.Should().NotBeNull();
-        applyResponse.AddResults![0].Success.Should().BeFalse();
-        applyResponse.AddResults[0].Error.Should().NotBeNull();
-        applyResponse.AddResults[0].Error!.Description.Should().Contain("does not match layer SRID");
+        applyResponse!.Success.Should().BeTrue(responseContent);
+        applyResponse.AddResults![0].ObjectId.Should().BePositive();
     }
 
     [IntegrationTest]
@@ -479,7 +482,7 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_WithWebMercatorAliasSrid_AgainstWebMercatorLayer_Succeeds()
     {
-        // ArcGIS Pro / the ArcGIS JS API send the Web Mercator spatial reference as
+        // Desktop and browser GSR clients send the Web Mercator spatial reference as
         // {wkid:102100, latestWkid:3857}. The srid-test point layer is stored as 3857, so
         // this edit must be accepted (102100 is an alias of 3857) rather than rejected as a
         // SRID mismatch (which, with rollbackOnFailure, fails the batch).
@@ -524,47 +527,116 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.ApplyEdits)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
-    public async Task ApplyEdits_WithGenuinelyDifferentSrid_AgainstWebMercatorLayer_ReturnsError()
+    public async Task ApplyEdits_WithWgs84Geometry_AgainstWebMercatorLayer_StoresProjectedPoint()
     {
-        // Normalizing Web Mercator aliases must not weaken genuine
-        // SRID-mismatch rejection. A truly different CRS (EPSG:4326) against the 3857 layer
-        // is still rejected because the edit path does not reproject geometry.
+        var applyResponse = await ApplyPointEditAsync(
+            new GeoServicesGeometry { X = -122.4194, Y = 37.7749, SpatialReference = new GeoServicesSpatialReference { Wkid = 4326 } },
+            inSr: null);
+
+        applyResponse.Success.Should().BeTrue();
+        await AssertStoredWebMercatorPointAsync(applyResponse.AddResults![0].ObjectId!.Value);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WithInSrAndNoGeometrySpatialReference_ProjectsFromInSr()
+    {
+        var applyResponse = await ApplyPointEditAsync(
+            new GeoServicesGeometry { X = -122.4194, Y = 37.7749 },
+            inSr: "4326");
+
+        applyResponse.Success.Should().BeTrue();
+        await AssertStoredWebMercatorPointAsync(applyResponse.AddResults![0].ObjectId!.Value);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WithUnknownSpatialReference_ReturnsPerFeatureError()
+    {
+        var applyResponse = await ApplyPointEditAsync(
+            new GeoServicesGeometry { X = 1, Y = 1, SpatialReference = new GeoServicesSpatialReference { Wkid = 987654 } },
+            inSr: null);
+
+        applyResponse.Success.Should().BeFalse();
+        applyResponse.AddResults![0].Success.Should().BeFalse();
+        applyResponse.AddResults[0].Error!.Description.Should().Contain("cannot be projected to layer SRID");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WithOutOfRangeWgs84Coordinate_ReturnsPerFeatureErrorInsteadOfClamping()
+    {
+        var applyResponse = await ApplyPointEditAsync(
+            new GeoServicesGeometry { X = -122.4194, Y = 200, SpatialReference = new GeoServicesSpatialReference { Wkid = 4326 } },
+            inSr: null);
+
+        applyResponse.Success.Should().BeFalse();
+        applyResponse.AddResults![0].Success.Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/applyEdits")]
+    public async Task ServiceApplyEdits_WithInSr_ProjectsGeometryIntoLayerSrid()
+    {
+        var payload = $$$"""
+            [{"id":{{{SpatialReferenceTestLayerCatalog.PointLayerId}}},"adds":[{"attributes":{"name":"Projected Point"},"geometry":{"x":-122.4194,"y":37.7749}}]}]
+            """;
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/applyEdits?inSR=4326",
+            content);
+
+        response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var add = document.RootElement[0].GetProperty("addResults")[0];
+        add.GetProperty("success").GetBoolean().Should().BeTrue();
+        await AssertStoredWebMercatorPointAsync(add.GetProperty("objectId").GetInt64());
+    }
+
+    private async Task<ApplyEditsResponse> ApplyPointEditAsync(GeoServicesGeometry geometry, string? inSr)
+    {
         var request = new ApplyEditsRequest
         {
             Adds =
             [
                 new GeoServicesFeature
                 {
-                    Attributes = new Dictionary<string, object?>
-                    {
-                        ["name"] = "Mismatched SRID Point"
-                    },
-                    Geometry = new GeoServicesGeometry
-                    {
-                        X = -122.4194,
-                        Y = 37.7749,
-                        SpatialReference = new GeoServicesSpatialReference { Wkid = 4326 }
-                    }
+                    Attributes = new Dictionary<string, object?> { ["name"] = "Projected Point" },
+                    Geometry = geometry
                 }
             ]
         };
 
         var json = JsonSerializer.Serialize(request, FeatureServerJsonContext.Default.ApplyEditsRequest);
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        var query = inSr is null ? string.Empty : $"?inSR={Uri.EscapeDataString(inSr)}";
         var response = await _fixture.Client.PostAsync(
-            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/applyEdits",
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/applyEdits{query}",
             content);
 
         response.Be200Ok();
         var responseContent = await response.Content.ReadAsStringAsync();
-        var applyResponse = JsonSerializer.Deserialize(responseContent, FeatureServerJsonContext.Default.ApplyEditsResponse);
+        return JsonSerializer.Deserialize(responseContent, FeatureServerJsonContext.Default.ApplyEditsResponse)
+            ?? throw new InvalidOperationException(responseContent);
+    }
 
-        applyResponse.Should().NotBeNull();
-        applyResponse!.Success.Should().BeFalse();
-        applyResponse.AddResults.Should().NotBeNull();
-        applyResponse.AddResults![0].Success.Should().BeFalse();
-        applyResponse.AddResults[0].Error.Should().NotBeNull();
-        applyResponse.AddResults[0].Error!.Description.Should().Contain("does not match layer SRID");
+    private async Task AssertStoredWebMercatorPointAsync(long objectId)
+    {
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/query" +
+            $"?objectIds={objectId}&outFields=*&outSR=3857&f=json");
+        response.Be200Ok();
+        var result = JsonSerializer.Deserialize(
+            await response.Content.ReadAsStringAsync(),
+            FeatureServerJsonContext.Default.QueryResponse);
+
+        var stored = result!.Features.Should().ContainSingle().Subject.Geometry!;
+        stored.X.Should().BeApproximately(-13627665.2712, 0.01);
+        stored.Y.Should().BeApproximately(4547675.3543, 0.01);
     }
 
     private static bool IsClockwise(double[][] ring)

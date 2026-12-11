@@ -21,7 +21,6 @@ prove that real clients can consume the server.
 | `rustgis` | `python:3.12-slim` + `rustgis` from PyPI | RustGIS desktop client, headless: GSR FeatureServer, MapServer, ImageServer, VectorTileServer and token access; WMS (with GetFeatureInfo), WMTS, WFS 2.0, OGC API Features and Tiles, STAC, PMTiles and COG by address |
 
 `geoservices-rest-stub` is a REST stub, not a desktop client. Render cases stay `skip`.
-This repository does not certify ArcGIS clients. Lane id `desktop-arcgis`.
 
 ## Runtime contract
 

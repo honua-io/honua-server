@@ -6,6 +6,8 @@ GENERATED_FILES=(
   docs/gis/data/admin-mcp-projection-manifest.json
   docs/gis/data/mcp-tool-roster.v1.json
   docs/gis/data/geoservices-rest-parity.json
+  docs/gis/data/compatibility-matrix.v1.json
+  docs/reference/compatibility/client-matrix.md
   docs/gis/data/capability-matrix.v1.json
   docs/okf/capabilities
 )

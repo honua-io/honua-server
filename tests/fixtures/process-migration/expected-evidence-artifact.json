@@ -29,5 +29,5 @@
       "resultShape": "per-output-parameter"
     }
   },
-  "claimCaveat": "This first server-side evidence slice covers deterministic vector process discovery, async execution, durable result-package persistence, and OGC/GPServer result retrieval. It does not claim full ArcPy, ModelBuilder, GeoServer WPS, OGC source-process, raster, surface, or destructive data-management parity."
+  "claimCaveat": "This first server-side evidence slice covers deterministic vector process discovery, async execution, durable result-package persistence, and OGC/GPServer result retrieval. It does not claim full desktop scripting-module, ModelBuilder, GeoServer WPS, OGC source-process, raster, surface, or destructive data-management parity."
 }

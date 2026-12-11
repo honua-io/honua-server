@@ -138,7 +138,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         tokenBearingOperations.Should().AllSatisfy(parameters => parameters.Should().Contain("token"));
     }
 
-    // ArcGIS Pro and the JS API send these parameters by default even when the
+    // Desktop and browser GSR clients send these parameters by default even when the
     // backing service doesn't honor them. Rejecting the request would break
     // out-of-the-box client connections for interop-compat reasons, so these
     // compatibility-oriented knobs are silently accepted (no-ops on the server).

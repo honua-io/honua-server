@@ -48,10 +48,50 @@ async function probeCanvas(page: Page): Promise<CanvasProbe> {
   }, { inside: INSIDE_POLY_ALPHA_ONLY, outside: OUTSIDE_EVERY_FEATURE });
 }
 
+async function readView(page: Page): Promise<{ center: number[]; zoom: number }> {
+  return page.evaluate(() => {
+    const view = (window as any).__MAP.getView();
+    return { center: view.getCenter(), zoom: view.getZoom() };
+  });
+}
+
+// Resolves with the tiles or images the source loaded again for the refresh.
+async function refreshSource(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>(resolve => {
+    const map = (window as any).__MAP;
+    const source = map.getLayers().item(0).getSource();
+    let reloaded = 0;
+    const count = () => { reloaded += 1; };
+    source.on(['tileloadend', 'imageloadend'], count);
+    map.once('rendercomplete', () => {
+      source.un(['tileloadend', 'imageloadend'], count);
+      resolve(reloaded);
+    });
+    source.refresh();
+  }));
+}
+
+// CERT-RNDR-02: refreshing the source reloads and redraws the layer and keeps the view. The
+// refreshed export URLs are unchanged, so the browser may answer them from its cache.
+async function recordRefresh(page: Page, label: string, evidence: EvidenceCollector): Promise<void> {
+  const viewBefore = await readView(page);
+  const reloaded = await refreshSource(page);
+  const refreshed = await probeCanvas(page);
+  expect(reloaded).toBeGreaterThan(0);
+  expect(await readView(page)).toEqual(viewBefore);
+  expect(refreshed.painted).toBeGreaterThanOrEqual(MIN_PAINTED_PIXELS);
+  expect(refreshed.insideAlpha).toBeGreaterThan(0);
+  evidence.record('CERT-RNDR-02', 'pass', {
+    measuredCount: reloaded,
+    notes: `${label} refresh reloaded ${reloaded} export image(s) and kept the view; ${refreshed.painted} painted pixels after refresh`,
+    evidenceRef: EVIDENCE_REF,
+  });
+}
+
 for (const source of SOURCES) {
   test(`OpenLayers ${source.label} draws Honua MapServer polygons where the fixture puts them`, async ({ page }) => {
     const evidence = new EvidenceCollector('mapserver');
-    for (const id of ['CERT-CONN-01', 'CERT-RNDR-01']) evidence.attempt(id);
+    for (const id of ['CERT-CONN-01', 'CERT-RNDR-01', 'CERT-RNDR-02']) evidence.attempt(id);
     evidence.attemptExtension(source.extension);
     const exportRequests: string[] = [];
     page.on('request', request => {
@@ -84,8 +124,27 @@ for (const source of SOURCES) {
         + `empty ground alpha ${probe.outsideAlpha}`;
       evidence.record('CERT-RNDR-01', 'pass', { measuredCount: probe.painted, notes, evidenceRef: EVIDENCE_REF });
       evidence.recordExtension(source.extension, 'pass', { measuredCount: probe.painted, notes });
+      await recordRefresh(page, source.label, evidence);
     } finally {
       evidence.write();
     }
   });
 }
+
+test('Honua MapServer export answers an invalid bbox with a GSR error document', async ({ request }) => {
+  const evidence = new EvidenceCollector('mapserver');
+  evidence.attempt('CERT-ERRH-01');
+  try {
+    const response = await request.get(`${PAGE_URL}${SERVICE_PATH}/export?bbox=not-a-bbox&f=json`);
+    expect(response.headers()['content-type'] ?? '').toContain('json');
+    const body = await response.json();
+    expect(body.error?.code).toBe(400);
+    expect(Array.isArray(body.error?.details)).toBe(true);
+    evidence.record('CERT-ERRH-01', 'pass', {
+      notes: `Invalid bbox on ${SERVICE_PATH}/export returned GSR error code ${body.error.code}`,
+      evidenceRef: EVIDENCE_REF,
+    });
+  } finally {
+    evidence.write();
+  }
+});

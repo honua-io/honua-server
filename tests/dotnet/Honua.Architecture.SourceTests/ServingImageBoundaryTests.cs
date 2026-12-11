@@ -708,7 +708,7 @@ public sealed class ServingImageBoundaryTests
         dockerfile.Should().Contain("ARG PDAL_VERSION=");
         dockerfile.Should().Contain("ARG PDAL_SOURCE_SHA256=");
         dockerfile.Should().Contain("ARG GDAL_VERSION=3.13.1");
-        dockerfile.Should().Contain("ARG DOTNET_RUNTIME_VERSION=11.0.0");
+        dockerfile.Should().Contain("ARG DOTNET_RUNTIME_VERSION=11.0.1");
         dockerfile.Should().Contain("ubuntu-full-3.13.1");
         dockerfile.Should().Contain("apt-get -y --no-install-recommends upgrade");
         dockerfile.Should().Contain("FROM ${GDAL_BASE_IMAGE} AS pdal-build");
@@ -717,7 +717,7 @@ public sealed class ServingImageBoundaryTests
         dockerfile.Should().NotContain("ubuntugis");
         dockerfile.Should().NotContain(" noble main");
         dockerfile.Should().MatchRegex(
-            @"ARG DOTNET_ASPNET_IMAGE=mcr\.microsoft\.com/dotnet/aspnet:11\.0\.0-[^@\s]+@sha256:[0-9a-f]{64}\n");
+            @"ARG DOTNET_ASPNET_IMAGE=mcr\.microsoft\.com/dotnet/aspnet:11\.0\.1-[^@\s]+@sha256:[0-9a-f]{64}\n");
         dockerfile.Should().Contain("FROM ${DOTNET_ASPNET_IMAGE} AS aspnet-runtime");
         dockerfile.Should().Contain("COPY --from=aspnet-runtime /usr/share/dotnet /usr/share/dotnet");
         dockerfile.Should().NotContain("https://dot.net/v1/dotnet-install.sh");
@@ -734,7 +734,7 @@ public sealed class ServingImageBoundaryTests
         var verifier = File.ReadAllText(Path.Join(repositoryRoot, "scripts/ci/verify-serving-image-boundary.py"));
         verifier.Should().Contain("\"honua.native.gdal.version\": \"3.13.1\"");
         verifier.Should().Contain("\"honua.native.pdal.version\": \"2.10.2\"");
-        verifier.Should().Contain("\"honua.runtime.dotnet.version\": \"11.0.0\"");
+        verifier.Should().Contain("\"honua.runtime.dotnet.version\": \"11.0.1\"");
         verifier.Should().Contain("worker image must run as user 1001:1001");
         verifier.Should().Contain("libpdalcpp.so");
         const string lockedNugetMount = "--mount=type=cache,target=/root/.nuget/packages,sharing=locked";

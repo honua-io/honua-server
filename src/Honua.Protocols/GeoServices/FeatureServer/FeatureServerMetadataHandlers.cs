@@ -17,7 +17,6 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
@@ -44,7 +43,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        IOptions<LimitsOptions> limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
+        var effectiveLimits = EffectiveLimits.For(context.RequestServices);
         ILoggerFactory loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
         ILogger logger = loggerFactory.CreateLogger("Honua.Server.FeatureServerEndpoints");
 
@@ -104,7 +103,7 @@ internal static partial class FeatureServerEndpoints
             service,
             visiblePairs,
             snapshot,
-            limitsOptions.Value.Query,
+            effectiveLimits.Query,
             logger,
             cancellationToken).ConfigureAwait(false);
     }
@@ -216,7 +215,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
-        IOptions<LimitsOptions> limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
+        var effectiveLimits = EffectiveLimits.For(context.RequestServices);
         ILoggerFactory loggerFactory = context.RequestServices.GetRequiredService<ILoggerFactory>();
         ILogger logger = loggerFactory.CreateLogger("Honua.Server.FeatureServerEndpoints");
 
@@ -261,7 +260,7 @@ internal static partial class FeatureServerEndpoints
             publication,
             resource,
             snapshot,
-            limitsOptions.Value.Query,
+            effectiveLimits.Query,
             logger,
             cancellationToken).ConfigureAwait(false);
     }
@@ -591,8 +590,8 @@ internal static partial class FeatureServerEndpoints
 
         // No author-supplied drawingInfo (extension or saved style): synthesize a
         // default simple renderer keyed by geometry type. Esri FeatureServers always
-        // return drawingInfo for renderable layers, and Esri clients (ArcGIS Pro, the
-        // ArcGIS Maps SDKs, ArcGIS API for Python, the JS API) read it to draw
+        // return drawingInfo for renderable layers, and GSR clients (desktop, mobile,
+        // Python and browser SDKs) read it to draw
         // features. Omitting it leaves those clients with no server symbology.
         return BuildDefaultDrawingInfoV2(resource);
     }
@@ -600,11 +599,12 @@ internal static partial class FeatureServerEndpoints
     private static JsonElement? BuildDefaultDrawingInfoV2(MetadataV2Object resource)
     {
         var geometryType = resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
-        var symbol = BuildSimpleSymbol(geometryType);
-        if (symbol is null)
+        if (geometryType is MetadataV2GeometryType.None or MetadataV2GeometryType.Unknown)
         {
             return null;
         }
+
+        var symbol = BuildSimpleSymbol(geometryType);
 
         var drawingInfo = new Dictionary<string, object?>
         {

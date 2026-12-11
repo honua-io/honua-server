@@ -50,6 +50,13 @@ internal static partial class MapServerEndpoints
                 return false;
             }
 
+            // Named corners must be ordered; only the positional form may list y max-first.
+            if (ymin.Value > ymax.Value)
+            {
+                error = $"{parameterName} envelope ymin must not exceed ymax.";
+                return false;
+            }
+
             normalized = string.Create(
                 CultureInfo.InvariantCulture,
                 $"{xmin.Value},{ymin.Value},{xmax.Value},{ymax.Value}");

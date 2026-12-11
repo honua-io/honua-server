@@ -78,7 +78,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(clause, condition)
 
     def test_a_newer_green_merge_supersedes_a_running_or_pending_build(self):
-        self.assertNotIn("concurrency", self.workflow, "a skipped run must not cancel a qualifying build")
+        # A skipped run must not cancel a qualifying build: completions get a group of their own, and
+        # polls share one group that never cancels, so a poll cannot replace a running build.
+        self.assertEqual(self.workflow["concurrency"]["cancel-in-progress"], "false")
+        self.assertIn("github.run_id", self.workflow["concurrency"]["group"])
         self.assertEqual(self.jobs["build"]["concurrency"],
                          {"group": "dev-image-build-${{ matrix.arch }}", "cancel-in-progress": "true"})
 
@@ -99,10 +102,57 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("nightly-candidate", workflow)
         self.assertNotIn("docker.io", workflow)
 
+    def test_trunk_affected_runs_are_polled_because_token_dispatches_raise_no_workflow_run(self):
+        crons = [entry["cron"] for entry in self.workflow["on"]["schedule"]]
+        self.assertIn("*/15 * * * *", crons)
+        self.assertIn("workflow_dispatch", self.workflow["on"])
+        resolve = self.jobs["resolve"]
+        self.assertIn("github.event.schedule != '41 5 * * *'", resolve["if"])
+        self.assertEqual(resolve["outputs"]["sha"], "${{ steps.sha.outputs.sha }}")
+        find = next(step for step in resolve["steps"] if step.get("id") == "sha")
+        self.assertIn('startswith("CI affected ")', find["run"])
+        self.assertIn("status=success", find["run"])
+
+    def test_green_affected_trunk_runs_hand_their_sha_over_by_dispatch(self):
+        dispatch_input = self.workflow["on"]["workflow_dispatch"]["inputs"]["sha"]
+        self.assertEqual(dispatch_input["required"], "false")
+        find = next(step for step in self.jobs["resolve"]["steps"] if step.get("id") == "sha")
+        self.assertEqual(find["env"]["DISPATCHED_SHA"], "${{ inputs.sha }}")
+        self.assertIn("compare/trunk...${DISPATCHED_SHA}", find["run"])
+        ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+        handoff = ci["jobs"]["dev-image-handoff"]
+        self.assertEqual(handoff["needs"], "ci-gate")
+        self.assertTrue(handoff["if"].startswith("always()"), "skipped CI Gate needs must not skip the hand-off")
+        for clause in ("needs.ci-gate.result == 'success'", "github.ref == 'refs/heads/trunk'",
+                       "inputs.selective_base != ''", "!inputs.full_ci", "!inputs.inherit_verdict_from"):
+            self.assertIn(clause, handoff["if"])
+        self.assertEqual(handoff["permissions"], {"actions": "write"})
+        self.assertIn('gh workflow run dev-image.yml', handoff["steps"][0]["run"])
+        self.assertIn('-f sha="${GITHUB_SHA}"', handoff["steps"][0]["run"])
+
+    def test_a_published_dev_image_notifies_the_updater_named_only_by_a_secret(self):
+        notify = self.jobs["notify"]
+        self.assertEqual(notify["needs"], ["resolve", "manifest"])
+        for clause in ("needs.resolve.outputs.published == 'false'", "vars.DEV_IMAGE_DISPATCH_EVENT != ''"):
+            self.assertIn(clause, notify["if"])
+        self.assertEqual(notify["permissions"], {})
+        # A secret is masked in every log line; a variable would print in a step's env header.
+        self.assertEqual(notify["env"], {"TARGET": "${{ secrets.DEV_IMAGE_DISPATCH_REPOSITORY }}"})
+        self.assertNotIn("vars.DEV_IMAGE_DISPATCH_REPOSITORY", (ROOT / ".github/workflows/dev-image.yml").read_text())
+        token, send = notify["steps"]
+        self.assertTrue(token["uses"].startswith("actions/create-github-app-token@"))
+        self.assertEqual(token["with"]["repositories"], "${{ env.TARGET }}")
+        self.assertEqual(token["with"]["permission-contents"], "write")
+        self.assertEqual(send["env"]["GH_TOKEN"], "${{ steps.token.outputs.token }}")
+        self.assertNotIn("TARGET", send["env"])
+        self.assertIn("/dispatches", send["run"])
+        for step in (token, send):
+            self.assertEqual(step["if"], "env.TARGET != ''")
+
     def test_prune_keeps_seven_days(self):
         self.assertEqual(MODULE.RETENTION, dt.timedelta(days=7))
         prune = self.jobs["prune"]
-        self.assertEqual(prune["if"], "github.event_name == 'schedule'")
+        self.assertEqual(prune["if"], "github.event_name == 'schedule' && github.event.schedule == '41 5 * * *'")
         self.assertEqual(prune["permissions"], {"contents": "read", "packages": "write"})
 
 

@@ -13,7 +13,7 @@ using Honua.TestKit.Attributes;
 namespace Honua.Server.Tests.Features.Protocols.GeoServices;
 
 // Metadata models omit currentVersion and fullVersion.
-// /rest/info keeps one currentVersion field: ArcGIS Pro's ImageServer reader requires that
+// /rest/info keeps one currentVersion field: the desktop GSR client's ImageServer reader requires that
 // selector before it issues an image operation. fullVersion stays absent on every model.
 public sealed class NoGeoServicesServerVersionTests
 {
@@ -78,7 +78,7 @@ public sealed class NoGeoServicesServerVersionTests
                 {
                     wireNames.Should().ContainSingle(
                         wireName => string.Equals(wireName, forbidden, StringComparison.OrdinalIgnoreCase),
-                        "the licensed ArcGIS Pro ImageServer reader requires exactly one /rest/info compatibility selector");
+                        "the desktop GSR client's ImageServer reader requires exactly one /rest/info compatibility selector");
                     continue;
                 }
 

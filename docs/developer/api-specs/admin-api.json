@@ -23890,7 +23890,7 @@
           "Cloud Rasters"
         ],
         "summary": "Publish Layer Raster As COG",
-        "description": "Exports the publication layer's primary raster as a Cloud Optimized GeoTIFF and stores it under the deterministic object key `cog/{layerId}/{rasterId}.tif`, tagged with the publish operation and the COG media type. Desktop clients (GDAL `/vsicurl`, ArcGIS Pro) read it through `GET|HEAD /api/v1/rasters/cog/{artifactId}`. The proxy checks the current source publication, binding and access policy before serving each request; authorized HEAD responses carry the real length and ranged GETs return 206. Publishing again for the same layer overwrites the same key. A layer with no raster is 400, an unknown or unroutable layer is 404, and an export or upload failure is 500.",
+        "description": "Exports the publication layer's primary raster as a Cloud Optimized GeoTIFF and stores it under the deterministic object key `cog/{layerId}/{rasterId}.tif`, tagged with the publish operation and the COG media type. Desktop GIS clients (GDAL `/vsicurl` and others) read it through `GET|HEAD /api/v1/rasters/cog/{artifactId}`. The proxy checks the current source publication, binding and access policy before serving each request; authorized HEAD responses carry the real length and ranged GETs return 206. Publishing again for the same layer overwrites the same key. A layer with no raster is 400, an unknown or unroutable layer is 404, and an export or upload failure is 500.",
         "operationId": "publishCogArtifact",
         "requestBody": {
           "required": true,
@@ -26908,6 +26908,146 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/server/settings": {
+      "get": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get Server Settings",
+        "description": "Returns the runtime server settings: whether the public catalog is open, the maximum record count a query returns, the default basemap URL for Maps and whether a basemap provider token is stored. The token itself is never returned. Platform administrators only.",
+        "operationId": "getRuntimeServerSettings",
+        "responses": {
+          "200": {
+            "description": "Effective runtime server settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Update Server Settings",
+        "description": "Changes the runtime server settings on every server task without a restart. A field left out keeps its stored value; an empty basemap URL or token removes it, and resetDefaultMaxRecordCount returns the record count to the configured maximum. Unknown fields are refused. The basemap URL must be absolute HTTPS and may use {token} only when a token is stored or provided; the record count cannot exceed the configured Limits:Query:MaxRecordCount. An unreadable settings document reports source \"unreadable\" and is replaced by the next save. Platform administrators only; agents are refused and every change is audited.",
+        "operationId": "updateRuntimeServerSettings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "publicCatalogEnabled": {
+                    "type": "boolean"
+                  },
+                  "defaultMaxRecordCount": {
+                    "type": "integer",
+                    "format": "int32",
+                    "minimum": 1
+                  },
+                  "resetDefaultMaxRecordCount": {
+                    "type": "boolean",
+                    "description": "True returns the record count to the configured maximum; cannot be sent with defaultMaxRecordCount."
+                  },
+                  "defaultBasemapUrl": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "basemapToken": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "maxLength": 4096
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated runtime server settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
+    "/server/basemap/tiles/{z}/{x}/{y}": {
+      "get": {
+        "tags": [
+          "Configuration"
+        ],
+        "summary": "Get Default Basemap Tile",
+        "description": "Fetches a tile of the default basemap from the configured provider and returns it, so the provider token never leaves the server. Only the configured URL is fetched; the caller chooses only the tile coordinates. Upstream failures, non-image responses and tiles over 4 MiB answer 502.",
+        "operationId": "getDefaultBasemapTile",
+        "parameters": [
+          { "name": "z", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0, "maximum": 24 } },
+          { "name": "x", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } },
+          { "name": "y", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tile image.",
+            "content": {
+              "image/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "502": {
+            "description": "The basemap provider did not return the tile."
           }
         }
       }

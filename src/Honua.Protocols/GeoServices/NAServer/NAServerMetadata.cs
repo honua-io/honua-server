@@ -108,7 +108,7 @@ internal static class NAServerMetadata
         // an ordinal itemId here (the 16-character id lives in GetTravelModes),
         // defaultTravelMode is that ordinal, network classes describe their fields as
         // fieldName/defaultValue/candidateFields, and the locate settings name the
-        // sources. ArcGIS Pro's native reader is exact about these shapes.
+        // sources. The desktop GSR client's native reader is exact about these shapes.
         var travelModes = capabilities.SupportedTravelModes
             .Select((name, index) => BuildTravelMode(name, dataset, itemId: (index + 1).ToString(CultureInfo.InvariantCulture)))
             .ToList();
@@ -323,9 +323,9 @@ internal static class NAServerMetadata
         RoutingProviderCapabilities capabilities,
         RoutingConfiguration configuration)
     {
-        // ArcGIS Pro's native reader expects a toolInfo document back from every
-        // GetToolInfo call and dereferences an error envelope. In portal mode (captured
-        // on Pro 3.7.1 through a logging proxy) it calls the task with only
+        // The desktop GSR client's native reader expects a toolInfo document back from
+        // every GetToolInfo call and dereferences an error envelope. In portal mode
+        // (captured through a logging proxy) it calls the task with only
         // f=json&includeNetworkSourceInfo=true - no serviceName, no toolName - and in
         // stand-alone mode it names asyncRoute/FindRoutes; it may also ask about tools
         // no solver here owns (asyncVRP, ...). The document describes the network in
@@ -338,7 +338,7 @@ internal static class NAServerMetadata
         // isPortal, networkDataset {attributeParameterValues, defaultCostAttribute,
         // defaultRestrictions, networkAttributes, trafficSupport} and serviceLimits.
         // That reference omits networkSources even with includeNetworkSourceInfo=true,
-        // and ArcGIS Pro's native reader is exact about the shape, so that flag is
+        // and the desktop GSR client's native reader is exact about the shape, so that flag is
         // accepted and deliberately changes nothing.
         var toolInfo = new JsonObject
         {

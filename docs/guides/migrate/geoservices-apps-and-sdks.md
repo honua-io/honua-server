@@ -5,7 +5,7 @@ description: "You'll move existing GeoServices REST client applications (web app
 ---
 # Repoint GeoServices REST apps and SDKs at Honua
 
-You'll move existing GeoServices REST client applications (web apps, desktop GIS clients and native SDKs) onto Honua-served endpoints without rewriting them. Honua works with ArcGIS Pro, the ArcGIS Maps SDKs and other clients of the GeoServices REST API.
+You'll move existing GeoServices REST client applications (web apps, desktop GIS clients and native SDKs) onto Honua-served endpoints without rewriting them. Honua works with desktop clients, the ArcGIS Maps SDKs and other clients of the GeoServices REST API.
 
 **Prerequisites:** a published Honua service (for example from [migrate GeoServices REST services](from-geoservices-rest.md)) and, for web apps, Node.js 22+ in the app's build environment.
 

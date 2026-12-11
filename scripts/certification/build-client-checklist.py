@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and validate the four-lane client certification checklist.
+"""Generate and validate the two-lane client certification checklist.
 
 Writes ``docs/gis/data/client-certification-checklist.v1.json`` and the readable
 projection ``docs/gis/CLIENT_CERTIFICATION_CHECKLIST.md``, then validates
@@ -114,7 +114,7 @@ AUDIT_URL = (
 )
 CUSTOMER_READINESS_GOAL = (
     "Demonstrate that customers can reliably use Honua's advertised supported "
-    "workflows in QGIS, PyQGIS, ArcGIS Pro and ArcPy on declared client versions "
+    "workflows in QGIS and PyQGIS on declared client versions "
     "and license profiles. Reconcile the client surface into one traceable matrix, "
     "repair server and harness defects, and pass every required native workflow "
     "and regression gate against the same frozen shipping NativeAOT/Production "
@@ -132,8 +132,8 @@ COVERAGE_GAPS = {
     "workflow-variants": "Bind schema/paging, edits/relationships/attachments, offline/versioning, imagery/tiles, processing parameters, project reopen and recovery variants to executable cases and independent oracles.",
     "native-editing": "Map single-feature, bulk and multi-layer edits to independent inputs, SQL persistence, native readback, denied commits, retained buffers and recovery. Final Debug/JIT PyQGIS diagnostics at server 64066504d2e5578ec781ef1c2722a6696a7e1084 pass 9/9 FeatureServer and 9/9 OAPIF per installed version; WFS passes 8/9 per version and retains empty-string-to-null readback failures. Separate default WFS batch diagnostics pass 5/5 per version: two-feature insert/delete, storage-rejected insert/update, atomic SQL rollback and correction/retry in the same retained buffer. These are individual single-layer requests, not a mixed editing session or a multi-layer transaction. Complete best-effort/unknown-commit, mixed-stage and concurrent-edit recovery, other geometry/CRS, scoped roles, relationships/attachments and project-reopen variants, plus the other native lanes and the frozen shipping replay. Do not count unit or historical receipt validation as fresh native acceptance.",
     "vector-data-fidelity": "Bind fractional timestamps, empty strings versus null, provider-specific IDs/CRS, all page contents, export and cold project reopen to native children on QGIS/PyQGIS 3.44.14 LTR only. Replay the GeoJSON timestamp fix merged in server PR5335 on the shipping candidate. Both installed GML decoders turn seven independent empty-string encodings into null while five controls match; this is decoder evidence, not a live workflow pass. Preserve the WFS data-loss failure and original oracle, review other installed native entrypoints and customer workarounds, and do not award whole-client/protocol N/A.",
-    "versions-and-licenses": "Require only QGIS/PyQGIS 3.44.14 LTR certification. Retain 4.2.2 inventory and diagnostics as historical records without requiring certification reruns or blocking LTR acceptance. ArcGIS Pro 3.7.2/build1901 and ArcGISPro.exe 3.7.2.1904 remain an open target; keep 3.7.1 receipts historical.",
-    "native-versioning": "Keep the preview branch profile separate. The 367-case Esri inventory already includes an 11-case VersionManagementServer manifest: seven implemented/partial groups and four recorded gaps. Its geoservices rules wire only service metadata and list/version-info REST probes; five supported lifecycle groups remain pending. Map those grouped operations to independent native cases and repair stale descriptions, including the capability-string claim corrected by server PR5335. On server fa2c29dc4 with the experimental branch flag, evidence id desktop-arcgis records workspace recognition through root and /arcgis URLs, and failed branch-layer recognition, ListVersions and CreateVersion. An independent replay on ba7f4ba96 fails during portal discovery before token issuance, with the same later native failures. Preserve both authentication failures and ERROR 000301 as repair work; six passing REST/SQL checks on fa2c29dc4 and 57 regression tests on ba7f4ba96 do not certify native workflows or prove a licence exclusion.",
+    "versions-and-licenses": "Require only QGIS/PyQGIS 3.44.14 LTR certification. Retain 4.2.2 inventory and diagnostics as historical records without requiring certification reruns or blocking LTR acceptance.",
+    "native-versioning": "Keep the preview branch profile separate. The 367-case Esri inventory already includes an 11-case VersionManagementServer manifest: seven implemented/partial groups and four recorded gaps. Its geoservices rules wire only service metadata and list/version-info REST probes; five supported lifecycle groups remain pending. Map those grouped operations to independent native cases and repair stale descriptions, including the capability-string claim corrected by server PR5335.",
     "maturity-and-profile": "Classify source maturity and selected configuration independently of client support; retain lower-priority preview/experimental work and explicit priorities 5238, 5192 and 5036.",
     "exclusion-review": "Review operation-specific N/A and skip evidence. Preserve genuine exclusions; repair harness failures. A missing fixture, disabled flag or failed connection alone proves no server implementation gap.",
     "candidate-and-receipts": "Join native cases to hashed receipts, independent expected results and the same frozen NativeAOT/Production candidate. The historical checklist string validator is not this acceptance join.",
@@ -167,26 +167,8 @@ DISPOSITION_RULES = {
 }
 
 # Manual review identifies native paths and limitations, never a Honua pass.
-# Latest Esri documentation still needs binding to the installed client.
 # Each QGIS review records its documentation version or installed source revision.
 MANUAL_REVIEWS = [
-    {
-        "id": "pro-372-native-branch-workspace", "reviewed_at": "2026-09-29",
-        "documentation_version": "ArcGIS Pro latest; observed ArcPy 3.7.2/build1901 and executable 3.7.2.1904",
-        "url": "https://doc.esri.com/en/arcgis-pro/latest/tool-reference/data-management/create-version.html",
-        "related_sources": [
-            "https://doc.esri.com/en/arcgis-pro/latest/arcpy/functions/signintoportal.html",
-            "https://doc.esri.com/en/arcgis-pro/latest/arcpy/functions/workspace-properties.html",
-            "https://doc.esri.com/en/arcgis-pro/latest/arcpy/functions/dataset-properties.html",
-            "https://doc.esri.com/en/arcgis-pro/latest/arcpy/data-access/listversions.html",
-            "https://developers.arcgis.com/rest/services-reference/enterprise/version-management-service/",
-            "https://github.com/honua-io/honua-server/blob/f126f8613255931e89282b0ae62ce98658f851bc/src/Honua.Protocols.GeoServices/VersionManagementServer/Models/VersionManagementModels.cs",
-        ],
-        "protocols": ["featureserver", "portal-sharing", "versionmanagementserver"],
-        "lanes": ["pro-ui", "arcpy"],
-        "finding": "Evidence id desktop-arcgis. Each of two recorded authentication variants has two workspace-description passes and eight failed native operations across root and alias. Server metadata advertises branch layers, yet native Describe reports isBranchVersioned=false; CreateVersion returns ERROR 000301. One variant fails on a referer-binding mismatch. The other fails during portal discovery: /arcgisuris.xml returns 404 and no token-issuance request follows. Both retained descriptors omit the documented defaultVersionGuid, consistent with the exact server model; the stronger REST validator now rejects that gap. These observations do not establish which missing field or route caused native initialization to fail. Neither run establishes a licence exclusion or native UI acceptance.",
-        "next_check": "Keep #5036 open. Evidence id desktop-arcgis retains both authentication variants' failed observations. do not treat either failed observation as a licence exclusion.",
-    },
     {
         "id": "qgis-native-wfs-batch-transactions", "reviewed_at": "2026-09-29",
         "documentation_version": "QGIS API commitChanges contract; installed QGIS 3.44.14 revision 1a4cda5f262 and 4.2.2 revision f1431de8676; OGC WFS 1.1 clause 12",
@@ -315,36 +297,12 @@ MANUAL_REVIEWS = [
         "finding": "The manual documents WFS-T, OGC API Features editing, conditional ArcGIS Feature Service editing, and SensorThings connections, filters and entity expansion. Review the actual provider path before declaring unsupported.",
         "next_check": "Compare the installed provider and advertised service capabilities, execute the documented native entrypoint, and retain requests plus independent readback. Keep UI and PyQGIS results distinct.",
     },
-    {
-        "id": "pro-routing-license", "reviewed_at": "2026-09-28",
-        "documentation_version": "ArcGIS Pro latest; installed-build verification required",
-        "url": "https://doc.esri.com/en/arcgis-pro/latest/help/analysis/networks/what-is-network-analysis-using-web-services.html",
-        "protocols": ["naserver", "gpserver"], "lanes": ["pro-ui", "arcpy"],
-        "finding": "Service-backed network analysis does not require the local Network Analyst extension. Service access and supported native tool contracts still need verification.",
-        "next_check": "For #5192 compare native Route/ServiceArea binding and solve with an independent service control. Do not dismiss it solely because of a local extension license.",
-    },
-    {
-        "id": "pro-branch-prerequisites", "reviewed_at": "2026-09-28",
-        "documentation_version": "ArcGIS Pro latest; installed-build verification required",
-        "url": "https://doc.esri.com/en/arcgis-pro/latest/help/data/geodatabases/overview/manage-branch-versions.html",
-        "protocols": ["versionmanagementserver"], "lanes": ["pro-ui", "arcpy"],
-        "finding": "Branch workflows depend on web feature layer Version Management capability, active portal identity and version access. A disabled Versions command alone does not isolate licensing or server implementation.",
-        "next_check": "For #5036 bind the precise operation's license requirement and actual entitlement, compare service metadata and native recognition, then exercise available operations.",
-    },
-    {
-        "id": "pro-ogc-api-limits", "reviewed_at": "2026-09-28",
-        "documentation_version": "ArcGIS Pro latest; installed-build verification required",
-        "url": "https://doc.esri.com/en/arcgis-pro/latest/help/data/services/use-ogc-api-services.html",
-        "protocols": ["ogc-api-features", "ogc-api-tiles"], "lanes": ["pro-ui", "arcpy"],
-        "finding": "The documented OGC API connection supports Features Part 1 and Tiles map tiles. This supports checking operation-specific limitations instead of declaring the entire protocol unavailable.",
-        "next_check": "Map each native operation and tile type; verify ArcPy entrypoints separately from application menu support.",
-    },
 ]
 
 
 def scope_contract() -> dict:
     return {
-        "revision": "2026-09-30.1",
+        "revision": "2026-12-10.1",
         "authority": AUTHORITY_URL,
         "objective": CUSTOMER_READINESS_GOAL,
         "audit": AUDIT_URL,
@@ -373,7 +331,6 @@ def scope_contract() -> dict:
             "historical_results_transfer": False,
             "meaning": "Current-version inventory and diagnostics are retained; no 4.2.2 certification rerun is required and those records cannot block LTR acceptance.",
         },
-        "additional_version_reviews": ["ArcGIS Pro 3.7.2.1904 UI", "ArcPy 3.7.2/build1901 (Pro executable 3.7.2.1904)"],
         "reviewed_maturity": {
             "source": "src/Honua.Core/Features/Capabilities/CapabilityRegistry.cs",
             "candidate_revision": "ab2e3ed3d58196658fbd98567de65eec4db7dc64",
@@ -400,11 +357,9 @@ def scope_contract() -> dict:
         "manual_reviews": MANUAL_REVIEWS,
     }
 
-LANES = ("pro-ui", "arcpy", "qgis-ui", "pyqgis")
+LANES = ("qgis-ui", "pyqgis")
 
 CLIENT_BUILDS = {
-    "pro-ui": "ArcGIS Pro 3.7.1.1904",
-    "arcpy": "ArcPy (ships with ArcGIS Pro 3.7.1.1904)",
     "qgis-ui": "QGIS 3.44.14 LTR",
     "pyqgis": "QGIS 3.44.14 LTR",
 }
@@ -425,23 +380,7 @@ NEEDS_CITATION = {"n/a-no-client", "n/a-superseded", "blocked"}
 # changes create a new target revision" - so these tokens are searched for in the
 # evidence string. Superseded QGIS builds (3.44.3, 3.40.15) and QGIS 4.2.2 fail
 # the check by simply not matching.
-#
-# Per lane, because the lanes do not all have access to the same precision. The
-# arcpy lane records the version arcpy itself reports, and
-# arcpy.GetInstallInfo()["Version"] returns the three-part product version
-# "3.7.1" with no desktop file-version resource. Those historical probes did
-# not capture the executable's independent four-part version; newer probes do.
-# Do not rewrite old observations to add evidence they did not retain. The seat
-# for those historical receipts is the same one the
-# pro-ui lane drives: a single ArcGIS Pro 3.7.1.1904 install on the certification
-# runner, so "3.7.1" and "3.7.1.1904" name one build here.
-#
-# Every other lane keeps the strict token. pro-ui receipts come from the
-# application's own About page and do carry the build, and both QGIS lanes report
-# 3.44.14 in full.
 CERTIFIED_BUILD_TOKENS_BY_LANE = {
-    "pro-ui": ("3.7.1.1904",),
-    "arcpy": ("3.7.1.1904", "3.7.1"),
     "qgis-ui": ("3.44.14",),
     "pyqgis": ("3.44.14",),
 }
@@ -452,12 +391,11 @@ CERTIFIED_BUILD_TOKENS = tuple(
 
 
 # Tokens are matched at version boundaries rather than as bare substrings. A plain
-# `"3.7.1" in evidence` also accepts "ArcGIS Pro 3.7.10", a different build, which
-# would be credited to the 3.7.1 certification target against the stated invariant
+# `"3.44.14" in evidence` also accepts "QGIS 3.44.140", a different build, which
+# would be credited to the 3.44.14 certification target against the stated invariant
 # that a version change creates a new target revision. So a trailing digit
-# disqualifies a match, while a trailing dot-separated build number does not -
-# "3.7.1.1904" still satisfies the three-part "3.7.1" token the arcpy lane reports.
-# The leading guard stops "13.7.1" and "4.3.7.1" from matching the same way.
+# disqualifies a match, while a trailing dot-separated build number does not.
+# The leading guard stops "13.44.14" and "4.3.44.14" from matching the same way.
 def _build_token_matcher(token: str) -> "re.Pattern[str]":
     return re.compile(rf"(?<![\d.]){re.escape(token)}(?!\d)")
 
@@ -473,41 +411,6 @@ CERTIFIED_BUILD_TOKEN_MATCHERS_BY_LANE = {
 # --------------------------------------------------------------------------
 
 CITE = {
-    "pro-ogcapi": (
-        "doc.esri.com/en/arcgis-pro/latest/help/data/services/add-ogc-api-services.html: "
-        '"Currently, only the OGC API Features and OGC API Tiles (map tiles) '
-        'standards are supported in ArcGIS Pro."'
-    ),
-    "pro-ogc-classic": (
-        "doc.esri.com/en/arcgis-pro/latest/help/data/services/ogc-services.html: Pro "
-        "consumes WMS, WMTS, WCS and WFS only among OGC classic services."
-    ),
-    "pro-wcs-versions": (
-        "enterprise.arcgis.com WCS services: a client built for WCS 1.0.0, 1.1.0, "
-        "1.1.1, 1.1.2 or 2.0.1 can consume the service; Pro exposes a Version "
-        "selector and negotiates the highest, so it uses 2.0.1 here."
-    ),
-    "pro-wfs-read-only": (
-        "doc.esri.com/en/arcgis-pro/latest/help/data/services/use-wfs-services.html: "
-        '"WFS with transactions is not yet supported. The layer behaves as a read-only '
-        'data source." (fetched 2026-09-19)'
-    ),
-    "pro-oapif-read-only": (
-        "doc.esri.com/en/arcgis-pro/latest/help/data/services/use-ogc-api-services.html: "
-        '"Since the OGC API Features layer is not editable, you cannot make edits to the '
-        'data or schema through ArcGIS Pro." (fetched 2026-09-19)'
-    ),
-    "pro-oapi-tiles-map-only": (
-        "doc.esri.com/en/arcgis-pro/latest/help/data/services/use-ogc-api-services.html: "
-        '"Currently, the ArcGIS Pro client supports only the map tiles type of the OGC API '
-        'Tiles specification." (fetched 2026-09-19); every tileset of the fixture is '
-        "dataType vector (GET /ogc/tiles/collections/0/tiles on image sha256:6001b3b8ac05... "
-        "lists only Mapbox Vector Tile tilesets), so there is no map-tiles tileset for Pro to add."
-    ),
-    "pro-no-sta": (
-        "No SensorThings client ships in ArcGIS Pro; its OGC API support is limited "
-        "to Features and Tiles per the Add OGC API services page."
-    ),
     "qgis-registry": (
         "QgsProviderRegistry probe on QGIS 3.44.14-Solothurn: the provider key is "
         "absent from the registry."
@@ -572,55 +475,6 @@ CITE = {
         "be issued by a panel drawn on top of it, and the cited source is the "
         "user-manual chapter describing that UI."
     ),
-    "arcpy-no-geometryserver": (
-        "arcpy 3.7.1 module probe, 2026-09-18: no attribute in arcpy or any "
-        "server-facing submodule matches 'geometryserver' or 'geometryservice'. "
-        "Every geometry entry point is local computation - Buffer_analysis, "
-        "Project_management, arcpy.Geometry.projectAs - so a GeometryServer "
-        "request is never issued. ArcPy cannot certify this protocol however the "
-        "server behaves; Pro's own UI is the client that would."
-    ),
-    "arcpy-no-soap": (
-        "arcpy 3.7.1 module probe, 2026-09-18: no attribute matches 'soap' or "
-        "'wsdl'. arcpy speaks the REST surface only, so the GeoServices SOAP "
-        "catalog has no arcpy caller."
-    ),
-    "arcpy-wfs-read-only": (
-        "arcpy 3.7.1 module probe, 2026-09-18: the only WFS entry point is "
-        "arcpy.conversion.WFSToFeatureClass, and GetParameterInfo lists exactly "
-        "input_WFS_server, WFS_feature_type, out_path, out_name, "
-        "out_feature_class, is_complex, out_gdb, max_features, expose_metadata, "
-        "swap_xy and page_size. It reads a feature type into a feature class: no "
-        "transaction, no property-value projection, no stored-query parameter, so "
-        "WFS-T, GetPropertyValue and ListStoredQueries have no arcpy caller."
-    ),
-    "arcpy-no-wms-identify": (
-        "arcpy 3.7.1 module probe, 2026-09-18: arcpy exposes no MakeWMSLayer or "
-        "MakeWMTSLayer and no identify call against a WMS layer. A WMS is "
-        "consumed by adding it to a map, which draws it; GetFeatureInfo is issued "
-        "by Pro's Identify tool in the UI, not by arcpy."
-    ),
-    "arcpy-no-candidates": (
-        "arcpy 3.7.1 module probe, 2026-09-18: arcpy.geocoding exposes "
-        "GeocodeAddresses, BatchGeocodeServer, ReverseGeocode, RematchAddresses "
-        "and locator authoring, but nothing issuing findAddressCandidates or "
-        "suggest. Those are interactive REST endpoints Pro's search box calls; "
-        "arcpy geocodes tables against a locator. reverseGeocode is deliberately "
-        "NOT closed here: arcpy.geocoding.ReverseGeocode exists, so it is "
-        "reachable."
-    ),
-    "arcpy-no-replica": (
-        "doc.esri.com/en/arcgis-pro/latest/tool-reference/data-management/"
-        "create-replica.html: arcpy.management.CreateReplica accepts 'Table View; "
-        "Dataset' - layers and tables referencing versioned, editable data from an "
-        "enterprise geodatabase. Feature services and REST FeatureServer URLs are "
-        "not accepted inputs, so no ArcPy call can create a replica against this "
-        "server. Verified 2026-09-17 against the Pro 3.7 reference."
-    ),
-    "arcpy-modules": (
-        "doc.esri.com/en/arcgis-pro/latest/arcpy/get-started/arcpy-modules.html: "
-        "ArcPy exposes no module for this protocol."
-    ),
     "qgis-no-imageserver-raster": (
         "QGIS 3.44.14-Solothurn provider probe, 2026-09-18: the arcgismapserver "
         "provider accepts the fixture's ImageServer URL and reports the layer valid, "
@@ -639,29 +493,6 @@ CITE = {
         "invalid under both type=xyz and a bare url= - the xyz source takes a tile "
         "URL template, not a descriptor. Nothing in this client reads a TileJSON "
         "document, so the cell is unreachable however the server behaves."
-    ),
-    "arcpy-nax-web-tools-only": (
-        "ArcGIS Pro 3.7 arcpy.nax reference: a network data source is a network dataset, a portal, or a "
-        "stand-alone routing service dictionary whose url names the web-tool GP service. "
-        "arcpy.nax models every analysis on asynchronous routing web tools and never issues the "
-        "NAServer solve; the synchronous NAServer layers are consumed by the Pro user interface "
-        "(pro-ui lane)."
-    ),
-    "arcpy-rest-only-ops": (
-        "arcpy has no call that issues attachments, queryRelatedRecords, MapServer identify or "
-        "legend; Pro's UI issues them on the pro-ui lane."
-    ),
-    "arcpy-mp-web-service-types": (
-        "arcpy 3.7.1.1904 probe, 2026-09-18: the only arcpy path that consumes a "
-        "web service is arcpy.mp Map.addDataFromPath, and its own validation "
-        "names the complete set of service kinds it accepts - \"Invalid value for "
-        "web_service_type: 'WMTS' (choices are: ['AUTOMATIC', 'ARCGIS_SERVER_WEB', "
-        "'KML', 'VECTOR_TILE', 'WMS'])\". AUTOMATIC against the WMTS endpoint "
-        "fails with \"AUTOMATIC failed, a more specific web_service_type may need "
-        "to be provided\", and the same probe added the WMS endpoint and exported "
-        "a drawn PNG, so the boundary is the client's, not the fixture's. WMTS, "
-        "WCS, 3D Tiles and the OGC APIs have no arcpy entry point; ArcGIS Pro's "
-        "own UI adds them, which is the pro-ui lane."
     ),
 }
 
@@ -827,203 +658,140 @@ MATRIX: list[dict] = [
     {
         "protocol": "wms", "version": "1.3.0",
         "operations": {
-            "GetCapabilities": {"pro-ui": NS, "arcpy": NS,
-                                "qgis-ui": ("pass", "qgis-ui-ui-op-wms-getcapabilities"),
+            "GetCapabilities": {"qgis-ui": ("pass", "qgis-ui-ui-op-wms-getcapabilities"),
                                 "pyqgis": ("pass", "pyqgis-wms-caps")},
-            "GetMap": {"pro-ui": NS, "arcpy": NS,
-                       "qgis-ui": ("pass", "qgis-ui-ui-op-wms-getmap"), "pyqgis": ("pass", "pyqgis-wms-getmap")},
-            "GetFeatureInfo": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-wms-identify"), "qgis-ui": ("pass", "qgis-ui-ui-op-wms-getfeatureinfo"),
+            "GetMap": {"qgis-ui": ("pass", "qgis-ui-ui-op-wms-getmap"), "pyqgis": ("pass", "pyqgis-wms-getmap")},
+            "GetFeatureInfo": {"qgis-ui": ("pass", "qgis-ui-ui-op-wms-getfeatureinfo"),
                                "pyqgis": ("pass", "pyqgis-wms-featureinfo")},
-            "GetLegendGraphic": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                 "qgis-ui": ("pass", "qgis-ui-ui-op-wms-getlegendgraphic"),
+            "GetLegendGraphic": {"qgis-ui": ("pass", "qgis-ui-ui-op-wms-getlegendgraphic"),
                                  "pyqgis": ("pass", "pyqgis-wms-legend")},
-            "styles": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                       "qgis-ui": ("pass", "qgis-ui-ui-op-wms-styles"), "pyqgis": ("pass", "pyqgis-wms-styles")},
-            "time-dimension": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                               "qgis-ui": ("pass", "qgis-ui-ui-op-wms-time-dimension"),
+            "styles": {"qgis-ui": ("pass", "qgis-ui-ui-op-wms-styles"), "pyqgis": ("pass", "pyqgis-wms-styles")},
+            "time-dimension": {"qgis-ui": ("pass", "qgis-ui-ui-op-wms-time-dimension"),
                                "pyqgis": ("pass", "pyqgis-wms-time")},
         },
     },
     {
         "protocol": "wmts", "version": "1.0.0",
         "operations": {
-            "GetCapabilities": {"pro-ui": NS,
-                                "arcpy": ("n/a-no-client", "arcpy-mp-web-service-types"),
-                                "qgis-ui": ("pass", "qgis-ui-ui-op-wmts-getcapabilities"),
+            "GetCapabilities": {"qgis-ui": ("pass", "qgis-ui-ui-op-wmts-getcapabilities"),
                                 "pyqgis": ("pass", "pyqgis-wmts-caps")},
-            "GetTile": {"pro-ui": NS,
-                        "arcpy": ("n/a-no-client", "arcpy-mp-web-service-types"),
-                        "qgis-ui": ("pass", "qgis-ui-ui-op-wmts-gettile"), "pyqgis": ("pass", "pyqgis-wmts-gettile")},
-            "GetFeatureInfo": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                               "qgis-ui": ("pass", "qgis-ui-ui-op-wmts-getfeatureinfo"),
+            "GetTile": {"qgis-ui": ("pass", "qgis-ui-ui-op-wmts-gettile"), "pyqgis": ("pass", "pyqgis-wmts-gettile")},
+            "GetFeatureInfo": {"qgis-ui": ("pass", "qgis-ui-ui-op-wmts-getfeatureinfo"),
                                "pyqgis": ("pass", "pyqgis-wmts-featureinfo")},
-            "RESTful-tile-path": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                  "qgis-ui": ("pass", "qgis-ui-ui-op-wmts-restful-tile-path"),
+            "RESTful-tile-path": {"qgis-ui": ("pass", "qgis-ui-ui-op-wmts-restful-tile-path"),
                                   "pyqgis": ("pass", "pyqgis-wmts-restful")},
         },
     },
     {
         "protocol": "wfs", "version": "2.0.0",
         "operations": {
-            "GetCapabilities": {"pro-ui": NS, "arcpy": NS,
-                                "qgis-ui": ("pass", "qgis-ui-ui-op-wfs-getcapabilities"), "pyqgis": ("pass", "pyqgis-wfs")},
-            "DescribeFeatureType": {"pro-ui": NS, "arcpy": NS, "qgis-ui": ("pass", "qgis-ui-ui-op-wfs-describefeaturetype"),
+            "GetCapabilities": {"qgis-ui": ("pass", "qgis-ui-ui-op-wfs-getcapabilities"), "pyqgis": ("pass", "pyqgis-wfs")},
+            "DescribeFeatureType": {"qgis-ui": ("pass", "qgis-ui-ui-op-wfs-describefeaturetype"),
                                     "pyqgis": ("pass", "pyqgis-wfs")},
-            "GetFeature": {"pro-ui": NS, "arcpy": NS,
-                           "qgis-ui": ("pass", "qgis-ui-ui-op-wfs-getfeature"), "pyqgis": ("pass", "pyqgis-wfs")},
-            "GetPropertyValue": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-wfs-read-only"), "qgis-ui": ("n/a-no-client", "qgis-wfs-no-propertyvalue"), "pyqgis": ("n/a-no-client", "qgis-wfs-no-propertyvalue")},
-            "Transaction-Insert": {"pro-ui": ("n/a-no-client", "pro-wfs-read-only"), "arcpy": ("n/a-no-client", "arcpy-wfs-read-only"), "qgis-ui": ("pass", "qgis-ui-ui-op-wfs-transaction-insert"), "pyqgis": ("pass", "pyqgis-wfst-insert")},
-            "Transaction-Update": {"pro-ui": ("n/a-no-client", "pro-wfs-read-only"), "arcpy": ("n/a-no-client", "arcpy-wfs-read-only"), "qgis-ui": ("pass", "qgis-ui-ui-op-wfs-transaction-update"), "pyqgis": ("pass", "pyqgis-wfst-update")},
-            "Transaction-Delete": {"pro-ui": ("n/a-no-client", "pro-wfs-read-only"), "arcpy": ("n/a-no-client", "arcpy-wfs-read-only"), "qgis-ui": ("pass", "qgis-ui-ui-op-wfs-transaction-delete"), "pyqgis": ("pass", "pyqgis-wfst-delete")},
-            "ListStoredQueries": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-wfs-read-only"), "qgis-ui": ("n/a-no-client", "qgis-wfs-no-propertyvalue"), "pyqgis": ("n/a-no-client", "qgis-wfs-no-propertyvalue")},
+            "GetFeature": {"qgis-ui": ("pass", "qgis-ui-ui-op-wfs-getfeature"), "pyqgis": ("pass", "pyqgis-wfs")},
+            "GetPropertyValue": {"qgis-ui": ("n/a-no-client", "qgis-wfs-no-propertyvalue"), "pyqgis": ("n/a-no-client", "qgis-wfs-no-propertyvalue")},
+            "Transaction-Insert": {"qgis-ui": ("pass", "qgis-ui-ui-op-wfs-transaction-insert"), "pyqgis": ("pass", "pyqgis-wfst-insert")},
+            "Transaction-Update": {"qgis-ui": ("pass", "qgis-ui-ui-op-wfs-transaction-update"), "pyqgis": ("pass", "pyqgis-wfst-update")},
+            "Transaction-Delete": {"qgis-ui": ("pass", "qgis-ui-ui-op-wfs-transaction-delete"), "pyqgis": ("pass", "pyqgis-wfst-delete")},
+            "ListStoredQueries": {"qgis-ui": ("n/a-no-client", "qgis-wfs-no-propertyvalue"), "pyqgis": ("n/a-no-client", "qgis-wfs-no-propertyvalue")},
         },
     },
     {
         "protocol": "wcs", "version": "1.0.0",
         "operations": {
-            "GetCapabilities": {"pro-ui": ("n/a-superseded", "pro-wcs-versions"),
-                                "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                "qgis-ui": ("pass", "qgis-ui-ui-op-wcs-getcapabilities"), "pyqgis": ("pass", "pyqgis-wcs")},
-            "DescribeCoverage": {"pro-ui": ("n/a-superseded", "pro-wcs-versions"),
-                                 "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                 "qgis-ui": ("pass", "qgis-ui-ui-op-wcs-describecoverage"), "pyqgis": ("pass", "pyqgis-wcs")},
-            "GetCoverage": {"pro-ui": ("n/a-superseded", "pro-wcs-versions"),
-                            "arcpy": ("n/a-no-client", "arcpy-modules"),
-                            "qgis-ui": ("pass", "qgis-ui-ui-op-wcs-getcoverage"), "pyqgis": ("pass", "pyqgis-wcs")},
+            "GetCapabilities": {"qgis-ui": ("pass", "qgis-ui-ui-op-wcs-getcapabilities"), "pyqgis": ("pass", "pyqgis-wcs")},
+            "DescribeCoverage": {"qgis-ui": ("pass", "qgis-ui-ui-op-wcs-describecoverage"), "pyqgis": ("pass", "pyqgis-wcs")},
+            "GetCoverage": {"qgis-ui": ("pass", "qgis-ui-ui-op-wcs-getcoverage"), "pyqgis": ("pass", "pyqgis-wcs")},
         },
     },
     {
         "protocol": "wcs", "version": "2.0.1",
         "operations": {
-            "GetCapabilities": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                "qgis-ui": ("n/a-superseded", "qgis-wcs-provider"),
+            "GetCapabilities": {"qgis-ui": ("n/a-superseded", "qgis-wcs-provider"),
                                 "pyqgis": ("n/a-superseded", "qgis-wcs-provider")},
-            "DescribeCoverage": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                 "qgis-ui": ("n/a-superseded", "qgis-wcs-provider"),
+            "DescribeCoverage": {"qgis-ui": ("n/a-superseded", "qgis-wcs-provider"),
                                  "pyqgis": ("n/a-superseded", "qgis-wcs-provider")},
-            "GetCoverage": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                            "qgis-ui": ("n/a-superseded", "qgis-wcs-provider"),
+            "GetCoverage": {"qgis-ui": ("n/a-superseded", "qgis-wcs-provider"),
                             "pyqgis": ("n/a-superseded", "qgis-wcs-provider")},
         },
     },
     {
         "protocol": "ogc-api-features", "version": "1.0",
         "operations": {
-            "landing-page": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                             "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-landing-page"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "conformance": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                            "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-conformance"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "collections": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                            "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-collections"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "items": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                      "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-items"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "item": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                     "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-item"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "bbox-datetime-filter": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                     "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-bbox-datetime-filter"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "crs-negotiation": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-crs-negotiation"), "pyqgis": ("pass", "pyqgis-oapif")},
-            "transactions-part4": {"pro-ui": ("n/a-no-client", "pro-oapif-read-only"), "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                   "qgis-ui": ("pass", "qgis-ui-ui-op-oapif-transactions-part4"), "pyqgis": ("pass", "pyqgis-oapif-part4")},
+            "landing-page": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-landing-page"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "conformance": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-conformance"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "collections": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-collections"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "items": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-items"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "item": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-item"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "bbox-datetime-filter": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-bbox-datetime-filter"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "crs-negotiation": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-crs-negotiation"), "pyqgis": ("pass", "pyqgis-oapif")},
+            "transactions-part4": {"qgis-ui": ("pass", "qgis-ui-ui-op-oapif-transactions-part4"), "pyqgis": ("pass", "pyqgis-oapif-part4")},
         },
     },
     {
         "protocol": "ogc-api-tiles", "version": "1.0",
         "operations": {
-            "landing-tilesets": {"pro-ui": ("n/a-no-client", "pro-oapi-tiles-map-only"), "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                 "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "landing-tilesets": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                                  "pyqgis": ("n/a-no-client", "qgis-registry")},
-            "tile": {"pro-ui": ("n/a-no-client", "pro-oapi-tiles-map-only"), "arcpy": ("n/a-no-client", "arcpy-modules"),
-                     "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "tile": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                      "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "stac", "version": "1.0.0",
         "operations": {
-            "catalog-landing": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"), "qgis-ui": ("pass", "qgis-ui-ui-op-stac-catalog-landing"),
+            "catalog-landing": {"qgis-ui": ("pass", "qgis-ui-ui-op-stac-catalog-landing"),
                                 "pyqgis": ("pass", "pyqgis-stac-landing")},
-            "collections": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"), "qgis-ui": ("pass", "qgis-ui-ui-op-stac-collections"),
+            "collections": {"qgis-ui": ("pass", "qgis-ui-ui-op-stac-collections"),
                             "pyqgis": ("pass", "pyqgis-stac-collections")},
-            "item-search": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"), "qgis-ui": ("pass", "qgis-ui-ui-op-stac-item-search"),
+            "item-search": {"qgis-ui": ("pass", "qgis-ui-ui-op-stac-item-search"),
                             "pyqgis": ("pass", "pyqgis-stac-search")},
-            "asset-download": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"), "qgis-ui": ("pass", "qgis-ui-ui-op-stac-asset-download"),
+            "asset-download": {"qgis-ui": ("pass", "qgis-ui-ui-op-stac-asset-download"),
                                "pyqgis": ("pass", "pyqgis-stac-asset")},
         },
     },
     {
         "protocol": "sensorthings", "version": "1.1",
         "operations": {
-            "entity-sets": {"pro-ui": ("n/a-no-client", "pro-no-sta"),
-                            "arcpy": ("n/a-no-client", "arcpy-modules"),
-                            "qgis-ui": ("pass", "qgis-ui-ui-op-sta-entity-sets"),
+            "entity-sets": {"qgis-ui": ("pass", "qgis-ui-ui-op-sta-entity-sets"),
                             "pyqgis": ("pass", "pyqgis-sta-entities")},
-            "expand": {"pro-ui": ("n/a-no-client", "pro-no-sta"),
-                       "arcpy": ("n/a-no-client", "arcpy-modules"),
-                       "qgis-ui": ("pass", "qgis-ui-ui-op-sta-expand"), "pyqgis": ("pass", "pyqgis-sta-expand")},
-            "filter-paging": {"pro-ui": ("n/a-no-client", "pro-no-sta"),
-                              "arcpy": ("n/a-no-client", "arcpy-modules"),
-                              "qgis-ui": ("pass", "qgis-ui-ui-op-sta-filter-paging"),
+            "expand": {"qgis-ui": ("pass", "qgis-ui-ui-op-sta-expand"), "pyqgis": ("pass", "pyqgis-sta-expand")},
+            "filter-paging": {"qgis-ui": ("pass", "qgis-ui-ui-op-sta-filter-paging"),
                               "pyqgis": ("pass", "pyqgis-sta-paging")},
         },
     },
     {
         "protocol": "featureserver", "version": "GeoServices REST",
         "operations": {
-            "service-info": {"pro-ui": NS, "arcpy": NS,
-                             "qgis-ui": ("pass", "qgis-ltr"),
+            "service-info": {"qgis-ui": ("pass", "qgis-ltr"),
                              "pyqgis": ("pass", "pyqgis-fs-info")},
-            "layer-metadata": {"pro-ui": NS, "arcpy": NS,
-                               "qgis-ui": ("pass", "qgis-ltr"),
+            "layer-metadata": {"qgis-ui": ("pass", "qgis-ltr"),
                                "pyqgis": ("pass", "pyqgis-fs-meta")},
-            "query": {"pro-ui": NS, "arcpy": NS,
-                      "qgis-ui": ("pass", "qgis-ltr"),
+            "query": {"qgis-ui": ("pass", "qgis-ltr"),
                       "pyqgis": ("pass", "pyqgis-fs-query")},
-            "identify": {"pro-ui": NS, "arcpy": NS,
-                         "qgis-ui": ("pass", "qgis-ltr"),
+            "identify": {"qgis-ui": ("pass", "qgis-ltr"),
                          "pyqgis": ("pass", "pyqgis-fs-identify")},
             # QGIS edits through the per-operation addFeatures / updateFeatures /
             # deleteFeatures endpoints, never combined applyEdits. The earlier
             # "objectid: null" 1006 rejection did not reproduce on 3.44.14: the
             # form's Autogenerate OID is omitted from the payload and the insert
             # and delete commit (UI-OP-FS-APPLYEDITS).
-            "applyEdits": {"pro-ui": NS, "arcpy": NS,
-                           "qgis-ui": ("pass", "qgis-ui-ui-op-fs-applyedits"),
+            "applyEdits": {"qgis-ui": ("pass", "qgis-ui-ui-op-fs-applyedits"),
                            "pyqgis": ("pass", "pyqgis-fs-applyedits")},
-            # Both fails are tracked. #5012 is the per-feature attachments POST
-            # rejection that makes Pro report zero attachments; #5021 is the
-            # V1-catalog compat synthesis dropping relationships, attachments and
-            # VectorTileServer.
             "attachments": {
-                "pro-ui": NS,
-                "arcpy": ("n/a-no-client", "arcpy-rest-only-ops"), "qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
+                "qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
                 "pyqgis": ("n/a-no-client", "qgis-rest-no-advanced")},
             "relatedRecords": {
-                "pro-ui": NS,
-                "arcpy": ("n/a-no-client", "arcpy-rest-only-ops"), "qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
+                "qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
                 "pyqgis": ("n/a-no-client", "qgis-rest-no-advanced")},
             # The server answers outStatistics correctly; QGIS never asks. It
             # downloads outFields=* and aggregates locally, so there is no client
             # request to certify.
-            "statistics": {"pro-ui": NS, "arcpy": NS, "qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
+            "statistics": {"qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
                            "pyqgis": ("n/a-no-client", "qgis-rest-no-advanced")},
-            "domains": {"pro-ui": NS, "arcpy": NS, "qgis-ui": ("pass", "qgis-ui-ui-op-fs-domains"),
+            "domains": {"qgis-ui": ("pass", "qgis-ui-ui-op-fs-domains"),
                         "pyqgis": ("pass", "pyqgis-fs-domains")},
             "replica-sync": {
-                # The surface IS implemented - createReplica, synchronizeReplica and
-                # unregisterReplica, a distributed replica store and a Postgres
-                # repository - and is merely switched off here. Only once it is on can
-                # the residual format question be tested: Pro's offline download asks
-                # for dataFormat=sqlite (an Esri mobile geodatabase, .geodatabase: a
-                # single-file SQLite database with Esri's own schema and ST_Geometry,
-                # explicitly not OGC GeoPackage), and
-                # FeatureServerRequestHandlers.ReplicaDelivery.cs rejects any
-                # dataFormat but json. GDAL ships no .geodatabase driver - only
-                # OpenFileGDB, for the .gdb directory format - so that format has no
-                # writer in our toolchain.
-                "pro-ui": NS,  # sync.offline is enabled on the fixture (syncEnabled=true live);
-                #  the Pro offline-map flow has not been exercised yet
-                "arcpy": ("n/a-no-client", "arcpy-no-replica"),
                 "qgis-ui": ("n/a-no-client", "qgis-rest-no-advanced"),
                 "pyqgis": ("n/a-no-client", "qgis-rest-no-advanced")},
         },
@@ -1031,198 +799,143 @@ MATRIX: list[dict] = [
     {
         "protocol": "mapserver", "version": "GeoServices REST",
         "operations": {
-            "service-info": {"pro-ui": NS, "arcpy": NS,
-                             "qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-service-info"), "pyqgis": ("pass", "pyqgis-ms-info")},
-            "export": {"pro-ui": NS, "arcpy": NS,
-                       "qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-export"), "pyqgis": ("pass", "pyqgis-ms-export")},
-            "identify": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-rest-only-ops"), "qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-identify"),
+            "service-info": {"qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-service-info"), "pyqgis": ("pass", "pyqgis-ms-info")},
+            "export": {"qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-export"), "pyqgis": ("pass", "pyqgis-ms-export")},
+            "identify": {"qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-identify"),
                          "pyqgis": ("pass", "pyqgis-ms-identify")},
-            "legend": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-rest-only-ops"), "qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-legend"),
+            "legend": {"qgis-ui": ("pass", "qgis-ui-ui-op-mapserver-legend"),
                        "pyqgis": ("pass", "pyqgis-ms-legend")},
         },
     },
     {
         "protocol": "imageserver", "version": "GeoServices REST",
         "operations": {
-            "service-info": {"pro-ui": NS, "arcpy": NS,
-                             "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "service-info": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                              "pyqgis": ("n/a-no-client", "qgis-registry")},
-            "exportImage": {"pro-ui": NS, "arcpy": NS,
-                            "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "exportImage": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                             "pyqgis": ("n/a-no-client", "qgis-registry")},
-            "identify": {"pro-ui": NS, "arcpy": NS,
-                         "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "identify": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                          "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "vectortileserver", "version": "GeoServices REST",
         "operations": {
-            "service-info": {"pro-ui": NS, "arcpy": NS,
-                             "qgis-ui": ("pass", "qgis-ui-ui-op-vts-service-info"), "pyqgis": ("pass", "pyqgis-vts-info")},
-            "tile": {"pro-ui": NS, "arcpy": NS,
-                     "qgis-ui": ("pass", "qgis-ui-ui-op-vts-tile"), "pyqgis": ("pass", "pyqgis-vts-tile")},
-            "style": {"pro-ui": NS, "arcpy": NS, "qgis-ui": ("pass", "qgis-ui-ui-op-vts-style"),
+            "service-info": {"qgis-ui": ("pass", "qgis-ui-ui-op-vts-service-info"), "pyqgis": ("pass", "pyqgis-vts-info")},
+            "tile": {"qgis-ui": ("pass", "qgis-ui-ui-op-vts-tile"), "pyqgis": ("pass", "pyqgis-vts-tile")},
+            "style": {"qgis-ui": ("pass", "qgis-ui-ui-op-vts-style"),
                       "pyqgis": ("pass", "pyqgis-vts-style")},
         },
     },
     {
         "protocol": "gpserver", "version": "GeoServices REST",
         "operations": {
-            "service-info": {"pro-ui": NS, "arcpy": NS,
-                             "qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
+            "service-info": {"qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
                              "pyqgis": ("n/a-no-client", "qgis-gp-algorithms")},
-            "task-info": {"pro-ui": NS, "arcpy": NS,
-                          "qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
+            "task-info": {"qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
                           "pyqgis": ("n/a-no-client", "qgis-gp-algorithms")},
-            "submitJob": {"pro-ui": NS, "arcpy": NS,
-                          "qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
+            "submitJob": {"qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
                           "pyqgis": ("n/a-no-client", "qgis-gp-algorithms")},
-            "job-status": {"pro-ui": NS, "arcpy": NS,
-                           "qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
+            "job-status": {"qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
                            "pyqgis": ("n/a-no-client", "qgis-gp-algorithms")},
-            "results": {"pro-ui": NS, "arcpy": NS,
-                        "qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
+            "results": {"qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
                         "pyqgis": ("n/a-no-client", "qgis-gp-algorithms")},
-            "cancel": {"pro-ui": NS, "arcpy": NS,
-                       "qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
+            "cancel": {"qgis-ui": ("n/a-no-client", "qgis-gp-algorithms"),
                        "pyqgis": ("n/a-no-client", "qgis-gp-algorithms")},
         },
     },
     {
         "protocol": "geocodeserver", "version": "GeoServices REST",
         "operations": {
-            "findAddressCandidates": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-candidates"),
-                                      "qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
+            "findAddressCandidates": {"qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
                                       "pyqgis": ("n/a-no-client", "qgis-no-esri-locator")},
-            "suggest": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-candidates"),
-                        "qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
+            "suggest": {"qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
                         "pyqgis": ("n/a-no-client", "qgis-no-esri-locator")},
-            "reverseGeocode": {"pro-ui": NS, "arcpy": NS,
-                               "qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
+            "reverseGeocode": {"qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
                                "pyqgis": ("n/a-no-client", "qgis-no-esri-locator")},
-            "geocodeAddresses": {"pro-ui": NS, "arcpy": NS,
-                                 "qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
+            "geocodeAddresses": {"qgis-ui": ("n/a-no-client", "qgis-no-esri-locator"),
                                  "pyqgis": ("n/a-no-client", "qgis-no-esri-locator")},
         },
     },
     {
         "protocol": "geometryserver", "version": "GeoServices REST",
         "operations": {
-            "project": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-geometryserver"),
-                        "qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
+            "project": {"qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
                         "pyqgis": ("n/a-no-client", "qgis-local-geometry")},
-            "buffer": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-geometryserver"),
-                       "qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
+            "buffer": {"qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
                        "pyqgis": ("n/a-no-client", "qgis-local-geometry")},
-            "areasAndLengths": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-geometryserver"),
-                                "qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
+            "areasAndLengths": {"qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
                                 "pyqgis": ("n/a-no-client", "qgis-local-geometry")},
-            "relation": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-geometryserver"),
-                         "qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
+            "relation": {"qgis-ui": ("n/a-no-client", "qgis-local-geometry"),
                          "pyqgis": ("n/a-no-client", "qgis-local-geometry")},
         },
     },
     {
         "protocol": "naserver", "version": "GeoServices REST",
         "operations": {
-            # pgRouting is installed in the fixture image and the routing grid seed
-            # (tests/seed/client-compat-routing-v1.sql) makes Route/solve and
-            # ServiceArea/solveServiceArea return results; the NAServer metadata,
-            # NetworkAnalysisUtilities tasks and portal helperServices shipped for
-            # honua-server#5035. arcpy still has no path to the NAServer solve: arcpy.nax
-            # drives only Esri's asynchronous routing web tools (n/a-no-client, cited).
-            # The synchronous layers are the Pro user interface's path (pro-ui).
-            "route-solve": {"pro-ui": NS,
-                            "arcpy": ("n/a-no-client", "arcpy-nax-web-tools-only"),
-                            "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "route-solve": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                             "pyqgis": ("n/a-no-client", "qgis-registry")},
-            "service-area": {"pro-ui": NS,
-                             "arcpy": ("n/a-no-client", "arcpy-nax-web-tools-only"),
-                             "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "service-area": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                              "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "versionmanagementserver", "version": "GeoServices REST",
         "operations": {
-            # versioning.branch is enabled in the client-compat fixture and the
-            # VersionManagementServer answers its resources; arcpy's branch-versioning
-            # tools reject the feature service as a workspace because the Admin API
-            # service resource they validate against is not published (honua-server#5036).
-            "create-version": {"pro-ui": NS,
-                               "arcpy": NS,
-                               "qgis-ui": ("n/a-no-client", "qgis-no-versioning"),
+            "create-version": {"qgis-ui": ("n/a-no-client", "qgis-no-versioning"),
                                "pyqgis": ("n/a-no-client", "qgis-no-versioning")},
-            "reconcile-post": {"pro-ui": NS,
-                               "arcpy": NS,
-                               "qgis-ui": ("n/a-no-client", "qgis-no-versioning"),
+            "reconcile-post": {"qgis-ui": ("n/a-no-client", "qgis-no-versioning"),
                                "pyqgis": ("n/a-no-client", "qgis-no-versioning")},
         },
     },
     {
         "protocol": "geoservices-soap", "version": "GeoServices SOAP",
         "operations": {
-            "catalog-discovery": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-no-soap"),
-                                  "qgis-ui": ("n/a-no-client", "qgis-rest-only"),
+            "catalog-discovery": {"qgis-ui": ("n/a-no-client", "qgis-rest-only"),
                                   "pyqgis": ("n/a-no-client", "qgis-rest-only")},
         },
     },
     {
         "protocol": "odata", "version": "v4",
         "operations": {
-            "metadata": {"pro-ui": ("n/a-no-client", "pro-ogc-classic"),
-                         "arcpy": ("n/a-no-client", "arcpy-modules"),
-                         "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "metadata": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                          "pyqgis": ("n/a-no-client", "qgis-registry")},
-            "entity-query": {"pro-ui": ("n/a-no-client", "pro-ogc-classic"),
-                             "arcpy": ("n/a-no-client", "arcpy-modules"),
-                             "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "entity-query": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                              "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "ogc-api-maps", "version": "1.0",
         "operations": {
-            "map": {"pro-ui": ("n/a-no-client", "pro-ogcapi"),
-                    "arcpy": ("n/a-no-client", "arcpy-modules"),
-                    "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "map": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                     "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "ogc-api-coverages", "version": "1.0",
         "operations": {
-            "coverage": {"pro-ui": ("n/a-no-client", "pro-ogcapi"),
-                         "arcpy": ("n/a-no-client", "arcpy-modules"),
-                         "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "coverage": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                          "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "ogc-api-records", "version": "1.0",
         "operations": {
-            "records": {"pro-ui": ("n/a-no-client", "pro-ogcapi"),
-                        "arcpy": ("n/a-no-client", "arcpy-modules"),
-                        "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "records": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                         "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "ogc-api-processes", "version": "1.0",
         "operations": {
-            "processes-execute": {"pro-ui": ("n/a-no-client", "pro-ogcapi"),
-                                  "arcpy": ("n/a-no-client", "arcpy-modules"),
-                                  "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "processes-execute": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                                   "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "ogc-api-styles", "version": "1.0",
         "operations": {
-            "styles": {"pro-ui": ("n/a-no-client", "pro-ogcapi"),
-                       "arcpy": ("n/a-no-client", "arcpy-modules"),
-                       # The previous cause - "landing reports an empty styles
+            "styles": {# The previous cause - "landing reports an empty styles
                        # array" - was simply false: /ogc/styles serves 8 styles with
                        # negotiable SLD 1.0/1.1 and Mapbox representations, and QGIS
                        # applies the SLD verbatim.
@@ -1233,9 +946,7 @@ MATRIX: list[dict] = [
     {
         "protocol": "ogc-api-edr", "version": "1.0",
         "operations": {
-            "edr-query": {"pro-ui": ("n/a-no-client", "pro-ogcapi"),
-                          "arcpy": ("n/a-no-client", "arcpy-modules"),
-                          "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "edr-query": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                           "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
@@ -1245,16 +956,14 @@ MATRIX: list[dict] = [
             # The archive is now published at fixture bring-up. It cannot be
             # written to disk: LocalFileStorage indexes its objects once at
             # construction, so it is published through the running server.
-            "archive-read": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                             "qgis-ui": ("pass", "qgis-ui-ui-op-pmtiles-archive-read"),
+            "archive-read": {"qgis-ui": ("pass", "qgis-ui-ui-op-pmtiles-archive-read"),
                              "pyqgis": ("pass", "pyqgis-pmtiles")},
         },
     },
     {
         "protocol": "tilejson", "version": "3.0.0",
         "operations": {
-            "descriptor": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-modules"),
-                           "qgis-ui": ("n/a-no-client", "qgis-no-tilejson"),
+            "descriptor": {"qgis-ui": ("n/a-no-client", "qgis-no-tilejson"),
                            "pyqgis": ("n/a-no-client", "qgis-no-tilejson")},
         },
     },
@@ -1265,8 +974,7 @@ MATRIX: list[dict] = [
             # POST /api/v1/admin/raster-artifacts/cog; the public range proxy
             # /api/v1/rasters/cog/{artifactId} answers HEAD with the real length
             # and 206 for ranges, which is what GDAL /vsicurl needs.
-            "range-read": {"pro-ui": NS, "arcpy": NS,
-                           "qgis-ui": ("pass", "qgis-ui-ui-op-cog-range-read"),
+            "range-read": {"qgis-ui": ("pass", "qgis-ui-ui-op-cog-range-read"),
                            "pyqgis": ("pass", "pyqgis-cog")},
         },
     },
@@ -1277,18 +985,14 @@ MATRIX: list[dict] = [
             # itself: the manifest reports serve.i3s-scene as
             # reasonCode=experimental-disabled. Whether a scene also needs
             # publishing cannot be established until the surface is switched on.
-            "scene-layer": {"pro-ui": NS,  # serve.i3s-scene is enabled and the seeded scene
-                                    #  serves live; not yet exercised through Pro
-                            "arcpy": NS,
-                            "qgis-ui": ("n/a-no-client", "qgis-registry"),
+            "scene-layer": {"qgis-ui": ("n/a-no-client", "qgis-registry"),
                             "pyqgis": ("n/a-no-client", "qgis-registry")},
         },
     },
     {
         "protocol": "3d-tiles", "version": "1.0",
         "operations": {
-            "tileset": {"pro-ui": NS, "arcpy": ("n/a-no-client", "arcpy-mp-web-service-types"),
-                        "qgis-ui": ("pass", "qgis-ui-ui-op-3dtiles-tileset"), "pyqgis": ("pass", "pyqgis-3dtiles")},
+            "tileset": {"qgis-ui": ("pass", "qgis-ui-ui-op-3dtiles-tileset"), "pyqgis": ("pass", "pyqgis-3dtiles")},
         },
     },
     {
@@ -1299,9 +1003,7 @@ MATRIX: list[dict] = [
             # list. Restored in tests/seed/client-compat-v1.sql, and
             # /elevation/0/value now answers 200. The native surface is reachable
             # and merely unexercised; the Esri elevation identity is a real gap.
-            "point-query": {"pro-ui": NS,
-                            "arcpy": NS,
-                            "qgis-ui": ("n/a-no-client", "qgis-no-imageserver-raster"),
+            "point-query": {"qgis-ui": ("n/a-no-client", "qgis-no-imageserver-raster"),
                             "pyqgis": ("n/a-no-client", "qgis-no-imageserver-raster")},
         },
     },
@@ -1314,26 +1016,12 @@ EXCLUSION_REVIEW_REPORT = "docs/gis/client-exclusion-audit-2026-09-20.md"
 # citations cannot close an operation until operation-specific review replaces
 # them. A module/provider inventory is not an exhaustive client capability test.
 EXCLUSIONS_REQUIRING_REVIEW = {
-    "arcpy-modules": "A module-list page does not establish absence of a tool or layer-file path; installed MakeWCSLayer disproves this premise for WCS.",
-    "arcpy-mp-web-service-types": "Failure through one addDataFromPath method does not exclude saved layers, connection files or geoprocessing tools.",
     "qgis-registry": "The citation names no missing provider or receipt; shared GDAL/OGR providers must also be checked. Installed GDAL includes OGCAPI.",
     "qgis-wcs-provider": "The dedicated WCS provider's version limit does not exclude the bundled GDAL provider: a fresh QgsRasterLayer/GDAL WCS 2.0.1 diagnostic loads 64x64 and reads a non-NoData pixel.",
-    "pro-wcs-versions": "Default negotiation of 2.0.1 does not exclude explicitly selecting WCS 1.0.0.",
-    "pro-oapi-tiles-map-only": "A vector-only fixture is not proof that Pro lacks the documented map-tiles client; provision or verify a map tileset.",
-    "pro-ogc-classic": "An OGC classic service list cannot establish absence of OData support.",
-    "arcpy-no-soap": "The broad REST-only premise conflicts with the existing ArcPy GP SOAP workflow; catalog discovery needs a specific probe.",
 }
 
 FOLLOWUP_REVIEW_REPORT = "docs/gis/client-exclusion-followup-2026-09-20.md"
 FOLLOWUP_EXCLUSIONS_REQUIRING_REVIEW = {
-    "arcpy-no-candidates": "The installed and documented Locator class exposes geocode and suggest; fresh native calls against Honua return independently validated candidates and suggestions.",
-    "arcpy-rest-only-ops": "The citation is a harness exclusion rule, not capability evidence. ExportAttachments/AddAttachments exist and mapping objects come from factories; attachment/relationship fixtures and native mapping requests need specific review.",
-    "arcpy-no-replica": "CreateReplica's input contract does not establish absence of every native offline path. CreateReplicaFromServer targets a different GeoDataServer protocol and cannot settle FeatureServer replica/sync.",
-    "arcpy-wfs-read-only": "The WFSToFeatureClass parameter list bounds one conversion tool, not native saved layers, connections or licensed extension paths for these operations.",
-    "arcpy-no-wms-identify": "Missing MakeWMSLayer and module-level identify names do not cover factory-returned mapping objects; the exact GetFeatureInfo request path needs review.",
-    "arcpy-no-geometryserver": "Module-name matching is not a complete native client inventory. Review concrete native tools and requests; local geometry calculations alone cannot certify remote GeometryServer operations.",
-    "pro-no-sta": "An OGC API menu's supported standards do not establish absence of SensorThings through every native layer, representation or extension path.",
-    "pro-ogcapi": "The native OGC API connection menu supports Features/Tiles; alternative native representations, saved layers and licensed extensions need operation-specific review before excluding other APIs.",
     "qgis-no-tilejson": "Stock QgsVectorTileUtils.updateUriSources consumes remote TileJSON through a standard Mapbox GL style source.url; direct XYZ descriptor failure does not establish no client.",
     "qgis-no-imageserver-raster": "Stock arcgismapserver explicitly supports ImageServer rendering, and stock GDAL AGS reads numeric TIFF pixels. Dynamic 0x0 dimensions and the narrower identify-parser failure do not exclude elevation sampling.",
     "qgis-gp-algorithms": "No specialized GP processing entry was found, but a provider/algorithm registry scan is not operation-specific proof for all discovery/job paths. The broader native SDK scope needs a retained source/request inventory.",
@@ -1419,17 +1107,6 @@ RESOLVED_EXCLUSION_EVIDENCE[("wfs", "2.0.0", "GetPropertyValue", "pyqgis")] = (
     "verified TLS, unchanged runtime, worker exit0. Native GeoJSON consumption, not WFS provider "
     "request generation; Development JIT SDK evidence, zero UI credit"
 )
-
-OPERATION_EXCLUSION_REVIEWS.update({
-    ("naserver", "GeoServices REST", operation, "arcpy"): (
-        f"installed {constructor} and arcpy.na.Solve are distinct native GP entrypoints from "
-        "the inspected nax path; primary documentation supports portal-backed input with Basic. "
-        "The prior nax asynchronous-GP observation does not exclude these analysis-layer workflows. "
-        "An owned layer and exact synchronous NAServer request/result still require a native probe; "
-        "this is source inventory, not a native pass or proof of compiled transport."
-    ) for operation, constructor in (("route-solve", "arcpy.na.MakeRouteAnalysisLayer"),
-                                       ("service-area", "arcpy.na.MakeServiceAreaAnalysisLayer"))
-})
 
 OPERATION_EXCLUSION_REVIEWS.update({
     ("wfs", "2.0.0", "ListStoredQueries", lane): (
@@ -1858,7 +1535,7 @@ def main() -> int:
     document = {
         "schema_version": "1.0",
         "description": (
-            "Authoritative four-client scope contract and historical operation tracker. "
+            "Authoritative two-client scope contract and historical operation tracker. "
             "Closed totals include exclusions and are not certification acceptance. "
             "Coverage reviews, licensed skips, maturity and candidate-bound native "
             "evidence are governed separately in scope_contract."

@@ -628,6 +628,8 @@ internal sealed partial class FeatureServerQueryHandler(
             // echo applies the raw point fast path is skipped so the response flows through the
             // materialized formatter that carries the echo.
             var requestedOutSrAlias = await ResolveRequestedWebMercatorAliasAsync(validatedParams, outputSrid, cancellationToken).ConfigureAwait(false);
+            var (geometryPrecision, maxAllowableOffset) = await ResolveOutputGeometryRoundingAsync(validatedParams, format, cancellationToken)
+                .ConfigureAwait(false);
 
             if (SharedCacheResponse.ExcludeIfAdHocSpatial(context, query, validatedParams.Where))
             {
@@ -1190,8 +1192,8 @@ internal sealed partial class FeatureServerQueryHandler(
                     outputSrid,
                     validatedParams.ReturnZ,
                     validatedParams.ReturnM,
-                    validatedParams.GeometryPrecision,
-                    validatedParams.MaxAllowableOffset,
+                    geometryPrecision,
+                    maxAllowableOffset,
                     outFields,
                     suppressObjectId: suppressDistinctObjectId,
                     returnCentroid: validatedParams.ReturnCentroid,
@@ -1441,6 +1443,25 @@ internal sealed partial class FeatureServerQueryHandler(
         => !string.IsNullOrWhiteSpace(gdbVersion) &&
            !gdbVersion.Trim().Equals("sde.default", StringComparison.OrdinalIgnoreCase);
 
+    // geometryPrecision and maxAllowableOffset are in outSR units. f=geojson writes WGS84 whatever outSR names,
+    // so values meant for a projected outSR would round or simplify the degrees written; they are dropped.
+    private async Task<(int? GeometryPrecision, double? MaxAllowableOffset)> ResolveOutputGeometryRoundingAsync(
+        QueryParameters validatedParams,
+        string format,
+        CancellationToken cancellationToken)
+    {
+        var rounding = (validatedParams.GeometryPrecision, validatedParams.MaxAllowableOffset);
+        if (!string.Equals(format, "geojson", StringComparison.OrdinalIgnoreCase)
+            || !validatedParams.OutSrSpecified
+            || rounding is (null, null))
+        {
+            return rounding;
+        }
+
+        var requestedSrid = await _queryServices.ResolveSridAsync(validatedParams.OutSr, null, cancellationToken).ConfigureAwait(false);
+        return requestedSrid == SpatialReference.WGS84.Wkid ? rounding : (null, null);
+    }
+
     private async Task<(FeatureQuery? Query, int? OutputSrid, IResult? Error)> PrepareFeatureQueryAsync(
         HttpContext context,
         MetadataV2Object resource,
@@ -1541,13 +1562,10 @@ internal sealed partial class FeatureServerQueryHandler(
 
         if (requiresGeoJsonOutput)
         {
-            if (outputSrid.HasValue && outputSrid.Value != wgs84Srid)
-            {
-                return (null, null, StandardErrorHelpers.CreateBadRequest(context,
-                    "GeoJSON output only supports EPSG:4326 (WGS84)."));
-            }
-
-            outputSrid ??= wgs84Srid;
+            // RFC 7946 section 4 fixes GeoJSON coordinates to WGS84, so f=geojson answers in
+            // WGS84 whatever outSR asks for. GSR clients pair f=geojson with the service's own
+            // spatial reference (3857 on MapServer) and must still get features.
+            outputSrid = wgs84Srid;
         }
 
         var isCloudNativeFormat = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase)
@@ -2746,7 +2764,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // Compatibility parameters that ArcGIS clients routinely send by default
     // (gdbVersion, quantizationParameters, datumTransformation, unknown resultType)
     // are silently accepted to preserve interop; a fail-closed response here would
-    // break out-of-the-box connections from ArcGIS Pro and the JS API.
+    // break out-of-the-box connections from desktop and browser GSR clients.
     private static bool TryValidateUnsupportedParameters(QueryParameters queryParams, out string? errorMessage)
     {
         var unsupported = new List<string>();

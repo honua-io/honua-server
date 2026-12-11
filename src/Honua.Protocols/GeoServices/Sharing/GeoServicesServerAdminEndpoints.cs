@@ -16,13 +16,12 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 using Honua.Infrastructure.Validation;
 
 namespace Honua.Protocols.GeoServices.Sharing;
 
-// arcpy reads this admin resource without the workspace token, so an unauthenticated read is allowed and a hidden service is 404 rather than 403, publishing no more than the public service root already does.
+// The desktop client's scripting module reads this admin resource without the workspace token, so an unauthenticated read is allowed and a hidden service is 404 rather than 403, publishing no more than the public service root already does.
 public static class GeoServicesServerAdminEndpoints
 {
     private const string JsonContentType = "application/json";
@@ -38,7 +37,7 @@ public static class GeoServicesServerAdminEndpoints
             .WithDisplayName("ArcGIS Server Admin Service Resource")
             .WithName("GeoServicesServerAdminServiceResource")
             .WithSummary("Read-only ArcGIS Server Admin API service resource")
-            .WithDescription("Describes a published service the way the ArcGIS Server Admin API does (type, capabilities, extensions, branch-versioning availability); arcpy's branch-versioning tools validate a feature-service workspace through it.")
+            .WithDescription("Describes a published service the way the GSR admin API does (type, capabilities, extensions, branch-versioning availability); desktop GSR branch-versioning tools validate a feature-service workspace through it.")
             .WithTags("GeoServices Sharing")
             .AllowAnonymous()
             .Produces(StatusCodes.Status200OK, contentType: JsonContentType);
@@ -46,7 +45,7 @@ public static class GeoServicesServerAdminEndpoints
         endpoints.MapMethods(SitelessRouteTemplate, ["GET", "POST"], HandleServiceResourceAsync)
             .WithDisplayName("ArcGIS Server Admin Service Resource (siteless spelling)")
             .WithName("GeoServicesServerAdminServiceResourceSiteless")
-            .WithSummary("Read-only ArcGIS Server Admin API service resource, as ArcGIS Pro requests it from a connection without a site segment")
+            .WithSummary("Read-only GSR admin service resource, as desktop GSR clients request it from a connection without a site segment")
             .WithTags("GeoServices Sharing")
             .AllowAnonymous()
             .Produces(StatusCodes.Status200OK, contentType: JsonContentType);
@@ -83,14 +82,13 @@ public static class GeoServicesServerAdminEndpoints
         }
 
         // Deliberately NOT refusing an anonymous caller here. A client holding a portal
-        // token does not retry with token=. arcpy composes this request itself, so a
-        // token appended to the workspace URL never reaches it, and SignInToPortal does
-        // not help either - ArcGIS Pro attaches a portal session token only to servers
-        // the portal declares federated, and a stand-alone Honua site is not one. A
-        // single MakeWCSLayer call was recorded issuing GET
-        // /rest/admin/{service}.MapServer and taking the 401 as final, after a successful
-        // SignInToPortal. CreateVersion does the same and stops at "ERROR 000301: The
-        // workspace is of the wrong type".
+        // token does not retry with token=. The desktop client's scripting module composes this
+        // request itself, so a token appended to the workspace URL never reaches it, and a portal
+        // sign-in does not help either - the desktop client attaches a portal session token only
+        // to servers the portal declares federated, and a stand-alone Honua site is not one. A
+        // single WCS layer call was recorded issuing GET /rest/admin/{service}.MapServer and
+        // taking the 401 as final after a successful portal sign-in; version creation does the
+        // same and stops at "ERROR 000301: The workspace is of the wrong type".
         //
         // Nothing is widened by serving it. Visibility is still decided per principal,
         // twice and below: ProjectItem answers null for a service this caller cannot see
@@ -115,7 +113,7 @@ public static class GeoServicesServerAdminEndpoints
             context, service, snapshot, context.RequestAborted).ConfigureAwait(false);
         var versionManagement = FeatureServerEndpoints.IsVersionManagementAvailable(context, branchVersioning);
         var featureServer = protocols.Contains("FeatureServer");
-        var queryLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         var maxRecordCount = queryLimits.MaxRecordCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string? featureCapabilities = null;
         var allowGeometryUpdates = false;

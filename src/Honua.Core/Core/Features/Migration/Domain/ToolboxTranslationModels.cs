@@ -3,7 +3,7 @@
 
 namespace Honua.Core.Features.Migration.Domain;
 
-// The server checks the proposal against the process catalog and never parses toolbox source or emulates arcpy.
+// The server checks the proposal against the process catalog and never parses toolbox source or emulates the desktop client's scripting module.
 public sealed record ToolboxTranslationManifest
 {
     public string ArtifactKind { get; init; } = ToolboxTranslationArtifacts.ManifestKind;

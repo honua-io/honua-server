@@ -73,6 +73,23 @@ public sealed class FeatureServerAnalyticsHiddenFieldTests(FeatureServerAnalytic
 
     [IntegrationTest]
     [Operation(Operations.Query)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/generateRenderer")]
+    public async Task GenerateRenderer_WhereNamesHiddenField_Returns400()
+    {
+        using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["classificationDef"] = """{"type":"uniqueValueDef","uniqueValueFields":["name"]}""",
+            ["where"] = "category = 'a'",
+            ["f"] = "json",
+        });
+        using var response = await _fixture.Client.PostAsync($"{LayerPath}/generateRenderer", form);
+        var body = await response.Content.ReadAsStringAsync();
+        await response.AssertGeoServicesErrorAsync((int)HttpStatusCode.BadRequest);
+        body.Should().NotContain("uniqueValueInfos");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/generateRenderer")]
     public async Task GenerateRenderer_VisibleUniqueValueField_StillClassifies()
     {

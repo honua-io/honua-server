@@ -3,11 +3,15 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Import.Reports;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.Logging.Abstractions;
 using NetTopologySuite.Features;
 using NetTopologySuite.Geometries;
+using NSubstitute;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
@@ -70,5 +74,45 @@ public sealed partial class ImportTypedColumnTests
         command.CommandText = $"SELECT ST_Area(geometry) FROM \"{imported.Schema}\".\"{imported.Table}\"";
         var area = Convert.ToDouble(await command.ExecuteScalarAsync(), CultureInfo.InvariantCulture);
         area.Should().BeApproximately(116.0 / 7, 1e-6);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Import)]
+    public async Task ImportFileAsync_CsvRowsWithoutCoordinatesOrWithExtraValues_AreRejectedAndListed()
+    {
+        const string csv = "\uFEFF" + """
+            name,lat,lon,opened,visits
+            "Kapiolani, Park",21.27,-157.82,2020-01-05,1200
+            Ala Moana,21.29,-157.85,not-a-date,950
+            Blank coords,,,2019-03-01,10
+            Out of range,95.0,-157.8,2021-07-07,5
+            Typed wrong,21.31,-157.86,2018-02-02,many
+            Extra cols,21.32,-157.87,2017-01-01,7,unexpected
+            Kahala,21.27,-157.77,2016-06-06,300
+            """;
+        var store = Substitute.For<IImportReportStore>();
+        var recorder = new ImportReportRecorder(store, "report", NullLogger.Instance);
+
+        var imported = await TryImportAsync(new ImportSource("csv_messy", "messy.csv", Encoding.UTF8.GetBytes(csv)) { TargetSrid = 4326, RowRecorder = recorder });
+        await recorder.FlushAsync(CancellationToken.None);
+
+        imported.Result.Success.Should().BeTrue(imported.Result.ErrorMessage);
+        var rejected = store.ReceivedCalls()
+            .SelectMany(call => call.GetArguments().OfType<ImportReportRowBatch>())
+            .SelectMany(batch => batch.Rows)
+            .Where(row => row.IsRejected)
+            .ToList();
+        rejected.Select(row => (row.SourceRow, row.Category)).Should().Equal(
+            (2, ImportRowCategories.TypeMismatch),
+            (3, ImportRowCategories.MissingRequired),
+            (4, ImportRowCategories.CoordinateOutOfRange),
+            (5, ImportRowCategories.TypeMismatch),
+            (6, ImportRowCategories.UnreadableRow));
+        rejected[1].Reason.Should().Be("The row has no location: its lat and lon cells are empty.");
+        rejected[1].SourcePropertiesJson.Should().Contain("Blank coords");
+        rejected[4].Reason.Should().Be("The row has 6 values but the header has 5 columns, so its values cannot be matched to columns.");
+        rejected[4].SourcePropertiesJson.Should().Contain("Extra cols");
+        recorder.Rejected.Should().Be(5);
+        imported.Result.FeatureCount.Should().Be(2);
     }
 }

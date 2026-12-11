@@ -912,6 +912,12 @@ internal sealed class McpMapDraftOutput
     [JsonPropertyName("resourceUri")]
     public string ResourceUri { get; set; } = string.Empty;
 
+    [JsonPropertyName("draftId")]
+    public Guid? DraftId { get; set; }
+
+    [JsonPropertyName("generation")]
+    public long? Generation { get; set; }
+
     [JsonPropertyName("map")]
     public JsonElement? Map { get; set; }
 

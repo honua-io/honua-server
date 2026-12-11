@@ -660,7 +660,7 @@ internal sealed class QueryFormatter
             Type = geoServicesType,
             SqlType = GeoServicesSqlType(field),
             Alias = field.Alias ?? field.Title ?? field.Name,
-            // Esri clients (arcpy/.NET SDK) require a positive length on string fields;
+            // GSR clients (desktop scripting, .NET SDK) require a positive length on string fields;
             // a null length is mapped to 0 and breaks inserts. Fall back to the
             // Esri-conventional default when the column declares none.
             Length = isString ? GeoServicesFieldConventions.ResolveStringFieldLength(field.Length) : field.Length,
@@ -1480,7 +1480,7 @@ internal sealed class StreamingQueryFormatter
             // GeoServices has no array or object field type, so a column whose values are
             // complex is published as esriFieldTypeString and the value has to agree. The
             // default arm below writes complex values as raw JSON, which emits an array
-            // for a field the same response declares a string. ArcGIS Pro stops reading
+            // for a field the same response declares a string. Desktop GSR clients stop reading
             // the feature array at the first such row: a cursor over a layer whose first
             // nine rows are strings and whose tenth is an array returns nine rows, and one
             // whose first row is an array returns none - silently, with no error. See
