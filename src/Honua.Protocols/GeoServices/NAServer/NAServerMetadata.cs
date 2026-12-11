@@ -627,7 +627,7 @@ internal static class NAServerMetadata
         {
             ["name"] = FindRoutesTask,
             ["displayName"] = "Find Routes",
-            ["description"] = "Routes through stops in input order, reporting travel time in minutes. Other units and stop optimization are unsupported. This synchronous subset does not establish full arcpy.nax compatibility.",
+            ["description"] = "Routes through stops in input order, reporting travel time in minutes. Other units and stop optimization are unsupported. This synchronous subset does not establish full desktop network-analysis scripting compatibility.",
             ["category"] = "network-analysis",
             ["helpUrl"] = "",
             ["executionType"] = "esriExecutionTypeSynchronous",
