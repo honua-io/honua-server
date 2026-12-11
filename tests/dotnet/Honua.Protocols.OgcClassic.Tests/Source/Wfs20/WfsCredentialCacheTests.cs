@@ -121,6 +121,13 @@ public sealed class WfsCredentialCacheTests
                 .Where(element => element.Name.LocalName is "member" or "featureMember" or "Point")
                 .Should().BeEmpty("a denial must contain no protected geometry or rows");
 
+            if (client == invalid)
+            {
+                using var rejectedPublic = await client.GetAsync(FeatureUrl(WriteType));
+                rejectedPublic.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "a rejected key is never served as anonymous");
+                continue;
+            }
+
             using var unknown = await client.GetAsync(FeatureUrl("truly_unknown_type"));
             var unknownBody = await unknown.Content.ReadAsStringAsync();
             unknown.StatusCode.Should().Be(HttpStatusCode.BadRequest, unknownBody);

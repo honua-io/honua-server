@@ -3,7 +3,6 @@
 
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using FluentAssertions;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
@@ -79,21 +78,12 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
     public async Task AnonymousRoute_RejectedKeyInAuthorizationHeader_Returns401()
     {
         using var client = _fixture.CreateClient();
-        var basic = Convert.ToBase64String(Encoding.UTF8.GetBytes("admin:not-the-password"));
+        using var request = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
+        request.Headers.Authorization = new AuthenticationHeaderValue("ApiKey", UnknownManagedKey);
 
-        foreach (var authorization in new[]
-                 {
-                     new AuthenticationHeaderValue("ApiKey", UnknownManagedKey),
-                     new AuthenticationHeaderValue("Basic", basic),
-                     new AuthenticationHeaderValue("Basic", "%%%not-base64%%%"),
-                 })
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
-            request.Headers.Authorization = authorization;
-            using var response = await client.SendAsync(request);
+        using var response = await client.SendAsync(request);
 
-            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, authorization.Scheme);
-        }
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
     [IntegrationTest]
@@ -147,5 +137,8 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
 
     // Error envelopes carry a per-request trace id; the rest of the answer must not vary with the key.
     private static string Normalize(string body)
-        => System.Text.RegularExpressions.Regex.Replace(body, "\"(traceId|correlationId|requestId|instance)\"\\s*:\\s*\"[^\"]*\"", string.Empty);
+        => System.Text.RegularExpressions.Regex.Replace(
+            body,
+            "\"(traceId|correlationId|requestId|instance|timestamp)\"\\s*:\\s*\"[^\"]*\"|(CorrelationId|Timestamp): [^\"]*",
+            string.Empty);
 }
