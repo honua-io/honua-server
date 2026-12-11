@@ -1765,16 +1765,19 @@ internal static partial class FeatureServerEndpoints
         request.RollbackOnFailure = rollbackOnFailure;
         request.UseGlobalIds = useGlobalIds;
         request.ReturnEditMoment = returnEditMoment;
+        ReadFormTextOptions(values, request);
+        return TryParseUnsupportedEditControls(values, request, out error);
+    }
+
+    private static void ReadFormTextOptions(IReadOnlyDictionary<string, StringValues> values, ApplyEditsRequest request)
+    {
         request.F = GetValueString(values, "f");
         request.GdbVersion = GetValueString(values, "gdbVersion");
         request.InSr = GetValueString(values, "inSR");
-
         if (TryGetValue(values, "attachments", out var attachmentsRaw) && !IsEmptyEditPayload(attachmentsRaw.ToString()))
         {
             request.Attachments = [attachmentsRaw.ToString()];
         }
-
-        return TryParseUnsupportedEditControls(values, request, out error);
     }
 
     private static void ReadJsonTextOptions(JsonElement root, ApplyEditsRequest request)

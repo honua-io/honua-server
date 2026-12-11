@@ -23,7 +23,8 @@ internal static class GeoServicesFeatureResource
         HttpContext context)
     {
         var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var rejection = await ValidateRequestAsync(request.ServiceId, protocol, context, cancellationToken);
+        var call = new FeatureResourceCall(request, protocol, context);
+        var rejection = await ValidateRequestAsync(call, cancellationToken);
         if (rejection is not null)
         {
             return rejection;
@@ -36,7 +37,7 @@ internal static class GeoServicesFeatureResource
         scope.WithTag(HonuaTelemetry.Tags.ServiceId, request.ServiceId)
             .WithTag(HonuaTelemetry.Tags.Operation, "feature-resource");
 
-        var (feature, errorResult) = await QueryFeatureAsync(request, protocol, context, cancellationToken);
+        var (feature, errorResult) = await QueryFeatureAsync(call, cancellationToken);
         if (errorResult is not null)
         {
             return errorResult;
@@ -50,9 +51,9 @@ internal static class GeoServicesFeatureResource
             contentType: "application/json");
     }
 
-    private static async Task<IResult?> ValidateRequestAsync(
-        string serviceId, string protocol, HttpContext context, CancellationToken cancellationToken)
+    private static async Task<IResult?> ValidateRequestAsync(FeatureResourceCall call, CancellationToken cancellationToken)
     {
+        var context = call.Context;
         var format = context.Request.Query.TryGetValue("f", out var formatValues) ? formatValues.ToString() : null;
         if (!IsJsonFormat(format))
         {
@@ -61,13 +62,14 @@ internal static class GeoServicesFeatureResource
 
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var serviceResult = await ServiceResourceValidationHelpers.ValidateServiceV2Async(
-            resourceValidator, serviceId, protocol, context, cancellationToken: cancellationToken);
+            resourceValidator, call.Request.ServiceId, call.Protocol, context, cancellationToken: cancellationToken);
         return serviceResult.IsValid ? null : serviceResult.ErrorResult!;
     }
 
     private static async Task<(GeoServicesFeature? Feature, IResult? Error)> QueryFeatureAsync(
-        GeoServicesFeatureResourceRequest request, string protocol, HttpContext context, CancellationToken cancellationToken)
+        FeatureResourceCall call, CancellationToken cancellationToken)
     {
+        var (request, protocol, context) = call;
         if (!FeatureServerEndpoints.TryParseQueryParameters(
                 BuildObjectIdQuery(request.FeatureId, context.Request.Query), out var queryParams, out var parseError))
         {
@@ -124,3 +126,5 @@ internal static class GeoServicesFeatureResource
 }
 
 internal readonly record struct GeoServicesFeatureResourceRequest(string ServiceId, int LayerId, long FeatureId);
+
+internal readonly record struct FeatureResourceCall(GeoServicesFeatureResourceRequest Request, string Protocol, HttpContext Context);
