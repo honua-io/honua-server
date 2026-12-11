@@ -4,8 +4,9 @@
 Never use this destructive drill against a customer deployment. The caller owns the
 unique Compose project and bind-mounted output directory. All application writers and
 PostgreSQL are stopped before the physical backup, and no original volume survives.
-The servers' shared data-protection key ring is restored with the database, because the
-job records in it are sealed with that ring.
+The servers keep their data-protection key ring in PostgreSQL, sealed by managed wrapping
+keys that live outside the topology, so the database backup carries the ring the job
+records are sealed with. A server on process-local keys would refuse the restored database.
 """
 
 import argparse
@@ -15,7 +16,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-KEY_RING = "/tmp/honua/.aspnet/DataProtection-Keys"
+KEY_RING_PROVIDER = "Operations__SecretChannel__KeyRingProvider"
+SERVERS = ("server", "server-peer")
 
 
 def run(*args, **kwargs):
@@ -68,13 +70,14 @@ def recover(compose_file, project, object_root, backup_dir):
                 or Path(mounts[0]["Source"]).resolve() != object_root):
             raise ValueError("output directory must be the actual shared mount of every qualification host")
     database = shared_volume(compose, "/var/lib/postgresql/data", ("postgres",))
-    key_ring = shared_volume(compose, KEY_RING, ("server", "server-peer"))
-    for volume in (database, key_ring):
-        require_project_volume(volume, project)
+    require_project_volume(database, project)
     output_store = {"store": "gp-output", "volume": str(object_root), "type": "bind"}
-    inventory = [{"store": "postgres", "volume": database, "type": "volume"},
-                 {"store": "data-protection-keys", "volume": key_ring, "type": "volume"}, output_store]
-    helper = json.loads(run(*compose, "config", "--format", "json"))["services"]["postgres"]["image"]
+    inventory = [{"store": "postgres", "volume": database, "type": "volume"}, output_store]
+    services = json.loads(run(*compose, "config", "--format", "json"))["services"]
+    for host in SERVERS:
+        if not str((services[host].get("environment") or {}).get(KEY_RING_PROVIDER) or "").strip():
+            raise RuntimeError(f"{host} has no managed key ring, so restored jobs could not be read")
+    helper = services["postgres"]["image"]
 
     def mounted(item, *command, **kwargs):
         mount = f'type={item["type"]},src={item["volume"]},dst=/volume'
@@ -89,9 +92,6 @@ def recover(compose_file, project, object_root, backup_dir):
     run(*compose, "stop", "postgres")
     for item in inventory:
         item["files_before"] = file_inventory(item)
-        if item["store"] == "data-protection-keys" and not item["files_before"].strip():
-            # An unused ring means the servers keep their keys elsewhere, and restored jobs would not verify.
-            raise RuntimeError("data-protection-keys: the shared key ring holds no key")
         archive = mounted(item, "tar -C /volume -cpf - .")
         path = backup_dir / (item["store"] + ".tar")
         path.write_bytes(archive)
@@ -108,7 +108,6 @@ def recover(compose_file, project, object_root, backup_dir):
             raise RuntimeError(f'original {item["store"]} volume survived destruction')
     mounted(output_store, "find /volume -mindepth 1 -delete")
     destroyed = now()
-    # Creating the primary server also recreates the key-ring volume it shares with the peer.
     run(*compose, "create", "postgres", "server")
     for item in inventory:
         if mounted(item, "find /volume -mindepth 1 -print -quit").strip():
