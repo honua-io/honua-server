@@ -72,16 +72,14 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         IOptions<LimitsOptions>? limitsOptions = null,
         IOptions<RbacOptions>? rbacOptions = null,
         IOptions<DurableJobSubstrateOptions>? substrateOptions = null,
-        PackReleaseProcessCatalog? packCatalog = null,
         IOptionsMonitor<GpuPacksOptions>? gpuPacksOptions = null,
-        ILicenseEntitlementService? licenseService = null,
         IOptionsMonitor<ExecutionAdmissionOptions>? admissionOptions = null)
     {
         _rbacOptions = rbacOptions?.Value ?? new RbacOptions();
         _substrateOptions = substrateOptions?.Value ?? new DurableJobSubstrateOptions();
-        _packCatalog = packCatalog;
+        _packCatalog = customCodeGate.PackCatalog;
         _gpuPacksOptions = gpuPacksOptions;
-        _licenseService = licenseService;
+        _licenseService = customCodeGate.LicenseService;
         _admissionOptions = admissionOptions;
         _progressStore = progressStore;
         _cancellationNotifiers = cancellationNotifiers.ToArray();
@@ -163,7 +161,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 HostRuntime = hostRuntime ?? ProcessEnvironmentHostRuntime.Instance,
             },
             new CustomCodeJobSubmissionGate(
-                logger, scopedJobTokenIssuer, customCodeOptions, customCodeSignatureVerifier, releaseAdmission, workloadRegistry, customCodeArtifactStorage),
+                logger, scopedJobTokenIssuer, customCodeOptions, customCodeSignatureVerifier, releaseAdmission, workloadRegistry, customCodeArtifactStorage, null, licenseService),
             new GeoprocessingJobArtifactService(
                 logger,
                 executorOptions,
@@ -177,9 +175,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             limitsOptions,
             rbacOptions: null,
             substrateOptions: null,
-            packCatalog: null,
             gpuPacksOptions: gpuPacksOptions,
-            licenseService: licenseService,
             admissionOptions: admissionOptions)
     {
     }

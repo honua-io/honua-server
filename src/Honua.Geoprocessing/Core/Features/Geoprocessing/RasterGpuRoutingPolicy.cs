@@ -9,12 +9,6 @@ using Honua.Core.Features.Geoprocessing.Raster;
 
 namespace Honua.Geoprocessing;
 
-/// <summary>
-/// Server-owned routing policy resolving whether an asynchronous built-in raster or surface
-/// geoprocessing plan executes on <see cref="RuntimeProfiles.Native"/> (CPU GDAL worker) or
-/// escalates to <see cref="RuntimeProfiles.GpuPack"/> (<c>gpu-nvidia</c>).
-/// Interactive ImageServer requests never consult this policy and remain synchronous on CPU.
-/// </summary>
 internal static class RasterGpuRoutingPolicy
 {
     public const string ComputeTierParameterName = "computeTier";
@@ -36,11 +30,6 @@ internal static class RasterGpuRoutingPolicy
     public const string ReasonAutoPixelEscalation = "auto-pixel-escalation";
     public const string ReasonGpuConcurrencyFallbackNative = "gpu-concurrency-fallback-native";
 
-    /// <summary>
-    /// Built-in raster/surface processes that currently have an implemented, parity-verified
-    /// GPU kernel in <c>packs.gpu_raster_ops.tool:execute</c>. Routing never escalates
-    /// unimplemented operations to GPU.
-    /// </summary>
     public static readonly FrozenSet<string> ImplementedGpuRasterProcesses = new[]
     {
         "surface.hillshade",
@@ -48,9 +37,6 @@ internal static class RasterGpuRoutingPolicy
         "raster.zonal-statistics",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Tier 1 compute-heavy processes with 30-100x CUDA speedup and lower pixel break-even threshold.
-    /// </summary>
     public static readonly FrozenSet<string> Tier1ComputeHeavyProcesses = new[]
     {
         "surface.viewshed",
@@ -58,9 +44,6 @@ internal static class RasterGpuRoutingPolicy
         "raster.interpolate-kriging",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Tier 2 focal, map-algebra, and zonal processes with 10-40x CUDA speedup on large rasters.
-    /// </summary>
     public static readonly FrozenSet<string> Tier2FocalMathZonalProcesses = new[]
     {
         "surface.slope",
@@ -75,9 +58,6 @@ internal static class RasterGpuRoutingPolicy
         "raster.zonal-statistics",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Complete set of built-in raster and surface processes eligible for GPU acceleration.
-    /// </summary>
     public static readonly FrozenSet<string> GpuEligibleRasterProcesses =
         Tier1ComputeHeavyProcesses
             .Concat(Tier2FocalMathZonalProcesses)

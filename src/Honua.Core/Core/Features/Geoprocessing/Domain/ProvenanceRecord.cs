@@ -19,16 +19,12 @@ public sealed record ProvenanceRecord
 
     public IReadOnlyList<string> GeneratedArtifactIds { get; init; } = [];
 
-    /// <summary>Server-stamped SHA-256 digest of the active process release lock (never worker self-reported).</summary>
     public string? ReleaseLockDigest { get; init; }
 
-    /// <summary>Server-stamped container image digest pinned by the active release binding.</summary>
     public string? RuntimeImageDigest { get; init; }
 
-    /// <summary>Server-stamped model weights SHA-256 digest verified by the harness.</summary>
     public string? WeightsSha256 { get; init; }
 
-    /// <summary>Observed compute device string (for example <c>cuda:0 (NVIDIA A10G)</c>).</summary>
     public string? ComputeDevice { get; init; }
 }
 

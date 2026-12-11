@@ -14,10 +14,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-/// <summary>
-/// ADR-0033 (<c>eo-gpu</c> profile): pack-agnostic single-process async invocation tool
-/// (<c>honua_start_process</c>). Compute sizing is strictly release-governed (no <c>resourceHints</c>).
-/// </summary>
 internal sealed class StartProcessTool : IMcpProposingTool
 {
     public const string ToolName = "honua_start_process";

@@ -10,10 +10,6 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
-/// <summary>
-/// ADR-0033 (<c>eo-gpu</c> profile): read-only, bounded STAC scene discovery strictly constrained
-/// to operator-allowlisted HTTPS STAC hosts (<see cref="GpuPacksOptions.AllowedStacHosts"/>).
-/// </summary>
 internal sealed class SearchStacCatalogTool : IMcpTool
 {
     public const string ToolName = "honua_search_stac";

@@ -19,12 +19,6 @@ internal sealed record ActiveManagedPackRelease(
     GpReleaseManagedPack Pack,
     ProcessDefinition Definition);
 
-/// <summary>
-/// Projects active, release-pinned GPU packs (<c>ExecutionMode == "baked-pack"</c>) from
-/// <see cref="IGpProcessReleaseStore"/> into canonical <see cref="ProcessDefinition"/> entries
-/// when <see cref="GpuPacksOptions.Enabled"/> is true and the host holds the
-/// <see cref="FeatureCatalog.GpuGeoprocessingKey"/> entitlement.
-/// </summary>
 internal sealed class PackReleaseProcessCatalog(
     IGpProcessReleaseStore releaseStore,
     IOptionsMonitor<GpuPacksOptions> gpuPacksOptions,
@@ -140,10 +134,9 @@ internal sealed class PackReleaseProcessCatalog(
     {
         // Fast non-blocking path for in-memory stores whose tasks complete synchronously:
         // zero thread-pool blocking and immediate visibility for tests/activations.
-        var bindingsTask = releaseStore.ListBindingsAsync(CancellationToken.None);
-        if (bindingsTask.IsCompletedSuccessfully)
+        var bindingsPending = releaseStore.ListBindingsAsync(CancellationToken.None);
+        if (TryGetCompletedResult(bindingsPending, out var bindings))
         {
-            var bindings = bindingsTask.Result;
             if (bindings.Count == 0)
             {
                 _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
@@ -154,14 +147,13 @@ internal sealed class PackReleaseProcessCatalog(
             var allSync = true;
             foreach (var binding in bindings)
             {
-                var relTask = releaseStore.GetReleaseAsync(binding.LockDigest, CancellationToken.None);
-                if (!relTask.IsCompletedSuccessfully)
+                var releasePending = releaseStore.GetReleaseAsync(binding.LockDigest, CancellationToken.None);
+                if (!TryGetCompletedResult(releasePending, out var release))
                 {
                     allSync = false;
                     break;
                 }
 
-                var release = relTask.Result;
                 if (release?.Lock.ManagedPack is not { } pack
                     || !string.Equals(pack.ExecutionMode, GpReleaseManagedPack.BakedPackMode, StringComparison.Ordinal))
                 {
@@ -186,6 +178,18 @@ internal sealed class PackReleaseProcessCatalog(
         }
 
         return cached.Releases;
+    }
+
+    private static bool TryGetCompletedResult<T>(Task<T> completed, out T value)
+    {
+        if (completed.IsCompletedSuccessfully)
+        {
+            value = completed.Result;
+            return true;
+        }
+
+        value = default!;
+        return false;
     }
 
     private void TriggerBackgroundRefresh()
@@ -380,10 +384,6 @@ internal sealed class PackReleaseProcessCatalog(
     }
 }
 
-/// <summary>
-/// Merges immutable built-in catalog processes with active release-pinned GPU packs.
-/// Built-in process IDs always take precedence so a pack release can never shadow a built-in tool.
-/// </summary>
 internal sealed class CompositeProcessCatalog(
     BuiltInProcessCatalog builtIn,
     PackReleaseProcessCatalog packReleases) : IProcessCatalog

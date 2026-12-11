@@ -1,3 +1,9 @@
+---
+type: guide
+title: "Operating Managed GPU Geoprocessing Packs"
+description: "Day-2 operations runbook for release-pinned NVIDIA GeoAI GPU packs and built-in GPU raster/surface geoprocessing on AWS Batch Managed EC2 GPU compute."
+resource: "honua://capability/gp.gpu-packs"
+---
 # Operating Managed GPU Geoprocessing Packs
 
 This runbook covers day-2 operations for release-pinned NVIDIA GeoAI GPU packs (`RuntimeProfile = "gpu-nvidia"`) and GPU-accelerated built-in raster/surface geoprocessing (`surface.hillshade`, `surface.viewshed`, `raster.zonal-statistics`) on AWS Batch Managed EC2 GPU compute.

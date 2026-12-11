@@ -16,11 +16,6 @@ internal sealed record PackComputeEstimate(
     double EstimatedGpuMinutes,
     bool RequiresMcpConfirmation);
 
-/// <summary>
-/// Shared hard admission ceilings and deterministic tile/GPU-minute estimator for
-/// release-pinned GPU geoprocessing packs. Enforced identically across MCP,
-/// OGC API Processes, and GeoServices GPServer before admission or dispatch.
-/// </summary>
 internal static class PackAdmissionValidator
 {
     private const double EarthRadiusKm = 6371.0088;

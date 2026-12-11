@@ -1562,6 +1562,21 @@
       "capability": "process.geoprocessing"
     },
     {
+      "id": "get-api-geoprocessing-jobs-jobid-attempts-attempt-weights-artifactid",
+      "route": "/api/geoprocessing/jobs/{jobId}/attempts/{attempt}/weights/{artifactId}",
+      "method": "GET",
+      "family": "Geoprocessing Output Artifacts",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Geoprocessing.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Geoprocessing.CustomCodeArtifactEndpointsTests.DownloadWeights_RequiresBoundAttemptCredentialAndStreamsPinnedObject"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "geoprocessing-output-artifacts",
+      "maturity": "preview",
+      "capability": "process.geoprocessing"
+    },
+    {
       "id": "get-api-geoprocessing-jobs-jobid-custom-artifacts-name",
       "route": "/api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}",
       "method": "GET",

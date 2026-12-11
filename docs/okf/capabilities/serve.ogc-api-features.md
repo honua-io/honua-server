@@ -19,7 +19,7 @@ Read and query collections/items through OGC API - Features. Mutation is Communi
 | Status | ga |
 | Surface maturity | 20 implemented |
 | Registry entries | 20 |
-| Proving tests | 453 |
+| Proving tests | 462 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

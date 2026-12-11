@@ -9,11 +9,6 @@ public static class CustomCodeJobContract
 {
     public const string RuntimeProfile = "custom-code";
 
-    /// <summary>
-    /// Returns true for runtime profiles that execute via the hardened, credential-free
-    /// custom-code capability-redemption and artifact-broker lane (both git custom-code and
-    /// release-pinned managed GPU packs).
-    /// </summary>
     public static bool UsesBrokeredLane(string? runtimeProfile)
         => string.Equals(runtimeProfile, RuntimeProfile, StringComparison.Ordinal)
             || string.Equals(runtimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal);

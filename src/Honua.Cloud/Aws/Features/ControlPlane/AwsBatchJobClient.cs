@@ -22,11 +22,6 @@ internal sealed record AwsBatchJobSubmission
 {
     public bool RequireCredentialFreeCustomCode { get; init; }
 
-    /// <summary>
-    /// Server-derived isolation mode. Never inferred from caller-supplied <see cref="GpuCount"/>.
-    /// Defaults to <see cref="BatchIsolationMode.CredentialFreeFargate"/> when
-    /// <see cref="RequireCredentialFreeCustomCode"/> is true and unset.
-    /// </summary>
     public BatchIsolationMode IsolationMode { get; init; }
 
     public string? ExpectedCustomCodeImage { get; init; }

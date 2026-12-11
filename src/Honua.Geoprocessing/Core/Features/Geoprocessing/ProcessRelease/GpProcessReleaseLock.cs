@@ -39,10 +39,6 @@ public sealed record GpProcessReleaseLock
 
     public required string GeneratedAt { get; init; }
 
-    /// <summary>
-    /// Optional v2 extension for release-pinned baked GPU packs (<see cref="SchemaIdV2"/>).
-    /// Null on all v1 locks so canonical v1 SHA-256 digests remain byte-for-byte identical.
-    /// </summary>
     public GpReleaseManagedPack? ManagedPack { get; init; }
 
     public string Digest => Sha256Of(ToCanonicalJsonBytes());

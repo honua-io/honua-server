@@ -52,7 +52,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
     private const string JobDefArn = "arn:aws:batch:us-west-2:123456789012:job-definition/honua-gpu:1";
     private const string QueueArn = "arn:aws:batch:us-west-2:123456789012:job-queue/honua-gpu-queue";
 
-    [Fact]
+    [UnitTest]
     public async Task AwsBatchComputeBackend_GpuProfileWithoutOwnerScope_FailsClosedNeverDropsToIsolationNone()
     {
         var batchClient = Substitute.For<IAwsBatchJobClient>();
@@ -95,7 +95,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         await batchClient.DidNotReceiveWithAnyArgs().SubmitJobAsync(default!, default, default, default);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task AwsBatchComputeBackend_ManagedGpu_UsesRetryAttemptsOne_AndRevokesTokenOnValidationOr4xx()
     {
         AwsBatchJobSubmission? captured = null;
@@ -171,7 +171,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         await tokenIssuer.Received(1).RevokeAsync("tok-3", Arg.Any<CancellationToken>());
     }
 
-    [Fact]
+    [UnitTest]
     public void ValidateCredentialFreeGpuDefinition_HardensEnvCommandReadonlyRootFsAndAllowsNoSignRequest()
     {
         var validDef = CreateHardenedGpuJobDefinition();
@@ -216,7 +216,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         Assert.Throws<InvalidOperationException>(() => AwsSdkBatchJobClient.ValidateCredentialFreeGpuDefinition(badStacDef, [], 1));
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("models/clay/clay-v1.5.ckpt", true)]
     [InlineData("models/clay-v1.5.ckpt", true)]
     [InlineData("models/../secrets.txt", false)]
@@ -228,7 +228,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
     public void CustomCodeArtifactEndpoints_IsSafeWeightsObjectKey_EnforcesStrictModelsPrefix(string key, bool expected)
         => CustomCodeArtifactEndpoints.IsSafeWeightsObjectKey(key).Should().Be(expected);
 
-    [Fact]
+    [UnitTest]
     public void ResultPackageFactory_FiltersStaleRetryArtifacts_AvoidsStemCollisions_StampsComputeDevice_AndMatchesSlots()
     {
         var attempt1Stale = new CustomCodeArtifactDescriptor
@@ -302,7 +302,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         pkg.Provenance.ComputeDevice.Should().Be("gpu-cuda");
     }
 
-    [Fact]
+    [UnitTest]
     public void ResultPackageFactory_FailedJobWithSkippedJournalAndCommittedReceipt_DoesNotMisindex()
     {
         var journal = new CustomCodeArtifactDescriptor
@@ -350,7 +350,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         pkg.Artifacts[0].Label.Should().Be("partial");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SearchStacCatalogTool_EnforcesRedirectRefusal_4MiBCap_SelfHrefAllowlist_UpstreamCloudFilter_AndSubpathUrl()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
@@ -453,7 +453,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         await Assert.ThrowsAsync<GeoprocessingPreconditionFailedException>(() => tool.InvokeAsync(httpContext, args, CancellationToken.None));
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ExecutionAdmissionEvaluator_FailsClosedWhenOnlyGpuLimitsConfiguredAndStoreUnavailable()
     {
         var failingStore = Substitute.For<IExecutionJobStore>();
@@ -489,7 +489,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         decision.PolicyRef.Should().Contain("active-state-unavailable");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ReleaseLockV2_StrictValidation_AndPackCatalogNonWildfireRegistrationAndGpServerTaskPublication()
     {
         // Reject v1 lock containing managedPack
@@ -563,7 +563,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         tasks.Should().Contain("GpuRasterOps");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GeoprocessingJobTerminalCallback_RecordsTenantGpuComputeUsage()
     {
         var meter = new InMemoryTenantUsageMeter();
@@ -598,7 +598,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         snapshots[0].TotalGpuSeconds.Should().BeApproximately(42.0, 0.5);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task GeoprocessingJobService_EnforcesHeavyOperationConfirmation_WiresGpuCostWeight_AndRejectsGpuCountOnNonGpuJobs()
     {
         var store = new InMemoryGpProcessReleaseStore();
@@ -739,14 +739,12 @@ public sealed class ManagedGpuPackAuditRemediationTests
                 backends: [mockBackend],
                 admissionEvaluator: admissionEvaluator,
                 new GeoprocessApprovalServices(null, null, null)),
-            new CustomCodeJobSubmissionGate(logger, tokenIssuer, null, null, null, workloadRegistry, artifactStorage),
+            new CustomCodeJobSubmissionGate(logger, tokenIssuer, null, null, null, workloadRegistry, artifactStorage, packCatalog, license),
             new GeoprocessingJobArtifactService(logger, execOpts, compositeCatalog, null, null),
             logger,
             execOpts,
             jobStore: jobStore,
-            packCatalog: packCatalog,
             gpuPacksOptions: gpuOpts,
-            licenseService: license,
             admissionOptions: admissionOpts);
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "u1"), new Claim("tenant_id", "t1")], "TestAuth"));
@@ -817,7 +815,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
             }));
     }
 
-    [Fact]
+    [UnitTest]
     public async Task OgcJobResults_ForOgcSubmittedGpuPackJob_ReturnsAbsoluteHrefsAndAllDeclaredOutputs()
     {
         var scarArtifact = new CustomCodeArtifactDescriptor
@@ -899,7 +897,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
             .Should().Be("https://geo.honua.test/api/geoprocessing/jobs/ogc-gpu-1/custom-artifacts/burn_severity.tif?attempt=1");
     }
 
-    [Fact]
+    [UnitTest]
     public void McpSchemasAndViews_IncludeEoGpuOutputSchemasDryRunFieldsAndAnalyzeViewEntries()
     {
         McpToolOutputSchemas.DryRunOutputSchema.GetProperty("properties").TryGetProperty("estimatedTiles", out _).Should().BeTrue();
@@ -913,7 +911,7 @@ public sealed class ManagedGpuPackAuditRemediationTests
         McpWorkflowViewCatalog.Analyze.FindStageIndex(StartProcessTool.ToolName).Should().BeGreaterThanOrEqualTo(0);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task CapabilityRedemption_TransitionsQueuedToRunning_AndWeightsEndpointReturnsPresignedRedirectOrJson()
     {
         const string redemptionCode = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

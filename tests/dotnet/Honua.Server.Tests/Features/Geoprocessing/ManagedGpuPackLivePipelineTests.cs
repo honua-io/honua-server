@@ -31,6 +31,7 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Security;
 using Honua.Server.Tests.Features.OperationsToolset;
 using Honua.TestKit;
+using Honua.TestKit.Attributes;
 using Honua.TestKit.Extensions;
 using Honua.TestKit.Helpers;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,13 +42,6 @@ using Xunit.Abstractions;
 
 namespace Honua.Server.Tests.Features.Geoprocessing;
 
-/// <summary>
-/// Live end-to-end verification of a compact 1-tile Lahaina 2023 wildfire burn-impact scenario
-/// across all three Honua GP protocol surfaces (MCP, OGC API Processes, GeoServices GPServer),
-/// the real capability-redemption + weights + artifact broker HTTP endpoints, and the real Python
-/// <c>honua_customcode_harness</c> running in <c>CUSTOMCODE_SOURCE_MODE=baked</c> against
-/// live Element 84 Earth Search Sentinel-2 L2A COGs.
-/// </summary>
 [Trait("Category", "Live")]
 public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
 {
@@ -62,7 +56,7 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
     private const string LahainaAoiJson =
         """{"type":"Polygon","coordinates":[[[-156.685,20.872],[-156.675,20.872],[-156.675,20.882],[-156.685,20.882],[-156.685,20.872]]]}""";
 
-    [Fact]
+    [ExternalServiceTest]
     public async Task LahainaWildfireScenario_ExecutesEndToEnd_AcrossMcpOgcGpServerAndBakedHarness()
     {
         var repoRoot = Path.GetFullPath(Path.Join(AppContext.BaseDirectory, "../../../../../.."));
@@ -677,10 +671,6 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
         return storage;
     }
 
-    /// <summary>
-    /// Minimal loopback HTTP reverse proxy forwarding real TCP requests from the external Python
-    /// harness subprocess into <see cref="WebAppFixture"/>'s in-process TestServer.
-    /// </summary>
     private sealed class LoopbackTestServerProxy : IAsyncDisposable
     {
         private readonly HttpListener _listener;

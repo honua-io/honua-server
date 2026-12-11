@@ -32,7 +32,7 @@ public sealed class ManagedGpuPackTests
     private const string ValidImage = "123456789012.dkr.ecr.us-west-2.amazonaws.com/honua-worker-nvidia-geoai@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string LahainaAoi = "[-156.70, 20.85, -156.65, 20.91]";
 
-    [Fact]
+    [UnitTest]
     public void ReleaseLockV2_RoundTripsManagedPackMetadataAndCanonicalDigest()
     {
         var original = CreateValidV2Lock();
@@ -49,7 +49,7 @@ public sealed class ManagedGpuPackTests
         parsed.Digest.Should().Be(original.Digest);
     }
 
-    [Fact]
+    [UnitTest]
     public void PackAdmissionValidator_AcceptsBoundedLahainaInputsAndReturnsEstimate()
     {
         var pack = CreateValidV2Lock().ManagedPack!;
@@ -72,7 +72,7 @@ public sealed class ManagedGpuPackTests
         estimate.EstimatedGpuMinutes.Should().BeGreaterThan(0);
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("gp.resource.gpu_count", "8")]
     [InlineData("gp.resource.timeout_seconds", "86400")]
     [InlineData("batch.vcpus", "64")]
@@ -97,7 +97,7 @@ public sealed class ManagedGpuPackTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*release lock*");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("http://earth-search.aws.element84.com/v1/items/1")]
     [InlineData("https://169.254.169.254/latest/meta-data/")]
     [InlineData("https://127.0.0.1/internal")]
@@ -121,7 +121,7 @@ public sealed class ManagedGpuPackTests
         act.Should().Throw<GeoprocessingValidationException>();
     }
 
-    [Fact]
+    [UnitTest]
     public void PackAdmissionValidator_RejectsOversizedAoi()
     {
         var pack = CreateValidV2Lock().ManagedPack!;
@@ -141,7 +141,7 @@ public sealed class ManagedGpuPackTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*ceiling*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task ExecutionAdmissionEvaluator_EnforcesPerPartitionGpuConcurrencyLimit()
     {
         var activeGpuJob = new ExecutionJobRecord
@@ -199,7 +199,7 @@ public sealed class ManagedGpuPackTests
         decision.PolicyRef.Should().Be("concurrency:gpu:per-partition");
     }
 
-    [Fact]
+    [UnitTest]
     public void ValidateCredentialFreeGpuDefinition_AcceptsHardenedEc2Definition()
     {
         var def = CreateHardenedGpuJobDefinition();
@@ -211,7 +211,7 @@ public sealed class ManagedGpuPackTests
         act.Should().NotThrow();
     }
 
-    [Fact]
+    [UnitTest]
     public void ValidateCredentialFreeGpuDefinition_RejectsEscapeRoutesAndSecretOverrides()
     {
         var withJobRole = CreateHardenedGpuJobDefinition();
@@ -248,7 +248,7 @@ public sealed class ManagedGpuPackTests
                 1));
     }
 
-    [Fact]
+    [UnitTest]
     public void ResultPackageFactory_ProjectsCustomArtifactsAndStampsServerProvenance()
     {
         var scarArtifact = new CustomCodeArtifactDescriptor
@@ -316,7 +316,7 @@ public sealed class ManagedGpuPackTests
         pkg.Provenance.WeightsSha256.Should().Be(ValidDigest);
     }
 
-    [Fact]
+    [UnitTest]
     public void OperatingSkillsResource_EmbedsWildfireBurnImpactSkill()
     {
         const string expectedUri = "skill://honua-wildfire-burn-impact/SKILL.md";

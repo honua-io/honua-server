@@ -34,7 +34,7 @@ public sealed class RasterGpuRoutingTests
 {
     private const string StubBase64 = "ZmFrZS1yYXN0ZXI=";
 
-    [Theory]
+    [UnitTheory]
     [InlineData("surface.viewshed")]
     [InlineData("raster.interpolate-idw")]
     [InlineData("raster.interpolate-kriging")]
@@ -66,7 +66,7 @@ public sealed class RasterGpuRoutingTests
         usedFallback.Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_Tier1Viewshed_AutoEscalatesAt12MPixels_AndStaysNativeAt1MPixels()
     {
         var options = CreateRasterGpuEnabledOptions();
@@ -84,7 +84,7 @@ public sealed class RasterGpuRoutingTests
         smallDecision.UsedGpuFallback.Should().BeFalse();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("surface.hillshade")]
     [InlineData("raster.zonal-statistics")]
     public void Evaluate_Tier2FocalAndZonal_AutoEscalatesAt120MPixels_AndStaysNativeAt20MPixels(string processId)
@@ -104,7 +104,7 @@ public sealed class RasterGpuRoutingTests
         mediumDecision.UsedGpuFallback.Should().BeFalse();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("raster.clip")]
     [InlineData("surface.contour")]
     public void Evaluate_NonEligibleProcess_RefusesGpuComputeTier_AndKeepsAutoOnNative(string processId)
@@ -122,7 +122,7 @@ public sealed class RasterGpuRoutingTests
         autoDecision.UsedGpuFallback.Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_UnentitledTenant_RefusesGpuTier_AndKeepsAutoOnNative()
     {
         var options = CreateRasterGpuEnabledOptions();
@@ -138,7 +138,7 @@ public sealed class RasterGpuRoutingTests
         autoDecision.UsedGpuFallback.Should().BeFalse();
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("ultra")]
     [InlineData("nvidia-a100")]
     [InlineData("gpu-8x")]
@@ -151,7 +151,7 @@ public sealed class RasterGpuRoutingTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*Invalid computeTier*");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("resourceHints", "{\"gpu\":4}")]
     [InlineData("gpuCount", "4")]
     [InlineData("timeoutSeconds", "86400")]
@@ -186,7 +186,7 @@ public sealed class RasterGpuRoutingTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*computeTier*");
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("auto")]
     [InlineData("gpu")]
     public void Evaluate_WhenGpuBusyAndFallbackEnabled_FallsBackToNativeWithConcurrencyReason(string computeTier)
@@ -201,7 +201,7 @@ public sealed class RasterGpuRoutingTests
         decision.UsedGpuFallback.Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_ExplicitCpuTier_StaysOnNativeEvenForLargeRaster()
     {
         var options = CreateRasterGpuEnabledOptions();
@@ -214,7 +214,7 @@ public sealed class RasterGpuRoutingTests
         decision.UsedGpuFallback.Should().BeFalse();
     }
 
-    [Fact]
+    [UnitTest]
     public void BuiltInProcessCatalog_ExposesBoundedComputeTierOnlyOnEligibleRasterProcesses()
     {
         var catalog = new BuiltInProcessCatalog();
@@ -238,7 +238,7 @@ public sealed class RasterGpuRoutingTests
         }
     }
 
-    [Fact]
+    [UnitTest]
     public void DryRunPlan_PopulatesSelectedRuntimeAndRoutingReason()
     {
         var gpuOptions = CreateRasterGpuEnabledOptions();
@@ -296,7 +296,7 @@ public sealed class RasterGpuRoutingTests
         cpuDryRun.RoutingReason.Should().Be(RasterGpuRoutingPolicy.ReasonBelowPixelThreshold);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task DryRunPlanTool_SurfacesSelectedRuntimeAndRoutingReasonInMcpJson()
     {
         var gpuOptions = CreateRasterGpuEnabledOptions();
@@ -335,7 +335,7 @@ public sealed class RasterGpuRoutingTests
         structured.GetProperty("routingReason").GetString().Should().Be(RasterGpuRoutingPolicy.ReasonCallerGpuTier);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SubmitJobAsync_StampsRoutingMetadata_AndFallsBackToNativeWhenGpuSlotBusy()
     {
         // 1. Default flag-off keeps existing native CPU behavior and stamps routing metadata.
@@ -453,7 +453,7 @@ public sealed class RasterGpuRoutingTests
         fallbackJob.Spec.Parameters.Should().NotContainKey("env.CUSTOMCODE_ENTRYPOINT");
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_ColdSpotDefaults_KeepSmallRastersOnNativeAndEscalateAtEmpiricalBreakEven()
     {
         var coldSpotOptions = new GpuPacksOptions
@@ -483,7 +483,7 @@ public sealed class RasterGpuRoutingTests
             .Should().Be((RuntimeProfiles.GpuPack, RasterGpuRoutingPolicy.ReasonAutoPixelEscalation, false));
     }
 
-    [Theory]
+    [UnitTheory]
     [InlineData("surface.slope")]
     [InlineData("raster.interpolate-idw")]
     [InlineData("raster.map-algebra")]
@@ -499,7 +499,7 @@ public sealed class RasterGpuRoutingTests
         act.Should().Throw<GeoprocessingValidationException>().WithMessage("*implemented GPU raster kernel*");
     }
 
-    [Fact]
+    [UnitTest]
     public void Evaluate_FinOpsGuards_BlockTinyRasterGpuTierAndUntrustedPixelHints()
     {
         var options = CreateRasterGpuEnabledOptions();
@@ -531,7 +531,7 @@ public sealed class RasterGpuRoutingTests
         RasterGpuRoutingPolicy.EstimatePixelCount(spoofedStep).Should().Be(0);
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SubmitJobAsync_BuiltInRasterGpuEscalation_BridgesToBakedGpuRasterOpsWithOwnerScopeAndClampedTimeout()
     {
         var options = CreateRasterGpuEnabledOptions();

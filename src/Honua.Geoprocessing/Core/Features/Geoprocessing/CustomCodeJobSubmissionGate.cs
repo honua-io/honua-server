@@ -7,6 +7,7 @@ using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Geoprocessing.CustomCode;
 using Honua.Geoprocessing.ProcessRelease;
 using Microsoft.Extensions.Options;
@@ -22,6 +23,12 @@ internal sealed class CustomCodeJobSubmissionGate
     private readonly GpProcessReleaseAdmission? _releaseAdmission;
     private readonly IExecutionJobDefinitionRegistry? _workloads;
     private readonly ICloudFileStorage? _artifactStorage;
+    private readonly PackReleaseProcessCatalog? _packCatalog;
+    private readonly ILicenseEntitlementService? _licenseService;
+
+    internal PackReleaseProcessCatalog? PackCatalog => _packCatalog;
+
+    internal ILicenseEntitlementService? LicenseService => _licenseService;
 
     public CustomCodeJobSubmissionGate(
         ILogger<GeoprocessingJobService> logger,
@@ -30,7 +37,9 @@ internal sealed class CustomCodeJobSubmissionGate
         ICustomCodeCommitSignatureVerifier? customCodeSignatureVerifier = null,
         GpProcessReleaseAdmission? releaseAdmission = null,
         IExecutionJobDefinitionRegistry? workloads = null,
-        ICloudFileStorage? artifactStorage = null)
+        ICloudFileStorage? artifactStorage = null,
+        PackReleaseProcessCatalog? packCatalog = null,
+        ILicenseEntitlementService? licenseService = null)
     {
         _logger = logger;
         _artifactStorage = artifactStorage;
@@ -38,6 +47,8 @@ internal sealed class CustomCodeJobSubmissionGate
         _workloads = workloads;
         _scopedJobTokenIssuer = scopedJobTokenIssuer;
         _customCodeOptions = customCodeOptions;
+        _packCatalog = packCatalog;
+        _licenseService = licenseService;
         _coordinator = scopedJobTokenIssuer is null
             ? null
             : new CustomCodeSubmitCoordinator(scopedJobTokenIssuer, customCodeSignatureVerifier);
@@ -122,13 +133,6 @@ internal sealed class CustomCodeJobSubmissionGate
         }
     }
 
-    /// <summary>
-    /// Server-side bridge for release-pinned GPU packs (<c>ExecutionMode == "baked-pack"</c>).
-    /// Unlike arbitrary custom-code submissions, managed GPU packs are catalog processes authorized
-    /// by <c>Process.Execute</c> + Pro/Enterprise entitlement + <see cref="PackAdmissionValidator"/>,
-    /// yet still receive the full credential-free capability redemption, artifact broker, and
-    /// pinned-digest AWS Batch workload binding.
-    /// </summary>
     public async Task<(CustomCodeOwnerScope OwnerScope, ExecutionJobDefinition Workload)> PrepareManagedPackAsync(
         string jobId,
         System.Security.Claims.ClaimsPrincipal principal,
@@ -192,7 +196,9 @@ internal sealed class CustomCodeJobSubmissionGate
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.EntrypointEnvName)] = activePack.Release.Lock.Process.Entrypoint;
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = $"s3://honua-broker/{jobId}";
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.ParamsJsonEnvName)] =
-            System.Text.Json.JsonSerializer.Serialize(stepInputs);
+            System.Text.Json.JsonSerializer.Serialize(
+                stepInputs,
+                CustomCodeScopeJsonContext.Default.IReadOnlyDictionaryStringString);
         if (gpuOptions.AllowedStacHosts.Length > 0)
         {
             specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.AllowedStacHostsEnvName)] =
@@ -217,12 +223,6 @@ internal sealed class CustomCodeJobSubmissionGate
         return (ownerScope, workload);
     }
 
-    /// <summary>
-    /// Server-side bridge for built-in <c>surface.*</c>/<c>raster.*</c> jobs escalated by
-    /// <see cref="RasterGpuRoutingPolicy"/> into the baked <c>packs.gpu_raster_ops.tool:execute</c>
-    /// lane. Guarantees a non-null <see cref="CustomCodeOwnerScope"/>, <c>CredentialFreeManagedGpu</c>
-    /// isolation, pinned <c>@sha256:</c> GPU worker image, and mapped <c>CUSTOMCODE_PARAMS_JSON</c>.
-    /// </summary>
     public async Task<(CustomCodeOwnerScope OwnerScope, ExecutionJobDefinition Workload, Dictionary<string, string> StampedParams)>
         PrepareBuiltInRasterGpuAsync(
             string jobId,
@@ -294,7 +294,9 @@ internal sealed class CustomCodeJobSubmissionGate
         }
 
         stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.ParamsJsonEnvName)] =
-            System.Text.Json.JsonSerializer.Serialize(mappedParams);
+            System.Text.Json.JsonSerializer.Serialize(
+                mappedParams,
+                CustomCodeScopeJsonContext.Default.DictionaryStringString);
 
         if (gpuOptions.AllowedStacHosts.Length > 0)
         {
