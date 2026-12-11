@@ -52,7 +52,7 @@ internal static class GeoservicesCatalogEndpoints
 
     public static IEndpointRouteBuilder MapGeoservicesCatalogEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        // ArcGIS Server answers the site root, the /rest prefix, and the /arcgis web-adaptor
+        // the reference GSR server answers the site root, the /rest prefix, and the /arcgis web-adaptor
         // prefix by redirecting to the services directory. The desktop client's WCS layer probe is a
         // HEAD / that 404s when those paths are absent.
         // HEAD is rewritten to GET before matching, so a GET mapping also answers that HEAD probe.
@@ -71,8 +71,8 @@ internal static class GeoservicesCatalogEndpoints
                 .Produces(StatusCodes.Status302Found);
         }
 
-        // Both roots answer GET or POST. Esri clients POST to /rest/info and /rest/services
-        // during connection and token negotiation, and the Esri REST contract is that a
+        // Both roots answer GET or POST. GSR clients POST to /rest/info and /rest/services
+        // during connection and token negotiation, and the GSR REST contract is that a
         // resource accepts either verb; a GET-only mapping answered those POSTs with a 404
         // envelope for a resource that plainly exists.
         endpoints.Map("/rest/services", HandleGetServicesDirectory)
@@ -863,7 +863,7 @@ internal static class GeoservicesCatalogEndpoints
         }
 
         // A graph can contain more than one publication/service record that projects to
-        // the same Esri directory name and type. ArcGIS clients treat the directory key as
+        // the same GSR directory name and type. GSR clients treat the directory key as
         // (name,type); returning duplicates makes authenticated discovery ambiguous and can
         // cause SDKs to open the same service twice.
         entries = DeduplicateServiceDirectoryEntries(entries);
@@ -1192,7 +1192,7 @@ internal static class GeoservicesCatalogEndpoints
             .ToList();
     }
 
-    // Non-Esri protocols return no directory type because OGC API Features, STAC, and the other protocols have their own catalogs.
+    // Non-GSR protocols return no directory type because OGC API Features, STAC, and the other protocols have their own catalogs.
     private static bool TryMapServiceType(string? primaryProtocol, out string directoryType)
     {
         switch (primaryProtocol)
@@ -1213,7 +1213,7 @@ internal static class GeoservicesCatalogEndpoints
                 directoryType = "VectorTileServer";
                 return true;
             case SceneServerProtocolName:
-                // Esri I3S SceneServer. Hosted scenes are not part of the
+                // GSR I3S SceneServer. Hosted scenes are not part of the
                 // MetadataV2 graph (they live in the scene registry), so this
                 // case is only reachable if a future graph-backed scene producer
                 // sets SceneServer as its primary protocol; the scene-registry

@@ -53,7 +53,7 @@ public sealed class FederationQueryPlannerTests
     }
 
     [UnitTest]
-    public void ResolveCapabilities_EsriRest_RefinesExactSpatialAndTemporalLocally()
+    public void ResolveCapabilities_GsrRest_RefinesExactSpatialAndTemporalLocally()
     {
         var caps = _planner.ResolveCapabilities(FederatedSourceKind.EsriRest);
 
@@ -88,7 +88,7 @@ public sealed class FederationQueryPlannerTests
     }
 
     [UnitTest]
-    public void Plan_EsriRest_ExactSpatialRelationship_RefinedLocally()
+    public void Plan_GsrRest_ExactSpatialRelationship_RefinedLocally()
     {
         var query = FeatureQuery.WithSpatialFilter(new SpatialFilter
         {
@@ -104,7 +104,7 @@ public sealed class FederationQueryPlannerTests
     }
 
     [UnitTest]
-    public void Plan_EsriRest_EnvelopeIntersects_PushesDown()
+    public void Plan_GsrRest_EnvelopeIntersects_PushesDown()
     {
         var query = FeatureQuery.WithSpatialFilter(new SpatialFilter
         {
@@ -120,7 +120,7 @@ public sealed class FederationQueryPlannerTests
     }
 
     [UnitTest]
-    public void Plan_EsriRest_TemporalFilter_RefinedLocally()
+    public void Plan_GsrRest_TemporalFilter_RefinedLocally()
     {
         var query = new FeatureQuery
         {

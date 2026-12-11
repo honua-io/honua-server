@@ -9,7 +9,7 @@ public static partial class EndpointRegistry
     // initializer; this keeps `All` independent of cross-file static-init order.
     private static IReadOnlyList<EndpointDefinition> GpServerEndpoints =>
     [
-        // ArcGIS SOAP toolbox discovery over the canonical process catalog.
+        // GSR SOAP toolbox discovery over the canonical process catalog.
         new("POST", "/services/{serviceId}/GPServer"),
 
         // GPServer generic adapter, including sync execute

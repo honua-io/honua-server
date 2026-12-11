@@ -258,7 +258,7 @@ public sealed class GeoservicesImportCatalogReconciliationTests(PostgresFixture 
         });
     }
 
-    // Minimal faithful ArcGIS FeatureServer mock: a point layer in WKID 4326 with an OBJECTID, a
+    // Minimal faithful GSR FeatureServer mock: a point layer in WKID 4326 with an OBJECTID, a
     // string attribute, and a small coded-value domain. No subtypes, no attachments — everything the
     // catalog reconciler probes (fields, types, geometry, SRID, identifier, domain) maps cleanly.
     private sealed class FaithfulFeatureServerHandler(bool reprojected = false, bool displaced = false) : HttpMessageHandler

@@ -107,8 +107,8 @@ public class ImageServerBasicTests : IClassFixture<WebAppFixture>
             var content = await response.Content.ReadAsStringAsync();
             var json = JsonDocument.Parse(content);
 
-            // Verify basic Esri ImageServer service info structure. Honua does not advertise an
-            // ArcGIS Server version (see NoGeoServicesServerVersionTests).
+            // Verify basic GSR ImageServer service info structure. Honua does not advertise an
+            // the reference GSR server version (see NoGeoServicesServerVersionTests).
             json.RootElement.TryGetProperty("currentVersion", out _).Should().BeFalse();
             json.RootElement.TryGetProperty("serviceDescription", out _).Should().BeTrue();
             json.RootElement.TryGetProperty("capabilities", out _).Should().BeTrue();

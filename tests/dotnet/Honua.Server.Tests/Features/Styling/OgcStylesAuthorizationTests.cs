@@ -17,7 +17,7 @@ namespace Honua.Server.Tests.Features.Styling;
 public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
 {
     private const string AdminPassword = "ogc-styles-auth-test-key";
-    private const string MapboxStyleMediaType = "application/vnd.mapbox.style+json";
+    private const string GlStyleMediaType = "application/vnd.mapbox.style+json";
     private const long MaxUploadBytes = 2048;
 
     private readonly WebAppFixture _fixture;
@@ -51,7 +51,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
     [Endpoint("PUT /ogc/styles/{styleId}")]
     public async Task PutStyle_WithoutApiKey_Returns401()
     {
-        using var content = new StringContent("{}", Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent("{}", Encoding.UTF8, GlStyleMediaType);
         var response = await _anonymousClient.PutAsync("/ogc/styles/any-style", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -65,7 +65,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
     {
         var client = _fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", "not-the-admin-key"));
 
-        using var content = new StringContent("{}", Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent("{}", Encoding.UTF8, GlStyleMediaType);
         var response = await client.PutAsync("/ogc/styles/any-style", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -77,7 +77,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
     [SecurityTest]
     public async Task PostStyle_WithoutApiKey_Returns401()
     {
-        using var content = new StringContent("{}", Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent("{}", Encoding.UTF8, GlStyleMediaType);
         var response = await _anonymousClient.PostAsync("/ogc/styles", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
@@ -128,7 +128,7 @@ public sealed class OgcStylesAuthorizationTests : IAsyncLifetime
 
         var padding = new string('a', (int)MaxUploadBytes * 2);
         var oversized = $"{{\"version\":8,\"comment\":\"{padding}\",\"layers\":[]}}";
-        using var content = new StringContent(oversized, Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(oversized, Encoding.UTF8, GlStyleMediaType);
         var response = await client.PostAsync("/ogc/styles", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);

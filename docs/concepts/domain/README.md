@@ -62,7 +62,7 @@ The [data-model narrative](../data-model.md) follows these same relationships.
 
 ## Coming from another system
 
-Moving from another system? Use [Coming from ArcGIS](coming-from-arcgis.md) or [Coming from GeoServer](coming-from-geoserver.md) to map familiar terms to these definitions.
+Moving from another system? Use [Coming from GSR](coming-from-arcgis.md) or [Coming from GeoServer](coming-from-geoserver.md) to map familiar terms to these definitions.
 
 ## Implementation transition
 

@@ -25,7 +25,7 @@ internal static partial class I3sSceneServerEndpoints
     private const string I3sContentType = "application/json";
     private const string I3sEntitlement = "serve.i3s-scene";
 
-    // The I3S spec leaves the geometry buffer media type unspecified, so the server sends application/octet-stream the way ArcGIS does.
+    // The I3S spec leaves the geometry buffer media type unspecified, so the server sends application/octet-stream the way GSR does.
     private const string I3sGeometryContentType = "application/octet-stream";
 
     private const string I3sAttributeContentType = "application/octet-stream";
@@ -35,9 +35,9 @@ internal static partial class I3sSceneServerEndpoints
         ArgumentNullException.ThrowIfNull(endpoints);
 
         // Canonical GeoServices REST path: a registered Enterprise scene
-        // is discoverable as an Esri SceneServer under /rest/services/{id}, the
+        // is discoverable as a GSR SceneServer under /rest/services/{id}, the
         // same addressing every other GeoServices service type uses, so the
-        // catalog and ArcGIS clients resolve it without a bespoke route.
+        // catalog and GSR clients resolve it without a bespoke route.
         endpoints.MapGet(
                 "/rest/services/{sceneId}/SceneServer",
                 HandleGetService)
@@ -88,7 +88,7 @@ internal static partial class I3sSceneServerEndpoints
             .Produces(StatusCodes.Status404NotFound)
             .Produces(StatusCodes.Status500InternalServerError);
 
-        // I3S per-field statistics: an ArcGIS client reads the field
+        // I3S per-field statistics: a GSR client reads the field
         // statistics summary to drive identify, classification, and renderer
         // ranges. Served from the layer's attributeStorageInfo + tileset stats.
         endpoints.MapGet(
@@ -210,7 +210,7 @@ internal static partial class I3sSceneServerEndpoints
 
     private static void MapNodeGeometryEndpoints(IEndpointRouteBuilder endpoints)
     {
-        // The I3S Default PerAttributeArray buffer an ArcGIS SceneLayer client draws,
+        // The I3S Default PerAttributeArray buffer a GSR SceneLayer client draws,
         // mapped at both the GeoServices path and the legacy /scenes alias.
         endpoints.MapGet(
                 "/rest/services/{sceneId}/SceneServer/layers/{layerId:int}/nodes/{nodeId:int}/geometries/{geometryId:int}",
@@ -279,7 +279,7 @@ internal static partial class I3sSceneServerEndpoints
 
     private static void MapNodeAttributeEndpoints(IEndpointRouteBuilder endpoints)
     {
-        // The per-field attribute file an ArcGIS client reads for identify. The OBJECTID
+        // The per-field attribute file a GSR client reads for identify. The OBJECTID
         // field is materialised from the served node geometry so attribute order matches
         // geometry order; persisted batch and structural metadata supply scalar fields.
         endpoints.MapGet(

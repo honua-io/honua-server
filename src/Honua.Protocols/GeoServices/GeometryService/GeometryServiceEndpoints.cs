@@ -24,14 +24,14 @@ internal static class GeometryServiceEndpoints
         // One admission bound for the whole group, so a route added here is covered too.
         geometryGroup.AddEndpointFilter(GeometryServiceAdmission.FilterAsync);
 
-        // Esri REST clients probe the GeometryServer root for the service description
+        // GSR REST clients probe the GeometryServer root for the service description
         // and capabilities before invoking operations.
         geometryGroup.MapGet(GeometryRoutePrefix, HandleServiceInfo)
             .WithDisplayName("Geometry Service Info")
             .WithName("GeometryServiceInfo")
             .WithTags("GeometryService");
 
-        // Esri clients hydrate the GeometryServer descriptor by POSTing
+        // GSR clients hydrate the GeometryServer descriptor by POSTing
         // {"f":"json"}; mirror the GET root so discovery succeeds. Anonymous by
         // design like the other GeometryServer POST companions in this file.
         geometryGroup.MapPost(GeometryRoutePrefix, HandleServiceInfo)
@@ -301,12 +301,12 @@ internal static class GeometryServiceEndpoints
         return endpoints;
     }
 
-    // Minimal ArcGIS REST service descriptor for GeometryServer. The schema matches
+    // Minimal GeoServices REST service descriptor for GeometryServer. The schema matches
     // the documented GSR response so probing clients (desktop, browser) can complete
     // their discovery handshake before invoking buffer/simplify/etc.
     private const string GeometryServerInfoJson =
-        // No ArcGIS Server version (currentVersion) is advertised — Honua does not impersonate
-        // a specific ArcGIS Server release (guarded by NoGeoServicesServerVersionTests).
+        // No the reference GSR server version (currentVersion) is advertised — Honua does not impersonate
+        // a specific the reference GSR server release (guarded by NoGeoServicesServerVersionTests).
         "{\"serviceDescription\":\"Honua Geometry Service — buffer, simplify, project, intersect, union, clip, difference, areasAndLengths, lengths, distance, relation, densify, convexHull, generalize, labelPoints, cut, trimExtend, offset, autoComplete, reshape, findTransformations, toGeoCoordinateString, fromGeoCoordinateString.\","
         + "\"maxBufferCount\":1000,"
         + "\"maxSimplifyCount\":1000,"

@@ -184,7 +184,7 @@ internal sealed partial class GeoservicesImportService
             return false;
         }
 
-        // ArcGIS layer/table numbers are service-local. A relatedTableId is
+        // GSR layer/table numbers are service-local. A relatedTableId is
         // recorded as layer:{id} even when the inventory resource is a table.
         // Resolve both kinds within the exact originating service, and reject
         // ambiguous manifests rather than choosing by resource enumeration order.

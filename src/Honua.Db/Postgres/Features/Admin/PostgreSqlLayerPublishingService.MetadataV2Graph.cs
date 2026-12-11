@@ -1038,12 +1038,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 HasZ = request.HasZ,
                 HasM = request.HasM
             },
-            // Carry the captured Esri subtypes into the canonical graph so they survive
+            // Carry the captured GSR subtypes into the canonical graph so they survive
             // the compat-compile snapshot and are served on the FeatureServer layer
             // metadata (subtypeField / subtypes / defaultSubtypeCode).
             Subtypes = ResolveSubtypesForPublish(request.Subtypes, fields),
             Editing = ResolveEditingForPublish(request, fields),
-            // Carry the captured Esri attribute rules into the canonical graph so they
+            // Carry the captured GSR attribute rules into the canonical graph so they
             // fire on the shared edit path (FeatureServer applyEdits). Calculation rules
             // whose target column was not published are dropped.
             AttributeRules = ResolveAttributeRulesForPublish(request.AttributeRules, fields),
@@ -1422,7 +1422,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SourceColumn = field.SourceColumn,
             Editable = field.Type != MetadataV2FieldType.Geometry,
             Length = field.MaxLength,
-            // Carry the captured Esri coded-value/range domain into the canonical
+            // Carry the captured GSR coded-value/range domain into the canonical
             // graph so it survives the compat-compile snapshot and is served via the
             // FeatureServer field domain and queryDomains surfaces.
             Domain = field.Domain

@@ -151,7 +151,7 @@ public sealed class GeometryFormatConversionExecutionProofTests
     [UnitTest]
     public async Task GeoJsonTarget_NormalisesRingWindingToTheRightHandRule()
     {
-        // Clockwise-exterior polygons are common (Esri applyEdits, shapefile imports).
+        // Clockwise-exterior polygons are common (GSR applyEdits, shapefile imports).
         // RFC 7946 section 3.1.6 fixes exterior rings counter-clockwise and holes
         // clockwise, and the raw NTS writer preserves whatever the input carried.
         var geoJson = (await ConvertAsync(ClockwisePolygonWkbBase64, "geojson")).Envelope!.Value

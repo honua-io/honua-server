@@ -164,4 +164,4 @@ Source code for the LGPL and GPL components above is available from the Ubuntu p
 
 ## Standards
 
-Honua Server implements open standards published by the Open Geospatial Consortium (OGC), the STAC community, OASIS (OData) and the Esri GeoServices REST specification (Open Web Foundation Agreement). Specification documents redistributed under `docs/user/specifications/` remain under their publishers' terms.
+Honua Server implements open standards published by the Open Geospatial Consortium (OGC), the STAC community, OASIS (OData) and the GSR GeoServices REST specification (Open Web Foundation Agreement). Specification documents redistributed under `docs/user/specifications/` remain under their publishers' terms.

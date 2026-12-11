@@ -814,7 +814,7 @@ internal sealed partial class GeoServerImportService
         }
         else if (!string.Equals(sourceFormat, "mbstyle", StringComparison.Ordinal))
         {
-            // Non-SLD/non-MapBox formats (CSS, YSLD, etc.) are persisted as
+            // Non-SLD/non-GL-style formats (CSS, YSLD, etc.) are persisted as
             // manual-review because Honua does not have a deterministic
             // converter for them.
             diagnostics.Add(new StyleDiagnostic(

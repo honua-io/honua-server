@@ -153,7 +153,7 @@ internal static class RasterMosaicSql
     private static string OrderByClause(RasterMosaicOrdering ordering, RasterMosaicAttributeSort? attributeSort) => ordering switch
     {
         // esriMosaicAttribute over a non-date attribute: the raster with the winning attribute
-        // value must sort LAST. Esri's default sort is descending (the highest value wins), so an
+        // value must sort LAST. the GSR default sort is descending (the highest value wins), so an
         // ascending request sorts the lowest value last (DESC) while a descending request sorts
         // the highest value last (ASC). The column is a strictly allowlisted physical column name
         // resolved upstream, never caller free text, so it is safe to interpolate. 'id ASC' keeps

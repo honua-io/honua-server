@@ -480,7 +480,7 @@ internal static partial class SqlServerFeatureQueryBuilder
 
         // SQL Server's geography type uses the left-hand rule: a polygon's interior lies to the
         // left of each ring's traversal direction, i.e. exterior rings must be counter-clockwise
-        // (and holes clockwise). Esri clients commonly emit clockwise-exterior polygons, which the
+        // (and holes clockwise). GSR clients commonly emit clockwise-exterior polygons, which the
         // geography parser interprets as the polygon's complement (the "everything but this" ring)
         // and rejects with error 24205 when that complement spans more than a hemisphere. Normalize
         // polygon/multipolygon winding to CCW-exterior before serialization so every geography

@@ -26,8 +26,8 @@ public sealed partial class McpStyleToolTests
             .Returns(new OgcStyleMetadata(OgcListedStyleId, "Field points", null, [], null, "4"));
         projection.GetStyleMetadataAsync(LayerStyleId, Arg.Any<CancellationToken>())
             .Returns(new OgcStyleMetadata(LayerStyleId, "Parcels", null, [], null, null));
-        projection.GetPublishedStylesheetAsync(OgcListedStyleId, OgcStyleEncoding.MapboxStyle, Arg.Any<CancellationToken>())
-            .Returns(new OgcStylesheet(OgcListedStyleJson, "application/vnd.mapbox.style+json", OgcStyleEncoding.MapboxStyle));
+        projection.GetPublishedStylesheetAsync(OgcListedStyleId, OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
+            .Returns(new OgcStylesheet(OgcListedStyleJson, "application/vnd.mapbox.style+json", OgcStyleEncoding.GlStyle));
         projection.GetLayerStyleRevisionAsync(StorageLayerId, Arg.Any<CancellationToken>())
             .Returns(new OgcLayerStyleRevision(CurrentLayerStyleVersion, PreviousLayerStyleJson));
         projection.UpdateLayerStyleAsync(

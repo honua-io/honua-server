@@ -46,7 +46,7 @@ public sealed class QueryResponse
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GeoServicesFeature[]? Features { get; init; }
 
-    // exceededTransferLimit is always emitted, including false, because the ArcGIS API for Python query_top_features paginator throws when the field is missing.
+    // exceededTransferLimit is always emitted, including false, because the GSR API for Python query_top_features paginator throws when the field is missing.
     public bool ExceededTransferLimit { get; init; }
 
 }

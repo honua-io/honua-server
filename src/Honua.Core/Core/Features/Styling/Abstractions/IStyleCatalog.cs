@@ -70,7 +70,7 @@ public sealed record ConditionalStyleWrite
 {
     public required string MapLibreStyleJson { get; init; }
 
-    // Stored with the style; null clears the cached Esri drawingInfo.
+    // Stored with the style; null clears the cached GSR drawingInfo.
     public string? DrawingInfoJson { get; init; }
 
     public required int ExpectedVersion { get; init; }

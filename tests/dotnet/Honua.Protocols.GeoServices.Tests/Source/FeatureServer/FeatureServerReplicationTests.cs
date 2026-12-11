@@ -144,8 +144,8 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
         }
     }
 
-    // The ArcGIS API for Python (FeatureLayerCollection.create_replica /
-    // extract_changes) sends the `layers` parameter as the Esri JSON-array form
+    // The GSR API for Python (FeatureLayerCollection.create_replica /
+    // extract_changes) sends the `layers` parameter as the GSR JSON-array form
     // (layers=[0] / layers=[0,1]) rather than the comma-separated form. Both forms
     // must be accepted identically.
     [IntegrationTest]
@@ -527,7 +527,7 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/synchronizeReplica")]
     public async Task SynchronizeReplica_RollbackOnFailureOmitted_RollsBackTheLayerBatch()
     {
-        // Esri documents rollbackOnFailure=true as the Synchronize Replica default. A client that
+        // GSR documents rollbackOnFailure=true as the Synchronize Replica default. A client that
         // omits it must not get the valid add committed next to the failing update.
         EnableSyncEditing();
         var replicaId = await CreateReplicaForEditsAsync("RollbackDefault");
@@ -642,7 +642,7 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
             : throw new InvalidOperationException($"count query failed: {body}");
     }
 
-    // The serverGen-based change-tracking flow the ArcGIS SDK
+    // The serverGen-based change-tracking flow the GSR SDK
     // FeatureLayerCollection.extract_changes() uses calls extractChanges WITHOUT a
     // replicaID. On a sync-enabled service this must return a valid changes envelope
     // (since the provided serverGen) rather than 400.
@@ -686,7 +686,7 @@ public sealed partial class FeatureServerReplicationTests : IAsyncLifetime
         root.TryGetProperty("maxServerGen", out _).Should().BeTrue();
     }
 
-    // The ArcGIS API for Python sends layers as a JSON array (layers=[0,1]). The
+    // The GSR API for Python sends layers as a JSON array (layers=[0,1]). The
     // serverGen-based extractChanges flow must accept it identically to the
     // comma-separated form (layers=0,1).
     [IntegrationTest]

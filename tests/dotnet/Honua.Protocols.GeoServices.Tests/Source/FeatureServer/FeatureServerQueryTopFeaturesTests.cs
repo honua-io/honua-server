@@ -52,7 +52,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
     public async Task QueryTopFeatures_WithReturnCountOnly_ReturnsCountNotFeatures()
     {
-        // ArcGIS API for Python query_top_features paging requests returnCountOnly=true
+        // GSR API for Python query_top_features paging requests returnCountOnly=true
         // and reads count. Return the top-feature count without features, and always
         // include exceededTransferLimit.
         var topFilter = JsonSerializer.Serialize(new
@@ -89,7 +89,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
     public async Task QueryTopFeatures_ReturnCountOnly_IgnoresResultRecordCountAndOffset()
     {
-        // The ArcGIS API for Python reads this count as the paging total, so a page window
+        // The GSR API for Python reads this count as the paging total, so a page window
         // must not shrink it.
         var topFilter = Uri.EscapeDataString(JsonSerializer.Serialize(new
         {
@@ -139,7 +139,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     public async Task QueryTopFeatures_WithPbf_ReturnsProtobuf()
     {
         // QueryTopFeatures rejected f=pbf ("Supported formats: json,
-        // pjson"). ArcGIS supports pbf here, so it must return application/x-protobuf.
+        // pjson"). GSR supports pbf here, so it must return application/x-protobuf.
         var topFilter = JsonSerializer.Serialize(new
         {
             groupByFields = "category",
@@ -249,9 +249,9 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
     public async Task QueryTopFeatures_WithReturnIdsOnly_ReturnsObjectIdsNotFeatures()
     {
-        // The ArcGIS API for Python query_top_features() always sends returnIdsOnly.
+        // The GSR API for Python query_top_features() always sends returnIdsOnly.
         // A restrictive allowlist returned 400 ("Unknown query parameter:
-        // returnIdsOnly"), making the operation unusable from the real Esri client.
+        // returnIdsOnly"), making the operation unusable from the real GSR client.
         // It must honor returnIdsOnly: return the objectId-set form
         // ({ objectIdFieldName, objectIds }) and no FeatureSet.
         var topFilter = JsonSerializer.Serialize(new
@@ -286,7 +286,7 @@ public sealed class FeatureServerQueryTopFeaturesTests : IClassFixture<WebAppFix
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/queryTopFeatures")]
     public async Task QueryTopFeatures_WithReturnGeometryFalse_OmitsGeometry()
     {
-        // returnGeometry=false is a standard query flag the Esri clients pass; it must
+        // returnGeometry=false is a standard query flag the GSR clients pass; it must
         // be accepted (not 400) and must omit geometry from each feature.
         var topFilter = JsonSerializer.Serialize(new
         {

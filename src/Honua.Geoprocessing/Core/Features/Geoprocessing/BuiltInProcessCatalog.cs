@@ -410,7 +410,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         // Layer-aware overlay operations
         // Managed (NetTopologySuite) overlay ops operating over TWO inline
         // FeatureCollections addressed by data URI — the layer-aware counterparts
-        // of the single-WKB geometry.* primitives, so the high-frequency Esri
+        // of the single-WKB geometry.* primitives, so the high-frequency GSR
         // overlay toolset (Clip/Intersect/Union/Erase) works end-to-end and the
         // scripting shim can promote those ops. Mirrors the managed analytics
         // executors (spatial-join/buffer-aggregate): FeatureCollection in/out, no
@@ -1526,7 +1526,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         // streaming (GeoServicesRestClient, the OGC/WFS GeoJSON paging path, the catalog
         // query pipeline, and the external-PostGIS secure-connection handling) so a
         // pipeline does not have to bounce through a one-shot import to read from a
-        // Honua layer, Esri FeatureServer, OGC API Features, WFS, or external PostGIS.
+        // Honua layer, GSR FeatureServer, OGC API Features, WFS, or external PostGIS.
         // Each emits the standard FeatureCollection artifact downstream transforms
         // consume. An optional since/watermark is passed through for incremental
         // extract (persistence owned by the incremental-extract orchestration).

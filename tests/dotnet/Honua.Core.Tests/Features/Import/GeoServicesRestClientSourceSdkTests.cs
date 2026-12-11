@@ -709,7 +709,7 @@ public sealed class GeoServicesRestClientSourceSdkTests
     [Trait("Tier", "Fast")]
     [Theory]
     [InlineData("https://gis.example.com/arcgis/rest/services/Inspections/FeatureServer/0/query")]
-    // An ArcGIS service root names its service before the type segment; a bare host-level
+    // A GSR service root names its service before the type segment; a bare host-level
     // FeatureServer has no service id the SDK can address.
     [InlineData("https://gis.example.com/FeatureServer")]
     public async Task NonServiceRootUrl_IsRejectedWithoutRequest(string serviceUrl)

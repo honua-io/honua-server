@@ -48,7 +48,7 @@ public sealed partial class McpStyleToolTests
         projection.GetStyleMetadataAsync(RestrictedStyleId, Arg.Any<CancellationToken>())
             .Returns(new OgcStyleMetadata(RestrictedStyleId, "Restricted parcels", null, [], null, "2"));
         projection.GetPublishedStylesheetAsync(RestrictedStyleId, Arg.Any<OgcStyleEncoding>(), Arg.Any<CancellationToken>())
-            .Returns(new OgcStylesheet(OgcListedStyleJson, "application/vnd.mapbox.style+json", OgcStyleEncoding.MapboxStyle));
+            .Returns(new OgcStylesheet(OgcListedStyleJson, "application/vnd.mapbox.style+json", OgcStyleEncoding.GlStyle));
         return projection;
     }
 

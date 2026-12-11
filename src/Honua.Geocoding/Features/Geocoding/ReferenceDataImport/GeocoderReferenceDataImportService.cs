@@ -48,7 +48,7 @@ internal sealed partial class GeocoderReferenceDataImportService(
 
     // Well-known reference-data header aliases, per role, matched case-insensitively against CSV
     // header columns when no explicit fieldMap override is supplied. Covers the column names
-    // commonly found in address-point exports (including Esri-style exports such as HOUSE_NUM or
+    // commonly found in address-point exports (including GSR-style exports such as HOUSE_NUM or
     // POINT_X — plain header names, no proprietary file format involved) and OpenAddresses-style
     // extracts.
     private static readonly Dictionary<string, string[]> _roleAliases = new(StringComparer.Ordinal)

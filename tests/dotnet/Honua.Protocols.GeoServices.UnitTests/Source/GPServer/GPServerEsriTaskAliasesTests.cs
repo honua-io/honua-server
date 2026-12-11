@@ -15,7 +15,7 @@ public sealed class GPServerEsriTaskAliasesTests
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}")]
-    public void GetAlias_KnownProcessId_ReturnsEsriName()
+    public void GetAlias_KnownProcessId_ReturnsGsrName()
     {
         GPServerEsriTaskAliases.GetAlias("geometry.buffer").Should().Be("Buffer");
     }
@@ -23,10 +23,10 @@ public sealed class GPServerEsriTaskAliasesTests
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}")]
-    public void GetAlias_ProcessWithoutEsriEquivalent_ReturnsNull()
+    public void GetAlias_ProcessWithoutGsrEquivalent_ReturnsNull()
     {
-        // analytics.cluster has no single unambiguous Esri GP tool name (it spans
-        // both DBSCAN and K-Means, which are two distinct Esri tools) and must keep
+        // analytics.cluster has no single unambiguous GSR GP tool name (it spans
+        // both DBSCAN and K-Means, which are two distinct GSR tools) and must keep
         // only its internal-ID name.
         GPServerEsriTaskAliases.GetAlias("analytics.cluster").Should().BeNull();
     }
@@ -66,7 +66,7 @@ public sealed class GPServerEsriTaskAliasesTests
     public void TryResolveProcessId_InternalProcessId_ReturnsFalse()
     {
         // Internal process IDs are resolved directly by IProcessCatalog.GetProcess, not
-        // through the alias overlay; the overlay only maps the Esri-facing name.
+        // through the alias overlay; the overlay only maps the GSR-facing name.
         GPServerEsriTaskAliases.TryResolveProcessId("geometry.buffer", out _).Should().BeFalse();
     }
 
@@ -180,7 +180,7 @@ public sealed class GPServerEsriTaskAliasesTests
             .Should().Be(1);
     }
 
-    // Process IDs that carry an Esri alias, read from the real contract so this file can
+    // Process IDs that carry a GSR alias, read from the real contract so this file can
     // never claim an alias set the adapter does not actually publish.
     private static readonly string[] KnownAliasedProcessIds =
         [.. GPServerEsriTaskAliases.Contract.Keys];

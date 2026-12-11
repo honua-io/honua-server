@@ -15,7 +15,7 @@ internal static class GeoServicesSoapNamespaces
     internal static bool IsSupported(XNamespace value)
         => value == Legacy || value == Current;
 
-    // ArcGIS Server emits an XML declaration, and XDocument.ToString drops it, so the declaration is prefixed here.
+    // the reference GSR server emits an XML declaration, and XDocument.ToString drops it, so the declaration is prefixed here.
     internal static string SerializeResponse(XDocument document)
         => string.Concat(
             "<?xml version=\"1.0\" encoding=\"utf-8\" ?>",

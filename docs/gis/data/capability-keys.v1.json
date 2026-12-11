@@ -753,7 +753,7 @@
       "displayName": "Vector Tiles (MVT/TileJSON/PMTiles)",
       "category": "Serve",
       "edition": "Community",
-      "description": "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."
+      "description": "Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives."
     },
     {
       "key": "serve.wcs",

@@ -871,7 +871,7 @@ internal static partial class FeatureServerEndpoints
     {
         var cancellationToken = GetTimeoutAwareCancellationToken(context);
 
-        // Esri services accept BOTH GET and POST for queryDomains; clients POST large
+        // GSR services accept BOTH GET and POST for queryDomains; clients POST large
         // layers arrays that exceed URL limits. Merge the form body
         // over the query string so both methods share this read-only handler.
         var values = ToCaseInsensitiveDictionary(context.Request.Query);
@@ -1673,7 +1673,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // validateSQL is GET or POST. Merge query and (for POST) form/body values so the
-        // Esri parameters can arrive via either transport.
+        // GSR parameters can arrive via either transport.
         IReadOnlyDictionary<string, StringValues> values = ToCaseInsensitiveDictionary(context.Request.Query);
         if (HttpMethods.IsPost(context.Request.Method))
         {
@@ -1697,7 +1697,7 @@ internal static partial class FeatureServerEndpoints
             values = mergedValues;
         }
 
-        // Esri's validateSQL uses the `sql` parameter. We tolerate the legacy `where` alias
+        // the GSR validateSQL uses the `sql` parameter. We tolerate the legacy `where` alias
         // for backward compatibility.
         var sqlExpression = GetValueString(values, "sql");
         if (string.IsNullOrWhiteSpace(sqlExpression))
@@ -1711,11 +1711,11 @@ internal static partial class FeatureServerEndpoints
                 "sql parameter is required");
         }
 
-        // sqlType is optional and overloaded across two distinct Esri concepts:
+        // sqlType is optional and overloaded across two distinct GSR concepts:
         //   * a SQL-dialect selector (standard|native) or omitted, validated as a where clause;
-        //   * the canonical validateSQL clause-type enum the real ArcGIS clients send
+        //   * the canonical validateSQL clause-type enum the real GSR clients send
         //     (esriSQLTypeWhere/OrderBy/Expression) plus its short forms (where/orderBy/
-        //     expression) and the ArcGIS API for Python's `statement` alias.
+        //     expression) and the GSR API for Python's `statement` alias.
         var sqlType = GetValueString(values, "sqlType");
         var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
 
@@ -1796,7 +1796,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // validateSQL is GET or POST. Merge query and (for POST) form/body values so the
-        // Esri parameters can arrive via either transport.
+        // GSR parameters can arrive via either transport.
         IReadOnlyDictionary<string, StringValues> values = queryValues;
         if (HttpMethods.IsPost(context.Request.Method))
         {
@@ -1826,8 +1826,8 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "sql parameter is required");
         }
 
-        // Esri's service-level sqlType is one of where|orderBy|expression. It defaults to
-        // `where` when omitted, matching the most common ArcGIS client usage. Real ArcGIS
+        // the GSR service-level sqlType is one of where|orderBy|expression. It defaults to
+        // `where` when omitted, matching the most common GSR client usage. Real GSR
         // clients send the canonical enum (esriSQLTypeWhere/OrderBy/Expression), so map those
         // to the short forms while still accepting the short forms directly.
         var sqlType = GetValueString(values, "sqlType");
@@ -1901,7 +1901,7 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        // where + expression both validate as ArcGIS SQL filter expressions. Parse for
+        // where + expression both validate as GSR SQL filter expressions. Parse for
         // syntax, then translate against the layer schema so unknown fields / type
         // mismatches are reported as invalid rather than passing a syntactic-only check.
         var parseResult = filterService.Parse(FilterLanguage.GeoServicesSql, sqlExpression);

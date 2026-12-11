@@ -64,7 +64,7 @@ public static class ServiceCollectionExtensions
         // Format negotiation and inventory downgrades happen in-process.
         services.TryAddScoped<OgcWcsImportService>();
 
-        // Default in-memory evidence store for ArcGIS migration runs. Postgres composition
+        // Default in-memory evidence store for GSR migration runs. Postgres composition
         // root replaces this with a durable implementation; tests rely on this default to
         // exercise the admin endpoints without a database.
         services.TryAddSingleton<IGeoServicesMigrationEvidenceStore, InMemoryGeoServicesMigrationEvidenceStore>();
