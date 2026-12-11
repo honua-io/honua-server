@@ -17,12 +17,12 @@ Honua serves every published layer through multiple protocols at once — the sa
 | GeoServices FeatureServer | `/rest/services/{serviceId}/FeatureServer` | Desktop GIS clients, GIS client SDKs | GeoServices REST clients need feature query, editing, attachments, replicas |
 | GeoServices MapServer | `/rest/services/{serviceId}/MapServer` | Desktop GIS clients, GeoServices REST map clients | GeoServices REST clients need rendered map images, identify, legends |
 | GeoServices ImageServer | `/rest/services/{serviceId}/ImageServer` | GeoServices REST raster workflows | GeoServices REST clients need raster export, identify, tiles, statistics |
-| GeoServices Geometry Service | `/rest/services/Utilities/Geometry/GeometryServer` | GIS client SDKs | Clients need server-side buffer, project, intersect, etc. |
-| GeoServices GPServer | `/rest/services/{serviceId}/GPServer` | Desktop GIS clients, GIS client SDKs | GeoServices REST clients run async geoprocessing jobs |
-| GeoServices GeocodeServer | `/rest/services/{locatorName}/GeocodeServer` | GeoServices REST geocoding clients | GeoServices REST clients call `findAddressCandidates`-style geocoding against registered locators |
+| GeoServices Geometry Service | `/rest/services/Utilities/Geometry/GeometryServer` | Served; no independent client proven yet | Clients need server-side buffer, project, intersect, etc. |
+| GeoServices GPServer | `/rest/services/{serviceId}/GPServer` | Served; no independent client proven yet | GeoServices REST clients run async geoprocessing jobs |
+| GeoServices GeocodeServer | `/rest/services/{locatorName}/GeocodeServer` | Served; no independent client proven yet | GeoServices REST clients call `findAddressCandidates`-style geocoding against registered locators |
 | GeoServices VectorTileServer | `/rest/services/{serviceId}/VectorTileServer` | GeoServices REST vector-tile clients, GeoServices REST SDKs | GeoServices REST clients render vector tiles (`/tile/{z}/{y}/{x}.pbf`) |
-| GeoServices NAServer **(Pro)** | `/rest/services/{serviceId}/NAServer` | GeoServices REST routing clients | GeoServices REST clients solve routes, service areas, closest facility, OD cost matrices |
-| GeoServices VersionManagementServer **(Pro, Preview; experimental opt-in)** | `/rest/services/{serviceId}/VersionManagementServer` | GeoServices REST branch-versioning workflows | Named gdb versions with isolated edits and reconcile/post |
+| GeoServices NAServer **(Pro)** | `/rest/services/{serviceId}/NAServer` | Served; no independent client proven yet | GeoServices REST clients solve routes, service areas, closest facility, OD cost matrices |
+| GeoServices VersionManagementServer **(Pro, Preview; experimental opt-in)** | `/rest/services/{serviceId}/VersionManagementServer` | Served; no independent client proven yet | Named gdb versions with isolated edits and reconcile/post |
 | Portal token issuance | `/sharing/rest/generateToken` | Desktop GIS clients, GIS client SDKs | GeoServices REST clients authenticate with username/password tokens |
 | OGC API Features | `/ogc/features` | QGIS, GDAL, any OGC client | Standards-based feature access and CRUD with CQL2 filtering |
 | OGC API Maps | `/ogc/maps` | OGC map clients | Standards-based server-rendered map images |

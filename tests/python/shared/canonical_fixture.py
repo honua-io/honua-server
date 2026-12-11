@@ -62,6 +62,12 @@ FIXTURE_BBOX = (-122.4900, 37.7100, -122.3700, 37.7900)
 SUBSET_BBOX = (-122.4950, 37.7050, -122.4550, 37.7350)
 SUBSET_BBOX_FEATURE_COUNT = 3
 
+# Browser lane point layer (browser_compat layer 2000): its anchor, its extent in
+# EPSG:4326 and the constant value of the raster draped over it.
+BROWSER_POINT_ANCHOR = (-122.4194, 37.7749)
+BROWSER_POINT_EXTENT = (-122.44, 37.76, -122.40, 37.79)
+BROWSER_RASTER_VALUE = 180
+
 STORAGE_CRS_EPSG = 4326
 
 # OGC API Features advertises EPSG:4326 storage as OGC:CRS84 (longitude, latitude)

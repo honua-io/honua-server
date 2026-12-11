@@ -9,6 +9,8 @@ resources:
 ---
 # GeoServices REST parity
 
+Which GSR surfaces independent clients prove is generated in the [client compatibility matrix](client-matrix.md); this page records behaviour, not client proof.
+
 For transformation selection and editing coverage, see [datum transformation parity](datum-transformation-parity.md)
 and [editing parity conformance](editing-parity-conformance.md).
 

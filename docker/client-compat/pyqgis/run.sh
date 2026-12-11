@@ -28,6 +28,9 @@ export HONUA_PYQGIS_REQUIRE_WFS=1
 export HONUA_PYQGIS_OUTPUT_DIR=/output
 export QT_QPA_PLATFORM=offscreen
 
+python3 -m pytest -c /dev/null --rootdir=. --confcutdir=tests/python/unit \
+    -p no:cacheprovider tests/python/unit/test_pyqgis_evidence_output.py -q
+
 status=0
 xvfb-run -a pytest tests/python/pyqgis \
     -m pyqgis \

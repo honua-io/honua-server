@@ -15,6 +15,7 @@ DAY1_PROTOCOL_VERSIONS = {
     "wmts": "1.0.0",
     "mvt": "1.0",
     "featureserver": "1.0",
+    "mapserver": "1.0",
 }
 
 _extra_evidence: dict[str, Any] = {}
@@ -69,3 +70,9 @@ def mvt_evidence(pyqgis_runtime, qgis_version: str):
 def featureserver_evidence(pyqgis_runtime, qgis_version: str):
     """Session-scoped GeoServices FeatureServer certification evidence collector."""
     return get_or_create_extra_evidence(pyqgis_runtime, qgis_version, "featureserver")
+
+
+@pytest.fixture(scope="session")
+def mapserver_evidence(pyqgis_runtime, qgis_version: str):
+    """Session-scoped GeoServices MapServer certification evidence collector."""
+    return get_or_create_extra_evidence(pyqgis_runtime, qgis_version, "mapserver")
