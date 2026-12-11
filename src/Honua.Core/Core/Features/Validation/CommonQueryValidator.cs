@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Linq;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Microsoft.Extensions.Options;
@@ -12,14 +13,14 @@ namespace Honua.Core.Features.Validation;
 
 public sealed class CommonQueryValidator : ICommonQueryValidator
 {
-    private readonly LimitsOptions _limitsOptions;
+    private readonly EffectiveLimits _limits;
 
-    public CommonQueryValidator(IOptions<LimitsOptions> limitsOptions)
+    public CommonQueryValidator(IOptions<LimitsOptions> limitsOptions, IRuntimeServerSettingsStore? runtimeSettings = null)
     {
-        _limitsOptions = limitsOptions?.Value ?? throw new ArgumentNullException(nameof(limitsOptions));
+        _limits = new EffectiveLimits(limitsOptions, runtimeSettings);
     }
 
-    public QueryLimits QueryLimits => _limitsOptions.Query;
+    public QueryLimits QueryLimits => _limits.Current.Query;
 
     public ValidationResult ValidatePagination(int? offset, int? limit)
     {
@@ -30,11 +31,11 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
                 return ValidationResult.Failure("Offset cannot be negative");
             }
 
-            if (offset.Value > _limitsOptions.Query.MaxOffset)
+            if (offset.Value > QueryLimits.MaxOffset)
             {
                 return ValidationResult.Failure(
-                    $"Offset cannot exceed {_limitsOptions.Query.MaxOffset}. " +
-                    $"Maximum offset: {_limitsOptions.Query.MaxOffset}");
+                    $"Offset cannot exceed {QueryLimits.MaxOffset}. " +
+                    $"Maximum offset: {QueryLimits.MaxOffset}");
             }
         }
 
@@ -45,11 +46,11 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
                 return ValidationResult.Failure("Limit cannot be negative");
             }
 
-            if (limit.Value > _limitsOptions.Query.MaxRecordCount)
+            if (limit.Value > QueryLimits.MaxRecordCount)
             {
                 return ValidationResult.Failure(
-                    $"Limit cannot exceed {_limitsOptions.Query.MaxRecordCount}. " +
-                    $"Maximum record count: {_limitsOptions.Query.MaxRecordCount}");
+                    $"Limit cannot exceed {QueryLimits.MaxRecordCount}. " +
+                    $"Maximum record count: {QueryLimits.MaxRecordCount}");
             }
         }
 
@@ -234,11 +235,11 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
             return ValidationResult<PaginationValues>.Failure($"{offsetName} must be {minOffset} or greater.");
         }
 
-        if (offset.HasValue && offset.Value > _limitsOptions.Query.MaxOffset)
+        if (offset.HasValue && offset.Value > QueryLimits.MaxOffset)
         {
             return ValidationResult<PaginationValues>.Failure(
-                $"{offsetName} cannot exceed {_limitsOptions.Query.MaxOffset}. " +
-                $"Maximum offset: {_limitsOptions.Query.MaxOffset}.");
+                $"{offsetName} cannot exceed {QueryLimits.MaxOffset}. " +
+                $"Maximum offset: {QueryLimits.MaxOffset}.");
         }
 
         var effectiveOffset = offset ?? minOffset;
@@ -248,21 +249,21 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
             return ValidationResult<PaginationValues>.Failure($"{limitName} must be {minLimit} or greater.");
         }
 
-        if (limit.HasValue && limit.Value > _limitsOptions.Query.MaxRecordCount)
+        if (limit.HasValue && limit.Value > QueryLimits.MaxRecordCount)
         {
             if (!options.ClampLimitToMaximum)
             {
                 return ValidationResult<PaginationValues>.Failure(
-                    $"{limitName} cannot exceed {_limitsOptions.Query.MaxRecordCount}. " +
-                    $"Maximum record count: {_limitsOptions.Query.MaxRecordCount}.");
+                    $"{limitName} cannot exceed {QueryLimits.MaxRecordCount}. " +
+                    $"Maximum record count: {QueryLimits.MaxRecordCount}.");
             }
 
             // OGC API - Features Part 1 /req/core/fc-limit-response-1: an over-maximum limit
             // SHALL NOT result in an error; the maximum is used as the parameter value instead.
-            limit = _limitsOptions.Query.MaxRecordCount;
+            limit = QueryLimits.MaxRecordCount;
         }
 
-        var effectiveLimit = limit ?? _limitsOptions.Query.DefaultRecordCount;
+        var effectiveLimit = limit ?? QueryLimits.DefaultRecordCount;
 
         if (effectiveLimit < minLimit)
         {

@@ -2,9 +2,9 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers.Binary;
-using Apache.Arrow;
+using System.Text;
 using Honua.Core.Features.FileImport.Services;
-using ParquetSharp.Arrow;
+using Parquet;
 
 namespace Honua.Infrastructure.Services;
 
@@ -97,32 +97,27 @@ internal static class ParquetBloomFilter
 
     private static async Task<List<byte[]>> BuildRowGroupFiltersAsync(Stream parquet, string columnName, CancellationToken cancellationToken)
     {
-        using var properties = ArrowReaderProperties.GetDefault();
-        properties.PreBuffer = false;
-        properties.UseThreads = false;
-        using var reader = new FileReader(parquet, arrowProperties: properties, leaveOpen: true);
-        var column = reader.SchemaManifest.SchemaFields
-            .FirstOrDefault(field => field.Field.Name == columnName && field.ColumnIndex >= 0)
+        await using var readable = ParquetNetCompatibleFooter.WithoutGeospatialAnnotations(parquet);
+        using var reader = await ParquetReader.CreateAsync(readable, ArrowParquetTypes.Options, leaveStreamOpen: true, cancellationToken)
+            .ConfigureAwait(false);
+        var column = reader.Schema.Fields.OfType<Parquet.Schema.DataField>().FirstOrDefault(field => field.Name == columnName)
             ?? throw new InvalidDataException($"Parquet file has no flat column '{columnName}'.");
-
-        var filters = new List<byte[]>(reader.NumRowGroups);
-        for (var rowGroup = 0; rowGroup < reader.NumRowGroups; rowGroup++)
+        if (column.ClrType != typeof(string))
         {
+            throw new InvalidDataException($"Parquet column '{columnName}' is not text.");
+        }
+
+        var filters = new List<byte[]>(reader.RowGroupCount);
+        for (var rowGroup = 0; rowGroup < reader.RowGroupCount; rowGroup++)
+        {
+            using var rowGroupReader = reader.OpenRowGroupReader(rowGroup);
+            var values = await rowGroupReader.ReadColumnAsync(column, cancellationToken).ConfigureAwait(false);
             var hashes = new HashSet<ulong>();
-            using var batches = reader.GetRecordBatchReader([rowGroup], [column.ColumnIndex]);
-            while (await batches.ReadNextRecordBatchAsync(cancellationToken).ConfigureAwait(false) is { } batch)
+            foreach (var value in (string?[])values.Data)
             {
-                using (batch)
+                if (value is not null)
                 {
-                    var values = batch.Column(0) as StringArray
-                        ?? throw new InvalidDataException($"Parquet column '{columnName}' is not text.");
-                    for (var i = 0; i < values.Length; i++)
-                    {
-                        if (values.IsValid(i))
-                        {
-                            hashes.Add(XxHash64.Hash(values.GetBytes(i)));
-                        }
-                    }
+                    hashes.Add(XxHash64.Hash(Encoding.UTF8.GetBytes(value)));
                 }
             }
 

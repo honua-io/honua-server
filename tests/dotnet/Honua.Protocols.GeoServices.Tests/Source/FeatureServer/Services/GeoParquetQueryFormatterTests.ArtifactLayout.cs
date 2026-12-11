@@ -26,7 +26,7 @@ public sealed partial class GeoParquetQueryFormatterTests
         var features = InterleavedCoastPoints();
         var resource = CreateResource();
         var result = QueryResult<Feature>.Create(features.Count, features.ToImmutableArray());
-        var (before, after) = FormatScatteredAndArtifact(result, resource);
+        var (before, after) = await FormatScatteredAndArtifactAsync(result, resource);
         using var beforeReader = ArrowParquetTestReader.Open(before);
         using var afterReader = ArrowParquetTestReader.Open(after);
         AssertArtifactGroups(beforeReader, afterReader);
@@ -46,39 +46,54 @@ public sealed partial class GeoParquetQueryFormatterTests
     }
 
     [UnitTest]
-    public void FormatAsGeoParquet_ArtifactBudget_IgnoresTheResponseCap()
+    public async Task FormatAsGeoParquet_ArtifactBudget_IgnoresTheResponseCap()
     {
         var feature = Feature.Create(1, FormatterTestResources.CreatePointWkb(1, 2), ImmutableDictionary<string, object?>.Empty);
         var resource = CreateResource();
-        var rejected = () => GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), resource, true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: new GeoParquetLimits { MaxArtifactBytes = 32 });
-        rejected.Should().Throw<GeoParquetLimitExceededException>();
+        var rejected = () => GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions
+            {
+                ReturnGeometry = true,
+                OutputSrid = 4326,
+                EncodingLimits = new GeoParquetLimits { MaxArtifactBytes = 32 },
+            });
+        await rejected.Should().ThrowAsync<GeoParquetLimitExceededException>();
 
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), resource, true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: new GeoParquetLimits { MaxResponseBytes = 32, MaxArtifactBytes = 8 * 1024 * 1024 });
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new GeoParquetStreamEncodingOptions
+            {
+                ReturnGeometry = true,
+                OutputSrid = 4326,
+                EncodingLimits = new GeoParquetLimits { MaxResponseBytes = 32, MaxArtifactBytes = 8 * 1024 * 1024 },
+            });
         payload.Length.Should().BeGreaterThan(32);
     }
 
     [UnitTest]
-    public void FormatAsGeoParquet_RowGroupAboveSpecLimit_IsRejected()
+    public async Task FormatAsGeoParquet_RowGroupAboveSpecLimit_IsRejected()
     {
         var feature = Feature.Create(1, FormatterTestResources.CreatePointWkb(1, 2), ImmutableDictionary<string, object?>.Empty);
-        var act = () => GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), CreateResource(), true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: new GeoParquetLimits { RowsPerRowGroup = GeoParquetLimits.SpecMaxRowsPerRowGroup + 1 });
-        act.Should().Throw<ArgumentOutOfRangeException>();
+        var act = () => GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), CreateResource()),
+            new GeoParquetStreamEncodingOptions
+            {
+                ReturnGeometry = true,
+                OutputSrid = 4326,
+                EncodingLimits = new GeoParquetLimits { RowsPerRowGroup = GeoParquetLimits.SpecMaxRowsPerRowGroup + 1 },
+            });
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
     }
 
     [UnitTest]
-    public void FormatAsGeoParquet_ForArtifact_RecordsHilbertZstdAndDefaultRowGroup()
+    public async Task FormatAsGeoParquet_ForArtifact_RecordsHilbertZstdAndDefaultRowGroup()
     {
         var feature = Feature.Create(1, FormatterTestResources.CreatePointWkb(1, 2), ImmutableDictionary<string, object?>.Empty);
         var limits = GeoParquetLimits.ForArtifact(8 * 1024 * 1024);
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), CreateResource(), true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: limits);
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), CreateResource()),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, EncodingLimits = limits });
         using var reader = ArrowParquetTestReader.Open(payload);
         reader.NumRowGroups.Should().Be(1);
         reader.Schema.Metadata[GeoParquetFeatureWriter.RowOrderMetadataKey]
@@ -111,9 +126,9 @@ public sealed partial class GeoParquetQueryFormatterTests
         var features = ImmutableArray.Create(
             Feature.Create(1, FormatterTestResources.CreatePointWkb(10, 50), ImmutableDictionary<string, object?>.Empty),
             Feature.Create(2, FormatterTestResources.CreatePointWkb(-120, 35), ImmutableDictionary<string, object?>.Empty));
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(2, features), CreateResource(), true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: queryLimits);
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(2, features), CreateResource()),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, EncodingLimits = queryLimits });
         using var reader = ArrowParquetTestReader.Open(payload);
         reader.Schema.Metadata.ContainsKey(GeoParquetFeatureWriter.RowOrderMetadataKey).Should().BeFalse();
         using var batches = reader.GetRecordBatchReader();
@@ -132,9 +147,14 @@ public sealed partial class GeoParquetQueryFormatterTests
             Feature.Create(1, FormatterTestResources.CreatePointWkb(10, 50), ImmutableDictionary<string, object?>.Empty),
             Feature.Create(2, null, ImmutableDictionary<string, object?>.Empty),
             Feature.Create(3, FormatterTestResources.CreatePointWkb(-120, 35), ImmutableDictionary<string, object?>.Empty));
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(3, features), CreateResource(), true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: GeoParquetLimits.ForArtifact(8 * 1024 * 1024));
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(3, features), CreateResource()),
+            new GeoParquetStreamEncodingOptions
+            {
+                ReturnGeometry = true,
+                OutputSrid = 4326,
+                EncodingLimits = GeoParquetLimits.ForArtifact(8 * 1024 * 1024),
+            });
         using var reader = ArrowParquetTestReader.Open(payload);
         using var batches = reader.GetRecordBatchReader();
         var ids = new List<long>();
@@ -155,21 +175,28 @@ public sealed partial class GeoParquetQueryFormatterTests
     }
 
     [UnitTest]
-    public void FormatAsGeoParquet_OverBudgetPage_IsRefusedBeforeHilbertDecode()
+    public async Task FormatAsGeoParquet_OverBudgetPage_IsRefusedBeforeHilbertDecode()
     {
         var junk = new byte[4_000];
-        var act = () => GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(2, [
+        var act = () => GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(2, [
                 Feature.Create(1, junk, ImmutableDictionary<string, object?>.Empty),
                 Feature.Create(2, junk, ImmutableDictionary<string, object?>.Empty),
-            ]),
-            CreateResource(), true, 4326, false, false, new GeometryLimits(),
-            encodingLimits: new GeoParquetLimits
+            ]), CreateResource()),
+            new GeoParquetStreamEncodingOptions
             {
-                MaxEstimatedInputBytes = 128,
-                OrderByBboxHilbert = true,
+                ReturnGeometry = true,
+                OutputSrid = 4326,
+                ReturnZ = false,
+                ReturnM = false,
+                GeometryLimits = new GeometryLimits(),
+                EncodingLimits = new GeoParquetLimits
+                {
+                    MaxEstimatedInputBytes = 128,
+                    OrderByBboxHilbert = true,
+                },
             });
-        act.Should().Throw<GeoParquetLimitExceededException>();
+        await act.Should().ThrowAsync<GeoParquetLimitExceededException>();
     }
 
     private static List<Feature> InterleavedCoastPoints()
@@ -191,7 +218,7 @@ public sealed partial class GeoParquetQueryFormatterTests
         return features;
     }
 
-    private static (byte[] Before, byte[] After) FormatScatteredAndArtifact(
+    private static async Task<(byte[] Before, byte[] After)> FormatScatteredAndArtifactAsync(
         QueryResult<Feature> result,
         MetadataV2Object resource)
     {
@@ -205,10 +232,12 @@ public sealed partial class GeoParquetQueryFormatterTests
             MaxArtifactBytes = 8 * 1024 * 1024,
             MaxResponseBytes = 64,
         };
-        var (before, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            result, resource, true, 4326, false, false, new GeometryLimits(), encodingLimits: scattered);
-        var (after, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            result, resource, true, 4326, false, false, new GeometryLimits(), encodingLimits: artifact);
+        var (before, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(result, resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, EncodingLimits = scattered });
+        var (after, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(result, resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, EncodingLimits = artifact });
         return (before, after);
     }
 

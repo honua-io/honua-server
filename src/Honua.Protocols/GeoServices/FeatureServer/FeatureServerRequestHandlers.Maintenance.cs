@@ -566,8 +566,7 @@ internal static partial class FeatureServerEndpoints
             return whereError;
         }
 
-        var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
-        var maxRecordCount = limitsOptions.Value.Query.MaxRecordCount;
+        var maxRecordCount = EffectiveLimits.For(context.RequestServices).Query.MaxRecordCount;
         // Query one row beyond the transfer limit so a truncated match set is
         // rejected up front instead of silently calculating only the first page.
         query = query with { Limit = maxRecordCount + 1 };
@@ -578,7 +577,7 @@ internal static partial class FeatureServerEndpoints
             context, snapshot, service, resource, publication, storageLayerId.Value, cancellationToken).ConfigureAwait(false);
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
-        var editLimits = limitsOptions.Value.Edits;
+        var editLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Edits;
         var batchSize = Math.Max(1, Math.Min(editLimits.MaxFeaturesPerEdit, editLimits.MaxEditsPerTransaction));
 
         // Each update carries the state token of the row its expressions were evaluated on, so a

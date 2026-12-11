@@ -189,7 +189,7 @@ internal static partial class AttachmentEndpoints
         // Cap objectIds to MaxRecordCount to prevent an unbounded N+1 query fan-out
         // (one attachmentStore.ListAsync per id). Mirrors the ResolveMaxRelatedRecordsObjectIdCount
         // cap used on queryRelatedRecords.
-        var queryLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         var maxObjectIdCount = Math.Max(1, queryLimits.MaxRecordCount);
         if (featureIds.Length > maxObjectIdCount)
         {

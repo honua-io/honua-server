@@ -5628,6 +5628,39 @@
       "capability": "admin.control-plane"
     },
     {
+      "id": "get-api-v1-admin-server-basemap-tiles-z-x-y",
+      "route": "/api/v1/admin/server/basemap/tiles/{z}/{x}/{y}",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.GetTile_OutOfRangeOrNonImageUpstream_IsRefusedWithoutUpstreamDetail",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.GetTile_WithoutADefaultBasemap_IsNotFound",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_Basemap_IsServedThroughTheTileRouteWithoutTheTokenLeavingTheServer"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "get-api-v1-admin-server-settings",
+      "route": "/api/v1/admin/server/settings",
+      "method": "GET",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Get_BeforeAnyChange_ReportsConfiguredDefaults",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_Basemap_IsServedThroughTheTileRouteWithoutTheTokenLeavingTheServer"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
       "id": "get-api-v1-admin-services",
       "route": "/api/v1/admin/services",
       "method": "GET",
@@ -7055,6 +7088,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_Basemap_IsServedThroughTheTileRouteWithoutTheTokenLeavingTheServer",
         "Honua.Server.Tests.Features.Console.ConsoleSessionEndpointTests.GetSession_AsAdmin_ReturnsProfileCapabilitiesEntitlementsAndContent",
         "Honua.Server.Tests.Features.Console.ConsoleStateTwoTaskEndpointTests.ContentCreatedOnTaskA_IsServedByTaskB_AndTheSessionReportsSharedDurableState",
         "Honua.Server.Tests.Features.Console.PublishedContentProjectionTests.GetContent_PublishedIdentity_DoesNotCreateMutableContentRows"
@@ -7580,6 +7614,8 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_PublicCatalogOff_ClosesTheAnonymousCatalogWithoutRestart",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsTwoTaskTests.SettingsSavedOnTaskA_ApplyToProtocolRoutesOnTaskB",
         "Honua.Server.Tests.Features.Console.ConsoleOpenDataEndpointsTests.AnonymousDatasetList_ListsOnlyPublicIndexedDistributableItems",
         "Honua.Server.Tests.Features.Console.ConsoleOpenDataEndpointsTests.AnonymousDatasetList_PagesByVisibleIdSoHiddenItemsLeaveNoTrace"
       ],
@@ -13336,6 +13372,7 @@
         "Honua.Server.Tests.Features.Admin.AdminLayerDisplaySpatialTests.Display_Update_RoundTripsAndChangesProtocolMetadata",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest",
         "Honua.Server.Tests.Features.Admin.FolderPersistenceTests.FolderMove_AfterRestart_PreservesMembershipAndServicePaths",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsTwoTaskTests.SettingsSavedOnTaskA_ApplyToProtocolRoutesOnTaskB",
         "Honua.Server.Tests.Features.Caching.GeoServicesIndentedJsonCacheTests.Metadata_PjsonIsIndented_AndTheCompactDocumentStaysCompact",
         "Honua.Server.Tests.Features.FeatureStore.SourceBackedLayerEditRefusalTests.Metadata_LayerServedFromSourceTable_DoesNotAdvertiseEditing",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesCatalogGeocodeServerTests.Catalogs_PublicLocatorAndRestrictedFeatures_ExposeOnlyLocatorToAnonymousCaller",
@@ -32173,6 +32210,29 @@
         "Honua.Server.Tests.Features.Admin.RuntimeCorsEndpointsTests.Put_ReplacesConfiguredOriginsForTheNextPreflight",
         "Honua.Server.Tests.Features.Admin.RuntimeCorsEndpointsTests.Put_UnsupportedSettings_AnswersBadRequestAndKeepsConfiguredOrigins",
         "Honua.Server.Tests.Features.Admin.RuntimeCorsEndpointsTests.Put_WithoutAdministratorCredentials_IsRefused"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "control-plane-admin",
+      "maturity": "implemented",
+      "capability": "admin.control-plane"
+    },
+    {
+      "id": "put-api-v1-admin-server-settings",
+      "route": "/api/v1/admin/server/settings",
+      "method": "PUT",
+      "family": "Admin API",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_Basemap_IsServedThroughTheTileRouteWithoutTheTokenLeavingTheServer",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_EmptyToken_RemovesItAndOmittedFieldsKeepTheirValues",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_InvalidSettings_AnswersBadRequestAndKeepsTheStoredSettings",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_PublicCatalogOff_ClosesTheAnonymousCatalogWithoutRestart",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_RecordCount_ChangesTheQueryLimitWithoutRestart",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_ResetRecordCount_ReturnsToTheConfiguredMaximum",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_UnknownField_IsRefused",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsEndpointsTests.Put_WithoutAdministratorCredentials_IsRefused",
+        "Honua.Server.Tests.Features.Admin.RuntimeServerSettingsTwoTaskTests.SettingsSavedOnTaskA_ApplyToProtocolRoutesOnTaskB"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",

@@ -16,11 +16,9 @@ public sealed class LayerPublishRequest
 
     public string? PublicName { get; init; }
 
+    // An approved proposal's LayerPublicationScope fingerprint; server-set, never read from a request body.
     [JsonIgnore]
-    public long? ExpectedMetadataRevision { get; set; }
-
-    [JsonIgnore]
-    public string? ExpectedMetadataEtag { get; set; }
+    public string? ExpectedPublicationScope { get; set; }
 
     [JsonIgnore]
     public Honua.Core.Features.Migration.Domain.GeoservicesImportTarget? ImportTarget { get; init; }

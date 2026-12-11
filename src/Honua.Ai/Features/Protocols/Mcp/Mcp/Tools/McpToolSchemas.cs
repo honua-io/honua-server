@@ -189,7 +189,7 @@ internal static class McpToolSchemas
     private const string CreateMapArgumentSchemaJson = """
         {
           "type": "object",
-          "additionalProperties": true,
+          "additionalProperties": false,
           "properties": {
             "templateId": {
               "type": "string",
@@ -197,7 +197,7 @@ internal static class McpToolSchemas
             },
             "sourceBindings": {
               "type": "array",
-              "description": "Protocol-aware bindings of map layers to data sources (canonical SourceBinding entries: sourceId, protocol, url, serviceId, layerId, filter, metadata).",
+              "description": "Protocol-aware bindings of map layers to data sources (canonical SourceBinding entries: sourceId, protocol, url, serviceId, layerId, filter, metadata). A studioSourceId needs no url.",
               "items": { "type": "object", "additionalProperties": true }
             },
             "styleId": {

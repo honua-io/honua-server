@@ -1380,7 +1380,7 @@ jobs:
 
       # Reclaim runner disk while .NET setup and cache planning run. The
       # modular topology (8 protocol
-      # assemblies + native packages such as ParquetSharp/Apache.Arrow/SkiaSharp
+      # assemblies + native packages such as SkiaSharp and DuckDB
       # duplicated across their bin/obj, plus Coverlet coverage output) pushed
       # some shards over the ~14GB free-disk limit ("No space left on device").
       # Remove preinstalled toolchains the .NET test shards never use. Best-effort.

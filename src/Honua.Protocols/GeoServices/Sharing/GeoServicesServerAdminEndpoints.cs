@@ -16,7 +16,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 
 using Honua.Infrastructure.Validation;
 
@@ -114,7 +113,7 @@ public static class GeoServicesServerAdminEndpoints
             context, service, snapshot, context.RequestAborted).ConfigureAwait(false);
         var versionManagement = FeatureServerEndpoints.IsVersionManagementAvailable(context, branchVersioning);
         var featureServer = protocols.Contains("FeatureServer");
-        var queryLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         var maxRecordCount = queryLimits.MaxRecordCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string? featureCapabilities = null;
         var allowGeometryUpdates = false;
