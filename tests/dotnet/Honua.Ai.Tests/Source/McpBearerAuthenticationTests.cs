@@ -983,10 +983,14 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
         await keyStore.RevokeAsync(issued.Record.Id, CancellationToken.None);
         const string toolsList = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
 
-        using var revoked = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: issued.Key));
-        using var unknown = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: "hnua_unknown-key"));
-        using var malformed = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: "not a key"));
-        using var anonymous = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null));
+        using var revokedRequest = BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: issued.Key);
+        using var unknownRequest = BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: "hnua_unknown-key");
+        using var malformedRequest = BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: "not a key");
+        using var anonymousRequest = BuildRpc(toolsList, sessionId: null, bearer: null);
+        using var revoked = await _client.SendAsync(revokedRequest);
+        using var unknown = await _client.SendAsync(unknownRequest);
+        using var malformed = await _client.SendAsync(malformedRequest);
+        using var anonymous = await _client.SendAsync(anonymousRequest);
 
         var revokedMessage = await AssertRejectedApiKeyAsync(revoked);
         var unknownMessage = await AssertRejectedApiKeyAsync(unknown);
