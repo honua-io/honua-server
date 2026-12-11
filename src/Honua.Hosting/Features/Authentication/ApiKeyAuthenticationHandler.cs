@@ -30,6 +30,7 @@ internal sealed class ApiKeyAuthenticationHandler(
     private const string AdminAuthenticationNotConfigured = "Admin authentication not configured";
     private const string RequestNotPermittedMessage = "This API key is not permitted from this origin or network.";
     private const string SourceRefusedMessage = "Too many failed authentication attempts from this source";
+    private static readonly AuthenticateResult RepeatedApiKeyFailure = AuthenticateResult.Fail("Multiple API key values were supplied.");
     private static readonly object SourceRefusedRetryAfterKey = new();
     private static readonly Guid DevelopmentBypassActorId = new("00000000-0000-0000-0000-000000000001");
     internal static readonly Guid BootstrapAdminActorId = new("00000000-0000-0000-0000-000000000002");
@@ -51,10 +52,20 @@ internal sealed class ApiKeyAuthenticationHandler(
             return CreateSuccessfulAuthenticationResult(Scheme.Name, "dev-bypass", DevelopmentBypassActorId);
         }
 
+        var result = await AuthenticatePresentedKeyAsync().ConfigureAwait(false);
+        if (result.Failure is not null)
+        {
+            ApiKeyAuthenticationFailure.Mark(Context);
+        }
+
+        return result;
+    }
+
+    private async Task<AuthenticateResult> AuthenticatePresentedKeyAsync()
+    {
         var (providedApiKey, extractionFailure) = ReadPresentedApiKey();
         if (extractionFailure is not null)
         {
-            ApiKeyAuthenticationFailure.Mark(Context);
             return extractionFailure;
         }
 
@@ -69,14 +80,8 @@ internal sealed class ApiKeyAuthenticationHandler(
             new ApiKeyPresentation(providedApiKey, Scheme.Name, ApiKeyRequestContext.From(Context)),
             _dependencies,
             Logger,
-            Context.RequestAborted);
-        var result = ToAuthenticateResult(validation);
-        if (!result.Succeeded)
-        {
-            ApiKeyAuthenticationFailure.Mark(Context);
-        }
-
-        return result;
+            Context.RequestAborted).ConfigureAwait(false);
+        return ToAuthenticateResult(validation);
     }
 
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.
@@ -85,7 +90,7 @@ internal sealed class ApiKeyAuthenticationHandler(
         // Two key values leave no single credential to judge, and reading only one would let the other be ignored.
         if (Request.Headers[ApiKeyHeader].Count > 1 || CountAuthorizationApiKeyValues() > 1)
         {
-            return (null, AuthenticateResult.Fail("Multiple API key values were supplied."));
+            return (null, RepeatedApiKeyFailure);
         }
 
         var providedApiKey = GetApiKeyFromHeader() ?? GetApiKeyFromAuthorizationScheme();

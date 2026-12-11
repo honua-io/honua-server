@@ -108,20 +108,11 @@ internal static partial class VectorTileServerEndpoints
             var (service, snapshot) = (resolved.Service!, resolved.Snapshot!);
             if (resolved.Selection.Layers.Count > 1)
             {
-                var composed = await ResolveComposedLayersAsync(context, service, snapshot, resolved.Selection.Layers, cancellationToken)
-                    .ConfigureAwait(false);
-                if (composed.Count == 0)
-                {
-                    return StandardErrorHelpers.CreateNotFound(context,
-                        $"Service '{service.EffectivePublicName}' has no tiled layer to render.");
-                }
-
-                var multiLayerResult = await VectorTileExecution.ExecuteComposedAsync(
-                    context, composed, x, y, z, tileOptions, tileLimits, serviceId, cancellationToken).ConfigureAwait(false);
-                stopwatch.Stop();
-                scope.SetSuccess(composed.Count);
+                var composedResult = await ExecuteComposedTileAsync(
+                    context, new ComposedTileTarget(resolved, serviceId, (x, y, z)), cancellationToken).ConfigureAwait(false);
+                scope.SetSuccess(resolved.Selection.Layers.Count);
                 scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
-                return multiLayerResult;
+                return composedResult;
             }
 
             var (publication, resource) = primary;
@@ -187,15 +178,37 @@ internal static partial class VectorTileServerEndpoints
         }
     }
 
+    private sealed record ComposedTileTarget(ServicePrimary Resolved, string ServiceId, (int X, int Y, int Z) Tile);
+
+    private static async Task<IResult> ExecuteComposedTileAsync(
+        HttpContext context, ComposedTileTarget target, CancellationToken cancellationToken)
+    {
+        var composed = await ResolveComposedLayersAsync(context, target.Resolved, cancellationToken).ConfigureAwait(false);
+        if (composed.Count == 0)
+        {
+            return StandardErrorHelpers.CreateNotFound(context,
+                $"Service '{target.Resolved.Service!.EffectivePublicName}' has no tiled layer to render.");
+        }
+
+        var request = new ComposedTileRequest
+        {
+            Layers = composed,
+            TileCol = target.Tile.X,
+            TileRow = target.Tile.Y,
+            ZoomLevel = target.Tile.Z,
+            TileOptions = context.RequestServices.GetRequiredService<IOptions<TileOptions>>().Value,
+            TileLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles,
+            ServiceId = target.ServiceId,
+        };
+        return await VectorTileExecution.ExecuteComposedAsync(context, request, cancellationToken).ConfigureAwait(false);
+    }
+
     // A layer with no storage binding or no vector-tile-capable provider is left out of the tile rather than failing
     // the layers that can render.
     private static async Task<IReadOnlyList<ComposedTileLayer>> ResolveComposedLayersAsync(
-        HttpContext context,
-        MetadataV2Service service,
-        MetadataV2GraphSnapshot snapshot,
-        IReadOnlyList<VectorTileLayer> layers,
-        CancellationToken cancellationToken)
+        HttpContext context, ServicePrimary resolved, CancellationToken cancellationToken)
     {
+        var (service, snapshot, layers) = (resolved.Service!, resolved.Snapshot!, resolved.Selection.Layers);
         var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
         var resolver = new TileFeatureProviderResolver(context.RequestServices.GetService<FeatureProviderQueryRouter>());
         var composed = new List<ComposedTileLayer>(layers.Count);
@@ -215,11 +228,13 @@ internal static partial class VectorTileServerEndpoints
             }
 
             var query = VectorTileExecution.CreateQuery(layer.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
-            composed.Add(new ComposedTileLayer(
-                layer.SourceLayer,
-                provider,
-                storageLayerId,
-                await VectorTileQuery.ForLayerAsync(context, layer.Resource, query).ConfigureAwait(false)));
+            composed.Add(new ComposedTileLayer
+            {
+                Name = layer.SourceLayer,
+                Provider = provider,
+                StorageLayerId = storageLayerId,
+                Query = await VectorTileQuery.ForLayerAsync(context, layer.Resource, query).ConfigureAwait(false),
+            });
         }
 
         return composed;

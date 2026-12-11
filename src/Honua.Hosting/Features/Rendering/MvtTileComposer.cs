@@ -20,18 +20,17 @@ internal static class MvtTileComposer
         using var output = new MemoryStream();
         foreach (var tile in tiles)
         {
-            var position = 0;
-            var bytes = tile.Tile;
-            while (position < bytes.Length)
+            var reader = new ProtobufReader(tile.Tile);
+            while (!reader.AtEnd)
             {
-                var (field, wireType) = ReadKey(bytes, ref position);
+                var (field, wireType) = reader.ReadKey();
                 if (wireType != LengthDelimitedWireType || field != TileLayersField)
                 {
-                    SkipField(bytes, ref position, wireType);
+                    reader.SkipField(wireType);
                     continue;
                 }
 
-                var layer = ReadLengthDelimited(bytes, ref position);
+                var layer = reader.ReadLengthDelimited();
                 WriteLengthDelimited(output, TileLayersField, RenameLayer(layer, tile.LayerName));
             }
         }
@@ -43,85 +42,94 @@ internal static class MvtTileComposer
     {
         using var output = new MemoryStream(layer.Length + name.Length + 8);
         WriteLengthDelimited(output, LayerNameField, System.Text.Encoding.UTF8.GetBytes(name));
-        var position = 0;
-        while (position < layer.Length)
+        var reader = new ProtobufReader(layer);
+        while (!reader.AtEnd)
         {
-            var start = position;
-            var (field, wireType) = ReadKey(layer, ref position);
-            SkipField(layer, ref position, wireType);
+            var start = reader.Position;
+            var (field, wireType) = reader.ReadKey();
+            reader.SkipField(wireType);
             if (field != LayerNameField)
             {
-                output.Write(layer[start..position]);
+                output.Write(layer[start..reader.Position]);
             }
         }
 
         return output.ToArray();
     }
 
-    private static (int Field, int WireType) ReadKey(ReadOnlySpan<byte> bytes, ref int position)
+    private ref struct ProtobufReader(ReadOnlySpan<byte> bytes)
     {
-        var key = ReadVarint(bytes, ref position);
-        return ((int)(key >> 3), (int)(key & 0x7));
-    }
+        private readonly ReadOnlySpan<byte> _bytes = bytes;
 
-    private static ReadOnlySpan<byte> ReadLengthDelimited(ReadOnlySpan<byte> bytes, ref int position)
-    {
-        var length = checked((int)ReadVarint(bytes, ref position));
-        if (length < 0 || position + length > bytes.Length)
+        internal int Position { get; private set; }
+
+        internal readonly bool AtEnd => Position >= _bytes.Length;
+
+        internal (int Field, int WireType) ReadKey()
         {
-            throw new InvalidDataException("The vector tile has a truncated field.");
+            var key = ReadVarint();
+            return ((int)(key >> 3), (int)(key & 0x7));
         }
 
-        var value = bytes.Slice(position, length);
-        position += length;
-        return value;
-    }
-
-    private static void SkipField(ReadOnlySpan<byte> bytes, ref int position, int wireType)
-    {
-        switch (wireType)
+        internal ReadOnlySpan<byte> ReadLengthDelimited()
         {
-            case VarintWireType:
-                ReadVarint(bytes, ref position);
-                break;
-            case Fixed64WireType:
-                position += 8;
-                break;
-            case LengthDelimitedWireType:
-                ReadLengthDelimited(bytes, ref position);
-                break;
-            case Fixed32WireType:
-                position += 4;
-                break;
-            default:
-                throw new InvalidDataException("The vector tile has an unsupported protobuf wire type.");
-        }
-
-        if (position > bytes.Length)
-        {
-            throw new InvalidDataException("The vector tile has a truncated field.");
-        }
-    }
-
-    private static ulong ReadVarint(ReadOnlySpan<byte> bytes, ref int position)
-    {
-        ulong value = 0;
-        for (var shift = 0; shift < 64; shift += 7)
-        {
-            if (position >= bytes.Length)
+            var length = checked((int)ReadVarint());
+            if (length < 0 || Position + length > _bytes.Length)
             {
-                throw new InvalidDataException("The vector tile has a truncated varint.");
+                throw new InvalidDataException("The vector tile has a truncated field.");
             }
 
-            var current = bytes[position++];
-            value |= (ulong)(current & 0x7F) << shift;
-            if ((current & 0x80) == 0)
+            var value = _bytes.Slice(Position, length);
+            Position += length;
+            return value;
+        }
+
+        internal void SkipField(int wireType)
+        {
+            switch (wireType)
             {
-                return value;
+                case VarintWireType:
+                    ReadVarint();
+                    break;
+                case Fixed64WireType:
+                    Position += 8;
+                    break;
+                case LengthDelimitedWireType:
+                    ReadLengthDelimited();
+                    break;
+                case Fixed32WireType:
+                    Position += 4;
+                    break;
+                default:
+                    throw new InvalidDataException("The vector tile has an unsupported protobuf wire type.");
+            }
+
+            if (Position > _bytes.Length)
+            {
+                throw new InvalidDataException("The vector tile has a truncated field.");
             }
         }
 
-        throw new InvalidDataException("The vector tile has an overlong varint.");
+        private ulong ReadVarint()
+        {
+            ulong value = 0;
+            for (var shift = 0; shift < 64; shift += 7)
+            {
+                if (AtEnd)
+                {
+                    throw new InvalidDataException("The vector tile has a truncated varint.");
+                }
+
+                var current = _bytes[Position++];
+                value |= (ulong)(current & 0x7F) << shift;
+                if ((current & 0x80) == 0)
+                {
+                    return value;
+                }
+            }
+
+            throw new InvalidDataException("The vector tile has an overlong varint.");
+        }
     }
 
     private static void WriteLengthDelimited(Stream output, int field, ReadOnlySpan<byte> value)

@@ -60,38 +60,9 @@ internal static class VectorTileStyleComposer
 
         var root = BuildDefaultStyle(options);
         var styleLayers = new JsonArray();
-        var hasBackground = false;
         foreach (var layer in layers)
         {
-            var stored = TryParseStoredStyle(layer.StoredMapLibreJson)?["layers"] as JsonArray;
-            var source = stored is { Count: > 0 } ? stored : BuildDefaultLayers(options.SourceId, layer.GeometryType);
-            foreach (var styleLayer in source.OfType<JsonObject>())
-            {
-                var copy = (JsonObject)styleLayer.DeepClone();
-                var isBackground = copy["type"] is JsonValue type
-                    && type.TryGetValue(out string? typeName)
-                    && string.Equals(typeName, "background", StringComparison.Ordinal);
-                if (isBackground)
-                {
-                    if (hasBackground)
-                    {
-                        continue;
-                    }
-
-                    hasBackground = true;
-                }
-                else
-                {
-                    copy["source"] = options.SourceId;
-                    copy["source-layer"] = layer.SourceLayer;
-                }
-
-                var id = copy["id"] is JsonValue idValue && idValue.TryGetValue(out string? existingId)
-                    ? existingId
-                    : styleLayers.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                copy["id"] = $"{layer.SourceLayer}/{id}";
-                styleLayers.Add((JsonNode)copy);
-            }
+            AppendStyleLayers(styleLayers, layer, options.SourceId);
         }
 
         root["layers"] = styleLayers;
@@ -101,6 +72,41 @@ internal static class VectorTileStyleComposer
 
         return root.ToJsonString(SerializerOptions);
     }
+
+    private static void AppendStyleLayers(JsonArray styleLayers, VectorTileStyleLayer layer, string sourceId)
+    {
+        var stored = TryParseStoredStyle(layer.StoredMapLibreJson)?["layers"] as JsonArray;
+        var source = stored is { Count: > 0 } ? stored : BuildDefaultLayers(sourceId, layer.GeometryType);
+        foreach (var styleLayer in source.OfType<JsonObject>())
+        {
+            var copy = (JsonObject)styleLayer.DeepClone();
+            if (IsBackground(copy))
+            {
+                if (styleLayers.OfType<JsonObject>().Any(IsBackground))
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                copy["source"] = sourceId;
+                copy["source-layer"] = layer.SourceLayer;
+            }
+
+            copy["id"] = $"{layer.SourceLayer}/{StyleLayerId(copy, styleLayers.Count)}";
+            styleLayers.Add((JsonNode)copy);
+        }
+    }
+
+    private static bool IsBackground(JsonObject styleLayer) =>
+        styleLayer["type"] is JsonValue type
+        && type.TryGetValue(out string? typeName)
+        && string.Equals(typeName, "background", StringComparison.Ordinal);
+
+    private static string StyleLayerId(JsonObject styleLayer, int position) =>
+        styleLayer["id"] is JsonValue idValue && idValue.TryGetValue(out string? existingId)
+            ? existingId
+            : position.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {

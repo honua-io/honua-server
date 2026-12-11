@@ -169,8 +169,7 @@ public sealed class VectorTileSizeLimitTests
             return new byte[3];
         }
 
-        var result = await VectorTileExecution.ExecuteComposedAsync(
-                context, layers, 0, 0, 9, new TileOptions(), new TileLimits { MaxTileSize = 5 }, "test", CancellationToken.None)
+        var result = await VectorTileExecution.ExecuteComposedAsync(context, ComposedRequest(layers, maxTileSize: 5), CancellationToken.None)
             .WaitAsync(TimeSpan.FromSeconds(10));
         await result.ExecuteAsync(context);
 
@@ -188,7 +187,7 @@ public sealed class VectorTileSizeLimitTests
         var layers = await ComposedLayersAsync(context, provider, count: VectorTileExecution.MaxComposedLayers + 1);
 
         var result = await VectorTileExecution.ExecuteComposedAsync(
-            context, layers, 0, 0, 9, new TileOptions(), new TileLimits(), "test", CancellationToken.None);
+            context, ComposedRequest(layers, maxTileSize: new TileLimits().MaxTileSize), CancellationToken.None);
         await result.ExecuteAsync(context);
 
         context.Response.StatusCode.Should().Be(400);
@@ -199,9 +198,20 @@ public sealed class VectorTileSizeLimitTests
     {
         var query = await VectorTileQuery.ForLayerAsync(context, TileTestLayer.Resource, new FeatureQuery());
         return Enumerable.Range(1, count)
-            .Select(id => new ComposedTileLayer($"layer{id}", provider, id, query))
+            .Select(id => new ComposedTileLayer { Name = $"layer{id}", Provider = provider, StorageLayerId = id, Query = query })
             .ToList();
     }
+
+    private static ComposedTileRequest ComposedRequest(IReadOnlyList<ComposedTileLayer> layers, long maxTileSize) => new()
+    {
+        Layers = layers,
+        TileCol = 0,
+        TileRow = 0,
+        ZoomLevel = 9,
+        TileOptions = new TileOptions(),
+        TileLimits = new TileLimits { MaxTileSize = maxTileSize },
+        ServiceId = "test",
+    };
 
     private static async Task<IResult> ExecuteAsync(HttpContext context, int bytes, long budget, bool providerRejects = false)
     {
