@@ -855,6 +855,8 @@ internal static class McpToolOutputSchemas
             },
             "mapId": { "type": "string", "description": "Draft map id." },
             "resourceUri": { "type": "string", "description": "honua://maps/{mapId}." },
+            "draftId": { "type": "string", "format": "uuid" },
+            "generation": { "type": "integer" },
             "map": { "type": ["object", "null"], "description": "The created Map draft." },
             "warnings": {
               "type": "array",

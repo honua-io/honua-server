@@ -39,6 +39,15 @@ public static class StudioCatalogSourceIdentity
         return true;
     }
 
+    public static bool IsCatalogId(string candidate)
+    {
+        var separator = candidate.LastIndexOf('/');
+        return separator > 0
+            && int.TryParse(candidate.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var layerId)
+            && TryCreate(Uri.UnescapeDataString(candidate[..separator]), layerId, out var catalogId)
+            && string.Equals(catalogId, candidate, StringComparison.Ordinal);
+    }
+
     private static string EncodeService(string serviceId)
         => Uri.EscapeDataString(serviceId)
             .Replace("%21", "!", StringComparison.Ordinal)

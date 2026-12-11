@@ -1,13 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Claims;
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Core.Features.Studio.Services;
@@ -67,132 +63,18 @@ internal sealed class CreateStudioDraftTool : StudioDraftToolBase, IMcpTool
             throw new GeoprocessingValidationException("'packageKey' is required.");
         }
 
-        if (string.IsNullOrWhiteSpace(argument.SchemaVersion))
-        {
-            throw new GeoprocessingValidationException("'schemaVersion' is required.");
-        }
-
-        var family = ParseFamily(argument.Family);
-        var familyDescriptor = lifecycleService.GetCapabilities().Families
-            .FirstOrDefault(descriptor => descriptor.Family == family)
-            ?? throw new GeoprocessingValidationException($"Studio package family '{family}' is not available.");
-        var envelope = new StudioPackageEnvelope
-        {
-            Family = family,
-            SchemaVersion = argument.SchemaVersion,
-            Format = familyDescriptor.Format,
-            Body = argument.Body,
-        };
-
-        var authorization = RequireAuthorizationService(httpContext);
-        var actorId = ActorIdFor(authorization, principal);
-        var requestedOwnerId = argument.OwnerId;
-        // Match the REST lifecycle boundary: an explicit item id targets an
-        // existing content item's recorded owner; otherwise creation is
-        // authorized as a new resource owned by the authenticated caller.
-        var existingPointers = argument.ItemId is { } itemId
-            ? await lifecycleService.GetPointersAsync(itemId, cancellationToken).ConfigureAwait(false)
-            : null;
-        await EnsureStudioAuthorizedAsync(
+        var receipt = await CreateDraftAsync(
             httpContext,
-            authorization,
             principal,
-            StudioAuthorizationOperation.CreateDraft,
-            existingPointers is null ? actorId : existingPointers.OwnerId,
-            existingPointers is null ? RequestTenantId(httpContext) : existingPointers.TenantId,
-            existingPointers is null ? null : argument.ItemId?.ToString("D"),
-            existingPointers is null ? "studio-package-draft" : "studio-content-item",
-            OperatorOperation.Create,
+            new StudioDraftCreation(argument.PackageKey, NewEnvelope(lifecycleService, ParseFamily(argument.Family), argument.SchemaVersion, argument.Body))
+            {
+                ItemId = argument.ItemId,
+                WorkspaceId = argument.WorkspaceId,
+                OwnerId = argument.OwnerId,
+                BaseVersionId = argument.BaseVersionId,
+            },
+            ToolName,
             cancellationToken).ConfigureAwait(false);
-
-        // Apply the canonical Studio mode/ownership decision first. This keeps
-        // the end-user mode gate's policy code authoritative when that mode is
-        // disabled, before applying the admin-only owner-assignment rule.
-        await EnsureOwnerAssignmentAuthorizedAsync(
-            httpContext,
-            authorization,
-            principal,
-            requestedOwnerId,
-            StudioAuthorizationOperation.CreateDraft,
-            argument.ItemId?.ToString("D"),
-            OperatorOperation.Create).ConfigureAwait(false);
-
-        // A non-admin caller can create only a draft they own. Admins retain
-        // the REST surface's ability to assign an explicit owner.
-        var ownerId = requestedOwnerId ?? existingPointers?.OwnerId ?? actorId;
-        StudioDraftMutationReceipt<StudioPackageDraft> receipt;
-        try
-        {
-            var mutationRuntime = httpContext.RequestServices.GetRequiredService<IStudioDraftMutationRuntime>();
-            receipt = await mutationRuntime.CreateAsync(
-                new CreateStudioPackageDraftCommand
-                {
-                    ItemId = argument.ItemId,
-                    PackageKey = argument.PackageKey,
-                    WorkspaceId = argument.WorkspaceId,
-                    OwnerId = ownerId,
-                    ExpectedExistingItemOwnerId = existingPointers?.OwnerId,
-                    ExpectedExistingItemPresent = existingPointers is not null,
-                    Envelope = envelope,
-                    ActorId = actorId,
-                    BaseVersionId = argument.BaseVersionId,
-                },
-                new StudioDraftMutationContext
-                {
-                    PrincipalId = PolicyPrincipalId(principal, actorId),
-                    TenantId = httpContext.RequestServices.GetService<ITenantContext>()?.TenantId,
-                    SchemaName = httpContext.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
-                    CorrelationId = httpContext.TraceIdentifier,
-                    AuthorizationOutcome = "authorized",
-                    Roles = principal.FindAll(ClaimTypes.Role).Select(static claim => claim.Value).ToArray(),
-                    ScopeGoverned = OperatorScopeCatalog.IsScopeGoverned(principal),
-                    RecognizedScopes = OperatorScopeCatalog.CollectRecognizedScopes(principal)
-                        .OrderBy(scope => scope, StringComparer.Ordinal).ToArray(),
-                },
-                cancellationToken).ConfigureAwait(false);
-        }
-        catch (StudioCompositionConflictException ex)
-        {
-            // The store performs this ownership check atomically with creation;
-            // map the race outcome to the stable MCP permission channel rather
-            // than leaking it as an internal error.
-            await RecordAuthorizationDecisionAsync(
-                httpContext,
-                StudioAuthorizationOperation.CreateDraft,
-                argument.ItemId?.ToString("D"),
-                StudioAuthorizationDecision.Deny("studio_authorization/owner_conflict", ex.Message),
-                resourceType: "studio-content-item").ConfigureAwait(false);
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: ex.Message,
-                resourceType: OperatorResourceType.StudioDraft,
-                operation: OperatorOperation.Create,
-                policyCode: "studio_authorization/owner_conflict");
-        }
-
-        if (receipt.Operation.Status == OperationHandleStatus.Failed
-            && receipt.Operation.Result?.Details.TryGetValue("errorKind", out var errorKind) == true
-            && string.Equals(errorKind, "owner-conflict", StringComparison.Ordinal))
-        {
-            var message = receipt.Operation.Reason ?? "The existing Studio item is owned by another principal.";
-            await RecordAuthorizationDecisionAsync(
-                httpContext,
-                StudioAuthorizationOperation.CreateDraft,
-                argument.ItemId?.ToString("D"),
-                StudioAuthorizationDecision.Deny("studio_authorization/owner_conflict", message),
-                resourceType: "studio-content-item").ConfigureAwait(false);
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: message,
-                resourceType: OperatorResourceType.StudioDraft,
-                operation: OperatorOperation.Create,
-                policyCode: "studio_authorization/owner_conflict");
-        }
-
-        if (receipt.Value is { } draft)
-        {
-            Audit(principal, ToolName, draft.DraftId, generationBefore: null, generationAfter: draft.Generation);
-        }
 
         return McpToolHelpers.SuccessResult(
             McpStudioDraftMutationOutput.From(receipt),
@@ -320,16 +202,6 @@ internal sealed class UpdateStudioDraftTool : StudioDraftToolBase, IMcpTool, IMc
         var draftId = GetStudioDraftTool.RequireDraftId(argument.DraftId);
         var generation = argument.Generation
             ?? throw new GeoprocessingValidationException("'generation' is required.");
-        if (string.IsNullOrWhiteSpace(argument.PackageKey))
-        {
-            throw new GeoprocessingValidationException("'packageKey' is required.");
-        }
-
-        if (string.IsNullOrWhiteSpace(argument.SchemaVersion))
-        {
-            throw new GeoprocessingValidationException("'schemaVersion' is required.");
-        }
-
         var existing = await RequireAuthorizedDraftAsync(
             httpContext,
             principal,
@@ -339,9 +211,10 @@ internal sealed class UpdateStudioDraftTool : StudioDraftToolBase, IMcpTool, IMc
             OperatorOperation.Create,
             cancellationToken).ConfigureAwait(false);
         RequireAuthorizedGeneration(existing, generation);
+        var schemaVersion = argument.SchemaVersion ?? existing.Envelope.SchemaVersion;
         var envelope = existing.Envelope with
         {
-            SchemaVersion = argument.SchemaVersion,
+            SchemaVersion = schemaVersion,
             Format = argument.Format ?? existing.Envelope.Format,
             Body = argument.Body ?? existing.Envelope.Body,
         };
@@ -360,7 +233,7 @@ internal sealed class UpdateStudioDraftTool : StudioDraftToolBase, IMcpTool, IMc
         // and format/schema changes, while retaining the existing metadata-only draft workflow.
         var documentChanged = argument.Body is not null
             || argument.Format is not null
-            || !string.Equals(argument.SchemaVersion, existing.Envelope.SchemaVersion, StringComparison.Ordinal);
+            || !string.Equals(schemaVersion, existing.Envelope.SchemaVersion, StringComparison.Ordinal);
         if (documentChanged && StudioCompositionBodyEditor.CompositionEligibleFamilies.Contains(existing.Family))
         {
             var validation = RequireValidator(httpContext).Validate(envelope);
@@ -378,7 +251,7 @@ internal sealed class UpdateStudioDraftTool : StudioDraftToolBase, IMcpTool, IMc
             draftId,
             new UpdateStudioPackageDraftCommand
             {
-                PackageKey = argument.PackageKey,
+                PackageKey = argument.PackageKey ?? existing.PackageKey,
                 WorkspaceId = argument.WorkspaceId ?? existing.WorkspaceId,
                 OwnerId = argument.OwnerId ?? existing.OwnerId,
                 Envelope = envelope,

@@ -7,6 +7,7 @@ using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.MultiTenancy;
+using Honua.Core.Features.Studio;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Core.Features.Operations.Domain;
@@ -28,6 +29,20 @@ internal static class McpTestFactory
             User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Name, user)], "Test"))
         };
+
+    // A caller whose request reaches a working in-memory Studio lifecycle with every Studio decision allowed.
+    public static DefaultHttpContext StudioHttpContext(string user = "test-user")
+    {
+        var studio = new ServiceCollection().AddStudioPackageLifecycle().BuildServiceProvider();
+        return AuthenticatedHttpContextWithServices(
+            services =>
+            {
+                services.AddSingleton(studio.GetRequiredService<IStudioPackageLifecycleService>());
+                services.AddSingleton(studio.GetRequiredService<IStudioPackageValidator>());
+                AddAllowingStudioAuthorization(services);
+            },
+            user);
+    }
 
     public static DefaultHttpContext AnonymousHttpContext(
         HonuaEdition edition = HonuaEdition.Pro) => new()
