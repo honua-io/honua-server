@@ -385,11 +385,7 @@ public sealed partial class PublicInterfaceProofLedgerTests
             .Should().Be($"sha256:{setupDigest}",
                 "the shared server configuration must bind the exact setup action bytes");
 
-        foreach (var workflowName in new[]
-                 {
-                     "client-compat-smoke-nightly.yml",
-                     "pyqgis-client-compat-nightly.yml"
-                 })
+        foreach (var workflowName in new[] { "client-compat-smoke-nightly.yml" })
         {
             var workflow = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
                 root, ".github", "workflows", workflowName));

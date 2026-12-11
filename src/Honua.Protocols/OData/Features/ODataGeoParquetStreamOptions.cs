@@ -12,4 +12,5 @@ internal sealed record ODataGeoParquetStreamOptions
     public string[]? OutFields { get; init; }
     public ILogger? Logger { get; init; }
     public GeoParquetLimits? EncodingLimits { get; init; }
+    public int? OutputSrid { get; init; }
 }

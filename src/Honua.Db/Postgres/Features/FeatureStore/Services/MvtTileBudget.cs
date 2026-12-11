@@ -20,6 +20,9 @@ internal readonly record struct MvtTileBudgetStep(int Index, double SimplifyScal
 
     public const int DensePointThreshold = 16_384;
 
+    // A planner estimate this far past the threshold classifies a tile as dense without counting its rows.
+    public const int EstimatedDensePointRows = 2 * DensePointThreshold;
+
     // Not an encoding pass: the query counts the tile's points up to one past DensePointThreshold.
     public static MvtTileBudgetStep DensityProbe { get; } = new(-1, 0d, true);
 
