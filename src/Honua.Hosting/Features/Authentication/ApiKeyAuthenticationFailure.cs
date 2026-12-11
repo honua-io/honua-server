@@ -68,18 +68,18 @@ internal static class ApiKeyAuthenticationFailure
                 return;
             }
 
+            if (context.GetEndpoint()?.Metadata.GetMetadata<ApiKeyRefusalResponder>() is { } responder)
+            {
+                await responder.RespondAsync(context).ConfigureAwait(false);
+                return;
+            }
+
             if (context.Request.ContentType?.StartsWith(GrpcContentType, StringComparison.OrdinalIgnoreCase) == true)
             {
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = GrpcContentType;
                 context.Response.Headers["grpc-status"] = GrpcUnauthenticated;
                 context.Response.Headers["grpc-message"] = "Unauthenticated";
-                return;
-            }
-
-            if (context.GetEndpoint()?.Metadata.GetMetadata<ApiKeyRefusalResponder>() is { } responder)
-            {
-                await responder.RespondAsync(context).ConfigureAwait(false);
                 return;
             }
 

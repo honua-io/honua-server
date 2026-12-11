@@ -166,8 +166,15 @@ class AssertionTests(unittest.TestCase):
         self.assertEqual("query", result.exception.diagnostic["documentedBlock"])
         self.assertEqual("honua_admin.errors.ApiError", result.exception.diagnostic["exceptionType"])
         self.assertEqual(503, result.exception.diagnostic["httpStatus"])
-        self.assertEqual("publish.py:12", result.exception.diagnostic["scriptLine"])
+        self.assertEqual(12, result.exception.diagnostic["scriptLine"])
         self.assertNotIn("private", json.dumps(result.exception.diagnostic))
+
+    def test_unrecognized_exception_names_and_scripts_are_not_reported(self):
+        result = subprocess.CompletedProcess([], 1, "", 'File "/tmp/s3cr3t_token.py", line 3\nhnua_s3cr3tError: x\n')
+        error = proof.CommandFailure(["bash", "-c", "block"], result)
+        self.assertNotIn("exceptionType", error.diagnostic)
+        self.assertIsNone(error.script_line("publish.py"))
+        self.assertNotIn("s3cr3t", json.dumps(error.diagnostic))
 
     def test_build_tooling_failure_emits_only_fixed_labels(self):
         result = subprocess.CompletedProcess([], 1, "private stdout",

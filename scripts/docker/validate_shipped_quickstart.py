@@ -150,12 +150,12 @@ MAX_SERVICE_STATES = 32
 STATE_OPERATIONS = ("initialize", "service-health")
 
 
-# The last Python exception class a documented block raised: a fixed identifier, never its message.
-PYTHON_EXCEPTION = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]{0,127}(?:Error|Exception))(?::|$)", re.M)
-# The HTTP status a client error reported, and the documented script line that made the failing call.
+# The last exception class a documented block raised, reported only from the public clients' and the
+# standard library's own exception types, and the HTTP status a client error reported: never a message.
+PYTHON_EXCEPTION = re.compile(
+    r"^((?:honua_sdk|honua_admin|httpx|httpcore|json|urllib\.error)\.[A-Za-z0-9_.]{1,96}(?:Error|Exception)"
+    r"|(?:Value|Key|Type|Runtime|OS|Connection|Timeout|FileNotFound|JSONDecode|Attribute|Index)Error)(?::|$)", re.M)
 HTTP_STATUS = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}Error: HTTP ([1-5][0-9]{2})\b", re.M)
-SCRIPT_FRAME = re.compile(r'^\s*File "(?:[^"\n]*/)?([A-Za-z0-9_-]{1,64}\.py)", line ([0-9]{1,5})\b', re.M)
-LIBRARY_FRAME = re.compile(r"/(?:site-packages|lib/python[0-9.]*)/")
 COMPOSE_VERSION = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]{0,32}")
 
 
@@ -209,9 +209,13 @@ class CommandFailure(RuntimeError):
             self.diagnostic["exceptionType"] = exceptions[-1]
         if statuses := HTTP_STATUS.findall(output):
             self.diagnostic["httpStatus"] = int(statuses[-1])
-        frames = [match.groups() for match in SCRIPT_FRAME.finditer(output) if not LIBRARY_FRAME.search(match[0])]
-        if frames:
-            self.diagnostic["scriptLine"] = "%s:%s" % frames[-1]
+        self._output = output
+
+    def script_line(self, filename: str) -> int | None:
+        """The last traceback line in the named documented script; the name comes from the runner, not the output."""
+        frame = re.compile(r'^\s*File "(?:[^"\n]*/)?' + re.escape(filename) + r'", line ([0-9]{1,5})\b', re.M)
+        lines = frame.findall(self._output)
+        return int(lines[-1]) if lines else None
 
 
 class Installation:
@@ -275,6 +279,8 @@ class Installation:
             except CommandFailure as failure:
                 failure.diagnostic["documentedBlock"] = next(
                     (name for name, body in blocks.items() if command[-1].endswith(body)), "unknown")
+                if (line := failure.script_line(publication_filename(blocks))) is not None:
+                    failure.diagnostic["scriptLine"] = line
                 raise
 
         publish_sample(self.directory, blocks, run_block)
