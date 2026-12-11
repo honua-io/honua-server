@@ -131,6 +131,9 @@ class GeneratedGraphFreshness(unittest.TestCase):
                     (ci / name).write_text('exit 0\n')
                 for name in ('verify-admin-operation-parity.py', 'generate-capability-matrix.py'):
                     (ci / name).write_text('pass\n')
+                client_compat = repo / 'scripts/client-compat'
+                client_compat.mkdir(parents=True)
+                (client_compat / 'compatibility_matrix.py').write_text('pass\n')
                 (ci / 'generate-capability-concepts.py').write_text(
                     'from pathlib import Path\n'
                     'with Path("docs/okf/capabilities/test.md").open("a") as stream:\n'
@@ -192,7 +195,11 @@ class GeneratedFilesContracts(unittest.TestCase):
         publication = workflow.index('- name: Open or refresh')
         self.assertNotIn('secrets.', workflow[:publication])
         self.assertIn('GH_TOKEN: ${{ secrets.MERGE_TRAIN_TOKEN }}', workflow[publication:])
-        self.assertNotIn('GH_TOKEN: ${{ github.token }}', workflow)
+        self.assertNotIn('GH_TOKEN: ${{ github.token }}', workflow[publication:])
+        refresh = workflow.index('- name: Refresh the client compatibility matrix')
+        self.assertEqual(workflow.count('${{ github.token }}'), 1)
+        self.assertLess(refresh, workflow.index('${{ github.token }}'))
+        self.assertLess(workflow.index('${{ github.token }}'), workflow.index('- name: Regenerate repository projections'))
 
         script = (ROOT / 'scripts/ci/publish-generated-files.sh').read_text()
         executable_lines = [line for line in script.splitlines() if not line.strip().startswith('#')]

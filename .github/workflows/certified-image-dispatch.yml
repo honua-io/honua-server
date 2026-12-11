@@ -42,6 +42,7 @@ jobs:
             scripts/ci/certified-image-dispatch.py
             scripts/ci/certified-image-dispatch.test.py
             scripts/ci/gh_api.py
+            scripts/ci/runner_quiet_window.py
             .github/workflows/certified-image-dispatch.yml
             .github/workflows/nightly-container-build.yml
           sparse-checkout-cone-mode: false

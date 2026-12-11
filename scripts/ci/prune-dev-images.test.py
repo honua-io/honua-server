@@ -130,21 +130,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('gh workflow run dev-image.yml', handoff["steps"][0]["run"])
         self.assertIn('-f sha="${GITHUB_SHA}"', handoff["steps"][0]["run"])
 
-    def test_a_published_dev_image_notifies_the_updater_named_only_by_variables(self):
+    def test_a_published_dev_image_notifies_the_updater_named_only_by_a_secret(self):
         notify = self.jobs["notify"]
         self.assertEqual(notify["needs"], ["resolve", "manifest"])
-        for clause in ("needs.resolve.outputs.published == 'false'",
-                       "vars.DEV_IMAGE_DISPATCH_REPOSITORY != ''",
-                       "vars.DEV_IMAGE_DISPATCH_EVENT != ''"):
+        for clause in ("needs.resolve.outputs.published == 'false'", "vars.DEV_IMAGE_DISPATCH_EVENT != ''"):
             self.assertIn(clause, notify["if"])
         self.assertEqual(notify["permissions"], {})
-        mask, token, send = notify["steps"]
-        self.assertIn("::add-mask::", mask["run"])
+        # A secret is masked in every log line; a variable would print in a step's env header.
+        self.assertEqual(notify["env"], {"TARGET": "${{ secrets.DEV_IMAGE_DISPATCH_REPOSITORY }}"})
+        self.assertNotIn("vars.DEV_IMAGE_DISPATCH_REPOSITORY", (ROOT / ".github/workflows/dev-image.yml").read_text())
+        token, send = notify["steps"]
         self.assertTrue(token["uses"].startswith("actions/create-github-app-token@"))
-        self.assertEqual(token["with"]["repositories"], "${{ vars.DEV_IMAGE_DISPATCH_REPOSITORY }}")
+        self.assertEqual(token["with"]["repositories"], "${{ env.TARGET }}")
         self.assertEqual(token["with"]["permission-contents"], "write")
         self.assertEqual(send["env"]["GH_TOKEN"], "${{ steps.token.outputs.token }}")
+        self.assertNotIn("TARGET", send["env"])
         self.assertIn("/dispatches", send["run"])
+        for step in (token, send):
+            self.assertEqual(step["if"], "env.TARGET != ''")
 
     def test_prune_keeps_seven_days(self):
         self.assertEqual(MODULE.RETENTION, dt.timedelta(days=7))

@@ -8,7 +8,7 @@
 [![PostGIS](https://img.shields.io/badge/PostGIS-3.4--3.6-brightgreen.svg)](https://postgis.net/)
 [![Docker](https://img.shields.io/badge/Docker-honuaio%2Fhonua--server-blue.svg)](https://hub.docker.com/r/honuaio/honua-server)
 
-**Cloud-native geospatial server.** One container exposes the same PostGIS-backed data through every major GIS protocol — GeoServices REST (FeatureServer, MapServer, ImageServer, Geometry, GPServer), OGC API (Features, Maps, Tiles, Coverages, Processes), classic OGC WMS/WFS/WMTS/WCS, STAC, OData v4, vector tiles (MVT/TileJSON), Terrain-RGB and elevation APIs, 3D Tiles, MCP for AI agents, and gRPC. Honua provides protocol-level compatibility for the selected, operation-scoped client workflows listed in the certification matrices; support is bounded by the published [GeoServices parity matrix](docs/reference/compatibility/geoservices-parity.md) and [cross-client certification matrix](docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md). QGIS, MapLibre, Excel, and Power BI use the same layers — no ETL, no duplication, no GDAL toolchain to install.
+**Cloud-native geospatial server.** One container exposes the same PostGIS-backed data through every major GIS protocol — GeoServices REST (GSR: FeatureServer, MapServer, ImageServer, VectorTileServer and more), OGC API (Features, Maps, Tiles, Coverages, Processes), classic OGC WMS/WFS/WMTS/WCS, STAC, OData v4, vector tiles (MVT/TileJSON), Terrain-RGB and elevation APIs, 3D Tiles, MCP for AI agents, and gRPC. Honua is GeoServices REST (GSR) compatible on the surfaces independent clients prove in the [client compatibility matrix](docs/reference/compatibility/client-matrix.md), which is generated from the latest client-lane runs; surfaces it lists as unproven are served without a compatibility claim. Behaviour is bounded by the [GeoServices parity matrix](docs/reference/compatibility/geoservices-parity.md). QGIS, MapLibre, Excel, and Power BI use the same layers — no ETL, no duplication, no GDAL toolchain to install.
 
 See the [Honua vocabulary](docs/concepts/domain/README.md) for the meanings of Connection, Dataset, Layer, Service, Folder, and Environment.
 
@@ -60,16 +60,16 @@ Every published layer is reachable through every protocol its service enables. T
 
 | Protocol | Endpoint | Typical clients |
 |---|---|---|
-| GeoServices FeatureServer | `/rest/services/{id}/FeatureServer` | Desktop GIS, SDK and Leaflet clients listed in the certification matrix |
-| GeoServices MapServer | `/rest/services/{id}/MapServer` | Desktop GIS and map clients listed in the certification matrix |
-| GeoServices ImageServer | `/rest/services/{id}/ImageServer` | Raster clients listed in the certification matrix |
-| GeoServices Geometry Service | `/rest/services/Utilities/Geometry/GeometryServer` | GeoServices REST SDKs (buffer, project, intersect, …) |
-| GeoServices GPServer | `/rest/services/{id}/GPServer` | Desktop GIS and async geoprocessing clients |
-| GeoServices GeocodeServer | `/rest/services/{locator}/GeocodeServer` | GeoServices REST geocoding clients (`findAddressCandidates`) |
-| GeoServices VectorTileServer | `/rest/services/{id}/VectorTileServer` | VectorTileServer clients listed in the certification matrix |
-| GeoServices NAServer **(Pro)** | `/rest/services/{id}/NAServer` | GeoServices REST routing / network-analysis clients |
-| GeoServices VersionManagementServer **(Pro, experimental)** | `/rest/services/{id}/VersionManagementServer` | GeoServices REST branch-versioning editing workflows |
-| Portal token issuance | `/sharing/rest/generateToken` | Clients using Portal username/password tokens |
+| GeoServices FeatureServer | `/rest/services/{id}/FeatureServer` | Clients proven in the [compatibility matrix](docs/reference/compatibility/client-matrix.md) |
+| GeoServices MapServer | `/rest/services/{id}/MapServer` | Clients proven in the compatibility matrix |
+| GeoServices ImageServer | `/rest/services/{id}/ImageServer` | Clients proven in the compatibility matrix |
+| GeoServices Geometry Service | `/rest/services/Utilities/Geometry/GeometryServer` | Served; no independent client proven yet (buffer, project, intersect, …) |
+| GeoServices GPServer | `/rest/services/{id}/GPServer` | Served; no independent client proven yet |
+| GeoServices GeocodeServer | `/rest/services/{locator}/GeocodeServer` | Served; no independent client proven yet (`findAddressCandidates`) |
+| GeoServices VectorTileServer | `/rest/services/{id}/VectorTileServer` | Clients proven in the compatibility matrix |
+| GeoServices NAServer **(Pro)** | `/rest/services/{id}/NAServer` | Served; no independent client proven yet |
+| GeoServices VersionManagementServer **(Pro, experimental)** | `/rest/services/{id}/VersionManagementServer` | Served; no independent client proven yet |
+| Portal token issuance | `/sharing/rest/generateToken` | Served; no independent client proven yet |
 | OGC API Features | `/ogc/features` | QGIS, GDAL, OpenLayers, any OGC client |
 | OGC API Maps | `/ogc/maps` | OGC map clients |
 | OGC API Tiles | `/ogc/tiles` | QGIS, MapLibre |
@@ -104,14 +104,14 @@ Plus operational surfaces: health probes (`/healthz/live`, `/healthz/ready`), Op
 ## Compliance
 
 - **OGC CITE test suites:** Honua passes official OGC CITE test suites (1162 / 1162 assertions across 15 suites, including WFS 2.0 `basic` at 167/167, in self-run CI on 2026-12-09 at trunk source `04d8d97c223c3d063b7c55f775cca292b3a5c150`; Honua is not yet listed in the official OGC compliance database). This result covers that source and those profiles; scheduled nightly and release-tag CITE runs verify newer images. See the [authoritative snapshot and run receipt](docs/cite-status.md) and [OGC conformance evidence](docs/reference/compatibility/ogc-conformance.md).
-- **Client compatibility:** the supported client x protocol matrix — including known limitations — is the [compatibility contract](docs/reference/compatibility/clients.md); GeoServices REST parity is tracked in [GeoServices parity](docs/reference/compatibility/geoservices-parity.md).
+- **Client compatibility:** the [client compatibility matrix](docs/reference/compatibility/client-matrix.md) is generated from client-lane runs; known limitations are in [clients and known limitations](docs/reference/compatibility/clients.md); GeoServices REST parity is tracked in [GeoServices parity](docs/reference/compatibility/geoservices-parity.md).
 - **gRPC stability:** gRPC remains supported for 2026.1. `Geospatial.Grpc` is on nuget.org (`dotnet add package Geospatial.Grpc`). See the [gRPC reference](docs/reference/protocols/grpc.md#net-package-installation) for versioning and stability guarantees.
 - **Control plane stability:** admin/control-plane API versioning is governed by [versioning and support](docs/reference/versioning-and-support.md).
 
 ## Key capabilities
 
 - **Query and edit** — FeatureServer query/applyEdits/attachments/related records, OGC API Features CRUD with CQL2, WFS 2.0 transactions, OData CRUD with spatial functions (`geo.distance`, `geo.intersects`, `$batch`). FeatureServer applyEdits is **(Pro)**; edits through the open protocols (OGC API Features, WFS-T, OData, gRPC) stay Community. Output as JSON, GeoJSON, PBF, FlatGeobuf, GeoParquet, and GeoArrow.
-- **GeoServices REST migration and coexistence** — Honua works with the selected, operation-scoped desktop GIS and mapping SDK workflows listed in the certification matrix, bounded by the published [GeoServices parity matrix](docs/reference/compatibility/geoservices-parity.md) and [cross-client certification matrix](docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md). Import public GeoServices REST and GeoServer services into PostGIS (service imports are **(Enterprise)**); scan GeoServices REST servers and GeoServer for deterministic migration inventories. See [Migrate from GeoServices REST](docs/guides/migrate/from-geoservices-rest.md) and [from GeoServer](docs/guides/migrate/from-geoserver.md).
+- **GeoServices REST migration and coexistence** — Honua works with the GSR surfaces independent clients prove in the [client compatibility matrix](docs/reference/compatibility/client-matrix.md), bounded by the published [GeoServices parity matrix](docs/reference/compatibility/geoservices-parity.md). Import public GeoServices REST and GeoServer services into PostGIS (service imports are **(Enterprise)**); scan GeoServices REST servers and GeoServer for deterministic migration inventories. See [Migrate from GeoServices REST](docs/guides/migrate/from-geoservices-rest.md) and [from GeoServer](docs/guides/migrate/from-geoserver.md).
 - **No GDAL required on the server** — import GeoJSON, Shapefile (zip), GeoPackage, GPX, KML, WKT, FlatGeobuf, File Geodatabase (`.gdb.zip`), and GeoParquet directly, with CRS auto-detection and PostGIS reprojection; the serving container ships no GDAL, while optional geoprocessing worker images bundle it separately.
 - **Rendering and rasters** — MapServer export/identify/legend, OGC API Maps, WCS, and server-generated Terrain-RGB elevation tiles and ImageServer (Community); OGC API Coverages **(Preview)**. Cloud-optimized GeoTIFFs registered in place from S3/Azure are served under **(Pro)**.
 - **Geoprocessing and workflows** — one canonical async job runtime behind GPServer, OGC API Processes, gRPC, and MCP; declarative multi-step DAG workflows with retries and cron scheduling backed by PostgreSQL.

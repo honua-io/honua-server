@@ -109,6 +109,7 @@ public static partial class EndpointRegistry
         new("GET", "/rest/services/{serviceId}/FeatureServer/{layerId}/convert3D"),
         new("GET", "/rest/services/{serviceId}/FeatureServer/{layerId}/query3D"),
         new("POST", "/rest/services/{serviceId}/FeatureServer/{layerId}/metadata/update"),
+        new("GET", "/rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}"),
     ];
 
     // Expression-bodied (computed) so it is a method, not a static field

@@ -19,10 +19,8 @@
       "https://claude.ai/code/artifact/0122304a-cbf1-46a0-bc33-61826665bc94 (historical, non-authoritative)",
       "docs/gis/data/client-certification-matrix.v1.json",
       "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md",
-      "docs/gis/CLIENT_TEMPLATE_VERSION_MATRIX.md",
       "tests/baselines/client-compat/**/*.cert.json"
     ],
-    "prosePair": "docs/gis/CLIENT_CERTIFICATION_ROSTER.md",
     "driftTests": "tests/dotnet/Honua.Architecture.SourceTests/ClientCertificationRosterTests.cs"
   },
   "reconciliationNotes": [
@@ -335,7 +333,7 @@
         ],
         "note": "Converges on the single logical fixture + server-config revision tracked by #3393."
       },
-      "evidenceProducer": ".github/workflows/pyqgis-client-compat-nightly.yml (docker/client-compat/pyqgis)",
+      "evidenceProducer": ".github/workflows/client-interop-nightly.yml (docker/client-compat/pyqgis)",
       "laneBinding": {
         "matrixLaneId": "desktop-qgis",
         "role": "lane"

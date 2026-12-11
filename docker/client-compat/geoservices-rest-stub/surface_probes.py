@@ -88,6 +88,13 @@ def vector_tile_server(client: httpx.Client, service: str) -> bool:
     if tile_info["spatialReference"]["latestWkid"] != 3857 or tile_info["lods"][0]["level"] != 0:
         return False
 
+    # A tile carries one layer per service layer, named as the style's source-layers name it.
+    response = client.get(f"{service}/VectorTileServer/resources/styles/root.json")
+    style_layers = response.raise_for_status().json()["layers"]
+    source_layers = {layer["source-layer"] for layer in style_layers if "source-layer" in layer}
+    if not source_layers:
+        return False
+
     response = client.get(f"{service}/VectorTileServer/tile/0/0/0.pbf")
     response.raise_for_status()
     if response.headers.get("content-type") != "application/vnd.mapbox-vector-tile":
@@ -96,7 +103,11 @@ def vector_tile_server(client: httpx.Client, service: str) -> bool:
         layers = mapbox_vector_tile.decode(response.content)
     except DecodeError:
         return False
-    return bool(layers.get("layer", {}).get("features"))
+    return (
+        bool(layers)
+        and set(layers) <= source_layers
+        and any(layer.get("features") for layer in layers.values())
+    )
 
 
 def i3s_scene(client: httpx.Client, scene: str) -> bool:

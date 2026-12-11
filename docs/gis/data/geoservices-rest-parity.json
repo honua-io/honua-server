@@ -543,6 +543,20 @@
             "notes": ""
           },
           {
+            "name": "Feature child resource",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/FeatureServer/{layerId}/{featureId}"
+            ],
+            "honuaEndpoints": [
+              "GET /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}"
+            ],
+            "capabilityMaturity": [
+              "implemented"
+            ],
+            "notes": "Shares the MapServer feature resource handler over the layer query pipeline."
+          },
+          {
             "name": "Add Attachment",
             "status": "implemented",
             "geoServicesPaths": [
@@ -2591,7 +2605,6 @@
         "Mapbox GL style resource composed from the stored layer style"
       ],
       "knownGaps": [
-        "tiles carry only the service\u0027s primary tiled Layer, not every layer packed per tile",
         "tilemap availability is grid arithmetic and never consults the tile store",
         "no sprite store: sprite resources are content-free placeholders",
         "glyphs come from one bundled sans-serif face substituted for every served fontstack, Basic Latin and Latin-1 only",
@@ -2627,7 +2640,21 @@
             "capabilityMaturity": [
               "implemented"
             ],
-            "notes": "Composes a Mapbox GL v8 style document from the layer\u0027s stored MapLibre style through the shared style projection, rewriting source, sprite, and glyph URLs onto this service (each vector source carries the service URL and the tile template); falls back to a deterministic default style when the layer has none stored."
+            "notes": "Composes a Mapbox GL v8 style document from each layer\u0027s stored MapLibre style through the shared style projection, rewriting source, sprite, and glyph URLs onto this service (each vector source carries the service URL and the tile template); falls back to a deterministic default style when the layer has none stored."
+          },
+          {
+            "name": "Tile",
+            "status": "implemented",
+            "geoServicesPaths": [
+              "/VectorTileServer/tile/{z}/{y}/{x}.pbf"
+            ],
+            "honuaEndpoints": [
+              "GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf"
+            ],
+            "capabilityMaturity": [
+              "implemented"
+            ],
+            "notes": "Renders genuine MVT through the canonical tile provider with zoom and coordinate validation. A multi-layer service packs every readable layer into each tile, one vector layer per service layer."
           }
         ],
         "partial": [
@@ -2673,20 +2700,6 @@
               "implemented"
             ],
             "notes": "Only the empty path and root.json resolve, both to the composed style document above; every other style sub-resource returns 404."
-          },
-          {
-            "name": "Tile",
-            "status": "partial",
-            "geoServicesPaths": [
-              "/VectorTileServer/tile/{z}/{y}/{x}.pbf"
-            ],
-            "honuaEndpoints": [
-              "GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf"
-            ],
-            "capabilityMaturity": [
-              "implemented"
-            ],
-            "notes": "Renders genuine MVT through the canonical tile provider with zoom and coordinate validation, but serves only the service\u0027s single primary tiled Layer \u2014 a multi-layer service returns one layer\u0027s data per tile, where a GeoServices REST vector-tile cache packs every layer into the tile."
           },
           {
             "name": "Tilemap",
