@@ -24,6 +24,15 @@ internal static class McpBearerAuthenticationEndpointExtensions
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (httpContext, next) =>
         {
+            if (IsMcpTransportPath(httpContext.Request.Path)
+                && ApiKeyAuthenticationFailure.HasFailure(httpContext))
+            {
+                // A rejected API key gets the same MCP 401 as a rejected bearer, never anonymous discovery.
+                httpContext.Items[AuthenticationFailureKey] = true;
+                await next().ConfigureAwait(false);
+                return;
+            }
+
             if (!IsMcpTransportPath(httpContext.Request.Path)
                 || !HasBearerCredential(httpContext))
             {

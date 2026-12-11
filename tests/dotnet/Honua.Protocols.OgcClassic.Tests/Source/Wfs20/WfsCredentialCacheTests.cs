@@ -48,7 +48,12 @@ public sealed class WfsCredentialCacheTests
         using var outsider = await CreateSignedInClientAsync(fixture, "map-viewer");
         using var administrator = fixture.CreateAdminClient();
         using var authorized = await CreateSignedInClientAsync(fixture, "query");
-        foreach (var client in new[] { anonymous, invalid, outsider, administrator, authorized })
+        using (var rejected = await invalid.GetAsync($"/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION={version}"))
+        {
+            rejected.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "a rejected key is never served as anonymous");
+        }
+
+        foreach (var client in new[] { anonymous, outsider, administrator, authorized })
         {
             foreach (var operation in new[] { "GetCapabilities", "DescribeFeatureType", "GetFeature" })
             {

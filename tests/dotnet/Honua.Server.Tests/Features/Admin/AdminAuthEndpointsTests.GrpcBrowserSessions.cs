@@ -36,14 +36,14 @@ public sealed partial class AdminAuthEndpointsTests
 
         [IntegrationTest]
         [Endpoint("GET /api/v1/admin/auth/session")]
-        public async Task GetSession_InvalidApiKeyWithSessionCookie_PreservesBrowserSession()
+        public async Task GetSession_InvalidApiKeyWithSessionCookie_Returns401AndKeepsBrowserSession()
         {
             var client = await SignInGrpcBrowserAsync();
             client.DefaultRequestHeaders.Add("X-API-Key", "invalid-key");
 
-            var session = await client.GetFromJsonAsync<AdminAuthSessionResponse>("/api/v1/admin/auth/session");
+            using var rejected = await client.GetAsync("/api/v1/admin/auth/session");
 
-            session!.IsAuthenticated.Should().BeFalse();
+            rejected.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
             client.DefaultRequestHeaders.Remove("X-API-Key");
             var restored = await client.GetFromJsonAsync<AdminAuthSessionResponse>("/api/v1/admin/auth/session");
             restored!.IsAuthenticated.Should().BeTrue();

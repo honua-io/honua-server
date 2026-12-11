@@ -54,6 +54,7 @@ internal sealed class ApiKeyAuthenticationHandler(
         var (providedApiKey, extractionFailure) = ReadPresentedApiKey();
         if (extractionFailure is not null)
         {
+            ApiKeyAuthenticationFailure.Mark(Context);
             return extractionFailure;
         }
 
@@ -69,7 +70,13 @@ internal sealed class ApiKeyAuthenticationHandler(
             _dependencies,
             Logger,
             Context.RequestAborted);
-        return ToAuthenticateResult(validation);
+        var result = ToAuthenticateResult(validation);
+        if (!result.Succeeded)
+        {
+            ApiKeyAuthenticationFailure.Mark(Context);
+        }
+
+        return result;
     }
 
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.

@@ -941,7 +941,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
     [IntegrationTest]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task Post_ToolCallAfterSessionApiKeyIsRevoked_EchoesRequestIdInAuthenticationError()
+    public async Task Post_ToolCallAfterSessionApiKeyIsRevoked_Returns401()
     {
         var keyStore = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var issued = await keyStore.CreateAsync(
@@ -965,13 +965,47 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
             apiKey: issued.Key);
         using var response = await _client.SendAsync(toolCall);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await AssertRejectedApiKeyAsync(response);
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
+    public async Task Post_ToolsListWithRevokedOrUnknownApiKey_Returns401NotAnonymousDiscovery()
+    {
+        var keyStore = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var issued = await keyStore.CreateAsync(
+            "mcp-revoked-discovery-test",
+            ["admin:*"],
+            expiresAt: null,
+            createdBy: "test-operator",
+            CancellationToken.None);
+        await keyStore.RevokeAsync(issued.Record.Id, CancellationToken.None);
+        const string toolsList = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
+
+        using var revoked = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: issued.Key));
+        using var unknown = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: "hnua_unknown-key"));
+        using var malformed = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null, apiKey: "not a key"));
+        using var anonymous = await _client.SendAsync(BuildRpc(toolsList, sessionId: null, bearer: null));
+
+        var revokedMessage = await AssertRejectedApiKeyAsync(revoked);
+        var unknownMessage = await AssertRejectedApiKeyAsync(unknown);
+        var malformedMessage = await AssertRejectedApiKeyAsync(malformed);
+        unknownMessage.Should().Be(revokedMessage, "the answer must not reveal whether a key ever existed");
+        malformedMessage.Should().Be(revokedMessage);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.OK, "a request with no credential keeps anonymous discovery");
+    }
+
+    private static async Task<string> AssertRejectedApiKeyAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.WwwAuthenticate.Should().NotBeEmpty();
+        response.Headers.TryGetValues("Mcp-Session-Id", out _).Should().BeFalse();
         using var document = await ReadJsonAsync(response);
-        document.RootElement.GetProperty("id").GetString().Should().Be("revoked-key-call",
-            "a JSON-RPC authentication error must resolve the client's pending request");
-        var errorData = document.RootElement.GetProperty("error").GetProperty("data");
-        errorData.GetProperty("code").GetString().Should().Be("permission_denied");
-        errorData.GetProperty("requiresReauthentication").GetBoolean().Should().BeTrue();
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("data").GetProperty("code").GetString().Should().Be("unauthenticated");
+        error.GetProperty("data").GetProperty("requiresReauthentication").GetBoolean().Should().BeTrue();
+        return error.GetProperty("message").GetString()!;
     }
 
     // ---- Session matrix: GET/SSE and DELETE cells -----------------------

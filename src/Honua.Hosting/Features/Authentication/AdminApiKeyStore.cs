@@ -334,6 +334,8 @@ internal sealed class InMemoryAdminApiKeyStore(TimeProvider? timeProvider = null
 
     internal static string GenerateForDurableStore() => GenerateKeyMaterial();
 
+    internal static bool HasManagedKeyShape(string value) => value.StartsWith(KeyPrefix, StringComparison.Ordinal);
+
     private static string GenerateKeyMaterial()
     {
         var bytes = RandomNumberGenerator.GetBytes(KeyByteCount);
