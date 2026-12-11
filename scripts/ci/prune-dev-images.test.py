@@ -122,6 +122,7 @@ class WorkflowTests(unittest.TestCase):
         ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         handoff = ci["jobs"]["dev-image-handoff"]
         self.assertEqual(handoff["needs"], "ci-gate")
+        self.assertTrue(handoff["if"].startswith("always()"), "skipped CI Gate needs must not skip the hand-off")
         for clause in ("needs.ci-gate.result == 'success'", "github.ref == 'refs/heads/trunk'",
                        "inputs.selective_base != ''", "!inputs.full_ci", "!inputs.inherit_verdict_from"):
             self.assertIn(clause, handoff["if"])
