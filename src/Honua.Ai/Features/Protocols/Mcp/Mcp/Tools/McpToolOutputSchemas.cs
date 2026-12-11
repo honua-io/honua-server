@@ -700,6 +700,7 @@ internal static class McpToolOutputSchemas
           "required": ["layerCount", "layers"],
           "properties": {
             "layerCount": { "type": "integer" },
+            "accessNote": { "type": ["string", "null"], "description": "Present when published layers exist but this key can read none of them: what access the key needs." },
             "layers": {
               "type": "array",
               "items": {
