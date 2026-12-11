@@ -58,6 +58,7 @@ internal static partial class ODataRouteErrors
         if (!HttpMethods.IsGet(request.Method)
             || ServesNonJsonRepresentation(request.Path)
             || request.Query.ContainsKey("$format")
+            || request.Query.ContainsKey("format")
             || string.IsNullOrWhiteSpace(accept.ToString())
             || ContentNegotiationHelpers.TrySelectBestMediaType(JsonMediaTypes, accept, out _))
         {

@@ -77,6 +77,21 @@ public sealed class ODataRouteErrorTests(ODataProHost host) : IClassFixture<ODat
         await AssertODataErrorAsync(response, "NotAcceptable");
     }
 
+    [IntegrationTheory]
+    [InlineData("/odata/Layers(0)?$format=json")]
+    [InlineData("/odata/Layers(0)?format=json")]
+    [Endpoint("GET /odata/Layers({layerId}) with a format override")]
+    public async Task Get_WithFormatOverrideAndXmlAccept_ReturnsJson(string path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/xml"));
+
+        var response = await _client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+    }
+
     private static async Task AssertODataErrorAsync(HttpResponseMessage response, string expectedCode)
     {
         var content = await response.Content.ReadAsStringAsync();
