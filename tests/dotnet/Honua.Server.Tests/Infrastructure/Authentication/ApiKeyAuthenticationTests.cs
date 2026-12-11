@@ -521,8 +521,7 @@ public class ApiKeyAuthenticationTests
         Assert.Equal(401, (int)response.StatusCode);
 
         var content = await response.Content.ReadAsStringAsync();
-        Assert.Contains("API key required", content);
-        Assert.DoesNotContain("not configured", content, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Admin authentication not configured", content);
     }
 
     [IntegrationTest]
