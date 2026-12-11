@@ -290,6 +290,14 @@
           "notes": ""
         },
         {
+          "name": "Feature child resource",
+          "status": "implemented",
+          "geoServicesPaths": [
+            "/FeatureServer/{layerId}/{featureId}"
+          ],
+          "notes": "Shares the MapServer feature resource handler over the layer query pipeline."
+        },
+        {
           "name": "Add Attachment",
           "status": "implemented",
           "geoServicesPaths": [

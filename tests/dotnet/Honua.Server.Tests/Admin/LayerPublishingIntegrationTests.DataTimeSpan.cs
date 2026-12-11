@@ -18,15 +18,7 @@ public sealed partial class LayerPublishingIntegrationTests
     private static readonly DateTimeOffset LastObservation = new(2015, 11, 30, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset LaterObservation = new(2018, 6, 15, 0, 0, 0, TimeSpan.Zero);
 
-    [IntegrationTest]
-    [Operation(Operations.Create)]
-    [Operation(Operations.Update)]
-    [Protocol(TestProtocols.Admin, TestProtocols.OgcApiRecords)]
-    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    [Endpoint("POST /api/v1/admin/connections/{id}/layers/extents/refresh")]
-    [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
-    [Endpoint("GET /ogc/records/collections/{collectionId}/items/{recordId}")]
-    public async Task PublishWithTemporalColumn_RecordsIsoAndDcatCarryTheDataTimeSpan()
+    private async Task PublishObservedLayerAsync()
     {
         await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
             ALTER TABLE public.{_tableName} ADD COLUMN observed_at timestamptz;
@@ -48,6 +40,19 @@ public sealed partial class LayerPublishingIntegrationTests
             Fields = [],
             ServiceName = _serviceName
         }));
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Operation(Operations.Update)]
+    [Protocol(TestProtocols.Admin, TestProtocols.OgcApiRecords)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/extents/refresh")]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items")]
+    [Endpoint("GET /ogc/records/collections/{collectionId}/items/{recordId}")]
+    public async Task PublishWithTemporalColumn_RecordsIsoAndDcatCarryTheDataTimeSpan()
+    {
+        await PublishObservedLayerAsync();
 
         PublishedTimeSpan().Should().BeEquivalentTo(new MetadataV2TimeRange { Start = FirstObservation, End = LastObservation });
         var recordId = PublishedRecordId();

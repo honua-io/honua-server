@@ -191,7 +191,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             storage,
             new PublishedStorageBindingContext(layerId, resource.Metadata.Id, now)
             {
-                TemporalColumn = ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
+                TemporalColumn = resource.Temporal?.StartTimeField ?? ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
             });
         var serviceLayerIndex = ResolvePublishedLayerIndex(
             graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex, request.PreferredServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
@@ -1047,7 +1047,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             // fire on the shared edit path (FeatureServer applyEdits). Calculation rules
             // whose target column was not published are dropped.
             AttributeRules = ResolveAttributeRulesForPublish(request.AttributeRules, fields),
-            Temporal = WithDataTimeSpan(ResolveTemporalForPublish(request.Temporal, fields), extent.Temporal),
+            Temporal = WithDataTimeSpan(ResolveTemporalForPublish(RequestedTemporal(request), fields), extent.Temporal),
             AccessPolicy = request.AccessPolicy,
             Extensions = request.Extensions is { Count: > 0 }
                 ? new Dictionary<string, JsonElement>(request.Extensions, StringComparer.Ordinal)
@@ -1055,6 +1055,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Status = LayerReadyStatus(request.Enabled, now)
         };
     }
+
+    // The publish temporalColumn is the layer's time field unless the request declares its own start field.
+    private static MetadataV2ObjectTemporal? RequestedTemporal(LayerPublishRequest request)
+        => string.IsNullOrWhiteSpace(request.TemporalColumn) || !string.IsNullOrWhiteSpace(request.Temporal?.StartTimeField)
+            ? request.Temporal
+            : (request.Temporal ?? new MetadataV2ObjectTemporal()) with { StartTimeField = request.TemporalColumn };
 
     private static MetadataV2ObjectTemporal? ResolveTemporalForPublish(
         MetadataV2ObjectTemporal? requested, IReadOnlyList<LayerFieldInsert> fields)

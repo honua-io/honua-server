@@ -25,6 +25,9 @@ public sealed class ApplyEditsRequest
     public bool RollbackOnFailureExplicitlySet { get; set; }
 
     [JsonIgnore]
+    public string? InSr { get; set; }
+
+    [JsonIgnore]
     public ImmutableArray<FeatureEditPrecondition> Preconditions { get; set; }
 
     [JsonPropertyName("useGlobalIds")]
