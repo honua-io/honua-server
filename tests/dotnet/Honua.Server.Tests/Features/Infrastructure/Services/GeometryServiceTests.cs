@@ -72,6 +72,19 @@ public sealed class GeometryServiceTests
     }
 
     [Fact]
+    public void ConvertWkbToGeoJson_WithPointZ_KeepsTheHeight()
+    {
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: false)
+            .Write(new Point(new CoordinateZ(-157.8583, 21.3069, 4.5)));
+
+        var geoJson = _service.ConvertWkbToGeoJson(wkb);
+
+        using var document = System.Text.Json.JsonDocument.Parse(geoJson!);
+        document.RootElement.GetProperty("coordinates").EnumerateArray().Select(static ordinate => ordinate.GetDouble())
+            .Should().Equal(-157.8583, 21.3069, 4.5);
+    }
+
+    [Fact]
     public void ConvertGeoJsonToWkb_WithMalformedPayload_ReturnsSanitizedError()
     {
         const string malformed = """{"type":"Point","coordinates":SENTINEL_GEOMETRY_TOKEN}""";
