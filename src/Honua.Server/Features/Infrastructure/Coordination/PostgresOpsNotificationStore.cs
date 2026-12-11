@@ -31,8 +31,15 @@ internal sealed record OpsFindingEpisode(DateTimeOffset FirstSeenAt, DateTimeOff
 
 internal sealed record OpsFindingAcknowledgement(string FindingId, string Actor, DateTimeOffset At);
 
+// When each open finding was first seen and whether an administrator acknowledged it.
+internal interface IOpsFindingEpisodeReader
+{
+    Task<IReadOnlyDictionary<string, OpsFindingEpisode>> ReadOpenFindingEpisodesAsync(
+        IReadOnlyList<string> findingIds, CancellationToken cancellationToken = default);
+}
+
 internal sealed class PostgresOpsNotificationStore(
-    JobStoreDatabase database, IOptions<ControlPlaneRetentionOptions> retention)
+    JobStoreDatabase database, IOptions<ControlPlaneRetentionOptions> retention) : IOpsFindingEpisodeReader
 {
     private readonly string _schedules = database.Table("ops_notification_schedules");
     private readonly string _proposals = database.Table("operation_proposals");

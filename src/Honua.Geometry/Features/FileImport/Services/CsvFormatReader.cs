@@ -23,7 +23,7 @@ using Honua.Core.Features.Shared.Services;
 
 namespace Honua.Core.Features.FileImport.Services;
 
-internal static class CsvFormatReader
+internal static partial class CsvFormatReader
 {
     internal const int MaxRecordSizeBytes = 10 * 1024 * 1024;
     private const int DelimiterProbeRecordCount = 5;
@@ -163,7 +163,7 @@ internal static class CsvFormatReader
         var dataRowNumber = 0;
         var geocodedRows = 0;
 
-        Feature? ProcessRecord(string record)
+        IFeature? ProcessRecord(string record)
         {
             var quotedFields = new HashSet<int>();
             var fields = ParseCsvRecord(record, delimiter, quotedFields);
@@ -188,21 +188,30 @@ internal static class CsvFormatReader
             }
 
             dataRowNumber++;
-            if (fields.Count > headers.Length && fields.Skip(headers.Length).Any(static field => !string.IsNullOrWhiteSpace(field)))
+            var row = new CsvDataRow(headers, fields, mapping);
+            if (row.HasExtraValues)
             {
                 diagnostics?.RecordExtraFields();
             }
-            return BuildFeature(headers, fields, quotedFields, mapping, geometryFactory, wktReader, wkbReader, diagnostics);
+
+            var feature = BuildFeature(headers, fields, quotedFields, mapping, geometryFactory, wktReader, wkbReader, diagnostics);
+            return feature is null ? null : RejectUnplaceableRow(feature, row, options);
+        }
+
+        async Task<IFeature?> ReadRecordAsync(string record)
+        {
+            var feature = ProcessRecord(record);
+            if (feature is Feature { Geometry: null } located)
+            {
+                await ApplyAddressGeocodeAsync(located).ConfigureAwait(false);
+            }
+
+            return feature;
         }
 
         async Task ApplyAddressGeocodeAsync(Feature feature)
         {
             if (mapping.AddressIndex is not { } addressIndex || options?.AddressGeocoder is not { } geocoder)
-            {
-                return;
-            }
-
-            if (feature.Geometry != null)
             {
                 return;
             }
@@ -236,10 +245,8 @@ internal static class CsvFormatReader
         foreach (var sampleRecord in sampleRecords)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var feature = ProcessRecord(sampleRecord);
-            if (feature != null)
+            if (await ReadRecordAsync(sampleRecord).ConfigureAwait(false) is { } feature)
             {
-                await ApplyAddressGeocodeAsync(feature).ConfigureAwait(false);
                 yield return feature;
             }
         }
@@ -258,10 +265,8 @@ internal static class CsvFormatReader
                 continue;
             }
 
-            var feature = ProcessRecord(record);
-            if (feature != null)
+            if (await ReadRecordAsync(record).ConfigureAwait(false) is { } feature)
             {
-                await ApplyAddressGeocodeAsync(feature).ConfigureAwait(false);
                 yield return feature;
             }
         }
@@ -309,7 +314,7 @@ internal static class CsvFormatReader
         // attribute so it is never discarded and record the occurrence so the import surfaces
         // a warning. Mirrors GeoParquet's skip/warn behaviour for null geometry.
         // Coordinate columns that failed to parse are restored the same way, including
-        // heuristic lat/lon pairs. Blank cells stay a null geometry with no warning.
+        // heuristic lat/lon pairs.
         var coordinatesUnparseable = geometry == null && HasUnparseableCoordinates(fields, mapping);
         if (geometry == null && (unparseableGeometryValue != null || coordinatesUnparseable))
         {

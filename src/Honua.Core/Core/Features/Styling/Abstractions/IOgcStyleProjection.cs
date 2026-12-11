@@ -38,6 +38,16 @@ public interface IOgcStyleProjection
         OgcStyleWriteOptions options,
         CancellationToken cancellationToken = default);
 
+    // A layer's own style addressed by its storage layer id, so no layer name or catalog style id can
+    // redirect the write. Null revision when the layer does not exist.
+    Task<OgcLayerStyleRevision?> GetLayerStyleRevisionAsync(
+        int storageLayerId,
+        CancellationToken cancellationToken = default);
+
+    Task<OgcStyleUpdateResult> UpdateLayerStyleAsync(
+        OgcLayerStyleWrite write,
+        CancellationToken cancellationToken = default);
+
     // DrawingInfo is converted to MapLibre on the server; the console does not convert it.
     Task<OgcStyleUpdateResult> UpdateStyleFromDrawingInfoAsync(
         string styleId,
@@ -119,7 +129,13 @@ public sealed record OgcStyleMetadata(
     string? Description,
     IReadOnlyList<string> Keywords,
     string? License,
-    string? Version);
+    string? Version)
+{
+    public int? VersionNumber()
+        => int.TryParse(Version, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            ? number
+            : null;
+}
 
 public enum OgcStyleUpdateStatus
 {
@@ -139,6 +155,11 @@ public sealed record OgcStyleWriteTarget
 
     public required int Version { get; init; }
 }
+
+// The layer row's style revision (0 before its first save) and the MapLibre document it stores.
+public sealed record OgcLayerStyleRevision(int Version, string? MapLibreStyleJson);
+
+public sealed record OgcLayerStyleWrite(int StorageLayerId, string MapLibreStyleJson, OgcStyleWriteOptions Options);
 
 public sealed record OgcStyleWriteOptions
 {

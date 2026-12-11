@@ -37,8 +37,7 @@ public sealed partial class McpStyleToolTests
         var response = await DispatchAsync(
             GetStyleTool.ToolName,
             $$"""{ "serviceId": "{{ServiceId}}", "serviceLayerIndex": {{LayerIndex}}, "includeStylesheet": true }""",
-            catalog: catalog,
-            graphProvider: BuildGraphProviderWithHiddenNotes());
+            new() { Catalog = catalog, GraphProvider = BuildGraphProviderWithHiddenNotes() });
 
         response!.Error.Should().BeNull();
         var body = response.Result!.Value.GetProperty("structuredContent").GetProperty("encodings").EnumerateArray()

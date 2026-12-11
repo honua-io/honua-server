@@ -700,6 +700,7 @@ internal static class McpToolOutputSchemas
           "required": ["layerCount", "layers"],
           "properties": {
             "layerCount": { "type": "integer" },
+            "accessNote": { "type": ["string", "null"], "description": "Present when published layers exist but this key can read none of them: what access the key needs." },
             "layers": {
               "type": "array",
               "items": {
@@ -854,6 +855,8 @@ internal static class McpToolOutputSchemas
             },
             "mapId": { "type": "string", "description": "Draft map id." },
             "resourceUri": { "type": "string", "description": "honua://maps/{mapId}." },
+            "draftId": { "type": "string", "format": "uuid" },
+            "generation": { "type": "integer" },
             "map": { "type": ["object", "null"], "description": "The created Map draft." },
             "warnings": {
               "type": "array",

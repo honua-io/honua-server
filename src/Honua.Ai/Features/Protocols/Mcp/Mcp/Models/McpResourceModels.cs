@@ -60,6 +60,10 @@ internal sealed class McpProposalResource
     [JsonPropertyName("executionOperationId")]
     public string? ExecutionOperationId { get; set; }
 
+    // True when resolutionReason says the target changed and the agent must propose again.
+    [JsonPropertyName("requiresReproposal")]
+    public bool RequiresReproposal { get; set; }
+
     [JsonPropertyName("publicationId")]
     public string? PublicationId { get; set; }
 
