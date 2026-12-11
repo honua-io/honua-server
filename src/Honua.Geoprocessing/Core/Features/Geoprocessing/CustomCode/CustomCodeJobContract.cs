@@ -51,6 +51,24 @@ public static class CustomCodeJobContract
 
     public const string JobTokenEnvName = "HONUA_JOB_TOKEN";
 
+    // --- release-pinned GPU pack extensions (server-owned; never caller-supplied) ---
+
+    public const string SourceModeParam = "customcode.source_mode";
+
+    public const string SourceModeEnvName = "CUSTOMCODE_SOURCE_MODE";
+
+    public const string WeightsArtifactParam = "honua.release.weights_artifact";
+
+    public const string WeightsSha256Param = "honua.release.weights_sha256";
+
+    public const string WeightsObjectKeyParam = "honua.release.weights_object_key";
+
+    public const string WeightsArtifactEnvName = "HONUA_MODEL_WEIGHTS_ARTIFACT";
+
+    public const string WeightsSha256EnvName = "HONUA_MODEL_WEIGHTS_SHA256";
+
+    public const string AllowedStacHostsEnvName = "HONUA_ALLOWED_STAC_HOSTS";
+
     // --- projected CUSTOMCODE_* container env var names (the harness reads these) --
     //
     // The user-code harness (docker/worker-customcode-python/harness/jobspec.py) reads

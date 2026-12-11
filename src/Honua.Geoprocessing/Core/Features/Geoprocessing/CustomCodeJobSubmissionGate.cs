@@ -122,6 +122,108 @@ internal sealed class CustomCodeJobSubmissionGate
         }
     }
 
+    /// <summary>
+    /// Server-side bridge for release-pinned GPU packs (<c>ExecutionMode == "baked-pack"</c>).
+    /// Unlike arbitrary custom-code submissions, managed GPU packs are catalog processes authorized
+    /// by <c>Process.Execute</c> + Pro/Enterprise entitlement + <see cref="PackAdmissionValidator"/>,
+    /// yet still receive the full credential-free capability redemption, artifact broker, and
+    /// pinned-digest AWS Batch workload binding.
+    /// </summary>
+    public async Task<(CustomCodeOwnerScope OwnerScope, ExecutionJobDefinition Workload)> PrepareManagedPackAsync(
+        string jobId,
+        System.Security.Claims.ClaimsPrincipal principal,
+        Dictionary<string, string> specParams,
+        JobSecurityContext securityContext,
+        ActiveManagedPackRelease activePack,
+        IReadOnlyDictionary<string, string> stepInputs,
+        Honua.Core.Configuration.GpuPacksOptions gpuOptions,
+        CancellationToken cancellationToken)
+    {
+        if (_scopedJobTokenIssuer is null)
+        {
+            throw new GeoprocessingValidationException(
+                "Managed GPU packs require a configured scoped-job token issuer for broker authentication.");
+        }
+
+        if (_artifactStorage?.Provider is not (CloudStorageProvider.AwsS3 or CloudStorageProvider.AzureBlob))
+        {
+            throw new GeoprocessingValidationException(
+                "Managed GPU packs require durable cloud storage (AWS S3 or Azure Blob) for the authenticated artifact broker.");
+        }
+
+        var awsTarget = activePack.Binding.Targets.FirstOrDefault(target =>
+            string.Equals(target.Kind, "aws-batch", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(target.Image)
+            && !string.IsNullOrWhiteSpace(target.JobDefinitionArn))
+            ?? throw new GeoprocessingValidationException(
+                $"Active GPU pack release '{activePack.Binding.Process}' has no bound AWS Batch target revision.");
+
+        var definitions = _workloads is null
+            ? Array.Empty<ExecutionJobDefinition>()
+            : await _workloads.ListAsync(cancellationToken).ConfigureAwait(false);
+        var workload = definitions.FirstOrDefault(definition =>
+            definition.Kind == ExecutionJobKind.Geoprocessing
+            && definition.TargetKind == BatchComputeTargetKind.AwsBatch
+            && string.Equals(definition.RuntimeProfile, activePack.Pack.RuntimeProfile, StringComparison.Ordinal)
+            && string.Equals(definition.ArtifactReference?.Trim(), awsTarget.Image.Trim(), StringComparison.Ordinal)
+            && definition.Parameters.TryGetValue(GpProcessReleaseAdmission.AwsBatchJobDefinitionParam, out var arn)
+            && string.Equals(arn?.Trim(), awsTarget.JobDefinitionArn!.Trim(), StringComparison.Ordinal))
+            ?? throw new GeoprocessingValidationException(
+                $"Active GPU pack release '{activePack.Binding.Process}' requires a registered AWS Batch workload "
+                + $"with runtime profile '{activePack.Pack.RuntimeProfile}', pinned image, and exact job-definition revision.");
+
+        // Server-owned release metadata (authoritative for provenance and weights broker; never caller-supplied).
+        specParams[GpProcessReleaseAdmission.ReleaseProcessParam] = activePack.Binding.Process;
+        specParams[GpProcessReleaseAdmission.ReleaseVersionParam] = activePack.Release.Lock.Process.Version;
+        specParams[GpProcessReleaseAdmission.ReleaseLockDigestParam] = activePack.Binding.LockDigest;
+        specParams[GpProcessReleaseAdmission.ReleaseBindingVersionParam] =
+            activePack.Binding.BindingVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        specParams[GpProcessReleaseAdmission.WorkerImageParam] = awsTarget.Image.Trim();
+        specParams[GpProcessReleaseAdmission.AwsBatchJobDefinitionParam] = awsTarget.JobDefinitionArn!.Trim();
+
+        // Container env overrides — ZERO secrets and ZERO pre-signed URLs.
+        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.SourceModeEnvName)] = "baked";
+        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.RuntimeEnvName)] = activePack.Release.Lock.Process.Runtime;
+        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.EntrypointEnvName)] = activePack.Release.Lock.Process.Entrypoint;
+        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = $"s3://honua-broker/{jobId}";
+        specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.ParamsJsonEnvName)] =
+            System.Text.Json.JsonSerializer.Serialize(stepInputs);
+        if (gpuOptions.AllowedStacHosts.Length > 0)
+        {
+            specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.AllowedStacHostsEnvName)] =
+                string.Join(",", gpuOptions.AllowedStacHosts);
+        }
+
+        if (activePack.Pack.Weights is { } weights)
+        {
+            specParams[CustomCodeJobContract.WeightsArtifactParam] = weights.ArtifactId;
+            specParams[CustomCodeJobContract.WeightsSha256Param] = weights.Sha256;
+            if (!string.IsNullOrWhiteSpace(weights.ObjectKey))
+            {
+                specParams[CustomCodeJobContract.WeightsObjectKeyParam] = weights.ObjectKey;
+            }
+
+            specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.WeightsArtifactEnvName)] = weights.ArtifactId;
+            specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.WeightsSha256EnvName)] = weights.Sha256;
+        }
+
+        var roleClaimType = securityContext.RoleClaimType ?? System.Security.Claims.ClaimTypes.Role;
+        var roles = securityContext.Claims
+            .Where(claim => string.Equals(claim.Type, roleClaimType, StringComparison.Ordinal))
+            .Select(static claim => claim.Value)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        var ownerScope = new CustomCodeOwnerScope(
+            PrincipalId: securityContext.PrincipalId ?? principal.Identity?.Name ?? "unknown",
+            TenantId: securityContext.TenantId,
+            Roles: roles,
+            Grants: [],
+            DeclaredScope: []);
+
+        return (ownerScope, workload);
+    }
+
     // The callback token is revoked when submission rolls back so the credential does not outlive the job.
     public async Task TryRevokeTokenAsync(string? token)
     {

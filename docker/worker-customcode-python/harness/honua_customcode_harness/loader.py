@@ -19,11 +19,15 @@ class EntrypointError(RuntimeError):
     """Raised when the tool entrypoint cannot be imported or resolved."""
 
 
-def load_entrypoint(source_root: Path, entrypoint: str) -> Callable[[Any], Any]:
+def load_entrypoint(
+    source_root: Path, entrypoint: str, *, require_under_root: bool = False
+) -> Callable[[Any], Any]:
     """Import ``module`` from ``source_root`` and return its ``func`` attribute.
 
     ``entrypoint`` is ``"module:func"``. ``source_root`` is prepended to
-    ``sys.path`` so the user's package layout resolves.
+    ``sys.path`` so the user's package layout resolves. When ``require_under_root``
+    is True (baked pack mode), refuses any module whose resolved ``__file__``
+    escapes ``source_root``.
     """
     if ":" not in entrypoint:
         raise EntrypointError(f"entrypoint {entrypoint!r} must be 'module:func'.")
@@ -48,6 +52,19 @@ def load_entrypoint(source_root: Path, entrypoint: str) -> Callable[[Any], Any]:
             f"failed to import entrypoint module {module_name!r}: {exc}"
         ) from exc
 
+    if require_under_root:
+        mod_file = getattr(module, "__file__", None)
+        if not mod_file:
+            raise EntrypointError(
+                f"baked entrypoint module {module_name!r} has no file path under {source_root}."
+            )
+        try:
+            Path(mod_file).resolve().relative_to(source_root.resolve())
+        except ValueError as exc:
+            raise EntrypointError(
+                f"baked entrypoint module {module_name!r} resolved outside {source_root}: {mod_file}"
+            ) from exc
+
     func = getattr(module, func_name, None)
     if func is None:
         raise EntrypointError(
@@ -67,6 +84,8 @@ def _evict_stale_module(module_name: str, source_root: Path) -> None:
     dotted segment. Built-in/namespace modules (no ``__file__``) are left alone.
     """
     top = module_name.split(".", 1)[0]
+    if top in sys.stdlib_module_names:
+        return
     cached = sys.modules.get(top)
     if cached is None:
         return

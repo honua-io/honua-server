@@ -450,6 +450,18 @@ internal sealed partial class AwsBatchComputeBackend(
             };
         }
 
+        var isManagedGpuPack = string.Equals(job.Spec.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal)
+            && job.Audit.CustomCodeOwnerScope is not null;
+        var isolationMode = isManagedGpuPack
+            ? BatchIsolationMode.CredentialFreeManagedGpu
+            : (job.Audit.CustomCodeOwnerScope is not null
+                ? BatchIsolationMode.CredentialFreeFargate
+                : BatchIsolationMode.None);
+        var gpuCount = TryParseInt(parameters, AwsBatchParameterKeys.GpuCount);
+        var retryAttempts = isManagedGpuPack
+            ? Math.Clamp(TryParseInt(parameters, AwsBatchParameterKeys.RetryAttempts) ?? 2, 1, 2)
+            : (job.Audit.CustomCodeOwnerScope is not null ? 1 : TryParseInt(parameters, AwsBatchParameterKeys.RetryAttempts));
+
         var jobName = BuildJobName(job.OperationId, job.AttemptCount);
         var submission = new AwsBatchJobSubmission
         {
@@ -458,12 +470,14 @@ internal sealed partial class AwsBatchComputeBackend(
             JobQueue = jobQueue,
             EnvironmentOverrides = environmentOverrides,
             RequireCredentialFreeCustomCode = job.Audit.CustomCodeOwnerScope is not null,
+            IsolationMode = isolationMode,
             ExpectedCustomCodeImage = job.Spec.Artifact,
+            ExpectedGpuCount = isManagedGpuPack ? gpuCount : null,
             Vcpus = TryParseInt(parameters, AwsBatchParameterKeys.Vcpus),
             MemoryMib = TryParseInt(parameters, AwsBatchParameterKeys.MemoryMib),
-            GpuCount = TryParseInt(parameters, AwsBatchParameterKeys.GpuCount),
+            GpuCount = gpuCount,
             AttemptDurationSeconds = TryParseInt(parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? AttemptDurationFor(job),
-            RetryAttempts = job.Audit.CustomCodeOwnerScope is not null ? 1 : TryParseInt(parameters, AwsBatchParameterKeys.RetryAttempts),
+            RetryAttempts = retryAttempts,
             ShareIdentifier = GetOptionalParameter(parameters, AwsBatchParameterKeys.ShareIdentifier),
             Tags = BuildStackTags(job.OperationId)
         };

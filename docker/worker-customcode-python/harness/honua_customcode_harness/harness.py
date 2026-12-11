@@ -35,6 +35,7 @@ from .context import (
     CancellationToken,
     GpContext,
     GpResult,
+    GpStatus,
     JobCancelled,
     OutputSink,
     OutputSizeExceeded,
@@ -50,7 +51,7 @@ from .events import (
     correlation_from_env,
     trace_from_env,
 )
-from .jobspec import JobSpec, JobSpecError, load_job_spec
+from .jobspec import JobSpec, JobSpecError, SOURCE_MODE_BAKED, load_job_spec
 from .loader import EntrypointError, load_entrypoint
 from . import redeem
 from .sandbox import (
@@ -60,6 +61,7 @@ from .sandbox import (
 )
 from .sourcefetch import SourceFetchError, clone_pinned
 from .upload import BrokerArtifactUploader
+from .weights import DEFAULT_MODELS_DIR, WeightsFetchError, stage_model_weights
 
 EXIT_OK = 0
 EXIT_TOOL_FAILED = 1
@@ -68,6 +70,7 @@ EXIT_CANCELLED = 3
 
 DEFAULT_SOURCE_ROOT = Path("/work/src")
 DEFAULT_WORKDIR = Path("/work/out")
+DEFAULT_BAKED_PACK_ROOT = Path("/opt/honua-packs")
 
 
 EXIT_STATUS = {EXIT_OK: "succeeded", EXIT_TOOL_FAILED: "failed",
@@ -79,8 +82,11 @@ def run(
     env: Mapping[str, str] | None = None,
     source_root: Path = DEFAULT_SOURCE_ROOT,
     workdir: Path = DEFAULT_WORKDIR,
+    models_dir: Path = DEFAULT_MODELS_DIR,
+    baked_pack_root: Path | None = None,
     client_factory: Any = None,
     uploader_factory: Any = None,
+    weights_fn: Any = stage_model_weights,
     clone_fn=clone_pinned,
     restore_fn=restore_requirements,
     strip_env: bool = True,
@@ -107,8 +113,9 @@ def run(
     try:
         code = _run_steps(
             journal, state, env=env, source_root=source_root, workdir=workdir,
+            models_dir=models_dir, baked_pack_root=baked_pack_root,
             client_factory=client_factory, uploader_factory=uploader_factory,
-            clone_fn=clone_fn, restore_fn=restore_fn, strip_env=strip_env)
+            weights_fn=weights_fn, clone_fn=clone_fn, restore_fn=restore_fn, strip_env=strip_env)
     except JobCancelled:
         code = EXIT_CANCELLED
     finally:
@@ -139,8 +146,11 @@ def _run_steps(
     env: Mapping[str, str] | None,
     source_root: Path,
     workdir: Path,
+    models_dir: Path,
+    baked_pack_root: Path | None,
     client_factory: Any,
     uploader_factory: Any,
+    weights_fn: Any,
     clone_fn,
     restore_fn,
     strip_env: bool,
@@ -175,26 +185,56 @@ def _run_steps(
         log.warn(f"artifact broker setup failed: {type(exc).__name__}")
         return EXIT_HARNESS_ERROR
 
-    # --- 2. Pinned source --------------------------------------------------
-    state["phase"] = "source"
-    journal.phase("source")
-    try:
-        log.info(f"cloning {spec.repo_url} @ {spec.git_ref}")
-        clone_fn(spec.repo_url, spec.git_ref, source_root)
-    except SourceFetchError as exc:
-        log.warn(f"source fetch failed: {exc}")
-        return EXIT_HARNESS_ERROR
+    # --- 2. Pinned source (git clone or immutable baked pack root) ---------
+    effective_root = source_root
+    if spec.source_mode == SOURCE_MODE_BAKED:
+        raw_baked = (os.environ if env is None else env).get("HONUA_BAKED_PACK_ROOT")
+        effective_root = baked_pack_root or (Path(raw_baked) if raw_baked else DEFAULT_BAKED_PACK_ROOT)
+        state["phase"] = "source"
+        journal.phase("source")
+        log.info(f"using baked pack root {effective_root} for {spec.entrypoint}")
+    else:
+        state["phase"] = "source"
+        journal.phase("source")
+        try:
+            log.info(f"cloning {spec.repo_url} @ {spec.git_ref}")
+            clone_fn(spec.repo_url, spec.git_ref, source_root)
+        except SourceFetchError as exc:
+            log.warn(f"source fetch failed: {exc}")
+            return EXIT_HARNESS_ERROR
 
-    # --- 3. Restore extra deps (SDK + geo already baked in) ----------------
-    state["phase"] = "dependencies"
-    journal.phase("dependencies")
-    try:
-        manifest = restore_fn(source_root, spec.deps_manifest)
-        if manifest is not None:
-            log.info(f"restored extra deps from {manifest}")
-    except DepsRestoreError as exc:
-        log.warn(f"dependency restore failed: {exc}")
-        return EXIT_HARNESS_ERROR
+        # --- 3. Restore extra deps (SDK + geo already baked in) ------------
+        state["phase"] = "dependencies"
+        journal.phase("dependencies")
+        try:
+            manifest = restore_fn(source_root, spec.deps_manifest)
+            if manifest is not None:
+                log.info(f"restored extra deps from {manifest}")
+        except DepsRestoreError as exc:
+            log.warn(f"dependency restore failed: {exc}")
+            return EXIT_HARNESS_ERROR
+
+    # --- 3.5. Model weights staging (capability-authenticated, pre-scrub) --
+    staged_inputs: dict[str, Path] = {}
+    if spec.weights_artifact and spec.weights_sha256:
+        state["phase"] = "models"
+        journal.phase("models")
+        try:
+            env_map = os.environ if env is None else env
+            staged_path = weights_fn(
+                base_url=spec.base_url,
+                job_token=spec.job_token,
+                job_id=env_map.get("HONUA_JOB_ID", ""),
+                attempt=env_map.get("HONUA_JOB_ATTEMPT", "1"),
+                artifact_id=spec.weights_artifact,
+                expected_sha256=spec.weights_sha256,
+                models_dir=models_dir,
+            )
+            staged_inputs["model_weights"] = Path(staged_path)
+            log.info(f"staged model weights {spec.weights_artifact} ({spec.weights_sha256[:19]}...)")
+        except WeightsFetchError as exc:
+            log.warn(f"model weights staging failed: {exc}")
+            return EXIT_HARNESS_ERROR
 
     # --- 4. Scoped client, THEN scrub credentials --------------------------
     state["phase"] = "client"
@@ -221,7 +261,7 @@ def _run_steps(
     output = OutputSink(max_total_bytes=spec.output_max_bytes)
     context = GpContext(
         params=spec.params,
-        inputs={},
+        inputs=staged_inputs,
         client=client,
         output=output,
         progress=journal,
@@ -231,7 +271,11 @@ def _run_steps(
     )
 
     try:
-        func = load_entrypoint(source_root, spec.entrypoint)
+        func = load_entrypoint(
+            effective_root,
+            spec.entrypoint,
+            require_under_root=(spec.source_mode == SOURCE_MODE_BAKED),
+        )
     except EntrypointError as exc:
         log.warn(f"entrypoint load failed: {exc}")
         return EXIT_HARNESS_ERROR
@@ -247,6 +291,7 @@ def _run_steps(
         journal.failure(type(exc).__name__, str(exc), phase="execute")
         return EXIT_TOOL_FAILED
     finally:
+        _emit_gpu_telemetry(log)
         _close_quietly(client)
 
     result = _coerce_result(result, log)
@@ -296,10 +341,35 @@ def _coerce_result(result: Any, log: Any) -> GpResult:
     if result is None:
         # A tool that returns nothing but didn't raise is treated as success.
         return GpResult.succeeded()
+    # Accept structurally-compatible Apache-2.0 pack GpResult objects (duck-typed
+    # status/message) so open-source packs never have to import the FCL harness.
+    status = getattr(result, "status", None)
+    if status == GpStatus.SUCCEEDED:
+        return GpResult.succeeded(getattr(result, "message", None))
+    if status == GpStatus.FAILED:
+        return GpResult.failed(str(getattr(result, "message", None) or "Tool reported failure."))
     log.warn(
         f"tool returned {type(result)!r}, expected GpResult; treating as failure."
     )
     return GpResult.failed(f"entrypoint returned non-GpResult {type(result)!r}.")
+
+
+def _emit_gpu_telemetry(log: Any) -> None:
+    """Record CUDA device and peak VRAM in the structured event journal when CUDA is active."""
+    try:
+        import torch  # type: ignore[import-not-found]
+    except ImportError:
+        return
+    try:
+        if not torch.cuda.is_available():
+            return
+        device_name = torch.cuda.get_device_name(0)
+        peak_mib = torch.cuda.max_memory_allocated(0) / (1024 * 1024)
+        log.info(
+            f"gpu telemetry: device=cuda:0 ({device_name}) cuda={torch.version.cuda} peakVramMiB={peak_mib:.2f}"
+        )
+    except Exception:  # noqa: BLE001 - telemetry is best-effort
+        pass
 
 
 def _install_cancellation_handler(token: CancellationToken, log: Any) -> None:

@@ -115,6 +115,8 @@ internal static class McpServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ValidatePackageTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PreviewPackageTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ExecutePlanTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, StartProcessTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SearchStacCatalogTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, CancelJobTool>());
 
         // ── MCP capability-breadth tools ──────────────────────────────

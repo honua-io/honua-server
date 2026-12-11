@@ -107,7 +107,8 @@ internal sealed class GeoprocessingJobDispatcher
         string? partitionKey,
         double costWeight,
         OperationPriority priority,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isGpuJob = false)
     {
         if (_admissionEvaluator == null)
         {
@@ -120,6 +121,7 @@ internal sealed class GeoprocessingJobDispatcher
             PartitionKey = partitionKey,
             PrincipalId = ExecutionAdmissionIdentity.ResolveRatePrincipal(ownerId, partitionKey),
             EstimatedCostWeight = costWeight,
+            IsGpuJob = isGpuJob,
             Priority = priority
         };
 

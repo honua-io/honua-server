@@ -54,6 +54,76 @@ internal static class CustomCodeArtifactEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        endpoints.MapGet("/api/geoprocessing/jobs/{jobId}/attempts/{attempt:int}/weights/{artifactId}", DownloadWeightsAsync)
+            // Authenticated strictly by the redeemed job+attempt callback credential;
+            // keeps model weight URLs and credentials completely out of AWS Batch container overrides.
+            .AllowAnonymous()
+            .WithTags("Geoprocessing")
+            .WithName("DownloadPackModelWeights")
+            .WithSummary("Stream release-pinned model weights using a redeemed job-attempt capability credential")
+            .Produces(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    private static async Task<IResult> DownloadWeightsAsync(
+        string jobId, int attempt, string artifactId, HttpContext context,
+        [FromServices] IScopedJobTokenIssuer issuer)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var credential = context.Request.Headers["X-Api-Key"];
+        if (credential.Count != 1 || string.IsNullOrWhiteSpace(credential[0]))
+        {
+            return Problem(context, 401, "A redeemed job-bound callback credential is required.");
+        }
+
+        var session = await issuer.ValidateAsync(credential[0]!, jobId, context.RequestAborted).ConfigureAwait(false);
+        if (session is null || session.Attempt != attempt)
+        {
+            return Problem(context, 401, "The callback credential does not authorize this job attempt.");
+        }
+
+        if (!SafeSegment(jobId) || !SafeSegment(artifactId) || attempt < 1)
+        {
+            return Problem(context, 400, "Job and weights artifact identifiers must be bounded single path segments.");
+        }
+
+        var jobs = context.RequestServices.GetService<IExecutionJobStore>();
+        var storage = context.RequestServices.GetService<ICloudFileStorage>();
+        if (jobs is null || storage is null)
+        {
+            return Problem(context, 503, "Durable job and object storage must be configured for weights delivery.");
+        }
+
+        var job = await jobs.GetAsync(jobId, context.RequestAborted).ConfigureAwait(false);
+        if (!LiveAttempt(job, attempt, credential[0]!))
+        {
+            return Problem(context, 409, "This attempt is no longer active.");
+        }
+
+        var expectedArtifact = job!.Spec.Parameters.GetValueOrDefault(CustomCodeJobContract.WeightsArtifactParam);
+        var objectKey = job.Spec.Parameters.GetValueOrDefault(CustomCodeJobContract.WeightsObjectKeyParam);
+        var expectedSha256 = job.Spec.Parameters.GetValueOrDefault(CustomCodeJobContract.WeightsSha256Param);
+        if (string.IsNullOrWhiteSpace(expectedArtifact)
+            || !string.Equals(expectedArtifact, artifactId, StringComparison.Ordinal)
+            || string.IsNullOrWhiteSpace(objectKey)
+            || string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            return Problem(context, 404, "The requested model weights artifact is not bound to this job's active release.");
+        }
+
+        var stream = await storage.DownloadAsync(objectKey, context.RequestAborted).ConfigureAwait(false);
+        if (stream is null)
+        {
+            return Problem(context, 404, "Pinned model weights object could not be found in storage.");
+        }
+
+        context.Response.Headers["X-Honua-Expected-Sha256"] = expectedSha256;
+        return Results.Stream(stream, contentType: "application/octet-stream", fileDownloadName: artifactId);
     }
 
     private static async Task<IResult> UploadAsync(

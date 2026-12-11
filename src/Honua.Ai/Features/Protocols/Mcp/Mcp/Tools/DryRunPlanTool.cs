@@ -59,7 +59,10 @@ internal sealed class DryRunPlanTool : IMcpTool
             EstimatedDurationSeconds = result.EstimatedDurationSeconds,
             DurationEstimateAvailable = result.DurationEstimateAvailable,
             EstimatedArtifacts = result.EstimatedArtifacts.Select(a => a.ToString()).ToList(),
-            SideEffects = result.SideEffects
+            SideEffects = result.SideEffects,
+            EstimatedTiles = result.EstimatedTiles,
+            EstimatedGpuMinutes = result.EstimatedGpuMinutes,
+            RequiresHeavyOperationConfirmation = result.RequiresHeavyOperationConfirmation ? true : null,
         };
 
         var callResult = McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpDryRunOutput);

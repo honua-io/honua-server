@@ -11,11 +11,27 @@ namespace Honua.ControlPlane;
 
 internal sealed record AwsBatchEnvironmentOverride(string Name, string Value);
 
+internal enum BatchIsolationMode
+{
+    None = 0,
+    CredentialFreeFargate = 1,
+    CredentialFreeManagedGpu = 2,
+}
+
 internal sealed record AwsBatchJobSubmission
 {
     public bool RequireCredentialFreeCustomCode { get; init; }
 
+    /// <summary>
+    /// Server-derived isolation mode. Never inferred from caller-supplied <see cref="GpuCount"/>.
+    /// Defaults to <see cref="BatchIsolationMode.CredentialFreeFargate"/> when
+    /// <see cref="RequireCredentialFreeCustomCode"/> is true and unset.
+    /// </summary>
+    public BatchIsolationMode IsolationMode { get; init; }
+
     public string? ExpectedCustomCodeImage { get; init; }
+
+    public int? ExpectedGpuCount { get; init; }
 
     public required string JobName { get; init; }
 
@@ -115,7 +131,11 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         // SubmitJob has no idempotency token. Retrying an ambiguous response inside the
         // SDK can start two containers before our durable discovery path gets control.
         using var client = CreateClient(region, serviceUrl, submitting: true);
-        if (submission.RequireCredentialFreeCustomCode)
+        var effectiveIsolation = submission.IsolationMode != BatchIsolationMode.None
+            ? submission.IsolationMode
+            : (submission.RequireCredentialFreeCustomCode ? BatchIsolationMode.CredentialFreeFargate : BatchIsolationMode.None);
+
+        if (effectiveIsolation != BatchIsolationMode.None)
         {
             var definitions = await client.DescribeJobDefinitionsAsync(new DescribeJobDefinitionsRequest
             {
@@ -124,14 +144,26 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             var definition = definitions.JobDefinitions?.SingleOrDefault();
             if (definition is null || !string.Equals(definition.JobDefinitionArn, submission.JobDefinition, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Custom-code execution requires an exact verified AWS Batch job-definition revision.");
+                throw new InvalidOperationException("Credential-free execution requires an exact verified AWS Batch job-definition revision.");
             }
-            ValidateCredentialFreeCustomCodeDefinition(definition, submission.EnvironmentOverrides);
+
+            if (effectiveIsolation == BatchIsolationMode.CredentialFreeManagedGpu)
+            {
+                ValidateCredentialFreeGpuDefinition(
+                    definition,
+                    submission.EnvironmentOverrides,
+                    submission.ExpectedGpuCount ?? submission.GpuCount ?? 1);
+            }
+            else
+            {
+                ValidateCredentialFreeCustomCodeDefinition(definition, submission.EnvironmentOverrides);
+            }
+
             if (string.IsNullOrWhiteSpace(submission.ExpectedCustomCodeImage) ||
                 !submission.ExpectedCustomCodeImage.Contains("@sha256:", StringComparison.Ordinal) ||
                 !string.Equals(definition.ContainerProperties.Image, submission.ExpectedCustomCodeImage, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Custom-code provider image must match the admitted immutable worker digest.");
+                throw new InvalidOperationException("Worker provider image must match the admitted immutable @sha256 digest.");
             }
         }
         var request = BuildSubmitJobRequest(submission);
@@ -197,6 +229,49 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             overrides.Any(entry => IsCredentialEnvironmentName(entry.Name)))
         {
             throw new InvalidOperationException("Custom-code execution requires Fargate, the sanctioned non-root user, no task role, no mounted volumes or injected secrets, and no cloud credential environment.");
+        }
+    }
+
+    internal static void ValidateCredentialFreeGpuDefinition(
+        JobDefinition definition,
+        IReadOnlyList<AwsBatchEnvironmentOverride> overrides,
+        int expectedGpuCount)
+    {
+        if (expectedGpuCount < 1)
+        {
+            throw new InvalidOperationException("Managed GPU pack execution requires a positive release-pinned GPU count.");
+        }
+
+        var container = definition.ContainerProperties;
+        var hasExpectedGpu = container?.ResourceRequirements?.Any(req =>
+            string.Equals(req.Type?.Value, "GPU", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(req.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            && parsed == expectedGpuCount) == true;
+        var hasImdsDisabled = container?.Environment?.Any(entry =>
+            string.Equals(entry.Name, "AWS_EC2_METADATA_DISABLED", StringComparison.Ordinal)
+            && string.Equals(entry.Value, "true", StringComparison.OrdinalIgnoreCase)) == true;
+        var hasHostDevices = container?.LinuxParameters?.Devices is { Count: > 0 };
+        var shmExceedsCap = container?.LinuxParameters?.SharedMemorySize is > 16384;
+        var hasForbiddenOverride = overrides.Any(entry =>
+            IsCredentialEnvironmentName(entry.Name)
+            || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Name, "HONUA_MODEL_WEIGHTS_URL", StringComparison.OrdinalIgnoreCase));
+
+        if (definition.PlatformCapabilities is not { Count: 1 } ||
+            !string.Equals(definition.PlatformCapabilities[0].ToString(), "EC2", StringComparison.Ordinal) ||
+            definition.EcsProperties is not null || definition.EksProperties is not null || definition.NodeProperties is not null ||
+            container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) ||
+            container.Privileged == true || container.User is not "1001" and not "1001:1001" ||
+            container.Secrets is { Count: > 0 } || container.Volumes is { Count: > 0 } ||
+            container.MountPoints is { Count: > 0 } || hasHostDevices || shmExceedsCap ||
+            !hasExpectedGpu || !hasImdsDisabled ||
+            container.Environment?.Any(entry => IsCredentialEnvironmentName(entry.Name)) == true ||
+            hasForbiddenOverride)
+        {
+            throw new InvalidOperationException(
+                "Managed GPU pack execution requires EC2 (no ecsProperties/eksProperties/nodeProperties), "
+                + "exact release-pinned GPU resource requirement, uid 1001:1001, non-privileged, no task role, "
+                + "no secrets/volumes/mountPoints/devices, AWS_EC2_METADATA_DISABLED=true, and zero secret or cloud credential overrides.");
         }
     }
 

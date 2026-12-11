@@ -49,6 +49,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
     private readonly IOptionsMonitor<GeoprocessingExecutorOptions> _executorOptions;
     private readonly RbacOptions _rbacOptions;
     private readonly DurableJobSubstrateOptions _substrateOptions;
+    private readonly PackReleaseProcessCatalog? _packCatalog;
+    private readonly IOptionsMonitor<GpuPacksOptions>? _gpuPacksOptions;
 
     public GeoprocessingJobService(
         IUniversalProgressStore progressStore,
@@ -63,10 +65,14 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         IExecutionJobStore? jobStore = null,
         IOptions<LimitsOptions>? limitsOptions = null,
         IOptions<RbacOptions>? rbacOptions = null,
-        IOptions<DurableJobSubstrateOptions>? substrateOptions = null)
+        IOptions<DurableJobSubstrateOptions>? substrateOptions = null,
+        PackReleaseProcessCatalog? packCatalog = null,
+        IOptionsMonitor<GpuPacksOptions>? gpuPacksOptions = null)
     {
         _rbacOptions = rbacOptions?.Value ?? new RbacOptions();
         _substrateOptions = substrateOptions?.Value ?? new DurableJobSubstrateOptions();
+        _packCatalog = packCatalog;
+        _gpuPacksOptions = gpuPacksOptions;
         _progressStore = progressStore;
         _cancellationNotifiers = cancellationNotifiers.ToArray();
         _processCatalog = processCatalog;
@@ -371,6 +377,35 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
 
         var sideEffects = DeriveSideEffects(plan);
 
+        // Deterministic tiles & GPU-minute estimation for release-pinned GPU packs.
+        if (TryResolveManagedPack(plan, out var activePack, out var packStep) && activePack is not null && packStep is not null)
+        {
+            var estimate = PackAdmissionValidator.ValidateAndEstimate(
+                packStep.Inputs,
+                protocolMetadata: null,
+                activePack.Pack,
+                _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions());
+
+            sideEffects.Add(
+                $"Estimated {estimate.EstimatedTiles} tiles across {estimate.AoiAreaKm2:F1} km² "
+                + $"({estimate.EstimatedGpuMinutes:F2} GPU-minutes on {activePack.Pack.GpuResources.GpuCount} GPU; "
+                + $"timeout ceiling {activePack.Pack.GpuResources.MaxTimeoutSeconds}s).");
+
+            var packDryRun = new DryRunResult
+            {
+                EstimatedDurationSeconds = estimate.EstimatedDurationSeconds,
+                DurationEstimateAvailable = true,
+                EstimatedArtifacts = estimatedArtifacts,
+                SideEffects = sideEffects,
+                EstimatedTiles = estimate.EstimatedTiles,
+                EstimatedGpuMinutes = estimate.EstimatedGpuMinutes,
+                RequiresHeavyOperationConfirmation = estimate.RequiresMcpConfirmation,
+            };
+
+            GeoprocessingServiceLog.DryRunCompleted(_logger, plan.PlanId, packDryRun.EstimatedDurationSeconds);
+            return packDryRun;
+        }
+
         // No duration model exists yet, so do NOT fabricate estimatedDurationSeconds=0 as a
         // fact. Flag the estimate as unavailable and disclose it in plain language via
         // sideEffects so a caller does not read the placeholder 0 as an "instant" prediction.
@@ -389,6 +424,33 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         GeoprocessingServiceLog.DryRunCompleted(_logger, plan.PlanId, result.EstimatedDurationSeconds);
 
         return result;
+    }
+
+    private bool TryResolveManagedPack(
+        AnalysisPlan plan,
+        out ActiveManagedPackRelease? activePack,
+        out AnalysisPlanStep? step)
+    {
+        activePack = null;
+        step = null;
+        if (_packCatalog is null || plan.Steps.Count != 1)
+        {
+            return false;
+        }
+
+        var candidate = plan.Steps[0];
+        if (candidate.Kind != AnalysisPlanStepKind.Geoprocess || string.IsNullOrWhiteSpace(candidate.ProcessId))
+        {
+            return false;
+        }
+
+        if (_packCatalog.TryGetActiveRelease(candidate.ProcessId, out activePack) && activePack is not null)
+        {
+            step = candidate;
+            return true;
+        }
+
+        return false;
     }
 
     public Task<ExecutionJobRecord> SubmitJobAsync(
@@ -925,11 +987,37 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         // callback token. Behavior is unchanged for ordinary jobs.
         CustomCodeOwnerScope? ownerScope;
         string? mintedCustomCodeToken = null;
+        ActiveManagedPackRelease? activeManagedPack = null;
+        AnalysisPlanStep? managedPackStep = null;
+        if (!isCustomCode)
+        {
+            TryResolveManagedPack(plan, out activeManagedPack, out managedPackStep);
+        }
+
         if (isCustomCode)
         {
             (ownerScope, mintedCustomCodeToken, workload) = await _customCodeGate.ValidateMintAndInjectAsync(
                 new CustomCodeSubmission(jobId, principal, specParams, resolvedSecurityContext),
                 workload, cancellationToken).ConfigureAwait(false);
+        }
+        else if (activeManagedPack is not null && managedPackStep is not null)
+        {
+            var gpuOpts = _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions();
+            PackAdmissionValidator.ValidateAndEstimate(
+                managedPackStep.Inputs,
+                protocolMetadata,
+                activeManagedPack.Pack,
+                gpuOpts);
+
+            (ownerScope, workload) = await _customCodeGate.PrepareManagedPackAsync(
+                jobId,
+                principal,
+                specParams,
+                resolvedSecurityContext,
+                activeManagedPack,
+                managedPackStep.Inputs,
+                gpuOpts,
+                cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -947,19 +1035,33 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             }
         }
 
-        // Admission partition: bound to the trusted tenant pinned on the submitter snapshot —
-        // captured from the request's tenant middleware on a live submit, restored from the durable
-        // proposal or workflow record on a deferred lane — never to caller-supplied metadata.
-        // Workflow-package and analysis-content runs forward caller parameters into protocol
-        // metadata, so honouring admission.partitionKey/workspace.id/tenant.id from it let a caller
-        // pick a fresh partition per request and escape its tenant's concurrency and cost limits.
-        // The admission keys are stamped server-side below; caller copies never reach the spec
-        // (the reserved-namespace check above refuses them; the removal is kept as a backstop).
         var partitionKey = string.IsNullOrWhiteSpace(resolvedSecurityContext.TenantId)
             ? null
             : resolvedSecurityContext.TenantId;
         var catalogResources = isCustomCode ? GpResourceProfile.Empty : ResolveCatalogResources(plan, processCatalog);
-        var (resourceProfile, costWeight) = ResolveAdmissionResources(plan, specParams, catalogResources);
+        GpResourceProfile resourceProfile;
+        double costWeight;
+        var isGpuJob = activeManagedPack is not null;
+        if (activeManagedPack is not null)
+        {
+            var gpuRes = activeManagedPack.Pack.GpuResources;
+            resourceProfile = new GpResourceProfile
+            {
+                GpuCount = gpuRes.GpuCount,
+                Vcpus = gpuRes.Vcpus,
+                MemoryMib = gpuRes.MemoryMib,
+                TimeoutSeconds = gpuRes.MaxTimeoutSeconds,
+                RetryAttempts = gpuRes.MaxRetryAttempts,
+            };
+            costWeight = Math.Max(
+                1.0,
+                gpuRes.GpuCount * 2.0 * Math.Ceiling(gpuRes.MaxTimeoutSeconds / 60.0));
+        }
+        else
+        {
+            (resourceProfile, costWeight) = ResolveAdmissionResources(plan, specParams, catalogResources);
+            isGpuJob = (resourceProfile.GpuCount ?? 0) > 0;
+        }
         var priority = ResolvePriority(specParams);
 
         // Admission reads the durable active set and the record is created afterwards; the window
@@ -994,7 +1096,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 }
 
                 var admission = await _dispatcher.EnsureAdmittedAsync(
-                    ownerId, partitionKey, costWeight, priority, cancellationToken).ConfigureAwait(false);
+                    ownerId, partitionKey, costWeight, priority, cancellationToken, isGpuJob: isGpuJob).ConfigureAwait(false);
 
                 if (admission != null)
                 {
