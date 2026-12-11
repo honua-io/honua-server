@@ -33,7 +33,7 @@ public sealed record ParitySeedFeature(long Id, IReadOnlyList<ParityVertex> Vert
 
 public sealed record ParityBbox(ParityVertex Min, ParityVertex Max)
 {
-    public static readonly ParityBbox World = new(new(-180, -90), new(180, 90));
+    public static readonly ParityBbox World = new(new ParityVertex(-180, -90), new ParityVertex(180, 90));
 
     public bool Contains(ParityVertex vertex)
         => vertex.X >= Min.X && vertex.X <= Max.X && vertex.Y >= Min.Y && vertex.Y <= Max.Y;
@@ -100,7 +100,7 @@ public static class ParityLayers
 {
     private static readonly ParityField Name = new(ParityLayer.NameField, "text", ParityFieldKind.Text);
     private static readonly ParityField Population = new(ParityLayer.PopulationField, "integer", ParityFieldKind.WholeNumber);
-    private static readonly ParityBbox Oahu = new(new(-158.3, 21.2), new(-157.6, 21.75));
+    private static readonly ParityBbox Oahu = new(new ParityVertex(-158.3, 21.2), new ParityVertex(-157.6, 21.75));
 
     public static readonly ParityLayer ElevatedPoints = new()
     {
@@ -109,9 +109,9 @@ public static class ParityLayers
         Fields = [Name, Population],
         Features =
         [
-            Feature(1, Town("Honolulu", 345064), new(-157.8583, 21.3069, 4.5)),
-            Feature(2, Town("Haleakala", 0), new(-156.2533, 20.7097, 3055.0)),
-            Feature(3, Town("Hilo", 44186), new(-155.0868, 19.7241, 12.25)),
+            Feature(1, Town("Honolulu", 345064), new ParityVertex(-157.8583, 21.3069, 4.5)),
+            Feature(2, Town("Haleakala", 0), new ParityVertex(-156.2533, 20.7097, 3055.0)),
+            Feature(3, Town("Hilo", 44186), new ParityVertex(-155.0868, 19.7241, 12.25)),
         ],
         SubsetBbox = Oahu,
     };
@@ -123,8 +123,8 @@ public static class ParityLayers
         Fields = [Name, Population],
         Features =
         [
-            Feature(1, Town("Nimitz", 120), new(-157.95, 21.33, 1.5), new(-157.90, 21.31, 2.5), new(-157.86, 21.30, 3.5)),
-            Feature(2, Town("Saddle", 2400), new(-155.55, 19.70, 1200.0), new(-155.40, 19.68, 1950.75)),
+            Feature(1, Town("Nimitz", 120), new ParityVertex(-157.95, 21.33, 1.5), new ParityVertex(-157.90, 21.31, 2.5), new ParityVertex(-157.86, 21.30, 3.5)),
+            Feature(2, Town("Saddle", 2400), new ParityVertex(-155.55, 19.70, 1200.0), new ParityVertex(-155.40, 19.68, 1950.75)),
         ],
         SubsetBbox = Oahu,
     };
@@ -137,9 +137,9 @@ public static class ParityLayers
         Features =
         [
             Feature(1, Town("Kakaako", 7500),
-                new(-157.87, 21.29, 1.0), new(-157.85, 21.29, 2.0), new(-157.85, 21.31, 3.0), new(-157.87, 21.31, 4.0), new(-157.87, 21.29, 1.0)),
+                new ParityVertex(-157.87, 21.29, 1.0), new ParityVertex(-157.85, 21.29, 2.0), new ParityVertex(-157.85, 21.31, 3.0), new ParityVertex(-157.87, 21.31, 4.0), new ParityVertex(-157.87, 21.29, 1.0)),
             Feature(2, Town("Kilauea", 0),
-                new(-155.29, 19.40, 1100.0), new(-155.25, 19.40, 1150.0), new(-155.27, 19.43, 1200.0), new(-155.29, 19.40, 1100.0)),
+                new ParityVertex(-155.29, 19.40, 1100.0), new ParityVertex(-155.25, 19.40, 1150.0), new ParityVertex(-155.27, 19.43, 1200.0), new ParityVertex(-155.29, 19.40, 1100.0)),
         ],
         SubsetBbox = Oahu,
     };
@@ -165,12 +165,12 @@ public static class ParityLayers
         [
             Feature(1, [.. Town("Mānoa", 900), ("street_name", "Ōʻahu Ave"), ("größe", 12),
                 ("observed_at", new DateTimeOffset(2024, 3, 1, 10, 15, 30, TimeSpan.Zero)), ("survey_date", new DateOnly(2024, 2, 29))],
-                new(-157.8167, 21.3000)),
+                new ParityVertex(-157.8167, 21.3000)),
             Feature(2, [.. Town("São Paulo", 12325232), ("street_name", null), ("größe", null), ("observed_at", null), ("survey_date", null)],
-                new(-46.6333, -23.5505)),
+                new ParityVertex(-46.6333, -23.5505)),
             Feature(3, [.. Town("Zürich ☕", 421878), ("street_name", "Bahnhofstraße 1"), ("größe", 7),
                 ("observed_at", new DateTimeOffset(1999, 12, 31, 23, 59, 59, TimeSpan.Zero)), ("survey_date", new DateOnly(2000, 1, 1))],
-                new(8.5417, 47.3769)),
+                new ParityVertex(8.5417, 47.3769)),
         ],
         SubsetBbox = Oahu,
     };
@@ -188,9 +188,9 @@ public static class ParityLayers
         Fields = [Name, Population],
         Features =
         [
-            Feature(1, Town("Honolulu", 345064), new(-157.8583, 21.3069)),
-            Feature(2, Town("Haleakala", 0), new(-156.2533, 20.7097)),
-            Feature(3, Town("Hilo", 44186), new(-155.0868, 19.7241)),
+            Feature(1, Town("Honolulu", 345064), new ParityVertex(-157.8583, 21.3069)),
+            Feature(2, Town("Haleakala", 0), new ParityVertex(-156.2533, 20.7097)),
+            Feature(3, Town("Hilo", 44186), new ParityVertex(-155.0868, 19.7241)),
         ],
         SubsetBbox = Oahu,
     };

@@ -146,8 +146,11 @@ public sealed class StacSurface : IParitySurface
     {
         if (layer.StacCollectionId is not { } collectionId)
         {
-            return ParityOutcome.Refused("/stac/collections", new((int)HttpStatusCode.NotFound,
-                "The published layer is not advertised as a STAC collection.", null) { IsStructured = false });
+            var refusal = new ParityRefusal((int)HttpStatusCode.NotFound, "The published layer is not advertised as a STAC collection.", null)
+            {
+                IsStructured = false,
+            };
+            return ParityOutcome.Refused("/stac/collections", refusal);
         }
 
         var items = $"/stac/collections/{ParityHttp.Escape(collectionId)}/items";
