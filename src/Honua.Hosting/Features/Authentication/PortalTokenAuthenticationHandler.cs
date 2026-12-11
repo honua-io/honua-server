@@ -33,6 +33,8 @@ internal sealed class PortalTokenAuthenticationHandler(
         var (token, hasConflictingValues, fromQuery) = await ExtractTokenAsync().ConfigureAwait(false);
         if (hasConflictingValues)
         {
+            // Two different values leave no single credential to judge; one of them may be a refused key.
+            ApiKeyAuthenticationFailure.Mark(Context);
             return AuthenticateResult.Fail("Conflicting portal token values were supplied.");
         }
 
@@ -65,6 +67,7 @@ internal sealed class PortalTokenAuthenticationHandler(
         var apiKey = await TryAuthenticateApiKeyAsync(token).ConfigureAwait(false);
         if (apiKey.Rejection == ApiKeyRejection.SourceRefused)
         {
+            MarkRejectedManagedKey(token);
             return AuthenticateResult.Fail(SourceRefusedMessage);
         }
 
@@ -74,6 +77,7 @@ internal sealed class PortalTokenAuthenticationHandler(
             {
                 // Admin keys must never travel in a URL; require a header transport.
                 PortalTokenLog.QueryStringAdminApiKeyRefused(Logger);
+                MarkRejectedManagedKey(token);
                 return AuthenticateResult.Fail(
                     "API keys with administrative authority must not be sent in the token query parameter; use the X-API-Key header.");
             }
@@ -82,7 +86,17 @@ internal sealed class PortalTokenAuthenticationHandler(
             return AuthenticateResult.Success(new AuthenticationTicket(apiKeyPrincipal, apiKey.Success!.Properties!, Scheme.Name));
         }
 
+        MarkRejectedManagedKey(token);
         return AuthenticateResult.Fail(InvalidTokenMessage);
+    }
+
+    // A rejected value shaped like a managed API key is a refused key on every route, never an anonymous request.
+    private void MarkRejectedManagedKey(string token)
+    {
+        if (InMemoryAdminApiKeyStore.HasManagedKeyShape(token))
+        {
+            ApiKeyAuthenticationFailure.Mark(Context);
+        }
     }
 
     // A credential that arrived in the request URI is recorded so the response can be marked private.
