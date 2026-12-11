@@ -274,7 +274,7 @@ public sealed class PortalFacadeDiscoveryContractTests(PortalFacadeDiscoveryCont
         payload.Token.Should().NotBeNullOrWhiteSpace();
         payload.Ssl.Should().BeTrue();
 
-        // The canonical ArcGIS shape is Unix *milliseconds*. A client that reads this
+        // The canonical GSR shape is Unix *milliseconds*. A client that reads this
         // as seconds (or a server that emits seconds) breaks desktop and mobile GSR clients, so assert
         // the value is unambiguously a millisecond timestamp: it must be far larger than
         // the same instant expressed in seconds, and land within a day of "now".

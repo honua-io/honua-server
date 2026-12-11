@@ -180,7 +180,7 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
 
     // The Console re-issues its bearer only when a route refuses it. A forged or unsigned bearer
     // must therefore be refused visibly on every route the Console calls with it, never served
-    // as an anonymous caller: Studio routes answer 401, GeoServices routes the Esri token error.
+    // as an anonymous caller: Studio routes answer 401, GeoServices routes the GSR token error.
     [IntegrationTheory]
     [InlineData("/api/v1/studio/session", "tampered")]
     [InlineData("/api/v1/studio/session", "unsigned")]

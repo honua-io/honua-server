@@ -711,7 +711,7 @@ public class ApiKeyAuthenticationTests
         var response = await client.GetAsync("/rest/services/test/FeatureServer");
 
         // Assert - Should require authentication by default. FeatureServer is a GeoServices
-        // REST path, so an auth failure is emitted as the Esri contract: HTTP 200 +
+        // REST path, so an auth failure is emitted as the GSR contract: HTTP 200 +
         // {"error":{"code":401|499}}. The helper still fails on a
         // success-shaped body, so it keeps catching a real "unauthenticated read allowed" leak.
         await response.AssertGeoServicesErrorAsync(new[] { 401, 499 });

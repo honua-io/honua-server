@@ -36,7 +36,7 @@ internal static partial class GeoservicesImportEndpoints
             .WithTags("GeoservicesImport")
             .RequireAdminAuthorization();
 
-        // Discover layers from an ArcGIS service URL
+        // Discover layers from a GSR service URL
         _ = group.MapPost("/discover", HandleDiscoverService)
             .WithName("DiscoverGeoservicesService")
             .WithSummary("Discover available layers from an ArcGIS Server service URL")

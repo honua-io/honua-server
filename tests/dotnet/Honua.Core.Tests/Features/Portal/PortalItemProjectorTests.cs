@@ -53,7 +53,7 @@ public sealed class PortalItemProjectorTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public void ProjectVisibleItems_FeatureService_MapsEsriItemShape()
+    public void ProjectVisibleItems_FeatureService_MapsGsrItemShape()
     {
         var snapshot = BuildSnapshot(
             BuildService("service.parcels", "Parcels", ServiceProtocols.FeatureServer, publicAccess: true),
@@ -122,7 +122,7 @@ public sealed class PortalItemProjectorTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public void ProjectVisibleItems_SkipsNonEsriServiceTypes()
+    public void ProjectVisibleItems_SkipsNonGsrServiceTypes()
     {
         var snapshot = BuildSnapshot(
             BuildService("service.ogc", "OgcFeatures", ServiceProtocols.OgcFeatures, publicAccess: true),
@@ -314,7 +314,7 @@ public sealed class PortalItemProjectorTests
     [Operation(Operations.Metadata)]
     public void ProjectVisibleItems_BuiltInRegistry_ServesAllFacadeServiceTypes()
     {
-        // Built-in registry descriptors must serve every supported Esri service construct.
+        // Built-in registry descriptors must serve every supported GSR service construct.
         var registry = new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors);
         registry.ResolveOrUnknown(GeoServicesConstructCapabilityRegistry.Keys.FacadeFeatureService).CanServe.Should().BeTrue();
         registry.ResolveOrUnknown(GeoServicesConstructCapabilityRegistry.Keys.FacadeMapService).CanServe.Should().BeTrue();

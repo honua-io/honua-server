@@ -47,7 +47,7 @@ public static class SharingRestEndpoints
     private static readonly Action<OutputCachePolicyBuilder> NoOutputCache =
         static policy => policy.NoCache();
 
-    // The Portal facade only accepts the ArcGIS family of services as items, so
+    // The Portal facade only accepts the GSR family of services as items, so
     // the search result page size is bounded to a sane default/maximum.
     private const int DefaultSearchPageSize = 10;
     private const int MaxSearchPageSize = 100;
@@ -579,7 +579,7 @@ public static class SharingRestEndpoints
         if (principal.Identity?.IsAuthenticated != true)
         {
             // community/self describes the *authenticated* user; anonymous callers
-            // get the Esri-shaped 401 rather than an anonymous user document.
+            // get the GSR-shaped 401 rather than an anonymous user document.
             return StandardErrorHelpers.CreateUnauthorized(
                 context,
                 "Authentication is required to describe the current user.");
@@ -686,7 +686,7 @@ public static class SharingRestEndpoints
         var sorted = ApplySort(filtered, parameters);
 
         var total = sorted.Count;
-        // Esri start is 1-based; clamp the slice to the available range.
+        // GSR start is 1-based; clamp the slice to the available range.
         var skip = Math.Max(0, start - 1);
         var page = skip >= total
             ? Array.Empty<PortalItem>()
@@ -1213,7 +1213,7 @@ public static class SharingRestEndpoints
 
     private static PortalTokenClientType ParseClientType(string? raw)
     {
-        // ArcGIS clients request an IP-bound token with client=requestip (the
+        // GSR clients request an IP-bound token with client=requestip (the
         // default many SDKs send) and also accept the explicit client=ip form.
         // Both bind the token to the request's source IP, which is exactly what
         // PortalTokenClientType.Ip does (it always binds to the connection's
@@ -1226,7 +1226,7 @@ public static class SharingRestEndpoints
             return PortalTokenClientType.Ip;
         }
 
-        // Per the ArcGIS spec, "referer" is the default when omitted; we mirror
+        // Per the GSR spec, "referer" is the default when omitted; we mirror
         // that so existing clients continue to work without sending the
         // parameter.
         return PortalTokenClientType.Referer;

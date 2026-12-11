@@ -9,7 +9,7 @@ internal static class GeoServicesPointGeometryParser
 {
     internal static bool TryParsePointLiteral(string value, out double x, out double y)
     {
-        // Esri's Identify wire examples and native QGIS use {x: number, y: number}.
+        // the GSR Identify wire examples and native QGIS use {x: number, y: number}.
         // Accept only those two finite coordinates, then use the existing point
         // validation/CRS pipeline. Do not relax the general GeoServices JSON parser.
         x = 0;

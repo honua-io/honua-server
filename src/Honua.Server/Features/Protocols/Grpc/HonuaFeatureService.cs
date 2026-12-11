@@ -1009,7 +1009,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
         }
 
-        // ArcGIS clients send "1=1" for "no filter"; providers already accept it as raw text.
+        // GSR clients send "1=1" for "no filter"; providers already accept it as raw text.
         if (IsConstantTrue(expression))
         {
             return null;

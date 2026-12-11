@@ -18,9 +18,9 @@ Expansion (explicitly out of scope here):
 
 | Revision | Value |
 |---|---|
-| `fixtureRevision` | `sha256:843149a6810796ab5fbbf0d2446c9ea89181cd28e8d6444dffa4ae1876732e68` |
+| `fixtureRevision` | `sha256:677a6c1e381a644c64a26859e32edbf9a3b0f3171883c98cfde63588ff1d668b` |
 | `serverConfigRevision` | `sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf` |
-| `authPolicyRevision` | `sha256:9068f9d255f917b14ba5cff7c9a9defc268f69892e7605923f9d3f5dc3f5fea9` |
+| `authPolicyRevision` | `sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212` |
 
 Any change to an input file changes at least one of these values. Publishing a changed input
 without republishing the manifest is a build failure, not a warning.

@@ -180,7 +180,7 @@ public static class GeoServicesSubtypeParser
             Truncated: false);
     }
 
-    // Esri encodes per-subtype overrides as parallel 'domains' and 'defaultValues'
+    // GSR encodes per-subtype overrides as parallel 'domains' and 'defaultValues'
     // objects keyed by field name. Merge both into the canonical per-field override map.
     private static IReadOnlyDictionary<string, MetadataV2SubtypeFieldOverride> ParseFieldOverrides(
         JsonElement subtypeElement)

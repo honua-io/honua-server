@@ -37,12 +37,12 @@ public sealed class GeoservicesImportFidelityIntegrationTests : IAsyncLifetime, 
 
     // Import budget tuning for the external parity suite.
     //
-    // The candidate layers are tiny-to-modest (12-3557 features) and the public Esri
+    // The candidate layers are tiny-to-modest (12-3557 features) and the public GSR
     // sample servers normally answer a page in <2s, so a healthy import completes in
     // well under a minute. The previous configuration paired a 90s per-request timeout
     // with MaxRetries=1, which let a single transient upstream stall consume
     // 90s + retry delay + 90s ~= 181s by itself. That already exceeded the 180s
-    // WaitForCompletionAsync budget, so one slow page on a free shared Esri endpoint
+    // WaitForCompletionAsync budget, so one slow page on a free shared GSR endpoint
     // tipped a multi-page import (e.g. usa_cities = 18 pages) over the deadline and
     // produced the nightly TimeoutException flake.
     //
@@ -1741,7 +1741,7 @@ public sealed class GeoservicesImportFidelityIntegrationTests : IAsyncLifetime, 
         // ExtractComparableFieldMappings intentionally drops the esriFieldTypeOID
         // primary-key field (it is not value-comparable across source/Honua), so add
         // the published object id field back in before diffing. Honua publishes the
-        // import-created primary key as esriFieldTypeOID, which is the correct Esri
+        // import-created primary key as esriFieldTypeOID, which is the correct GSR
         // behavior; this check verifies it is the only field added beyond the imported
         // source attributes.
         var honuaObjectIdField = ResolveObjectIdField(honuaLayerMetadata);

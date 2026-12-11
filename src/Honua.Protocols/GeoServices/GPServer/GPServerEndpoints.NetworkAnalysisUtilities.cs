@@ -166,7 +166,7 @@ internal static partial class GPServerEndpoints
 
         // GetToolInfo always answers with a toolInfo document: the desktop GSR client's native reader
         // dereferences an error envelope here. includeNetworkSourceInfo is accepted and
-        // ignored, matching the ArcGIS Enterprise reference response.
+        // ignored, matching the GSR portal reference response.
         parameters.TryGetValue("serviceName", out var serviceName);
         parameters.TryGetValue("toolName", out var toolName);
         var document = NAServerMetadata.BuildGetToolInfoResult(serviceName, toolName, capabilities, configuration);

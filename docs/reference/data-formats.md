@@ -15,7 +15,7 @@ Uploaded via `POST /api/v1/admin/import/upload` (or `upload-url`, with `preview`
 | Format | Extensions | Notes |
 | --- | --- | --- |
 | GeoJSON | `.geojson`, `.json` | FeatureCollection, Feature, or bare geometry. |
-| Esri JSON | `.esrijson` | GeoServices REST JSON feature set. |
+| GSR JSON | `.esrijson` | GeoServices REST JSON feature set. |
 | Shapefile | `.zip` | Must be a zip containing `.shp`/`.dbf` (plus `.shx`/`.prj`); bare `.shp` uploads are rejected. |
 | GeoPackage | `.gpkg` | OGC SQLite-based format. BOOLEAN, DATE and DATETIME column types are preserved on import/export. DATETIME output uses UTC timestamps ending in `Z` and retains fractional precision; timestamps without an offset are treated as UTC. GeoServices epoch-millisecond date values are converted to UTC without rounding fractional milliseconds. DATE values use `yyyy-MM-dd`; DATETIME input must include the ISO date and time components. Invalid logical or temporal values produce validation errors. Source attributes named `fid` or `geom` retain their names; generated structural columns use unused names. |
 | GPX | `.gpx` | GPS exchange format. Track segment boundaries are preserved as separate lines; singleton segments remain points, with a geometry collection for mixed tracks. Track and route elevations are preserved as Z ordinates; absent elevation remains absent, and invalid elevation rejects the import. |
@@ -139,7 +139,7 @@ file-export writer.
 
 | Surface | Output |
 | --- | --- |
-| Vector tiles (`/ogc/tiles`, TileJSON) | Mapbox Vector Tiles (protobuf), extent 4096, buffer 256. |
+| Vector tiles (`/ogc/tiles`, TileJSON) | MVT vector tiles (protobuf), extent 4096, buffer 256. |
 | MapServer `/export`, WMS `GetMap` | Rendered map images. |
 | ImageServer `/exportImage`, OGC API Coverages, WCS 2.0.1 | Raster/coverage output. |
 | MapServer KML (`generateKml`) | KML / KMZ. |

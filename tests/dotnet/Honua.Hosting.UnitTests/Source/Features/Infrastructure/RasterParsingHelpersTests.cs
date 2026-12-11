@@ -563,7 +563,7 @@ public class RasterParsingHelpersTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public void TryParseSrid_EsriJsonWkid_ReturnsSrid()
+    public void TryParseSrid_GsrJsonWkid_ReturnsSrid()
     {
         var result = SpatialReferenceHelpers.TryParseSrid("{\"wkid\":4326}");
         result.Should().Be(4326);
@@ -571,7 +571,7 @@ public class RasterParsingHelpersTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public void TryParseSrid_EsriJsonLatestWkid_ReturnsSrid()
+    public void TryParseSrid_GsrJsonLatestWkid_ReturnsSrid()
     {
         var result = SpatialReferenceHelpers.TryParseSrid("{\"latestWkid\":3857}");
         result.Should().Be(3857);
@@ -579,7 +579,7 @@ public class RasterParsingHelpersTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public void TryParseSrid_EsriJsonZeroWkid_ReturnsNull()
+    public void TryParseSrid_GsrJsonZeroWkid_ReturnsNull()
     {
         var result = SpatialReferenceHelpers.TryParseSrid("{\"wkid\":0}");
         result.Should().BeNull();

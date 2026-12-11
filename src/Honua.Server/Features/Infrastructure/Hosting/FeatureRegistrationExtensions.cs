@@ -243,7 +243,7 @@ internal static class FeatureRegistrationExtensions
         services.AddSpec(configuration);
         services.AddEnhancedAdminServices();
         services.AddMetadataReleaseServices();
-        // RBAC-aware ArcGIS Portal item projector consumed by the Portal/Sharing
+        // RBAC-aware GSR Portal item projector consumed by the Portal/Sharing
         // REST read surface.
         services.AddPortalItemProjection();
         services.AddStudioPackageLifecycle(configuration);

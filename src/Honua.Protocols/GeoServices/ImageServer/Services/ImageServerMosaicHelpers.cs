@@ -27,7 +27,7 @@ internal static class ImageServerMosaicHelpers
             return true;
         }
 
-        // Esri clients send time=null (and the ArcGIS JS API sends an empty value) to mean
+        // GSR clients send time=null (and the GSR client SDKs sends an empty value) to mean
         // "no temporal filter / all times". Treat the literal token as the absence of a time
         // constraint rather than attempting to parse it as an instant.
         var trimmed = value.Trim();

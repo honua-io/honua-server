@@ -545,7 +545,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
 
         var attributeValue = DatabaseSchema.BuildJsonPathParameter(fieldParamIndex);
         // The same date/datetime attribute can be persisted as ISO-8601 text (seeded
-        // rows) or as epoch-milliseconds rendered as text (Esri applyEdits). A bare
+        // rows) or as epoch-milliseconds rendered as text (GSR applyEdits). A bare
         // ::timestamptz/::date cast on epoch-ms text raises SQLSTATE 22008 and 500s the
         // WMS/WMTS GetCapabilities document and the temporalExtent
         // resource. Use the same epoch-aware cast the order-by/filter

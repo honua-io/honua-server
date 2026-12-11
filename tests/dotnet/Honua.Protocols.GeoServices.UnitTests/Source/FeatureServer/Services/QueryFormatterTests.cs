@@ -82,7 +82,7 @@ public sealed partial class QueryFormatterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FormatQueryResultAsync_RuntimeBigInteger_UsesEsriTypeAndPreservesValue(bool nonNegative)
+    public async Task FormatQueryResultAsync_RuntimeBigInteger_UsesGsrTypeAndPreservesValue(bool nonNegative)
     {
         var limitsOptions = Options.Create(new LimitsOptions());
         var formatter = new QueryFormatter(limitsOptions, new PbfQueryFormatter(limitsOptions),
@@ -760,7 +760,7 @@ public sealed partial class QueryFormatterTests
     [Fact]
     public async Task FormatQueryResultAsync_GeoJson_MultipartPolygon_EmitsMultiPolygonNotGeometryCollection()
     {
-        // A multipart Esri geometry surfaces as an NTS GeometryCollection
+        // A multipart GSR geometry surfaces as an NTS GeometryCollection
         // of single-part polygons; RFC 7946 requires the homogeneous form to be tagged
         // MultiPolygon, not GeometryCollection.
         var geoJson = await FormatGeoJsonGeometryAsync(

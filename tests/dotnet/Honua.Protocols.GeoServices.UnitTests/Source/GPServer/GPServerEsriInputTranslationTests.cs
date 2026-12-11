@@ -34,7 +34,7 @@ public sealed class GPServerEsriInputTranslationTests
     }
 
     [UnitTest]
-    public void Translate_EsriGeometryPoint_RewritesToBase64WkbAndDerivesSrid()
+    public void Translate_GsrGeometryPoint_RewritesToBase64WkbAndDerivesSrid()
     {
         var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -58,7 +58,7 @@ public sealed class GPServerEsriInputTranslationTests
     }
 
     [UnitTest]
-    public void Translate_EsriPolygonRings_RewritesToPolygonWkb()
+    public void Translate_GsrPolygonRings_RewritesToPolygonWkb()
     {
         var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -146,9 +146,9 @@ public sealed class GPServerEsriInputTranslationTests
     }
 
     [UnitTest]
-    public void Translate_EsriWebMercatorAlias_EmbedsTheNormalizedSridInTheEwkb()
+    public void Translate_GsrWebMercatorAlias_EmbedsTheNormalizedSridInTheEwkb()
     {
-        // The executors read the SRID embedded in the EWKB, so Esri's 102100 alias must be
+        // The executors read the SRID embedded in the EWKB, so the GSR 102100 alias must be
         // normalized there too, not only on the reported InputSpatialReference.
         var inputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {

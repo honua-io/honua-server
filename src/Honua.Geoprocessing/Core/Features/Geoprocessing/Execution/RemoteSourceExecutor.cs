@@ -78,7 +78,7 @@ internal sealed partial class RemoteSourceExecutor : IProcessExecutor
         var inputs = new StepInputReader(job.Spec.Parameters);
 
         // SSRF guard (PA-194): validate serviceUrl for remote HTTP sources before any
-        // DI scope or network activity. The Esri path (source.esri-featureserver) is
+        // DI scope or network activity. The GSR path (source.esri-featureserver) is
         // guarded at configuration time via GeoServicesRestUrlValidator; WFS and OGC-features
         // receive a user-supplied URL per-submit and must be validated here.
         if (_processId is "source.ogc-features" or "source.wfs")

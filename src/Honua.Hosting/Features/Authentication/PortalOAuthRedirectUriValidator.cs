@@ -32,7 +32,7 @@ public static class PortalOAuthRedirectUriValidator
 
             var trimmed = entry.Trim();
 
-            // Exact, verbatim match (covers custom schemes and the ArcGIS oob URN).
+            // Exact, verbatim match (covers custom schemes and the GSR oob URN).
             if (string.Equals(trimmed, redirectUri.Trim(), StringComparison.Ordinal))
             {
                 return true;

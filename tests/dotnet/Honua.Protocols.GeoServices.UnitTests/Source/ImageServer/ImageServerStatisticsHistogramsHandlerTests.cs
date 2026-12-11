@@ -201,7 +201,7 @@ public class ImageServerStatisticsHistogramsHandlerTests
     public async Task ComputeAsync_RasterIdsCsv_LooksUpCatalogRastersAndComputesStatistics()
     {
         SetupSuccessfulCompute();
-        // rasterIds in Esri spec are catalog object IDs - not band indices.
+        // rasterIds in GSR spec are catalog object IDs - not band indices.
         var rasterA = CreateTestRasterInfo() with { Id = 100 };
         var rasterB = CreateTestRasterInfo() with { Id = 200 };
         _rasterStore.GetRasterInfoAsync(1, 100, Arg.Any<CancellationToken>()).Returns(rasterA);

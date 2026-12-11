@@ -14,7 +14,7 @@ internal static class ImageServerTileInfoBuilder
 
     private const double Resolution0 = (2.0 * SpatialConstants.WebMercatorExtent) / TileSize;
 
-    // ArcGIS scale at 96 DPI converts Web Mercator meters with 39.37, while WMTS keeps its own 0.28 mm pixel size.
+    // GSR scale at 96 DPI converts Web Mercator meters with 39.37, while WMTS keeps its own 0.28 mm pixel size.
     private const double Scale0 = Resolution0 * Dpi * 39.37;
 
     private const int WebMercatorWkid = 102100;

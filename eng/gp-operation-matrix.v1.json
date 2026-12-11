@@ -8,7 +8,7 @@
     "catalogSourceRevision": "14d101ec17f4b7ccdc6106ee2cb5bd4d621d779f",
     "candidateBinding": "https://github.com/honua-io/honua-server/issues/3848",
     "layerReceiptEnforcement": "Full CI step 'Prove the layer execution cases ran, not skipped' reads back layer-execution-proof.trx and fails unless every evidence test these rows still call proven in the Category=LayerExecutionProof files reports its own Passed receipt: source.honua-layer, source.esri-featureserver and sink.honua-layer. dotnet test exits 0 on a filter that matches nothing and on a cleanly-skipping fixture, so the step count alone could not tell a real PostGIS run from no run at all.",
-    "catalogSourceContentDigest": "sha256:5a82d67d8260e49badf6a1d8adc851060f38300c75948f995ffafb527fc9b8c0",
+    "catalogSourceContentDigest": "sha256:8f697716e16f0c9bfec10859ecfe18399c46bebeccffd935124a15e82686da49",
     "importEpochSourceAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-import-epoch-source-audit-20261028.md",
     "gpCorrectnessAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-correctness-audit-20261016.md",
     "releaseBindingRegistrationAudit": "https://github.com/honua-io/honua-server/blob/213e7ef3bf243fddf30c06a4cdb4cac737b9bfc8/certification/gp-release-binding-audit-20261015.md",
@@ -1441,7 +1441,7 @@
           "path": "tests/dotnet/Honua.Db.Postgres.UnitTests/Features/Geoprocessing/DagSourceReaderTests.cs",
           "test": "GeoServicesFeatureServer_PaginatesUntilTransferLimitClears_AndConvertsGeometry",
           "assertion": "Connector pagination/content only; no process executor artifact path.",
-          "bodyDigest": "sha256:9c025bfa4aced28df125a5f4d34cbab7aa7ddd88305dcf9e2de1fafde3a29350"
+          "bodyDigest": "sha256:3c46e122ce5133aed65371c102093356293e61726681c849d3f8579ff61dff70"
         },
         {
           "path": "tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/GeoServicesSourceExecutionProofTests.cs",

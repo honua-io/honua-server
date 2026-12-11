@@ -170,7 +170,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Translate the where clause through the shared filter pipeline (matching
-        // /query and queryH3) so valid ArcGIS SQL is supported and invalid input
+        // /query and queryH3) so valid GSR SQL is supported and invalid input
         // surfaces as a protocol-shaped 400 instead of a provider exception.
         if (!TryBuildAnalyticsFeatureQuery(context, resource, GetValueString(values, "where"), out var query, out var whereError))
         {

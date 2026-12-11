@@ -192,7 +192,7 @@ public static class MediaTypes
 
     public const string Png = "image/png";
 
-    public const string MapboxStyle = "application/vnd.mapbox.style+json";
+    public const string GlStyle = "application/vnd.mapbox.style+json";
 
     public const string Sld10 = "application/vnd.ogc.sld+xml;version=1.0";
 

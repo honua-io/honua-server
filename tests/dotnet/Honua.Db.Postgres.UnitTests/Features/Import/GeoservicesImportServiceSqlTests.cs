@@ -62,7 +62,7 @@ public sealed class GeoservicesImportServiceSqlTests
     }
 
     [Fact]
-    public void BuildCreateTableSql_AllowsNullsForSourceFieldsWithStaleEsriNullableMetadata()
+    public void BuildCreateTableSql_AllowsNullsForSourceFieldsWithStaleGsrNullableMetadata()
     {
         var layerInfo = new GeoservicesLayerInfo
         {
@@ -240,7 +240,7 @@ public sealed class GeoservicesImportServiceSqlTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToGeoJson_ClassifiesPolygonRingsIntoShellsAndHoles()
+    public void ConvertGsrGeometryToGeoJson_ClassifiesPolygonRingsIntoShellsAndHoles()
     {
         using var geometry = JsonDocument.Parse("""
             {

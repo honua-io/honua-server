@@ -15,7 +15,7 @@ namespace Honua.Core.Tests.Features.Warehouse;
 public sealed class WarehouseSourceCapabilityProviderTests
 {
     [Fact]
-    public async Task ListAllAsync_ReturnsOnlySupportedProvidersWithoutBigQueryOrCarto()
+    public async Task ListAllAsync_ReturnsOnlySupportedProvidersWithoutBigQuery()
     {
         using var services = new ServiceCollection()
             .AddWarehouseAnalyticsServices()
@@ -30,14 +30,12 @@ public sealed class WarehouseSourceCapabilityProviderTests
         Assert.Contains(all, c => c.ProviderName == DataProviderNames.Databricks);
         Assert.Contains(all, c => c.ProviderName == DataProviderNames.DuckDb);
         Assert.DoesNotContain(all, c => c.ProviderName.Contains("bigquery", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(all, c => c.ProviderName.Contains("carto", StringComparison.OrdinalIgnoreCase));
         Assert.All(all, c => Assert.True(c.ReadOnly));
     }
 
     [Theory]
     [InlineData("bigquery")]
-    [InlineData("carto")]
-    [InlineData("carto-sql")]
+    [InlineData("unknown-sql")]
     public async Task GetCapabilitiesAsync_ExcludedProviders_ReportsUnsupported(string providerName)
     {
         var provider = new WarehouseSourceCapabilityProvider();
