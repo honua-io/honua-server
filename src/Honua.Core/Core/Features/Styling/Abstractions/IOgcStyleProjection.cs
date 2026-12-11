@@ -72,7 +72,7 @@ public interface IOgcStyleProjection
 
 public enum OgcStyleEncoding
 {
-    MapboxStyle,
+    GlStyle,
 
     Sld10,
 

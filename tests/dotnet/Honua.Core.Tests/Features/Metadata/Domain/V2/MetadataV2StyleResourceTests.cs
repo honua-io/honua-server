@@ -16,7 +16,7 @@ public sealed class MetadataV2StyleResourceTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public void BuildStyleResource_EmitsMapboxEncodingAndStyleType()
+    public void BuildStyleResource_EmitsGlStyleEncodingAndStyleType()
     {
         var now = DateTimeOffset.UtcNow;
 

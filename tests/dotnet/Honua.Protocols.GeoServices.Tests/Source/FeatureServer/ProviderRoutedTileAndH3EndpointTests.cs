@@ -274,7 +274,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
             var graphProvider = BuildGraphProvider();
             var styleProjection = Substitute.For<IOgcStyleProjection>();
             styleProjection.GetStylesheetAsync(
-                    Arg.Any<string>(), OgcStyleEncoding.MapboxStyle, Arg.Any<CancellationToken>())
+                    Arg.Any<string>(), OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
                     var styleId = (string)call[0];
@@ -285,7 +285,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
                         sources = new { },
                         layers = Array.Empty<object>()
                     });
-                    return new OgcStylesheet(json, "application/vnd.mapbox.style+json", OgcStyleEncoding.MapboxStyle);
+                    return new OgcStylesheet(json, "application/vnd.mapbox.style+json", OgcStyleEncoding.GlStyle);
                 });
 
             App = new WebAppFixture()

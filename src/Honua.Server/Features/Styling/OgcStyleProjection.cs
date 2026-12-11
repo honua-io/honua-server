@@ -242,9 +242,9 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         OgcStyleEncoding encoding,
         CancellationToken cancellationToken)
     {
-        if (encoding == OgcStyleEncoding.MapboxStyle)
+        if (encoding == OgcStyleEncoding.GlStyle)
         {
-            return new OgcStylesheet(mapLibreJson, OgcStyleMediaTypes.MapboxStyle, OgcStyleEncoding.MapboxStyle);
+            return new OgcStylesheet(mapLibreJson, OgcStyleMediaTypes.GlStyle, OgcStyleEncoding.GlStyle);
         }
 
         if (encoding == OgcStyleEncoding.GeoServicesDrawingInfo)
@@ -285,10 +285,10 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         var mapLibreJson = StyleJsonUtilities.Serialize(StyleDefaults.BuildDefaultMapLibreStyle(layer));
         OgcStylesheet sheet = encoding switch
         {
-            OgcStyleEncoding.MapboxStyle => new OgcStylesheet(
+            OgcStyleEncoding.GlStyle => new OgcStylesheet(
                 mapLibreJson,
-                OgcStyleMediaTypes.MapboxStyle,
-                OgcStyleEncoding.MapboxStyle),
+                OgcStyleMediaTypes.GlStyle,
+                OgcStyleEncoding.GlStyle),
             OgcStyleEncoding.GeoServicesDrawingInfo => new OgcStylesheet(
                 MapLibreToGeoServicesConverter.Convert(mapLibreJson, layer),
                 OgcStyleMediaTypes.GeoServicesDrawingInfo,
@@ -320,9 +320,9 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
     private static OgcStylesheet? VersionedCatalogSheet(StyleCatalogRecord style, OgcStyleEncoding encoding)
     {
         var canonical = style.MapLibreStyleJson;
-        if (encoding == OgcStyleEncoding.MapboxStyle)
+        if (encoding == OgcStyleEncoding.GlStyle)
         {
-            return Stamp(new OgcStylesheet(canonical, OgcStyleMediaTypes.MapboxStyle, encoding), style.StyleVersion, canonical);
+            return Stamp(new OgcStylesheet(canonical, OgcStyleMediaTypes.GlStyle, encoding), style.StyleVersion, canonical);
         }
 
         if (encoding == OgcStyleEncoding.GeoServicesDrawingInfo)
@@ -1216,7 +1216,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
 
 internal static class OgcStyleMediaTypes
 {
-    public const string MapboxStyle = "application/vnd.mapbox.style+json";
+    public const string GlStyle = "application/vnd.mapbox.style+json";
     public const string Sld10 = "application/vnd.ogc.sld+xml;version=1.0";
     public const string Sld11 = "application/vnd.ogc.sld+xml;version=1.1";
     public const string GeoServicesDrawingInfo = "application/vnd.esri.drawinginfo+json";

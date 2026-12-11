@@ -165,7 +165,7 @@ Studio route without updating the document fails the OpenAPI drift gate.
 
 ## Vector Tiles (MVT)
 
-**Protocol**: Mapbox Vector Tiles
+**Protocol**: MVT vector tiles
 **Base URL**: `/tiles`
 **Format**: TileJSON metadata + MVT tiles
 

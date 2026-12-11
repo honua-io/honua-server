@@ -139,7 +139,7 @@ file-export writer.
 
 | Surface | Output |
 | --- | --- |
-| Vector tiles (`/ogc/tiles`, TileJSON) | Mapbox Vector Tiles (protobuf), extent 4096, buffer 256. |
+| Vector tiles (`/ogc/tiles`, TileJSON) | MVT vector tiles (protobuf), extent 4096, buffer 256. |
 | MapServer `/export`, WMS `GetMap` | Rendered map images. |
 | ImageServer `/exportImage`, OGC API Coverages, WCS 2.0.1 | Raster/coverage output. |
 | MapServer KML (`generateKml`) | KML / KMZ. |

@@ -541,7 +541,7 @@ public class StyleConversionMatrixTests
                 Categories = ["A", "B"],
                 ClassCount = 2
             },
-            PaletteName = "CartoBold",
+            PaletteName = "Bold",
             PaletteColors = ["#E58606", "#5D69B1"],
             Legend = new Core.Features.Styling.Domain.LegendInfo
             {
@@ -601,7 +601,7 @@ public class StyleConversionMatrixTests
                 Categories = ["A", "B"],
                 ClassCount = 2
             },
-            PaletteName = "CartoBold",
+            PaletteName = "Bold",
             PaletteColors = ["#E58606", "#5D69B1"],
             Legend = new Core.Features.Styling.Domain.LegendInfo
             {
@@ -1344,7 +1344,7 @@ public class StyleConversionMatrixTests
                 Categories = ["A", "B"],
                 ClassCount = 2
             },
-            PaletteName = "CartoBold",
+            PaletteName = "Bold",
             PaletteColors = ["#E58606", "#5D69B1"],
             Legend = new Core.Features.Styling.Domain.LegendInfo
             {
@@ -1822,7 +1822,7 @@ public class StyleConversionMatrixTests
                 Categories = ["", "A", "B"],
                 ClassCount = 3
             },
-            PaletteName = "CartoBold",
+            PaletteName = "Bold",
             PaletteColors = ["#E41A1C", "#377EB8", "#4DAF4A"],
             Legend = new Core.Features.Styling.Domain.LegendInfo
             {

@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS honua.styles
 COMMENT ON TABLE honua.styles IS
     'Independent styleId-keyed style catalog (ADR-0048 Phase 2). One style may render many layers.';
 COMMENT ON COLUMN honua.styles.style_id IS 'Stable string style identifier (honua://styles/{style_id}).';
-COMMENT ON COLUMN honua.styles.maplibre_style IS 'Canonical MapLibre/Mapbox style JSON. Derived encodings (SLD, drawingInfo) are produced on demand.';
+COMMENT ON COLUMN honua.styles.maplibre_style IS 'Canonical MapLibre style JSON. Derived encodings (SLD, drawingInfo) are produced on demand.';
 COMMENT ON COLUMN honua.styles.drawing_info IS 'Optional cached GeoServices drawingInfo JSON for FeatureServer/MapServer.';
 COMMENT ON COLUMN honua.styles.style_version IS 'Author-managed integer style version, incremented on canonical updates.';
 

@@ -258,7 +258,7 @@ internal static partial class FeatureServerEndpoints
         endpoints.MapGet("/tiles/{layerId:int}/{z:int}/{x:int}/{y:int}.mvt", HandleLayerTile)
             .WithDisplayName("Get MVT Tile")
             .WithName("GetMvtTile")
-            .WithSummary("Get MVT (Mapbox Vector Tile) for a layer")
+            .WithSummary("Get MVT (vector tile) for a layer")
             .WithDescription("Generates vector tiles using PostGIS ST_AsMVT with proper clipping and simplification")
             .WithTags("Tiles")
             .CacheOutput("MvtTile")

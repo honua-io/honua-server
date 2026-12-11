@@ -198,7 +198,7 @@ public sealed class VectorTileServerPrimaryPublicationTests :
 
             var styleProjection = Substitute.For<IOgcStyleProjection>();
             styleProjection.GetStylesheetAsync(
-                    Arg.Any<string>(), OgcStyleEncoding.MapboxStyle, Arg.Any<CancellationToken>())
+                    Arg.Any<string>(), OgcStyleEncoding.GlStyle, Arg.Any<CancellationToken>())
                 .Returns(call =>
                 {
                     var styleId = (string)call[0];
@@ -209,7 +209,7 @@ public sealed class VectorTileServerPrimaryPublicationTests :
                         sources = new { },
                         layers = Array.Empty<object>()
                     });
-                    return new OgcStylesheet(json, "application/vnd.mapbox.style+json", OgcStyleEncoding.MapboxStyle);
+                    return new OgcStylesheet(json, "application/vnd.mapbox.style+json", OgcStyleEncoding.GlStyle);
                 });
 
             var graphProvider = BuildGraphProvider();

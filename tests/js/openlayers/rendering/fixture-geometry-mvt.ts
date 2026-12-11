@@ -1,4 +1,4 @@
-/** Literal, independently encoded Mapbox Vector Tile 2.1 controls.
+/** Literal, independently encoded MVT vector tile 2.1 controls.
  * Field layout: Tile.layers=3; Layer.name=1/features=2/keys=3/values=4/extent=5/version=15.
  * Feature.id=1/tags=2/type=3/geometry=4; geometry uses MoveTo(9), LineTo, ClosePath(15).
  * Integer positions below were authored separately from the JS oracle and server.

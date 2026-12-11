@@ -87,7 +87,7 @@ internal static partial class StyleDocumentWithheldFields
         var withheld = await ResolveAsync(context, resource, cancellationToken).ConfigureAwait(false);
         return stylesheet.Encoding switch
         {
-            OgcStyleEncoding.MapboxStyle => WithoutWithheldMapLibre(stylesheet.Content, withheld) ?? EmptyMapLibreStyle,
+            OgcStyleEncoding.GlStyle => WithoutWithheldMapLibre(stylesheet.Content, withheld) ?? EmptyMapLibreStyle,
             OgcStyleEncoding.GeoServicesDrawingInfo => WithoutWithheldDrawingInfo(stylesheet.Content, withheld),
             _ => WithoutWithheldSld(stylesheet.Content, withheld),
         };
