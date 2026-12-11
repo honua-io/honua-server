@@ -600,11 +600,12 @@ internal static partial class FeatureServerEndpoints
     private static JsonElement? BuildDefaultDrawingInfoV2(MetadataV2Object resource)
     {
         var geometryType = resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
-        var symbol = BuildSimpleSymbol(geometryType);
-        if (symbol is null)
+        if (geometryType is MetadataV2GeometryType.None or MetadataV2GeometryType.Unknown)
         {
             return null;
         }
+
+        var symbol = BuildSimpleSymbol(geometryType);
 
         var drawingInfo = new Dictionary<string, object?>
         {

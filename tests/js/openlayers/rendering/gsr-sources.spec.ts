@@ -55,12 +55,37 @@ async function readView(page: Page): Promise<{ center: number[]; zoom: number }>
   });
 }
 
-async function refreshSource(page: Page): Promise<void> {
-  await page.evaluate(() => new Promise<void>(resolve => {
+// Resolves with the tiles or images the source loaded again for the refresh.
+async function refreshSource(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>(resolve => {
     const map = (window as any).__MAP;
-    map.once('rendercomplete', () => resolve());
-    map.getLayers().item(0).getSource().refresh();
+    const source = map.getLayers().item(0).getSource();
+    let reloaded = 0;
+    const count = () => { reloaded += 1; };
+    source.on(['tileloadend', 'imageloadend'], count);
+    map.once('rendercomplete', () => {
+      source.un(['tileloadend', 'imageloadend'], count);
+      resolve(reloaded);
+    });
+    source.refresh();
   }));
+}
+
+// CERT-RNDR-02: refreshing the source reloads and redraws the layer and keeps the view. The
+// refreshed export URLs are unchanged, so the browser may answer them from its cache.
+async function recordRefresh(page: Page, label: string, evidence: EvidenceCollector): Promise<void> {
+  const viewBefore = await readView(page);
+  const reloaded = await refreshSource(page);
+  const refreshed = await probeCanvas(page);
+  expect(reloaded).toBeGreaterThan(0);
+  expect(await readView(page)).toEqual(viewBefore);
+  expect(refreshed.painted).toBeGreaterThanOrEqual(MIN_PAINTED_PIXELS);
+  expect(refreshed.insideAlpha).toBeGreaterThan(0);
+  evidence.record('CERT-RNDR-02', 'pass', {
+    measuredCount: reloaded,
+    notes: `${label} refresh reloaded ${reloaded} export image(s) and kept the view; ${refreshed.painted} painted pixels after refresh`,
+    evidenceRef: EVIDENCE_REF,
+  });
 }
 
 for (const source of SOURCES) {
@@ -99,20 +124,7 @@ for (const source of SOURCES) {
         + `empty ground alpha ${probe.outsideAlpha}`;
       evidence.record('CERT-RNDR-01', 'pass', { measuredCount: probe.painted, notes, evidenceRef: EVIDENCE_REF });
       evidence.recordExtension(source.extension, 'pass', { measuredCount: probe.painted, notes });
-
-      const viewBefore = await readView(page);
-      const requestsBefore = exportRequests.length;
-      await refreshSource(page);
-      const refreshed = await probeCanvas(page);
-      expect(exportRequests.length).toBeGreaterThan(requestsBefore);
-      expect(await readView(page)).toEqual(viewBefore);
-      expect(refreshed.painted).toBeGreaterThanOrEqual(MIN_PAINTED_PIXELS);
-      expect(refreshed.insideAlpha).toBeGreaterThan(0);
-      evidence.record('CERT-RNDR-02', 'pass', {
-        measuredCount: exportRequests.length - requestsBefore,
-        notes: `${source.label} refresh re-requested the export and kept the view; ${refreshed.painted} painted pixels after refresh`,
-        evidenceRef: EVIDENCE_REF,
-      });
+      await recordRefresh(page, source.label, evidence);
     } finally {
       evidence.write();
     }

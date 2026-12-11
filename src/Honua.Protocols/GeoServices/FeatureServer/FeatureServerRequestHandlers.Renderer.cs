@@ -139,8 +139,7 @@ internal static partial class FeatureServerEndpoints
             return await classifiedHandler.HandleGenerateClassifiedRendererAsync(
                 serviceId,
                 layerId,
-                classificationDocument.RootElement,
-                GetValueString(values, "where"),
+                new FeatureServerQueryHandler.RendererClassification(classificationDocument.RootElement, GetValueString(values, "where")),
                 geometryType,
                 context,
                 cancellationToken);
@@ -156,44 +155,7 @@ internal static partial class FeatureServerEndpoints
     }
 
     private static Dictionary<string, object?> BuildSimpleSymbol(MetadataV2GeometryType geometryType)
-    {
-        var strokeColor = new[] { 45, 105, 165, 255 };
-        var fillColor = new[] { 45, 105, 165, 64 };
-        var outline = new Dictionary<string, object?>
-        {
-            ["type"] = "esriSLS",
-            ["style"] = "esriSLSSolid",
-            ["color"] = strokeColor,
-            ["width"] = 1
-        };
-
-        return geometryType switch
-        {
-            MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint => new Dictionary<string, object?>
-            {
-                ["type"] = "esriSMS",
-                ["style"] = "esriSMSCircle",
-                ["color"] = strokeColor,
-                ["size"] = 6,
-                ["outline"] = outline
-            },
-            MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString => new Dictionary<string, object?>
-            {
-                ["type"] = "esriSLS",
-                ["style"] = "esriSLSSolid",
-                ["color"] = strokeColor,
-                ["width"] = 2
-            },
-            // Polygons, and generic-geometry layers: the fill's outline also draws their lines.
-            _ => new Dictionary<string, object?>
-            {
-                ["type"] = "esriSFS",
-                ["style"] = "esriSFSSolid",
-                ["color"] = fillColor,
-                ["outline"] = outline
-            }
-        };
-    }
+        => RendererSymbols.Build(geometryType, [45, 105, 165], fillAlpha: 64);
 
     private static bool TryParseJsonDocument(string payload, out JsonDocument? document, out string? error)
     {
