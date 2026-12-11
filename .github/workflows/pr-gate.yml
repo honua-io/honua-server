@@ -838,6 +838,7 @@ jobs:
       skip: ${{ (steps.generated-only.outputs.generated_only == 'true' || steps.docs-only.outputs.docs_only == 'true') && 'true' || steps.select.outputs.skip }}
       reason: ${{ steps.generated-only.outputs.generated_only == 'true' && 'validated_generated_only' || steps.docs-only.outputs.docs_only == 'true' && 'docs_only' || steps.select.outputs.reason }}
       selected_count: ${{ steps.select.outputs.selected_count }}
+      matrix_include: ${{ steps.select.outputs.matrix_include }}
       matrix_server: ${{ steps.select.outputs.matrix_server }}
       matrix_other: ${{ steps.select.outputs.matrix_other }}
       receipt_matrix: ${{ steps.select.outputs.receipt_matrix }}

@@ -847,8 +847,7 @@ def render_summary(result: dict[str, Any]) -> str:
         ]
         return "\n".join(lines) + "\n"
 
-    lines += full_shard_lines(result)
-    lines += [
+    lines += full_shard_lines(result) + [
         f"- Router verdict: `{result['router_reason']}` "
         f"(`run_all={str(result['router_run_all']).lower()}`)",
         f"- Selection: `{result['reason']}`, project scope "
