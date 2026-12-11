@@ -3,7 +3,7 @@
 //
 // VectorTileServer resources surface for styles, sprites, and glyphs.
 // The GeoServices REST default-style document (root.json) is composed from the
-// canonical MapLibre style stored for the service's primary layer into a GL style v8 document
+// canonical MapLibre style stored for each of the service's layers into a GL style v8 document
 // whose vector source references this service's descriptor (url) and its
 // tile/{z}/{y}/{x}.pbf route (tiles) (VectorTileStyleComposer). The composed style references sprite/glyphs (pointed at the
 // scoped-minimal resources/sprites and resources/fonts routes below) ONLY when it has symbol
@@ -140,35 +140,44 @@ internal static partial class VectorTileServerEndpoints
                     "The VectorTileServer service has no accessible vector tile layer.");
             }
 
-            var resource = primary.Resource;
-            var geometryType = resource.ReadGeometryType();
-
-            var storedMapLibreJson = await ResolveVisibleStoredStyleAsync(
-                context,
-                resource,
-                cancellationToken).ConfigureAwait(false);
-
+            var layers = resolved.Selection.Layers;
             var tileUrl = TileGeneration.Address(
                 BuildTileTemplateUrl(context, service.Metadata.Name),
-                await TileGeneration.AdvertiseAsync(context, GenerationTarget(resolved.Snapshot!, primary), cancellationToken).ConfigureAwait(false));
-            var spriteUrl = BuildSpriteBaseUrl(context, service.Metadata.Name);
-            var glyphsUrl = BuildGlyphsTemplateUrl(context, service.Metadata.Name);
-            var serviceUrl = BuildServiceUrl(context, service.Metadata.Name);
-            var styleJson = VectorTileStyleComposer.Compose(new VectorTileStyleOptions
+                await TileGeneration.AdvertiseAsync(context, GenerationTarget(resolved.Snapshot!, layers), cancellationToken).ConfigureAwait(false));
+            var options = new VectorTileStyleOptions
             {
-                StoredMapLibreJson = storedMapLibreJson,
+                StoredMapLibreJson = await ResolveVisibleStoredStyleAsync(context, primary.Resource, cancellationToken).ConfigureAwait(false),
                 ServiceName = service.EffectivePublicName,
                 SourceId = StyleSourceId,
                 TileUrl = tileUrl,
-                GeometryType = geometryType,
-                SpriteUrl = spriteUrl,
-                GlyphsUrl = glyphsUrl,
-                ServiceUrl = serviceUrl,
+                GeometryType = primary.Resource.ReadGeometryType(),
+                SpriteUrl = BuildSpriteBaseUrl(context, service.Metadata.Name),
+                GlyphsUrl = BuildGlyphsTemplateUrl(context, service.Metadata.Name),
+                ServiceUrl = BuildServiceUrl(context, service.Metadata.Name),
                 TileLimits = StyleUrlContext.From(context).TileLimits
-            });
+            };
+
+            string styleJson;
+            if (layers.Count == 1)
+            {
+                styleJson = VectorTileStyleComposer.Compose(options);
+            }
+            else
+            {
+                var styleLayers = new List<VectorTileStyleLayer>(layers.Count);
+                foreach (var layer in layers)
+                {
+                    styleLayers.Add(new VectorTileStyleLayer(
+                        layer.SourceLayer,
+                        await ResolveVisibleStoredStyleAsync(context, layer.Resource, cancellationToken).ConfigureAwait(false),
+                        layer.Resource.ReadGeometryType()));
+                }
+
+                styleJson = VectorTileStyleComposer.ComposeLayers(options, styleLayers);
+            }
 
             stopwatch.Stop();
-            scope.SetSuccess(1);
+            scope.SetSuccess(layers.Count);
             scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
 
             return Results.Content(styleJson, JsonContentType);
@@ -186,9 +195,11 @@ internal static partial class VectorTileServerEndpoints
 
     // An empty result with AccessError set means every routable publication was denied: the caller
     // gets the same 499/403 as the service document, not a "no tiled layer" 404.
+    // Layers are every readable publication in layer order, each with its tile layer name; Primary is the preferred one.
     private readonly record struct PrimaryVectorTilePublication(
         VectorTilePublicationDescriptor? Primary,
-        IResult? AccessError);
+        IResult? AccessError,
+        IReadOnlyList<VectorTileLayer> Layers);
 
     // The validated service, the snapshot it was resolved in and its primary tile publication, or
     // the service's validation error or the 499/403 its denied publications give.
@@ -214,7 +225,7 @@ internal static partial class VectorTileServerEndpoints
             cancellationToken: cancellationToken);
         if (!serviceResult.IsValid)
         {
-            return new ServicePrimary(null, null, new PrimaryVectorTilePublication(null, serviceResult.ErrorResult));
+            return new ServicePrimary(null, null, new PrimaryVectorTilePublication(null, serviceResult.ErrorResult, []));
         }
 
         var service = serviceResult.Service!;
@@ -239,7 +250,36 @@ internal static partial class VectorTileServerEndpoints
             AuthorizationOperation.Query,
             cancellationToken).ConfigureAwait(false);
 
-        return new PrimaryVectorTilePublication(SelectPrimaryPublication(visible), accessError);
+        return new PrimaryVectorTilePublication(SelectPrimaryPublication(visible), accessError, NameTileLayers(visible));
+    }
+
+    // A resource published more than once in the service is one tile layer, from its preferred publication. A single
+    // layer keeps the historical tile layer name; several are each named for their layer, made unique, in layer order.
+    private static VectorTileLayer[] NameTileLayers(IReadOnlyList<VectorTilePublicationDescriptor> visible)
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        var layers = new List<VectorTileLayer>(visible.Count);
+        foreach (var descriptor in visible
+                     .GroupBy(static candidate => candidate.Resource.Metadata.Id, StringComparer.Ordinal)
+                     .Select(static publications => SelectPrimaryPublication(publications)!)
+                     .OrderBy(static candidate => candidate.Publication.LayerIndex ?? int.MaxValue)
+                     .ThenBy(static candidate => candidate.Resource.Metadata.Name, StringComparer.Ordinal))
+        {
+            var baseName = string.IsNullOrWhiteSpace(descriptor.Resource.Metadata.Name)
+                ? VectorTileStyleComposer.DefaultSourceLayerName
+                : descriptor.Resource.Metadata.Name;
+            var name = baseName;
+            for (var suffix = 2; !used.Add(name); suffix++)
+            {
+                name = $"{baseName}_{suffix.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            }
+
+            layers.Add(new VectorTileLayer(descriptor, name));
+        }
+
+        return layers is [var only]
+            ? [only with { SourceLayer = VectorTileStyleComposer.DefaultSourceLayerName }]
+            : [.. layers];
     }
 
     private static VectorTilePublicationDescriptor? SelectPrimaryPublication(IEnumerable<VectorTilePublicationDescriptor> visible)
@@ -261,9 +301,10 @@ internal static partial class VectorTileServerEndpoints
             ?? snapshot.ResolveStorageLayerId(primary.Resource)
             ?? primary.Publication.LayerIndex;
 
-    private static TileGenerationTarget? GenerationTarget(MetadataV2GraphSnapshot snapshot, VectorTilePublicationDescriptor? primary)
-        => primary is not null && ResolveStorageLayerId(snapshot, primary) is int storageLayerId
-            ? new TileGenerationTarget(snapshot, primary.Publication, storageLayerId)
+    // A generation address follows one layer's edits, so only a single-layer service's tiles are generation-addressed.
+    private static TileGenerationTarget? GenerationTarget(MetadataV2GraphSnapshot snapshot, IReadOnlyList<VectorTileLayer> layers)
+        => layers is [var only] && ResolveStorageLayerId(snapshot, only.Descriptor) is int storageLayerId
+            ? new TileGenerationTarget(snapshot, only.Descriptor.Publication, storageLayerId)
             : null;
 
     private static bool IsPreferredPublication(

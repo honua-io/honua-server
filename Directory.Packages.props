@@ -61,7 +61,7 @@
     <PackageVersion Include="MessagePack" Version="2.5.307" />
     <!-- Transitive of AWSSDK.CloudWatch via AWSSDK.Extensions.CborProtocol; referenced directly by
          Honua.Aws to clear GHSA-vmv3-wvjp-wqpj (NU1902). -->
-    <PackageVersion Include="System.Formats.Cbor" Version="11.0.0" />
+    <PackageVersion Include="System.Formats.Cbor" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="11.0.0" />
@@ -144,6 +144,9 @@
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <PackageVersion Include="System.IdentityModel.Tokens.Jwt" Version="8.19.2" />
+    <!-- Microsoft.IdentityModel.Tokens selects Microsoft.Bcl.Cryptography 10.0.2, which the serving-image
+         scan reports with fixable HIGH findings; Honua.Hosting references the patched release directly. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <!-- SqlClient and Oracle transitively select vulnerable Pkcs versions; direct references
          in their consumers select the patched framework asset (CVE-2026-84008 / CVE-2026-70162). -->
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />

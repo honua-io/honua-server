@@ -38,18 +38,20 @@ public sealed class VectorTileServerPrimaryPublicationTests :
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
-    public async Task VectorTileServer_PrimaryFeatureLayerAndVectorTileLayer_StyleAndTileUseVectorTileLayer()
+    [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/resources/styles/{**resourcePath}")]
+    public async Task VectorTileServer_TwoLayerService_TileAndStyleCarryEveryLayer()
     {
-        // Publication A is an EsriFeatureLayer flagged IsPrimary at layer index 0; publication B
-        // is the EsriVectorTileLayer at layer index 1. The adapter prefers the vector tile
-        // publication, so both the style and the tile must come from B.
+        // Publication A (feature layer, index 0) and publication B (vector tile layer, index 1)
+        // publish different resources, so the tile packs both layers in layer order, each named
+        // for its layer, and the style binds a style layer to each source-layer.
         using var client = _fixture.App.CreateClient();
 
-        var styleName = await GetRootStyleNameAsync(client, "vts-mixed");
+        var sourceLayers = await GetStyleSourceLayersAsync(client, "vts-mixed");
         var tile = await GetTileAsync(client, "vts-mixed");
 
-        styleName.Should().Be("mixed-vector-layer-style");
-        tile.Should().Equal(TileBytes(MixedVectorStorageId));
+        sourceLayers.Should().Equal("mixed-feature-layer", "mixed-vector-layer");
+        tile.Should().Equal(
+            NamedLayerBytes("mixed-feature-layer", MixedFeatureStorageId).Concat(NamedLayerBytes("mixed-vector-layer", MixedVectorStorageId)).ToArray());
     }
 
     [IntegrationTest]
@@ -72,15 +74,16 @@ public sealed class VectorTileServerPrimaryPublicationTests :
     [IntegrationTest]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
-    public async Task VectorTileServer_AuthenticatedCallerWithAccessToVectorTileLayer_StyleAndTileUseVectorTileLayer()
+    public async Task VectorTileServer_AuthenticatedCallerWithAccessToEveryLayer_StyleAndTileCarryEveryLayer()
     {
         using var client = _fixture.App.CreateAdminClient();
 
-        var styleName = await GetRootStyleNameAsync(client, "vts-restricted");
+        var sourceLayers = await GetStyleSourceLayersAsync(client, "vts-restricted");
         var tile = await GetTileAsync(client, "vts-restricted");
 
-        styleName.Should().Be("restricted-private-layer-style");
-        tile.Should().Equal(TileBytes(RestrictedPrivateStorageId));
+        sourceLayers.Should().Equal("restricted-open-layer", "restricted-private-layer");
+        tile.Should().Equal(
+            NamedLayerBytes("restricted-open-layer", RestrictedOpenStorageId).Concat(NamedLayerBytes("restricted-private-layer", RestrictedPrivateStorageId)).ToArray());
     }
 
     [IntegrationTheory]
@@ -176,7 +179,28 @@ public sealed class VectorTileServerPrimaryPublicationTests :
         return await response.Content.ReadAsByteArrayAsync();
     }
 
-    private static byte[] TileBytes(int storageLayerId) => [0x1A, (byte)storageLayerId];
+    private static async Task<string[]> GetStyleSourceLayersAsync(HttpClient client, string serviceName)
+    {
+        var response = await client.GetAsync(
+            $"/rest/services/{serviceName}/VectorTileServer/resources/styles/root.json");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        using var style = JsonDocument.Parse(content);
+        var layers = style.RootElement.GetProperty("layers").EnumerateArray().ToArray();
+        layers.Should().OnlyContain(layer => layer.GetProperty("source").GetString() == "esri");
+        return [.. layers.Select(static layer => layer.GetProperty("source-layer").GetString()!).Distinct()];
+    }
+
+    // A one-layer tile whose layer carries only its extent, set to the storage layer id so each layer is recognisable.
+    private static byte[] TileBytes(int storageLayerId) => [0x1A, 0x02, 0x28, (byte)storageLayerId];
+
+    private static byte[] NamedLayerBytes(string name, int storageLayerId)
+    {
+        var nameBytes = System.Text.Encoding.UTF8.GetBytes(name);
+        byte[] layer = [0x0A, (byte)nameBytes.Length, .. nameBytes, 0x28, (byte)storageLayerId];
+        return [0x1A, (byte)layer.Length, .. layer];
+    }
 
     public sealed class Fixture : IAsyncLifetime
     {

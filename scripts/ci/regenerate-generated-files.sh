@@ -9,6 +9,7 @@ python3 scripts/ci/verify-admin-operation-parity.py
 # Reads the admin projection manifest above; builds Honua.Ai.Tests.
 bash scripts/ci/generate-mcp-tool-roster.sh "$@"
 bash scripts/ci/generate-geoservices-parity.sh "$@" --no-build --no-restore
+python3 scripts/client-compat/compatibility_matrix.py render
 python3 scripts/ci/generate-capability-matrix.py
 python3 scripts/ci/generate-capability-concepts.py
 # Capability pages above are graph inputs. Publish their final document digests,

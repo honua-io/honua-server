@@ -31,7 +31,6 @@
         "shipped-quickstart.yml": { "lane": "s-aws-marketplace", "area": "area/infrastructure" },
         "docs-quickstart-nightly.yml": { "lane": "s-aws-marketplace", "area": "area/infrastructure" },
         "client-interop-nightly.yml": { "lane": "s-rc2-ci", "area": "area/ci" },
-        "pyqgis-client-compat-nightly.yml": { "lane": "s-rc2-ci", "area": "area/ci" },
         "client-compat-smoke-nightly.yml": { "lane": "s-rc2-ci", "area": "area/ci" },
         "cross-server-consume-nightly.yml": { "lane": "s-rc2-ci", "area": "area/ci" },
         "protocol-harness-certification.yml": { "lane": "s-rc2-ci", "area": "area/ci" },

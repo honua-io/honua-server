@@ -33,8 +33,9 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer;
 public sealed partial class ProviderRoutedTileAndH3EndpointTests :
     IClassFixture<ProviderRoutedTileAndH3EndpointTests.Fixture>
 {
-    private static readonly byte[] SecondaryMvt = [0x11, 0x12];
-    private static readonly byte[] PrimaryMvt = [0x21, 0x22];
+    // One-layer tiles whose layer carries only its extent, so each layer stays recognisable once packed.
+    private static readonly byte[] SecondaryMvt = [0x1A, 0x02, 0x28, 0x29];
+    private static readonly byte[] PrimaryMvt = [0x1A, 0x02, 0x28, 0x2A];
     private static readonly byte[] SecondaryH3Mvt = [0x31, 0x32];
     private static readonly byte[] FallbackMvt = [0x71, 0x72];
     private static readonly byte[] FallbackH3Mvt = [0x73, 0x74];
@@ -79,21 +80,31 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
     [Protocol(TestProtocols.VectorTileServer)]
     [Operation(Operations.GetTile)]
     [Endpoint("GET /rest/services/{serviceId}/VectorTileServer/tile/{z}/{y}/{x}.pbf")]
-    public async Task VectorTileServer_RootStyleAndTile_UseSameRoutedPrimaryPublication()
+    public async Task VectorTileServer_RootStyleAndTile_PackEveryRoutedLayer()
     {
         var styleResponse = await _fixture.App.Client.GetAsync(
             "/rest/services/routed/VectorTileServer/resources/styles/root.json");
         styleResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         using var style = JsonDocument.Parse(await styleResponse.Content.ReadAsStringAsync());
-        style.RootElement.GetProperty("name").GetString().Should().Be("primary-style");
+        style.RootElement.GetProperty("layers").EnumerateArray()
+            .Select(static layer => layer.GetProperty("source-layer").GetString()).Distinct()
+            .Should().Equal("secondary", "primary");
 
         var tileResponse = await _fixture.App.Client.GetAsync(
             "/rest/services/routed/VectorTileServer/tile/1/0/0.pbf");
         tileResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await tileResponse.Content.ReadAsByteArrayAsync()).Should().Equal(PrimaryMvt);
+        (await tileResponse.Content.ReadAsByteArrayAsync()).Should().Equal(
+            NamedLayer("secondary", 0x29).Concat(NamedLayer("primary", 0x2A)));
 
         await _fixture.FallbackTileProvider.DidNotReceiveWithAnyArgs().GetMvtTileAsync(
             default, default, default, default, default, default!, default!, default, default);
+    }
+
+    private static byte[] NamedLayer(string name, byte extent)
+    {
+        var nameBytes = System.Text.Encoding.UTF8.GetBytes(name);
+        byte[] layer = [0x0A, (byte)nameBytes.Length, .. nameBytes, 0x28, extent];
+        return [0x1A, (byte)layer.Length, .. layer];
     }
 
     [IntegrationTest]

@@ -1534,6 +1534,7 @@ app.UseHonuaClientCertificateAuthentication();
 
 // Authenticate the default scheme before hydrating additional credential types.
 app.UseAuthentication();
+app.UsePresentedApiKeyCheck();
 
 // Bridge GSR-style portal tokens (?token=, form POST token, X-GSR-Authorization,
 // Authorization: Bearer)
@@ -1599,6 +1600,14 @@ if (mcpSurfaceEnabled)
         });
 }
 #endif
+
+// A presented API key that did not authenticate is refused on every route, anonymous ones included,
+// after audit and the invalid-credential throttle and before tenant routing can observe the request.
+app.UseWhen(ApiKeyAuthenticationFailure.HasFailure, static invalidApiKey =>
+{
+    invalidApiKey.UseInvalidCredentialThrottle();
+    invalidApiKey.UseApiKeyAuthenticationRejection();
+});
 
 // Invalid GSR portal tokens are metered here, before tenant routing or status checks can end the
 // request; the GeoServices 498 is written later so the response keeps its protocol shape.

@@ -50,10 +50,16 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(dispatch)
         self.assertIn("no full result", reason)
 
-    def test_dispatches_at_any_hour_outside_the_quiet_window(self):
-        for moment in ("2026-11-15T00:00:00", "2026-11-15T11:59:59", "2026-11-15T13:15:00",
-                       "2026-11-15T20:00:00", "2027-07-15T04:30:00"):
+    def test_dispatches_when_the_full_run_budget_ends_before_the_quiet_window(self):
+        for moment in ("2026-11-15T00:00:00", "2026-11-15T10:15:00", "2026-11-15T10:30:00",
+                       "2026-11-15T13:15:00", "2026-11-15T20:00:00", "2027-07-15T04:30:00"):
             self.assertTrue(decide(moment, [])[0], moment)
+
+    def test_refuses_a_full_run_that_would_spill_into_the_quiet_window(self):
+        for moment in ("2026-11-15T10:30:01", "2026-11-15T10:45:00", "2026-11-15T11:59:59"):
+            dispatch, reason = decide(moment, [])
+            self.assertFalse(dispatch, moment)
+            self.assertIn("quiet window", reason)
 
     def test_never_starts_a_full_run_inside_the_quiet_window(self):
         for moment in ("2026-11-15T12:00:00", "2026-11-15T12:40:00", "2026-11-15T13:14:59"):

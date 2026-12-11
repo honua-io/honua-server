@@ -6,7 +6,7 @@
 //
 // The handler is a thin protocol adapter over the shared vector-tile pipeline. It resolves
 // the GeoServices service by NAME (ValidateServiceV2Async, mirroring the foundation metadata
-// handler), resolves the service's primary tiled publication -> storage layer id, then
+// handler), resolves each readable tiled publication -> storage layer id, then
 // delegates to Honua.Infrastructure.Rendering.VectorTileExecution / ITileProvider.GetMvtTileAsync
 // (the same canonical path FeatureServer's /tiles/{layerId}/{z}/{x}/{y}.mvt uses). No new
 // data-access path is introduced.
@@ -50,7 +50,7 @@ internal static partial class VectorTileServerEndpoints
             .WithDisplayName("Get Vector Tile")
             .WithName("GetVectorTile")
             .WithSummary("Get an MVT vector tile (.pbf) from a VectorTileServer service")
-            .WithDescription("Returns a protobuf-encoded MVT vector tile for the service's primary tiled layer over the WebMercatorQuad tile matrix set.")
+            .WithDescription("Returns a protobuf-encoded MVT vector tile carrying one vector layer per readable layer of the service over the WebMercatorQuad tile matrix set.")
             .WithTags("VectorTileServer")
             .AllowAnonymous()
             .CacheOutput("MvtTile")
@@ -106,6 +106,14 @@ internal static partial class VectorTileServerEndpoints
             }
 
             var (service, snapshot) = (resolved.Service!, resolved.Snapshot!);
+            if (resolved.Selection.Layers.Count > 1)
+            {
+                var composedResult = await ExecuteComposedTileAsync(
+                    context, new ComposedTileTarget(resolved, serviceId, (x, y, z)), cancellationToken).ConfigureAwait(false);
+                scope.SetSuccess(resolved.Selection.Layers.Count);
+                scope.CategorizeLatency(stopwatch.Elapsed.TotalMilliseconds);
+                return composedResult;
+            }
 
             var (publication, resource) = primary;
             SharedCacheResponse.UsePublication(context, service, publication);
@@ -170,4 +178,65 @@ internal static partial class VectorTileServerEndpoints
         }
     }
 
+    private sealed record ComposedTileTarget(ServicePrimary Resolved, string ServiceId, (int X, int Y, int Z) Tile);
+
+    private static async Task<IResult> ExecuteComposedTileAsync(
+        HttpContext context, ComposedTileTarget target, CancellationToken cancellationToken)
+    {
+        var composed = await ResolveComposedLayersAsync(context, target.Resolved, cancellationToken).ConfigureAwait(false);
+        if (composed.Count == 0)
+        {
+            return StandardErrorHelpers.CreateNotFound(context,
+                $"Service '{target.Resolved.Service!.EffectivePublicName}' has no tiled layer to render.");
+        }
+
+        var request = new ComposedTileRequest
+        {
+            Layers = composed,
+            TileCol = target.Tile.X,
+            TileRow = target.Tile.Y,
+            ZoomLevel = target.Tile.Z,
+            TileOptions = context.RequestServices.GetRequiredService<IOptions<TileOptions>>().Value,
+            TileLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles,
+            ServiceId = target.ServiceId,
+        };
+        return await VectorTileExecution.ExecuteComposedAsync(context, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    // A layer with no storage binding or no vector-tile-capable provider is left out of the tile rather than failing
+    // the layers that can render.
+    private static async Task<IReadOnlyList<ComposedTileLayer>> ResolveComposedLayersAsync(
+        HttpContext context, ServicePrimary resolved, CancellationToken cancellationToken)
+    {
+        var (service, snapshot, layers) = (resolved.Service!, resolved.Snapshot!, resolved.Selection.Layers);
+        var fallbackProvider = context.RequestServices.GetRequiredService<ITileProvider>();
+        var resolver = new TileFeatureProviderResolver(context.RequestServices.GetService<FeatureProviderQueryRouter>());
+        var composed = new List<ComposedTileLayer>(layers.Count);
+        foreach (var layer in layers)
+        {
+            if (ResolveStorageLayerId(snapshot, layer.Descriptor) is not int storageLayerId)
+            {
+                continue;
+            }
+
+            var providerResolution = await resolver.ResolveTileProviderAsync(
+                snapshot, service, layer.Resource, layer.Descriptor.Publication, storageLayerId, fallbackProvider, cancellationToken)
+                .ConfigureAwait(false);
+            if (providerResolution.Provider is not { } provider)
+            {
+                continue;
+            }
+
+            var query = VectorTileExecution.CreateQuery(layer.Resource.ReadSrid() ?? SpatialReference.WGS84.Wkid);
+            composed.Add(new ComposedTileLayer
+            {
+                Name = layer.SourceLayer,
+                Provider = provider,
+                StorageLayerId = storageLayerId,
+                Query = await VectorTileQuery.ForLayerAsync(context, layer.Resource, query).ConfigureAwait(false),
+            });
+        }
+
+        return composed;
+    }
 }
