@@ -1119,9 +1119,25 @@ internal sealed partial class Wfs20Handler
         var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
             features,
             planSet.TotalMatched,
-            BuildGeoJsonPagingLinks(format.PagingLinks, contentType));
+            BuildGeoJsonPagingLinks(format.PagingLinks, contentType)) with
+        {
+            Crs = GeoJsonCrsMember(planSet.Plans.Select(static plan => plan.Query)),
+        };
 
         return (Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType), features.Count);
+    }
+
+    // GeoJSON readers assume WGS 84 longitude/latitude (RFC 7946), so output in any other CRS names it.
+    // Type names of differing CRSs in one response leave the member out rather than name one of them.
+    private static GeoJsonNamedCrs? GeoJsonCrsMember(IEnumerable<FeatureQuery> queries)
+    {
+        var outputSrids = queries
+            .Select(static query => query.OutputSrid ?? query.SpatialReferenceSrid ?? SpatialReference.WGS84.Wkid)
+            .Distinct()
+            .ToArray();
+        return outputSrids is [var srid] && srid != SpatialReference.WGS84.Wkid
+            ? GeoJsonNamedCrs.ForEpsg(srid)
+            : null;
     }
 
     private sealed record PagedGetFeatureInput
@@ -1146,54 +1162,15 @@ internal sealed partial class Wfs20Handler
             }
 
             var result = await pagedFeatureReader.QueryPageAsync(descriptor.StorageLayerId, query, cancellationToken);
-            var rows = new List<Dictionary<string, string?>>();
-            var attributeHeaders = GetProjectedAttributeFields(descriptor.Resource, query)
-                .Select(field => field.Name)
-                .ToArray();
-            // The CSV geometry column is GeoJSON, which is always longitude,latitude
-            // (RFC 7946 §3.1.1); OutputAxisOrder applies only to GML serialization.
-            const AxisOrder axisOrder = AxisOrder.EastNorth;
-
-            foreach (var feature in result.Items)
-            {
-                var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["typeName"] = descriptor.QualifiedName,
-                    ["id"] = BuildFeatureId(descriptor, feature.Id)
-                };
-
-                foreach (var field in GetProjectedAttributeFields(descriptor.Resource, query))
-                {
-                    row[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
-                        ? ConvertFieldValueToInvariantString(value, field)
-                        : null;
-                }
-
-                if (HasGeometry(descriptor.Resource))
-                {
-                    row["geometry"] = SerializeGeometryAsJson(feature.Geometry, axisOrder);
-                }
-
-                rows.Add(row);
-            }
-
-            var headers = new List<string> { "typeName", "id" };
-            headers.AddRange(attributeHeaders);
-            if (HasGeometry(descriptor.Resource))
-            {
-                headers.Add("geometry");
-            }
-
-            var csv = new StringBuilder();
-            csv.AppendLine(string.Join(",", headers.Select(EscapeCsv)));
-            foreach (var row in rows)
-            {
-                csv.AppendLine(string.Join(",", headers.Select(header =>
-                    EscapeCsv(row.TryGetValue(header, out var value) ? value : null))));
-            }
+            var attributeFields = GetProjectedAttributeFields(descriptor.Resource, query).ToArray();
+            var includeGeometry = HasGeometry(descriptor.Resource);
+            var rows = result.Items
+                .Select(feature => BuildCsvRow(descriptor, attributeFields, feature, includeGeometry))
+                .ToList();
+            var csv = WriteCsv([.. attributeFields.Select(static field => field.Name)], includeGeometry, rows);
 
             return new PagedGetFeatureResult(
-                Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8),
+                Results.Content(csv, MediaTypes.Csv, Encoding.UTF8),
                 rows.Count,
                 FormatNumberMatched(result.TotalCount));
         }
@@ -1246,7 +1223,10 @@ internal sealed partial class Wfs20Handler
         var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
             features,
             totalCount,
-            BuildGeoJsonPagingLinks(pagingLinks, contentType));
+            BuildGeoJsonPagingLinks(pagingLinks, contentType)) with
+        {
+            Crs = GeoJsonCrsMember([query]),
+        };
 
         return new PagedGetFeatureResult(
             Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType),
@@ -1258,64 +1238,81 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
-        var rows = new List<Dictionary<string, string?>>();
+        var rows = new List<WfsCsvRow>();
         var attributeHeaders = new List<string>();
-        var geometryRequested = false;
+        var geometryRequested = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
 
         foreach (var plan in planSet.Plans)
         {
-            geometryRequested |= HasGeometry(plan.Descriptor.Resource);
+            var attributeFields = GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query).ToArray();
+            attributeHeaders.AddRange(attributeFields
+                .Select(static field => field.Name)
+                .Where(name => !attributeHeaders.Contains(name, StringComparer.OrdinalIgnoreCase)));
 
-            foreach (var field in GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query)
-                .Where(field => !attributeHeaders.Contains(field.Name, StringComparer.OrdinalIgnoreCase)))
-            {
-                attributeHeaders.Add(field.Name);
-            }
-
-            // The CSV geometry column is GeoJSON, which is always longitude,latitude
-            // (RFC 7946 §3.1.1); OutputAxisOrder applies only to GML serialization.
-            const AxisOrder axisOrder = AxisOrder.EastNorth;
             var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
-            foreach (var feature in result.Items)
-            {
-                var row = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["typeName"] = plan.Descriptor.QualifiedName,
-                    ["id"] = BuildFeatureId(plan.Descriptor, feature.Id)
-                };
-
-                foreach (var field in GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query))
-                {
-                    row[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
-                        ? ConvertFieldValueToInvariantString(value, field)
-                        : null;
-                }
-
-                if (geometryRequested)
-                {
-                    row["geometry"] = SerializeGeometryAsJson(feature.Geometry, axisOrder);
-                }
-
-                rows.Add(row);
-            }
+            rows.AddRange(result.Items.Select(feature => BuildCsvRow(plan.Descriptor, attributeFields, feature, geometryRequested)));
         }
 
-        var headers = new List<string> { "typeName", "id" };
-        headers.AddRange(attributeHeaders);
-        if (geometryRequested)
+        var csv = WriteCsv(attributeHeaders, geometryRequested, rows);
+        return (Results.Content(csv, MediaTypes.Csv, Encoding.UTF8), rows.Count);
+    }
+
+    private sealed record WfsCsvRow(string TypeName, string Id, Dictionary<string, string?> Attributes, string? Geometry);
+
+    private WfsCsvRow BuildCsvRow(
+        WfsFeatureTypeDescriptor descriptor,
+        IEnumerable<MetadataV2Field> attributeFields,
+        Feature feature,
+        bool includeGeometry)
+    {
+        var attributes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in attributeFields)
         {
-            headers.Add("geometry");
+            attributes[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
+                ? ConvertFieldValueToInvariantString(value, field)
+                : null;
+        }
+
+        // The CSV geometry column is GeoJSON, which is always longitude,latitude
+        // (RFC 7946 §3.1.1); OutputAxisOrder applies only to GML serialization.
+        return new WfsCsvRow(
+            descriptor.QualifiedName,
+            BuildFeatureId(descriptor, feature.Id),
+            attributes,
+            includeGeometry ? SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth) : null);
+    }
+
+    // The type name, feature id and geometry columns take the first free name, so an attribute named
+    // id or geometry keeps its own column and every header stays unique.
+    private static string WriteCsv(IReadOnlyList<string> attributeHeaders, bool includeGeometry, IEnumerable<WfsCsvRow> rows)
+    {
+        var usedNames = new HashSet<string>(attributeHeaders, StringComparer.OrdinalIgnoreCase);
+        var headers = new List<string>
+        {
+            ColumnNameReservation.Reserve("typeName", usedNames),
+            ColumnNameReservation.Reserve("id", usedNames),
+        };
+        headers.AddRange(attributeHeaders);
+        if (includeGeometry)
+        {
+            headers.Add(ColumnNameReservation.Reserve("geometry", usedNames));
         }
 
         var csv = new StringBuilder();
         csv.AppendLine(string.Join(",", headers.Select(EscapeCsv)));
         foreach (var row in rows)
         {
-            csv.AppendLine(string.Join(",", headers.Select(header =>
-                EscapeCsv(row.TryGetValue(header, out var value) ? value : null))));
+            var cells = new List<string?> { row.TypeName, row.Id };
+            cells.AddRange(attributeHeaders.Select(header => row.Attributes.TryGetValue(header, out var value) ? value : null));
+            if (includeGeometry)
+            {
+                cells.Add(row.Geometry);
+            }
+
+            csv.AppendLine(string.Join(",", cells.Select(EscapeCsv)));
         }
 
-        return (Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), rows.Count);
+        return csv.ToString();
     }
 
     // PostGIS ST_AsGML can only emit the EPSG URN, so a CRS84 request is relabelled here or a conforming reader treats longitude as latitude.
