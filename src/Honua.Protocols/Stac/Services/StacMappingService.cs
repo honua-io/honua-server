@@ -107,7 +107,7 @@ internal sealed class StacMappingService
         internal StacAsset? CogAsset { get; }
     }
 
-    private static GeoJsonWriter GetGeoJsonWriter() => _geoJsonWriter ??= new GeoJsonWriter();
+    private static GeoJsonWriter GetGeoJsonWriter() => _geoJsonWriter ??= GeoJsonWriters.Create();
     internal sealed record CollectionMappingContext(
         IFeatureReader FeatureReader, string BaseUrl, ICoordinateTransformService? CoordinateTransformService)
     {
