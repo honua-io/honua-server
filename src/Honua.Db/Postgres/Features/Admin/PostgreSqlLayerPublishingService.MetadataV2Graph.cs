@@ -197,7 +197,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             storage,
             new PublishedStorageBindingContext(layerId, resource.Metadata.Id, now)
             {
-                TemporalColumn = ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
+                TemporalColumn = resource.Temporal?.StartTimeField ?? ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
             });
         var serviceLayerIndex = ResolvePublishedLayerIndex(
             graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex, request.PreferredServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
