@@ -40,6 +40,7 @@
     <!-- Direct reference pins the transitive Microsoft.OpenApi up to the patched
          2.7.5 (clears the NU1903 advisory from the 2.0.0 AspNetCore.OpenApi pulls). -->
     <PackageReference Include="Microsoft.OpenApi" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
     <!-- NetTopologySuite is required by the carved Events / Validation surfaces
          (FeatureChangeEventEnrichment's WKB→GeoJSON envelope extraction,

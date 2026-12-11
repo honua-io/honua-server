@@ -17,7 +17,7 @@ public sealed class RuntimeImageCveTests
             var runtimeStage = dockerfile[dockerfile.LastIndexOf("AS runtime", StringComparison.Ordinal)..];
 
             runtimeStage.Should().NotContain("wget", $"{relativePath} runtime stage must not install or call wget");
-            dockerfile.Should().Contain("11.0.0-resolute-chiseled-extra@sha256:");
+            dockerfile.Should().Contain("11.0.1-resolute-chiseled-extra@sha256:");
             runtimeStage.Should().NotContain("RUN ");
             runtimeStage.Should().NotContain("bash");
             runtimeStage.Should().Contain("HEALTHCHECK", relativePath);
@@ -36,10 +36,10 @@ public sealed class RuntimeImageCveTests
         var project = File.ReadAllText(Path.Join(repositoryRoot, "src/Honua.Server/Honua.Server.csproj"));
 
         dockerfile.Should().Contain(
-            "ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled@sha256:",
+            "ARG DOTNET_RUNTIME_DEPS_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled@sha256:",
             "the default PostGIS image uses the ICU-free runtime");
         dockerfile.Should().Contain(
-            "ARG DOTNET_RUNTIME_DEPS_FULL_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.0-resolute-chiseled-extra@sha256:",
+            "ARG DOTNET_RUNTIME_DEPS_FULL_IMAGE=mcr.microsoft.com/dotnet/runtime-deps:11.0.1-resolute-chiseled-extra@sha256:",
             "SQL Server and the full profile need ICU");
         dockerfile.Should().Contain("FROM chiseled-base-${HONUA_STORE_PROFILE:-postgis} AS chiseled-sqlserver-false");
         dockerfile.Should().Contain("FROM chiseled-base-full AS chiseled-sqlserver-true");
@@ -141,7 +141,7 @@ public sealed class RuntimeImageCveTests
         var dockerfile = File.ReadAllText(Path.Join(repositoryRoot, "docker", "Dockerfile.lambda.aot"));
         var runtimeStage = dockerfile[dockerfile.LastIndexOf("AS runtime", StringComparison.Ordinal)..];
 
-        dockerfile.Should().Contain("11.0.0-resolute-chiseled-extra@sha256:");
+        dockerfile.Should().Contain("11.0.1-resolute-chiseled-extra@sha256:");
         dockerfile.Should().Contain("sh docker/runtime/verify-native.sh /runtime-root /var/task");
         runtimeStage.Should().NotContain("RUN ");
         runtimeStage.Should().NotContain("apt-get");

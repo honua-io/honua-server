@@ -113,6 +113,139 @@ internal static partial class VectorTileExecution
         return Results.Bytes(tileData, MvtContentType);
     }
 
+    // Renders each layer through its own provider and packs the results into one tile under each layer's name. Any
+    // refused query or oversized layer refuses the whole tile; layers with no features in the tile are left out.
+    // A composed tile runs one query per layer; the cap bounds that fan-out and the parallelism bounds its connection use.
+    internal const int MaxComposedLayers = 32;
+    private const int ComposedLayerParallelism = 4;
+
+    internal static async Task<IResult> ExecuteComposedAsync(
+        HttpContext context, ComposedTileRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var layers = request.Layers;
+        if (layers.Any(static layer => layer.Query.IsRefused))
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context, "Invalid query parameters", ["The request references a field that is not available."]);
+        }
+
+        if (layers.Count > MaxComposedLayers)
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Too many tile layers",
+                [$"A vector tile composes at most {MaxComposedLayers} layers; this service has {layers.Count}."]);
+        }
+
+        var rendering = await RenderComposedLayersAsync(request, cancellationToken).ConfigureAwait(false);
+        if (rendering.Oversized is { } oversized)
+        {
+            return RefuseOversizedTile(context, null, layers[oversized.LayerIndex].StorageLayerId, request.TileCol, request.TileRow,
+                request.ZoomLevel, oversized.EncodedBytes, request.TileLimits.MaxTileSize);
+        }
+
+        UseTilesetLifetime(context, request.TileOptions, request.ServiceId, layerId: "*", layers[0].StorageLayerId);
+        var rendered = layers
+            .Select((layer, index) => (layer.Name, Tile: rendering.Tiles[index]))
+            .Where(static entry => entry.Tile is not null)
+            .Select(static entry => new NamedMvtTile(entry.Name, entry.Tile!))
+            .ToList();
+        return rendered.Count == 0
+            ? Results.NoContent()
+            : Results.Bytes(MvtTileComposer.Compose(rendered), MvtContentType);
+    }
+
+    // Layers render a few at a time; once their running total passes the size budget the remaining layers are cancelled.
+    private static async Task<ComposedRendering> RenderComposedLayersAsync(
+        ComposedTileRequest request, CancellationToken cancellationToken)
+    {
+        using var budget = new ComposedTileBudget(request, cancellationToken);
+        try
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, request.Layers.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = ComposedLayerParallelism, CancellationToken = budget.Token },
+                async (index, token) =>
+                {
+                    var tile = await RenderComposedLayerAsync(request, request.Layers[index], token).ConfigureAwait(false);
+                    budget.Accept(index, tile);
+                }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (budget.Oversized is not null && !cancellationToken.IsCancellationRequested)
+        {
+            // The budget was spent; the remaining layers were cancelled rather than rendered.
+        }
+
+        return new ComposedRendering(budget.Tiles, budget.Oversized);
+    }
+
+    private sealed class ComposedTileBudget(ComposedTileRequest request, CancellationToken cancellationToken) : IDisposable
+    {
+        private readonly CancellationTokenSource _cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        private OversizedLayer? _oversized;
+        private long _encodedBytes;
+
+        internal byte[]?[] Tiles { get; } = new byte[]?[request.Layers.Count];
+
+        internal OversizedLayer? Oversized => Volatile.Read(ref _oversized);
+
+        internal CancellationToken Token => _cancellation.Token;
+
+        internal void Accept(int index, (byte[]? Data, long? OversizedBytes) tile)
+        {
+            if (tile.OversizedBytes is { } layerBytes)
+            {
+                Refuse(index, layerBytes);
+                return;
+            }
+
+            Tiles[index] = tile.Data;
+            var total = Interlocked.Add(ref _encodedBytes, tile.Data?.LongLength ?? 0);
+            if (total > request.TileLimits.MaxTileSize)
+            {
+                Refuse(index, total);
+            }
+        }
+
+        public void Dispose() => _cancellation.Dispose();
+
+        private void Refuse(int index, long bytes)
+        {
+            if (Interlocked.CompareExchange(ref _oversized, new OversizedLayer(index, bytes), null) is null)
+            {
+                _cancellation.Cancel();
+            }
+        }
+    }
+
+    private static async Task<(byte[]? Data, long? OversizedBytes)> RenderComposedLayerAsync(
+        ComposedTileRequest request, ComposedTileLayer layer, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var data = await layer.Provider.GetMvtTileAsync(
+                layer.StorageLayerId,
+                request.TileCol,
+                request.TileRow,
+                request.ZoomLevel,
+                layer.Query.Value,
+                request.TileOptions,
+                request.TileLimits,
+                gridGeometry: null,
+                cancellationToken).ConfigureAwait(false);
+            return (data is { Length: > 0 } ? data : null, null);
+        }
+        catch (TileSizeLimitExceededException ex)
+        {
+            return (null, ex.EncodedBytes);
+        }
+    }
+
+    private sealed record OversizedLayer(int LayerIndex, long EncodedBytes);
+
+    private sealed record ComposedRendering(byte[]?[] Tiles, OversizedLayer? Oversized);
+
     private readonly record struct TileResponseContext
     {
         internal required HttpContext HttpContext { get; init; }
@@ -232,4 +365,33 @@ internal static partial class VectorTileExecution
             tileMatrixSetId ?? DefaultTileMatrixSetId);
         SharedCacheResponse.UseTileset(context, tileOptions, tileset);
     }
+}
+
+// One layer of a composed tile: the name it carries in the tile and how to render it.
+internal sealed class ComposedTileLayer
+{
+    internal required string Name { get; init; }
+
+    internal required ITileProvider Provider { get; init; }
+
+    internal required int StorageLayerId { get; init; }
+
+    internal required VectorTileQuery Query { get; init; }
+}
+
+internal sealed class ComposedTileRequest
+{
+    internal required IReadOnlyList<ComposedTileLayer> Layers { get; init; }
+
+    internal required int TileCol { get; init; }
+
+    internal required int TileRow { get; init; }
+
+    internal required int ZoomLevel { get; init; }
+
+    internal required TileOptions TileOptions { get; init; }
+
+    internal required TileLimits TileLimits { get; init; }
+
+    internal required string ServiceId { get; init; }
 }

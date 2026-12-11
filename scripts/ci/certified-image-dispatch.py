@@ -10,18 +10,21 @@ certification itself.
 
 It skips the dispatch when a Nightly Container Build run at that sha already published the image
 (a successful run carrying its Compose quickstart evidence artifact, the nightly's own proof) or
-when one is still active (a second hand-off for the same sha would fail).
+when one is still active (a second hand-off for the same sha would fail), and when a build started
+now would overlap the runner quiet window; the 06:00 UTC nightly then images the newest certified sha.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import re
 import sys
 from typing import Callable
 
 import gh_api
+import runner_quiet_window
 
 NIGHTLY_WORKFLOW = "nightly-container-build.yml"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -34,6 +37,13 @@ class DispatchError(RuntimeError):
 def evidence_artifact(sha: str) -> str:
     """The artifact a publishing nightly run uploads last; the nightly treats it as proof of a finished image."""
     return f"honua-compose-quickstart-{sha[:7]}"
+
+
+def quiet_window_decision(now: dt.datetime) -> tuple[bool, str] | None:
+    """A refusal when a build started now would reach the runner quiet window."""
+    if runner_quiet_window.overlaps(now):
+        return False, f"{runner_quiet_window.refusal()}; the 06:00 UTC nightly images the newest certified sha"
+    return None
 
 
 def decide(sha: str, nightly_runs: list[dict], has_evidence: Callable[[dict], bool]) -> tuple[bool, str]:
@@ -103,8 +113,8 @@ def main(argv: list[str] | None = None) -> int:
     def fetch(path: str) -> dict:
         return gh_api.get_json(path, DispatchError)
 
-    runs = nightly_runs_at(args.repository, args.sha, fetch)
-    should_dispatch, reason = decide(args.sha, runs, run_has_evidence(args.repository, args.sha, fetch))
+    should_dispatch, reason = quiet_window_decision(dt.datetime.now(dt.timezone.utc)) or decide(
+        args.sha, nightly_runs_at(args.repository, args.sha, fetch), run_has_evidence(args.repository, args.sha, fetch))
     header = ["### Certified ECS image", "", f"Certified by full CI run {args.certifying_run or 'unknown'} at `{args.sha}`."]
     if not should_dispatch:
         print(f"::notice::no dispatch: {reason}")

@@ -5,13 +5,13 @@
 
 # Base images are digest-pinned for reproducible builds and supply-chain integrity.
 # Refresh both digests together by resolving the current manifests behind
-# `mcr.microsoft.com/dotnet/sdk:11.0.100-resolute` and `mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled-extra`.
+# `mcr.microsoft.com/dotnet/sdk:11.0.101-resolute` and `mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute-chiseled-extra`.
 # Overrideable via build args so CI can swap in pre-warmed mirrors if MCR throttles.
 # These ARG defaults are the single source of truth for the mirrored bases:
 # scripts/ci/base-image-mirrors.sh reads them and the nightly `mirror-base-images`
 # job mirrors exactly what it prints, so no second digest list needs updating.
-ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:df45bb838cf806ad4436aac1bf2246187824dd6b87c7c6d08b35238a33a57112
-ARG DOTNET_ASPNET_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled-extra@sha256:7155f29d8f7a7e45497d1b47ff8ea880919f1a8879d02368cd63bec71ef8d5f0
+ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d
+ARG DOTNET_ASPNET_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute-chiseled-extra@sha256:d593c0a912867bbc887bc558ac2dce9bee7d78a37d9be693bec77e45a8a00d33
 
 ARG HONUA_STORE_PROFILE=postgis
 ARG HONUA_INCLUDE_SQLSERVER

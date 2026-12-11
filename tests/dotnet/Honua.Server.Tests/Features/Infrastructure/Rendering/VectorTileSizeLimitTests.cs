@@ -143,6 +143,76 @@ public sealed class VectorTileSizeLimitTests
         invocations.Should().Be(2, "the smaller budget must invalidate the previous cache lookup");
     }
 
+    [Fact]
+    public async Task ExecuteComposedAsync_BudgetSpent_StopsWithoutRenderingRemainingLayers()
+    {
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Request.Path = "/rest/services/test/VectorTileServer/tile/9/0/0.pbf";
+        context.Response.Body = new MemoryStream();
+        var started = 0;
+        var provider = Substitute.For<ITileProvider>();
+        provider.GetMvtTileAsync(Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<int>(),
+            Arg.Any<FeatureQuery?>(), Arg.Any<TileOptions>(), Arg.Any<TileLimits>(),
+            Arg.Any<GridGeometry?>(), Arg.Any<CancellationToken>()).Returns(call => RenderAsync(call.ArgAt<int>(0), call.ArgAt<CancellationToken>(8)));
+        var layers = await ComposedLayersAsync(context, provider, count: 8);
+
+        async Task<byte[]?> RenderAsync(int layerId, CancellationToken token)
+        {
+            Interlocked.Increment(ref started);
+            if (layerId > 2)
+            {
+                // Later layers stay busy until the spent budget cancels them.
+                await Task.Delay(Timeout.Infinite, token);
+            }
+
+            return new byte[3];
+        }
+
+        var result = await VectorTileExecution.ExecuteComposedAsync(context, ComposedRequest(layers, maxTileSize: 5), CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(413);
+        started.Should().BeLessThan(layers.Count, "layers after the spent budget are never queried");
+    }
+
+    [Fact]
+    public async Task ExecuteComposedAsync_MoreLayersThanTheCap_RefusesWithoutQuerying()
+    {
+        using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+        var provider = Substitute.For<ITileProvider>();
+        var layers = await ComposedLayersAsync(context, provider, count: VectorTileExecution.MaxComposedLayers + 1);
+
+        var result = await VectorTileExecution.ExecuteComposedAsync(
+            context, ComposedRequest(layers, maxTileSize: new TileLimits().MaxTileSize), CancellationToken.None);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(400);
+        await provider.DidNotReceiveWithAnyArgs().GetMvtTileAsync(default, default, default, default, default, default!, default!);
+    }
+
+    private static async Task<IReadOnlyList<ComposedTileLayer>> ComposedLayersAsync(HttpContext context, ITileProvider provider, int count)
+    {
+        var query = await VectorTileQuery.ForLayerAsync(context, TileTestLayer.Resource, new FeatureQuery());
+        return Enumerable.Range(1, count)
+            .Select(id => new ComposedTileLayer { Name = $"layer{id}", Provider = provider, StorageLayerId = id, Query = query })
+            .ToList();
+    }
+
+    private static ComposedTileRequest ComposedRequest(IReadOnlyList<ComposedTileLayer> layers, long maxTileSize) => new()
+    {
+        Layers = layers,
+        TileCol = 0,
+        TileRow = 0,
+        ZoomLevel = 9,
+        TileOptions = new TileOptions(),
+        TileLimits = new TileLimits { MaxTileSize = maxTileSize },
+        ServiceId = "test",
+    };
+
     private static async Task<IResult> ExecuteAsync(HttpContext context, int bytes, long budget, bool providerRejects = false)
     {
         var provider = Substitute.For<ITileProvider>();

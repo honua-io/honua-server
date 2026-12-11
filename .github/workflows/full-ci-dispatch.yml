@@ -43,6 +43,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/full-ci-dispatch.py
             scripts/ci/gh_api.py
+            scripts/ci/runner_quiet_window.py
             scripts/ci/routed_certification.py
             scripts/ci/full-ci-dispatch.test.py
             .github/workflows/full-ci-dispatch.yml
