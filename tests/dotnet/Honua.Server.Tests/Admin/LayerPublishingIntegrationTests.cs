@@ -2572,7 +2572,6 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     {
         var externalDatabaseName = await CreateConnectionDatabaseAsync();
         var externalTableName = $"layer_ext_{Guid.NewGuid():N}";
-        var externalServiceName = $"svc_ext_{Guid.NewGuid():N}";
         var externalConnectionId = Guid.Empty;
 
         try
@@ -2594,7 +2593,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
                 Srid = 4326,
                 PrimaryKey = "id",
                 Fields = new[] { "id", "name", "population" },
-                ServiceName = externalServiceName,
+                ServiceName = _serviceName,
                 Enabled = true
             };
 
@@ -2609,6 +2608,8 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
         {
             if (externalConnectionId != Guid.Empty)
             {
+                using var deleteService = await _client.DeleteAsync(
+                    $"/api/v1/admin/connections/{externalConnectionId}/services/{_serviceName}");
                 await DeleteSecureConnectionAsync(externalConnectionId);
             }
 

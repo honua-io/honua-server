@@ -1379,6 +1379,33 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         content.Should().Contain("\"code\":400");
     }
 
+    [IntegrationTheory]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /rest/services/{id}/MapServer/{layerId}/query")]
+    [InlineData("FeatureServer", "orderByFields=nosuch")]
+    [InlineData("MapServer", "orderByFields=nosuch")]
+    [InlineData("FeatureServer", BogusSpatialRelQuery)]
+    [InlineData("MapServer", BogusSpatialRelQuery)]
+    public async Task Query_WithInvalidParameterValue_NamesTheParameterAndValue(string serviceType, string parameters)
+    {
+        var invalidParameter = parameters[(parameters.LastIndexOf('&') + 1)..].Split('=');
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/{serviceType}/{WebAppFixture.TestLayerId}/query" +
+            $"?f=json&where=1%3D1&{parameters}");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        var error = document.RootElement.GetProperty("error");
+        error.GetProperty("code").GetInt32().Should().Be(400, content);
+        var details = string.Join(" ", error.GetProperty("details").EnumerateArray().Select(detail => detail.GetString()));
+        details.Should().Contain(invalidParameter[0]).And.Contain(invalidParameter[1]);
+    }
+
+    private const string BogusSpatialRelQuery =
+        "geometry=-180,-90,180,90&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelBogus";
+
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]

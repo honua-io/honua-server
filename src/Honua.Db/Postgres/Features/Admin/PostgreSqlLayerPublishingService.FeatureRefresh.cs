@@ -44,7 +44,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         var metadata = await ResolveMaterializeRefreshMetadataByIdAsync(
-                connectionString,
+                new SourceRefresh(connectionString, [], connectionId),
                 layerId,
                 cancellationToken)
             .ConfigureAwait(false);
@@ -87,7 +87,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
 
-        var layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
+        var source = new SourceRefresh(connectionString, [], connectionId);
+        var layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(source, schema, table, cancellationToken)
             .ConfigureAwait(false);
         if (layerMetadata.Count == 0)
         {
@@ -99,7 +100,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var refresh = await DescribeSourceRefreshAsync(new(connectionString, layerMetadata, connectionId), cancellationToken).ConfigureAwait(false);
         if (await FollowSourceColumnChangesAsync(refresh, cancellationToken).ConfigureAwait(false))
         {
-            layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(connectionString, schema, table, cancellationToken)
+            layerMetadata = await ResolveMaterializeRefreshMetadataBySourceAsync(source, schema, table, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -153,11 +154,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // The rows are already committed, so a failed extent refresh still reports the Layer as serving them.
     private async Task<MaterializedFeatureRefreshResult> RefreshCommittedSnapshotExtentsAsync(
-        NpgsqlConnection connection, CommittedSnapshot snapshot, CancellationToken cancellationToken)
+        PublicationDatabases databases, CommittedSnapshot snapshot, CancellationToken cancellationToken)
     {
         try
         {
-            await RefreshDataExtentsAsync(connection, snapshot.Target, cancellationToken).ConfigureAwait(false);
+            await RefreshDataExtentsAsync(databases, snapshot.Target, cancellationToken).ConfigureAwait(false);
             return snapshot.Refreshed;
         }
         catch (Exception exception)
@@ -198,8 +199,36 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .ToList(),
             metadata.GeometryColumn);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        // A layer over another database reads its live source and keeps no snapshot rows.
+        var materializedCount = databases.SourceIsCatalog
+            ? await RebuildSnapshotRowsAsync(databases.Source, new SnapshotRebuild(metadata, snapshotAttributes, connectionId), cancellationToken)
+                .ConfigureAwait(false)
+            : 0;
+
+        var refreshed = new MaterializedFeatureRefreshResult
+        {
+            StorageLayerId = metadata.LayerId,
+            LayerName = metadata.LayerName,
+            Schema = metadata.Schema,
+            Table = metadata.Table,
+            MaterializedFeatureCount = materializedCount,
+            UnpublishedSourceColumns = [.. FindUnpublishedSourceColumns(
+                    tableInfo, [.. snapshotAttributes.Select(static attribute => attribute.SourceColumn)], metadata.GeometryColumn)
+                .Select(static column => column.Name)],
+        };
+        return await RefreshCommittedSnapshotExtentsAsync(
+            databases, new CommittedSnapshot(new DataExtentTarget(metadata.LayerId, connectionId), refreshed), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private sealed record SnapshotRebuild(MaterializeRefreshMetadata Layer, List<SnapshotAttribute> Attributes, Guid? ConnectionId);
+
+    private async Task<int> RebuildSnapshotRowsAsync(
+        NpgsqlConnection connection, SnapshotRebuild rebuild, CancellationToken cancellationToken)
+    {
+        var metadata = rebuild.Layer;
         // Keep delete-and-copy atomic, with one source snapshot across the key check and all pages.
         await using var transaction = await connection.BeginTransactionAsync(
             System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
@@ -221,29 +250,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 metadata.Table,
                 metadata.GeometryColumn,
                 metadata.Srid,
-                snapshotAttributes,
+                rebuild.Attributes,
                 featuresSchema: null,
                 cancellationToken)
             .ConfigureAwait(false);
 
-        await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(connectionId), cancellationToken).ConfigureAwait(false);
+        await ValidateTenantAccessAsync(null, new HashSet<int> { metadata.LayerId }, new LayerStorageScope(rebuild.ConnectionId), cancellationToken).ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         Log.LayerSnapshotRefreshed(_logger, metadata.LayerId, materializedCount);
-
-        var refreshed = new MaterializedFeatureRefreshResult
-        {
-            StorageLayerId = metadata.LayerId,
-            LayerName = metadata.LayerName,
-            Schema = metadata.Schema,
-            Table = metadata.Table,
-            MaterializedFeatureCount = materializedCount,
-            UnpublishedSourceColumns = [.. FindUnpublishedSourceColumns(
-                    tableInfo, [.. snapshotAttributes.Select(static attribute => attribute.SourceColumn)], metadata.GeometryColumn)
-                .Select(static column => column.Name)],
-        };
-        return await RefreshCommittedSnapshotExtentsAsync(
-            connection, new CommittedSnapshot(new DataExtentTarget(metadata.LayerId, connectionId), refreshed), cancellationToken)
-            .ConfigureAwait(false);
+        return materializedCount;
     }
 
     private async Task<IReadOnlyDictionary<string, string>> ReadSourceColumnsAsync(
@@ -304,31 +319,38 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await ExecuteSnapshotCommandAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
+    private const string MaterializeRefreshMetadataSelect = """
+        SELECT
+            layer_id,
+            layer_name,
+            table_schema,
+            table_name,
+            geometry_column,
+            COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
+            COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
+            primary_key_column
+        """;
+
     private async Task<MaterializeRefreshMetadata?> ResolveMaterializeRefreshMetadataByIdAsync(
-        string connectionString,
+        SourceRefresh source,
         int layerId,
         CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(source.ConnectionString, source.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
 
         var sql = $"""
-            SELECT
-                layer_id,
-                layer_name,
-                table_schema,
-                table_name,
-                geometry_column,
-                COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
-                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
-                primary_key_column
+            {MaterializeRefreshMetadataSelect}
             FROM {LayersTable}
             WHERE layer_id = @layerId
+              AND source_connection_id IS NOT DISTINCT FROM @sourceConnectionId
               AND COALESCE(storage_options->>'managedCopy', 'false') <> 'true';
             """;
 
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("@layerId", layerId);
+        AddSourceConnectionParameter(command, databases.ForeignConnectionId);
         command.Parameters.AddWithValue("@catalogSrid", CatalogExtentSrid);
 
         MaterializeRefreshMetadata? metadata;
@@ -348,27 +370,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<IReadOnlyList<MaterializeRefreshMetadata>> ResolveMaterializeRefreshMetadataBySourceAsync(
-        string connectionString,
+        SourceRefresh source,
         string? schema,
         string table,
         CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(source.ConnectionString, source.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
 
         // When the caller knows the resolved schema, constrain by it; otherwise match every
         // published layer for the table name (the import path may not know which schema its
         // table resolved to). @schema is NULL in the latter case.
         var sql = $"""
-            SELECT
-                layer_id,
-                layer_name,
-                table_schema,
-                table_name,
-                geometry_column,
-                COALESCE(NULLIF(srid, 0), NULLIF(storage_srid, 0), @catalogSrid) AS layer_srid,
-                COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
-                primary_key_column
+            {MaterializeRefreshMetadataSelect}
             FROM {LayersTable}
             WHERE (
                 table_name = @table
@@ -376,6 +391,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 OR table_name = @lineView
                 OR table_name = @polygonView)
               AND (@schema IS NULL OR table_schema = @schema)
+              AND source_connection_id IS NOT DISTINCT FROM @sourceConnectionId
               AND NULLIF(geometry_column, '') IS NOT NULL
               -- Managed-store layers own their rows; a source-table refresh must never
               -- rebuild them (honua-server#4859).
@@ -397,6 +413,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             command.Parameters.AddWithValue("@lineView", GeometryFamilyViews.ViewName(table, "LineString"));
             command.Parameters.AddWithValue("@polygonView", GeometryFamilyViews.ViewName(table, "Polygon"));
             command.Parameters.AddWithValue("@catalogSrid", CatalogExtentSrid);
+            AddSourceConnectionParameter(command, databases.ForeignConnectionId);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (true)
             {

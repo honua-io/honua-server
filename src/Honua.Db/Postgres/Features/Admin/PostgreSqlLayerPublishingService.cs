@@ -136,8 +136,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var normalizedService = NormalizeServiceName(serviceName);
         await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
         var layers = await ReadPublishedLayersAsync(
                 new PublishedLayerReadScope(connection, null,
                     new ConnectionLayerScope(normalizedService, connectionId, ManagedDataConnection.Id)),
@@ -334,6 +335,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         // Wait for any importer before discovery or the repeatable-read snapshot exists.
         await using var importSourceLock = await ImportedDatasetSpatialMetadata.AcquireSessionLockAsync(
             connection, schema, table, cancellationToken);
+        await using var databases = await AttachCatalogAsync(connection, request.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
 
         var validation = await ValidateTableForPublishCoreAsync(
                 connectionString,
@@ -356,7 +359,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     CommittedSinkPublication = request.CommittedSinkPublication
                 },
                 cancellationToken,
-                connection)
+                databases)
             .ConfigureAwait(false);
         ThrowIfPublishValidationFailed(validation, request.CreateEditableCopy);
 
@@ -417,7 +420,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         };
         geometryType = isManagedStore ? ManagedCopyGeometryType(geometryType) : geometryType;
 
-        var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
+        var serviceSrid = await ResolveExistingServiceSridAsync(databases.Catalog, serviceName, cancellationToken)
             .ConfigureAwait(false);
         var sourceSrid = validation.SourceSrid is > 0 ? validation.SourceSrid : null;
         var srid = serviceSrid ?? request.Srid ?? sourceSrid ?? 4326;
@@ -513,7 +516,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         // The rows are copied once, in their own repeatable-read transaction, under a reserved layer id that no catalog
         // row names yet, so no reader sees them. Only the short catalog transaction retries when another catalog change
-        // commits meanwhile, and a publish that fails there removes the rows it copied.
+        // commits meanwhile, and a publish that fails there removes the rows it copied. A source in another database is
+        // only read: it keeps no copied rows.
         var sourceTable = table;
         var effectiveTable = sourceTable;
         var effectiveGeometryType = geometryType;
@@ -529,6 +533,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             await using (var copyTransaction = await connection.BeginTransactionAsync(
                 System.Data.IsolationLevel.RepeatableRead, cancellationToken))
             {
+                var catalogCopyTransaction = databases.SourceIsCatalog ? copyTransaction : null;
                 await RequireSourceSchemaUnchangedAsync(copyTransaction);
 
                 if (!isManagedStore)
@@ -541,13 +546,14 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 // One type from a mixed or generic table publishes through its own view, so each type is its own layer.
                 if (!isManagedStore && GeometryFamilyViewFor(validation, requestedOrInferredGeometryType) is { } familyView)
                 {
+                    RequireGeometryFamilyViewInServerDatabase(databases, familyView);
                     (effectiveTable, effectiveGeometryType) = await PrepareGeometryFamilyViewAsync(copyTransaction, familyView, cancellationToken)
                         .ConfigureAwait(false);
                     await ApplySourceDimensionsAsync(request, sourceGeometry with { Table = effectiveTable }, cancellationToken).ConfigureAwait(false);
                 }
 
                 // Checked again under the publish lock when the catalog commits; here it only spares a needless copy.
-                await RequireSourceTableUnpublishedAsync(copyTransaction);
+                await RequireSourceTableUnpublishedAsync(catalogCopyTransaction);
 
                 storage = isManagedStore
                     ? BuildManagedStoreStorage(
@@ -582,9 +588,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                         cancellationToken)
                     .ConfigureAwait(false);
 
-                layerId = await ReserveLayerIdAsync(connection, copyTransaction, cancellationToken).ConfigureAwait(false);
+                layerId = await ReserveLayerIdAsync(databases.Catalog, catalogCopyTransaction, cancellationToken).ConfigureAwait(false);
                 var globalIdIndex = ManagedGlobalIdIndexFor(storage, layerId, ResolveEditingForPublish(request, fields)?.GlobalIdField);
-                unpublishedRows = new UnpublishedLayerRows
+                unpublishedRows = !databases.SourceIsCatalog ? null : new UnpublishedLayerRows
                 {
                     ConnectionString = publishConnectionString,
                     LayerId = layerId,
@@ -593,18 +599,13 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                     GeometryFamilyView = effectiveTable == sourceTable ? null : (schema, effectiveTable),
                 };
                 await SerializeGlobalIdPublishAsync(copyTransaction, globalIdIndex, cancellationToken).ConfigureAwait(false);
-                var materializedCount = await MaterializeLayerFeaturesAsync(
-                    connection,
-                    copyTransaction,
-                    layerId,
-                    schema,
-                    effectiveTable,
-                    geometryColumn,
-                    srid,
-                    snapshotAttributes,
-                    storage.IsManagedStore ? storage.Schema : null,
-                    cancellationToken);
-                Log.LayerMaterialized(_logger, layerId, materializedCount);
+                if (databases.SourceIsCatalog)
+                {
+                    var materializedCount = await MaterializeLayerFeaturesAsync(
+                        connection, copyTransaction, layerId, schema, effectiveTable, geometryColumn, srid, snapshotAttributes,
+                        storage.IsManagedStore ? storage.Schema : null, cancellationToken);
+                    Log.LayerMaterialized(_logger, layerId, materializedCount);
+                }
 
                 var managedRows = new ManagedLayerRows(storage.Schema, layerId, effectiveGeometryType);
                 if (storage.IsManagedStore)
@@ -624,10 +625,11 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 await FeatureDataAccess.CommitEditTransactionAsync(copyTransaction, cancellationToken).ConfigureAwait(false);
             }
 
-            return await CommitPublicationCatalogAsync(connection, new PublicationCatalogPlan
+            return await CommitPublicationCatalogAsync(databases, new PublicationCatalogPlan
             {
                 Request = request,
                 ServiceName = serviceName,
+                SourceConnectionId = databases.ForeignConnectionId,
                 SourceSchema = schema,
                 PublishedTable = effectiveTable,
                 LayerId = layerId,
@@ -652,7 +654,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         {
             // Runs once the copy transaction has ended, so removing its rows cannot wait on its locks. A copy commit
             // that failed in flight may still have stored them.
-            await DiscardUnpublishedRowsAsync(unpublishedRows!).ConfigureAwait(false);
+            // A source in another database copies no rows.
+            await (unpublishedRows is null ? Task.CompletedTask : DiscardUnpublishedRowsAsync(unpublishedRows)).ConfigureAwait(false);
+
             if (exception is PostgresException postgresException && AntipodalEdgeRefusal.Matches(postgresException))
             {
                 throw AntipodalEdgeRefusal.Create();
@@ -684,10 +688,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         // A managed-store layer is an independent copy of the source rows, so the one-layer-per-source-table rule that
         // protects source-backed layers does not apply to it.
-        async Task RequireSourceTableUnpublishedAsync(NpgsqlTransaction transaction)
+        async Task RequireSourceTableUnpublishedAsync(NpgsqlTransaction? catalogTransaction)
         {
             if (!isManagedStore &&
-                await FindExistingLayerAsync(connection, transaction, schema, effectiveTable, cancellationToken) is { } existingLayerId)
+                await FindExistingLayerAsync(
+                    databases.Catalog, catalogTransaction, new SourceTableKey(databases.ForeignConnectionId, schema, effectiveTable), cancellationToken)
+                    is { } existingLayerId)
             {
                 throw LayerPublishingException.ForPublishedSourceTable($"{schema}.{effectiveTable}", existingLayerId);
             }
@@ -719,8 +725,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var normalizedService = NormalizeServiceName(serviceName);
         await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
@@ -821,7 +828,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
     private async Task<TablePublishValidationResult> ValidateTableForPublishCoreAsync(
         string connectionString, TablePublishValidationRequest request, CancellationToken cancellationToken,
-        NpgsqlConnection? existingConnection = null)
+        PublicationDatabases? publishDatabases = null)
     {
         var schema = request.Schema?.Trim() ?? string.Empty;
         var table = request.Table?.Trim() ?? string.Empty;
@@ -849,18 +856,17 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         }
 
         // The publish path checks the name itself, with the target folder this request lacks.
-        if (existingConnection is null &&
+        if (publishDatabases is null &&
             await NewServiceNameErrorAsync(serviceName, request.PublicName, cancellationToken).ConfigureAwait(false) is { } nameError)
         {
             return BuildValidationResult(request, serviceName, null, null, null, [.. checks, nameError]);
         }
 
-        await using var ownedConnection = existingConnection is null ? new NpgsqlConnection(connectionString) : null;
-        var connection = existingConnection ?? ownedConnection!;
-        if (ownedConnection is not null)
-        {
-            await connection.OpenAsync(cancellationToken);
-        }
+        await using var ownedDatabases = publishDatabases is null
+            ? await OpenPublicationDatabasesAsync(connectionString, request.ConnectionId, cancellationToken).ConfigureAwait(false)
+            : null;
+        var databases = publishDatabases ?? ownedDatabases!;
+        var connection = databases.Source;
         var tableInfo = await ResolveTableInfoForValidationAsync(
                 connection,
                 new PostGisTableLookup { Schema = schema, Table = table, GeometryColumn = request.GeometryColumn },
@@ -906,7 +912,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             PrimaryKeyName = primaryKeyName
         };
         await AddSourceKeyCheckAsync(inspection, primaryKeyName, cancellationToken).ConfigureAwait(false);
-        var serviceSrid = await ResolveExistingServiceSridAsync(connection, serviceName, cancellationToken)
+        var serviceSrid = await ResolveExistingServiceSridAsync(databases.Catalog, serviceName, cancellationToken)
             .ConfigureAwait(false);
         GeometryHealth? geometryHealth = null;
         long? nonSpatialRowCount = null;
@@ -932,7 +938,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 ? MixedGeometryFamily(request.GeometryType) ?? MixedGeometryFamily(geometryType)
                 : null;
             var layerTable = publishedFamily is null ? table : GeometryFamilyViews.ViewName(table, publishedFamily);
-            await AddExistingLayerCheckAsync(connection, schema, layerTable, checks, cancellationToken)
+            await AddExistingLayerCheckAsync(
+                    databases.Catalog, new SourceTableKey(databases.ForeignConnectionId, schema, layerTable), checks, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -988,8 +995,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var normalizedService = NormalizeServiceName(serviceName);
         await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
@@ -1041,8 +1049,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var normalizedService = NormalizeServiceName(serviceName);
         await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
         var layerIds = await ListServiceLayerIdsAsync(
                 connection,
@@ -1094,9 +1103,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var normalizedService = NormalizeServiceName(serviceName);
         await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
+        await using var transactions = await databases.BeginAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken)
+            .ConfigureAwait(false);
+        var transaction = transactions.Catalog;
 
         if (!await ServiceExistsAsync(connection, transaction, normalizedService, cancellationToken)
                 .ConfigureAwait(false))
@@ -1119,7 +1131,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         {
             VerifyAccess = graph => ValidateTenantAccess(graph, serviceName: null, layerIdSet, _tenantContext?.TenantId, storageScope)
         };
-        var (result, extentSnapshot) = await RefreshServiceLayerExtentsAsync(transaction, refresh, cancellationToken)
+        var (result, extentSnapshot) = await RefreshServiceLayerExtentsAsync(transactions, refresh, cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(extentSnapshot, cancellationToken).ConfigureAwait(false);
@@ -1202,7 +1214,10 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         string GeometryColumn,
         int SourceSrid,
         bool IsManagedStore,
-        int PublishedSrid);
+        int PublishedSrid)
+    {
+        public Guid? SourceConnectionId { get; init; }
+    }
 
     private readonly record struct GeometryHealth(
         long FeatureCount,

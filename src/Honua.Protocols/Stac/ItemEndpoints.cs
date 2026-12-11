@@ -64,7 +64,7 @@ internal static class ItemEndpoints
             "/stac/collections/{collectionId}/items",
             HttpMethods.Get,
             collectionId);
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
+        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
@@ -270,12 +270,6 @@ internal static class ItemEndpoints
         }
     }
 
-    private static IResult? ValidateItemQuery(HttpContext context, IReadOnlySet<string> allowedParameters)
-    {
-        var error = OgcCommonUtilities.ValidateQueryParameters(context.Request, allowedParameters);
-        return error is null ? null : StandardErrorHelpers.CreateBadRequest(context, error.Value ?? "Invalid query parameters.");
-    }
-
     private static async Task<IResult> HandleGetItem(
         string collectionId,
         string itemId,
@@ -292,7 +286,7 @@ internal static class ItemEndpoints
             itemId);
         StacLog.ItemRequested(logger, collectionId, itemId);
 
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Catalog) is { } queryError)
+        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;

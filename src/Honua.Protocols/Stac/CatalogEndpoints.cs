@@ -66,12 +66,10 @@ internal static class CatalogEndpoints
             HttpMethods.Get);
         StacLog.CatalogRequested(logger);
 
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Catalog);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return validationError;
         }
 
         try
@@ -194,11 +192,9 @@ internal static class CatalogEndpoints
 
     private static IResult HandleGetConformance(HttpContext context)
     {
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Catalog);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return validationError;
         }
 
         var baseUrl = BaseUrlResolver.GetBaseUrl(context);
@@ -224,11 +220,9 @@ internal static class CatalogEndpoints
 
     private static IResult HandleGetOpenApiSpec(HttpContext context)
     {
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Catalog);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return validationError;
         }
 
         var openApi = """
