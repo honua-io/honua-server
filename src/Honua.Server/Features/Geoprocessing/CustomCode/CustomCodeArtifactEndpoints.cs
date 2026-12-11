@@ -499,7 +499,7 @@ internal static class CustomCodeArtifactEndpoints
 
     private static bool LiveAttempt(ExecutionJobRecord? job, int attempt, string credential)
         => job is not null && job.Spec.Kind == ExecutionJobKind.Geoprocessing
-            && job.Spec.RuntimeProfile == CustomCodeJobContract.RuntimeProfile
+            && CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile)
             && job.AttemptCount == attempt && job.Status == ExecutionJobStatus.Running
             && job.Spec.Parameters.TryGetValue(CustomCodeJobContract.JobTokenEnvParam, out var currentToken)
             && CryptographicOperations.FixedTimeEquals(

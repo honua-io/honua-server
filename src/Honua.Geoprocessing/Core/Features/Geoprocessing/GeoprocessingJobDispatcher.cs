@@ -345,7 +345,7 @@ internal sealed class GeoprocessingJobDispatcher
 
         var profile = RuntimeProfiles.Normalize(requiredRuntimeProfile);
         if (string.Equals(profile, RuntimeProfiles.Native, StringComparison.Ordinal)
-            || string.Equals(profile, CustomCodeJobContract.RuntimeProfile, StringComparison.Ordinal))
+            || CustomCodeJobContract.UsesBrokeredLane(profile))
         {
             return false;
         }

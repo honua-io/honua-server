@@ -91,7 +91,7 @@ internal static class CustomCodeCapabilityRedemptionEndpoints
     {
         var (jobId, attempt, code) = claim;
         if (job is null || job.Audit.CustomCodeOwnerScope is null
-            || job.Spec.Kind != ExecutionJobKind.Geoprocessing || job.Spec.RuntimeProfile != CustomCodeJobContract.RuntimeProfile
+            || job.Spec.Kind != ExecutionJobKind.Geoprocessing || !CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile)
             || !Matches(job, JobIdParameter, jobId) || !Matches(job, AttemptParameter, attempt.ToString(CultureInfo.InvariantCulture))
             || !job.Spec.Parameters.TryGetValue(RedemptionCodeParameter, out var stored) || !SameCode(stored, code)
             || !job.Spec.Parameters.TryGetValue(CustomCodeJobContract.JobTokenEnvParam, out var token) || string.IsNullOrEmpty(token))

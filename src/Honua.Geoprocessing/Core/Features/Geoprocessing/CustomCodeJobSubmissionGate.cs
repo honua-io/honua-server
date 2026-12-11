@@ -180,8 +180,13 @@ internal sealed class CustomCodeJobSubmissionGate
             activePack.Binding.BindingVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
         specParams[GpProcessReleaseAdmission.WorkerImageParam] = awsTarget.Image.Trim();
         specParams[GpProcessReleaseAdmission.AwsBatchJobDefinitionParam] = awsTarget.JobDefinitionArn!.Trim();
+        GpProcessReleaseAdmission.ApplyWorkloadManifest(specParams, workload.Parameters);
 
         // Container env overrides — ZERO secrets and ZERO pre-signed URLs.
+        if (!string.IsNullOrWhiteSpace(_customCodeOptions?.CurrentValue.ApiBaseUrl))
+        {
+            specParams[CustomCodeJobContract.BaseUrlEnvParam] = _customCodeOptions.CurrentValue.ApiBaseUrl;
+        }
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.SourceModeEnvName)] = "baked";
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.RuntimeEnvName)] = activePack.Release.Lock.Process.Runtime;
         specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.EntrypointEnvName)] = activePack.Release.Lock.Process.Entrypoint;

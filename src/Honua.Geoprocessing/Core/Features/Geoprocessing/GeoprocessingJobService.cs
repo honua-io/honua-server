@@ -989,6 +989,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         string? mintedCustomCodeToken = null;
         ActiveManagedPackRelease? activeManagedPack = null;
         AnalysisPlanStep? managedPackStep = null;
+        PackComputeEstimate? managedPackEstimate = null;
         if (!isCustomCode)
         {
             TryResolveManagedPack(plan, out activeManagedPack, out managedPackStep);
@@ -1003,7 +1004,7 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         else if (activeManagedPack is not null && managedPackStep is not null)
         {
             var gpuOpts = _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions();
-            PackAdmissionValidator.ValidateAndEstimate(
+            managedPackEstimate = PackAdmissionValidator.ValidateAndEstimate(
                 managedPackStep.Inputs,
                 protocolMetadata,
                 activeManagedPack.Pack,
@@ -1053,9 +1054,10 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 TimeoutSeconds = gpuRes.MaxTimeoutSeconds,
                 RetryAttempts = gpuRes.MaxRetryAttempts,
             };
+            var estimatedGpuMinutes = managedPackEstimate?.EstimatedGpuMinutes ?? 1.0;
             costWeight = Math.Max(
-                1.0,
-                gpuRes.GpuCount * 2.0 * Math.Ceiling(gpuRes.MaxTimeoutSeconds / 60.0));
+                gpuRes.GpuCount * 4.0,
+                Math.Round(estimatedGpuMinutes * 2.0, 2, MidpointRounding.AwayFromZero));
         }
         else
         {
@@ -1198,6 +1200,10 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
 
         try
         {
+            // Re-read the persisted record so subsequent CAS writes (local dispatch or remote
+            // backend preparation) carry the store-assigned Version (e.g. Version=1 in Postgres).
+            jobRecord = await jobStore.GetAsync(jobId, cancellationToken).ConfigureAwait(false) ?? jobRecord;
+
             var progress = GeoprocessingProgress.CreateForSubmittedJob(jobId, plan.PlanId);
             await _progressStore.SetProgressAsync(jobId, progress, ProgressRetention, cancellationToken)
                 .ConfigureAwait(false);

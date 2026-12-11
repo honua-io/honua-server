@@ -102,6 +102,10 @@ def run(
     the tool's own artifacts so the server can forward it as bounded job events.
     """
     resolved_env = os.environ if env is None else env
+    if workdir == DEFAULT_WORKDIR and resolved_env.get("HONUA_CUSTOMCODE_WORKDIR"):
+        workdir = Path(resolved_env["HONUA_CUSTOMCODE_WORKDIR"])
+    if models_dir == DEFAULT_MODELS_DIR and resolved_env.get("HONUA_MODELS_DIR"):
+        models_dir = Path(resolved_env["HONUA_MODELS_DIR"])
     journal = EventJournal(
         resolved_env.get(EVENTS_PATH_ENV) or (workdir / EVENTS_FILE_NAME),
         attempt=attempt_from_env(resolved_env),
@@ -405,6 +409,8 @@ def main(argv: list[str] | None = None) -> int:
     allowed_aws = {"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_EC2_METADATA_DISABLED",
                    "AWS_BATCH_JOB_ID", "AWS_BATCH_JOB_ATTEMPT", "AWS_BATCH_CE_NAME",
                    "AWS_BATCH_JQ_NAME", "AWS_BATCH_JOB_MAIN_NODE_INDEX", "AWS_EXECUTION_ENV"}
+    if os.environ.get("AWS_NO_SIGN_REQUEST", "").upper() in {"YES", "TRUE", "1"}:
+        allowed_aws.add("AWS_NO_SIGN_REQUEST")
     forbidden = [name for name in os.environ if
                  (name.startswith("AWS_") and name not in allowed_aws) or
                  name.startswith(("AZURE_", "GOOGLE_")) or name == "CLOUDSDK_CONFIG"]
@@ -417,9 +423,16 @@ def main(argv: list[str] | None = None) -> int:
         print("Unknown custom-code launch arguments.", file=sys.stderr)
         return EXIT_HARNESS_ERROR
     safe_names = {"PATH", "LANG", "LC_ALL", "TZ", "GDAL_DATA", "PROJ_LIB", "LD_LIBRARY_PATH",
-                  "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE"}
+                  "PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH",
+                  "CURL_CA_BUNDLE", "SSL_CERT_FILE",
+                  "GDAL_NUM_THREADS", "GDAL_DISABLE_READDIR_ON_OPEN",
+                  "CPL_VSIL_CURL_ALLOWED_EXTENSIONS",
+                  "CUDA_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES",
+                  "NVIDIA_DRIVER_CAPABILITIES"}
     child_env = {name: value for name, value in os.environ.items()
                  if name in safe_names or name.startswith(("CUSTOMCODE_", "HONUA_"))}
+    if os.environ.get("AWS_NO_SIGN_REQUEST", "").upper() in {"YES", "TRUE", "1"}:
+        child_env["AWS_NO_SIGN_REQUEST"] = "YES"
     child_env["AWS_EC2_METADATA_DISABLED"] = "true"
     child = subprocess.Popen([sys.executable, "-m", "honua_customcode_harness", "--credential-free-child"], env=child_env)
     def forward(signum, _frame):

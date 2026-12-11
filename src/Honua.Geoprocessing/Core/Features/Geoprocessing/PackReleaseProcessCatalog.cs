@@ -83,7 +83,9 @@ internal sealed class PackReleaseProcessCatalog(
         foreach (var candidate in ResolveActiveReleases())
         {
             if (string.Equals(candidate.Definition.ProcessId, processId, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(candidate.Binding.Process, processId, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(candidate.Binding.Process, processId, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(candidate.Pack.ProtocolMetadata?.GpServerTaskName)
+                    && string.Equals(candidate.Pack.ProtocolMetadata.GpServerTaskName, processId, StringComparison.OrdinalIgnoreCase)))
             {
                 active = candidate;
                 return true;

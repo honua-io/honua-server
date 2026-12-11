@@ -10,7 +10,7 @@ namespace Honua.Geoprocessing.CustomCode;
 internal sealed partial class CustomCodeDispatchJobExecutor : IJobExecutor
 {
     private static readonly IReadOnlySet<string> CustomCodeProfileSet =
-        new HashSet<string>(StringComparer.Ordinal) { CustomCodeJobContract.RuntimeProfile };
+        new HashSet<string>(StringComparer.Ordinal) { CustomCodeJobContract.RuntimeProfile, RuntimeProfiles.GpuPack };
 
     private readonly ILogger<CustomCodeDispatchJobExecutor> _logger;
 
