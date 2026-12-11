@@ -41,6 +41,8 @@
          2.7.5 (clears the NU1903 advisory from the 2.0.0 AspNetCore.OpenApi pulls). -->
     <PackageReference Include="Microsoft.OpenApi" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+    <!-- Pin the patched Microsoft.IdentityModel.Tokens dependency (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" NoWarn="NU1510" />
     <!-- NetTopologySuite is required by the carved Events / Validation surfaces
          (FeatureChangeEventEnrichment's WKB→GeoJSON envelope extraction,
          the unified IGeometryService abstraction surface). The concrete
