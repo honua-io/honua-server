@@ -795,7 +795,10 @@ internal static partial class MapServerEndpoints
     // An f=image rejection is a real HTTP 400, because an image client treats HTTP 200 as raster bytes; f=json and f=pjson keep the GeoServices HTTP 200 error envelope.
     private static IResult CreateExportBadRequest(HttpContext context, string responseFormat, string message)
         => IsBinaryImageExportResponse(responseFormat)
-            ? ValidationErrorHelpers.CreateGeoServicesValidationError(message)
+            ? StandardErrorResponseFormatter.FormatError(
+                context,
+                StandardErrorResponse.BadRequest(message),
+                new ErrorResponseFormatterOptions { GeoServicesUseHttpStatus = true })
             : StandardErrorHelpers.CreateBadRequest(context, message);
 
     private static bool TryNormalizeImageFormat(string? format, out string normalized, out string? error)

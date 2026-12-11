@@ -308,7 +308,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             ?? throw new InvalidOperationException("HttpContext is required for gRPC outbox dispatch.");
         var outboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
             grpcHttpContext,
-            request.LayerId,
+            layer.StorageLayerId,
             HonuaTelemetry.Protocols.Grpc,
             serviceId: request.ServiceId,
             serviceProtocol: GrpcProtocolName,

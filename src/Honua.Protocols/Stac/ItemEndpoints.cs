@@ -51,8 +51,8 @@ internal static class ItemEndpoints
     private static async Task<IResult> HandleGetItems(
         string collectionId,
         HttpContext context,
-        [FromQuery] int? limit,
-        [FromQuery] int? offset,
+        [FromQuery(Name = "limit")] string? limitText,
+        [FromQuery(Name = "offset")] string? offsetText,
         [FromQuery] string? bbox,
         [FromQuery] string? datetime,
         [FromServices] IFeatureReader featureReader,
@@ -64,13 +64,19 @@ internal static class ItemEndpoints
             "/stac/collections/{collectionId}/items",
             HttpMethods.Get,
             collectionId);
-        StacLog.ItemsRequested(logger, collectionId, limit);
-
         if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
         }
+
+        if (!StacPagingParameters.TryParse(limitText, offsetText, out var limit, out var offset, out var pagingError))
+        {
+            StacTelemetry.SetFailed(activity, "invalid_paging_parameters");
+            return StandardErrorHelpers.CreateBadRequest(context, pagingError!);
+        }
+
+        StacLog.ItemsRequested(logger, collectionId, limit);
 
         try
         {
@@ -120,7 +126,7 @@ internal static class ItemEndpoints
 
             var maxSearchLimit = StacConstants.ResolveMaxSearchLimit(context);
             var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, maxSearchLimit);
-            var effectiveOffset = Math.Max(offset ?? 0, 0);
+            var effectiveOffset = offset ?? 0;
             var maxOffset = context.RequestServices.GetService<IOptions<Honua.Core.Configuration.LimitsOptions>>()?.Value.Query.MaxOffset
                 ?? 1_000_000;
             if (effectiveOffset > maxOffset)
