@@ -205,14 +205,11 @@ public sealed class ApiKeyTokenParameterTests : IClassFixture<ApiKeyTokenParamet
         var viaHeader = await ReadWfsFeatureTypesAsync(client, WfsCapabilitiesPath, apiKeyHeader: key);
         viaHeader.Should().NotBeSubsetOf(anonymous, "the admin key works in X-API-Key");
 
-        var viaToken = await ReadWfsFeatureTypesAsync(
-            client,
-            $"{WfsCapabilitiesPath}&token={Uri.EscapeDataString(key)}",
-            apiKeyHeader: null);
+        using var viaToken = await client.GetAsync($"{WfsCapabilitiesPath}&token={Uri.EscapeDataString(key)}");
 
-        viaToken.Should().BeEquivalentTo(
-            anonymous,
-            "a {0} admin API key in the token parameter must be refused",
+        viaToken.StatusCode.Should().Be(
+            HttpStatusCode.Unauthorized,
+            "a {0} admin API key in the token parameter is a refused credential, never an anonymous caller",
             keyKind);
     }
 

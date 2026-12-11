@@ -153,7 +153,8 @@ internal static class GeoservicesCatalogEndpoints
             .Produces(StatusCodes.Status403Forbidden, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
             .Produces(StatusCodes.Status415UnsupportedMediaType, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
             .Produces(StatusCodes.Status503ServiceUnavailable, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(GeoServicesSoapProtocol.ApiKeyRefusal);
 
         endpoints.MapGet("/services", HandleGetSoapCatalogWsdl)
             .WithDisplayName("ArcGIS SOAP Services Catalog WSDL")

@@ -467,9 +467,9 @@ public sealed class ProposalEvidenceSecurityJourneyTests(ITestOutputHelper outpu
         await _apiKeys.RevokeAsync(context.Proposer.Record.Id, CancellationToken.None);
         var before = MutationCount;
         var response = await CallToolAsync(context.Client, context.SessionId, context.Selection);
-        response.StatusCode.Should().Be(HttpStatusCode.OK, "MCP reports tool-call failures in its JSON-RPC envelope");
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, "a revoked key is refused before the tool runs");
         response.Document.Should().NotBeNull();
-        IsMcpError(response.Document!.RootElement).Should().BeTrue(
+        response.Document!.RootElement.TryGetProperty("error", out _).Should().BeTrue(
             $"a revoked proposer must receive an MCP error: {response.Document.RootElement.GetRawText()}");
         HasApprovalHandle(response.Document.RootElement).Should().BeFalse();
         MutationCount.Should().Be(before);
