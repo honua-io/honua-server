@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
@@ -22,26 +21,7 @@ public sealed partial class LayerPublishingIntegrationTests
     [Endpoint("GET /stac/collections/{collectionId}/items")]
     public async Task PublishWithTemporalColumn_DrivesTimeFilteringConsistentlyAcrossProtocols()
     {
-        await _fixture.Postgres.ExecuteDdlUnderLockAsync($"""
-            ALTER TABLE public.{_tableName} ADD COLUMN observed_at timestamptz;
-            UPDATE public.{_tableName} SET observed_at = '{FirstObservation:O}';
-            INSERT INTO public.{_tableName} (name, population, observed_at, geom)
-            VALUES ('Later Feature', 200, '{LastObservation:O}', ST_SetSRID(ST_Point(2, 2), 4326));
-            """);
-
-        TrackPublishedLayer(await PublishLayerAsync(new PublishLayerRequest
-        {
-            Schema = _schema,
-            Table = _tableName,
-            LayerName = _tableName,
-            GeometryColumn = "geom",
-            GeometryType = "Point",
-            Srid = 4326,
-            PrimaryKey = "id",
-            TemporalColumn = "observed_at",
-            Fields = [],
-            ServiceName = _serviceName
-        }));
+        await PublishObservedLayerAsync();
 
         var layerMetadata = await ReadJsonAsync($"/rest/services/{_serviceName}/FeatureServer/{_layerIndex}?f=json");
         layerMetadata.GetProperty("timeInfo").GetProperty("startTimeField").GetString().Should().Be("observed_at");
