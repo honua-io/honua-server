@@ -405,8 +405,7 @@ internal sealed class StacMappingService
                 string.Equals(key, "honua:datetime_source", StringComparison.OrdinalIgnoreCase) ||
                 FeatureAttributeVisibility.IsInternalAttribute(key) ||
                 hiddenFields.Contains(key) ||
-                (selectedPropertiesLookup is not null && !selectedPropertiesLookup.Contains(key)) ||
-                (kvp.Value is null && selectedPropertiesLookup is null))
+                (selectedPropertiesLookup is not null && !selectedPropertiesLookup.Contains(key)))
             {
                 continue;
             }
