@@ -453,7 +453,7 @@ internal static class FeatureRegistrationExtensions
 #if !HONUA_EXCLUDE_ODATA
         if (enabledProtocols.Contains("odata"))
         {
-            endpoints.MapODataEndpoints();
+            endpoints.MapODataSurface();
         }
 #endif
 #if !HONUA_EXCLUDE_STAC
