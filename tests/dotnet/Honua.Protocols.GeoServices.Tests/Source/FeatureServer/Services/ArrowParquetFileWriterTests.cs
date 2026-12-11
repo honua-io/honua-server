@@ -107,22 +107,22 @@ public sealed class ArrowParquetFileWriterTests
     [UnitTest]
     public async Task WriteBufferedRecordBatch_ClosesTheRowGroupOnceBufferedValuesReachTheByteLimit()
     {
-        using var batch = BuildBatch(rows: 9);
-        var bytesPerRow = VariableLengthBytes(batch, row: 1);
-        var options = new ArrowParquetWriteOptions { RowsPerRowGroup = 100, MaxBufferedValueBytes = bytesPerRow * 3 };
+        // Each two-row batch holds one null row and one row of string and binary values.
+        using var batch = BuildBatch(rows: 2);
+        var bytesPerBatch = VariableLengthBytes(batch, row: 1);
+        var options = new ArrowParquetWriteOptions { RowsPerRowGroup = 100, MaxBufferedValueBytes = bytesPerBatch * 3 };
         using var stream = new MemoryStream();
         await using (var writer = await ArrowParquetFileWriter.CreateAsync(stream, Schema, options, CancellationToken.None))
         {
-            for (var row = 0; row < batch.Length; row++)
+            for (var write = 0; write < 5; write++)
             {
-                using var single = batch.Slice(row, 1);
-                await writer.WriteBufferedRecordBatchAsync(single, CancellationToken.None);
+                await writer.WriteBufferedRecordBatchAsync(batch, CancellationToken.None);
             }
 
             await writer.CloseAsync(CancellationToken.None);
         }
 
-        RowGroupLengths(stream.ToArray()).Should().Equal(4, 3, 2);
+        RowGroupLengths(stream.ToArray()).Should().Equal(6, 4);
     }
 
     [UnitTest]
