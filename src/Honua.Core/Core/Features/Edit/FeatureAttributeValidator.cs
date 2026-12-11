@@ -39,6 +39,7 @@ public static partial class FeatureAttributeValidator
         private readonly AttributeValidationOptions _options;
         private readonly CompiledResourceFieldIndex _index;
         private readonly IReadOnlySet<string> _subtypeDomainFields;
+        private readonly string _objectIdName;
         private readonly List<string> _errors = [];
         private readonly ImmutableDictionary<string, object?>.Builder _attributes =
             ImmutableDictionary.CreateBuilder<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -50,6 +51,7 @@ public static partial class FeatureAttributeValidator
             _options = options;
             _subtypeDomainFields = subtypeDomainFields;
             _index = CompiledResourceFieldIndex.For(resource);
+            _objectIdName = MetadataV2ObjectIdField.ResolveName(resource);
         }
 
         public void Add(KeyValuePair<string, object?> attribute)
@@ -62,7 +64,7 @@ public static partial class FeatureAttributeValidator
             }
             if (!_index.FieldsByName.TryGetValue(key, out var field))
             {
-                if (_options.Profile == AttributeValidationProfile.Strict)
+                if (!IsUndeclaredObjectIdKey(key))
                 {
                     _errors.Add($"Unknown field '{key}'.");
                 }
@@ -74,6 +76,10 @@ public static partial class FeatureAttributeValidator
             }
             ValidateField(field, rawValue);
         }
+
+        // A layer without a declared integer key still exposes a resolved object id name that clients echo back.
+        private bool IsUndeclaredObjectIdKey(string key)
+            => key.Equals(_objectIdName, StringComparison.OrdinalIgnoreCase);
 
         // The store assigns the integer key of a new feature on every protocol. A client value for it,
         // whether a GeoServices temporary id or an OGC or OData id, is ignored rather than stored.

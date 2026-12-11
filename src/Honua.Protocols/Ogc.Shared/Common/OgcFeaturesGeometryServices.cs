@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
 using Honua.Core.Features.Geometry.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Geometries;
 using Honua.Infrastructure.Geometries;
@@ -433,7 +434,7 @@ internal sealed partial class OgcFeaturesGeometryServices
         if (inputSrid > 0 && targetSrid > 0 && inputSrid != targetSrid)
         {
             ntsGeometry = (Geometry)ntsGeometry.Copy();
-            if (!await TryTransformGeometryAsync(ntsGeometry, inputSrid, targetSrid, cancellationToken).ConfigureAwait(false))
+            if (!await new GeometryCoordinateTransform(_coordinateTransformService, inputSrid, targetSrid).TryTransformAsync(ntsGeometry, cancellationToken).ConfigureAwait(false))
             {
                 return WkbCreationResult.Failure(
                     $"Unable to transform geometry from SRID {inputSrid} to SRID {targetSrid}.");
@@ -461,121 +462,6 @@ internal sealed partial class OgcFeaturesGeometryServices
     public static (bool hasZ, bool hasM) GetHasZandM(Geometry geometry)
     {
         return Honua.Infrastructure.Services.GeometryService.DetectZMFromGeometry(geometry);
-    }
-
-    private async Task<bool> TryTransformGeometryAsync(
-        Geometry geometry,
-        int fromSrid,
-        int toSrid,
-        CancellationToken cancellationToken)
-    {
-        if (fromSrid == toSrid)
-        {
-            SetGeometrySridRecursive(geometry, toSrid);
-            return true;
-        }
-
-        switch (geometry)
-        {
-            case Point point:
-                return await TryTransformCoordinateSequenceAsync(point.CoordinateSequence, point, fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-            case LinearRing linearRing:
-                return await TryTransformCoordinateSequenceAsync(linearRing.CoordinateSequence, linearRing, fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-            case LineString lineString:
-                return await TryTransformCoordinateSequenceAsync(lineString.CoordinateSequence, lineString, fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-            case Polygon polygon:
-                if (!await TryTransformGeometryAsync(polygon.ExteriorRing, fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
-                {
-                    return false;
-                }
-
-                for (var index = 0; index < polygon.NumInteriorRings; index++)
-                {
-                    if (!await TryTransformGeometryAsync(polygon.GetInteriorRingN(index), fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
-                    {
-                        return false;
-                    }
-                }
-
-                polygon.SRID = toSrid;
-                polygon.GeometryChanged();
-                return true;
-            case GeometryCollection geometryCollection:
-                // Not rewritten with .Where()/.Any(): the predicate is an awaited recursive async
-                // call, which synchronous LINQ over IEnumerable cannot express, so the explicit
-                // foreach + early return is the clearest form here.
-                foreach (Geometry child in geometryCollection.Geometries)
-                {
-                    switch (await TryTransformGeometryAsync(child, fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
-                    {
-                        case false:
-                            return false;
-                    }
-                }
-
-                geometryCollection.SRID = toSrid;
-                geometryCollection.GeometryChanged();
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private async Task<bool> TryTransformCoordinateSequenceAsync(
-        CoordinateSequence sequence,
-        Geometry geometry,
-        int fromSrid,
-        int toSrid,
-        CancellationToken cancellationToken)
-    {
-        var count = sequence.Count;
-        if (count > 0)
-        {
-            // Transform the whole sequence in a single batched call instead of awaiting
-            // TransformPointAsync per vertex: for SRID pairs without an in-memory fast
-            // path the PostGIS-backed service would otherwise issue one database round
-            // trip per coordinate on the mutation path.
-            var xs = new double[count];
-            var ys = new double[count];
-            for (var index = 0; index < count; index++)
-            {
-                xs[index] = sequence.GetX(index);
-                ys[index] = sequence.GetY(index);
-            }
-
-            var transformed = await _coordinateTransformService.TransformPointsAsync(
-                xs,
-                ys,
-                fromSrid,
-                toSrid,
-                cancellationToken).ConfigureAwait(false);
-            if (!transformed)
-            {
-                return false;
-            }
-
-            for (var index = 0; index < count; index++)
-            {
-                sequence.SetX(index, xs[index]);
-                sequence.SetY(index, ys[index]);
-            }
-        }
-
-        geometry.SRID = toSrid;
-        geometry.GeometryChanged();
-        return true;
-    }
-
-    private static void SetGeometrySridRecursive(Geometry geometry, int srid)
-    {
-        geometry.SRID = srid;
-        if (geometry is GeometryCollection geometryCollection)
-        {
-            foreach (Geometry child in geometryCollection.Geometries)
-            {
-                SetGeometrySridRecursive(child, srid);
-            }
-        }
     }
 
     private (bool IsSuccess, Geometry? Geometry, string? ErrorMessage) TryCreateGeometryFromGeoJson(
