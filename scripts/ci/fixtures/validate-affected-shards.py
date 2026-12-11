@@ -70,9 +70,13 @@ from shard_capacity_partition import capacity_split_names
 selector = load_module()
 
 
-def run_selector(changed_files: list[str], *, cap: int = 6) -> dict[str, Any]:
+def run_selector(changed_files: list[str], *, cap: int = 6, config_path: Path = CONFIG_PATH,
+                 time_budget: bool = False) -> dict[str, Any]:
     """Drive the real CLI, so argument plumbing is covered too."""
-    argv = [sys.executable, str(SELECTOR), "--changed-files", "-", "--cap", str(cap)]
+    argv = [sys.executable, str(SELECTOR), "--changed-files", "-", "--cap", str(cap),
+            "--config", str(config_path)]
+    if time_budget:
+        argv.append("--time-budget")
     completed = subprocess.run(
         argv,
         input="\n".join(changed_files) + "\n",
@@ -652,6 +656,59 @@ def check_producer_partition(include: list[dict[str, Any]]) -> None:
         raise FixtureError("protocol and mixed closures must wait for the main producer")
 
 
+AUTH_HANDLER_CHANGE = [
+    "src/Honua.Hosting/Features/Authentication/ApiKeyAuthenticationHandler.cs",
+    "src/Honua.Server/Program.cs",
+    "tests/dotnet/Honua.Server.Tests/Infrastructure/Authentication/ApiKeyAuthenticationTests.cs",
+]
+FEATURE_OWNED_CHANGE = [
+    "src/Honua.Protocols/OgcClassic/Wps20/Wps20Endpoint.cs",
+    "src/Honua.Server/Startup/ImportExportTileOperationsRegistration.cs",
+]
+
+
+def check_cross_cutting_change_runs_every_shard(config_path: Path = CONFIG_PATH) -> None:
+    """Auth, pipeline, host-composition, serialization and catalog-core changes run every shard.
+
+    Driven through the CLI exactly as PR Gate calls it (cap 6 plus the time
+    budget), so neither the cap nor the budget may trim the selection.
+    """
+    config = selector.load_config(CONFIG_PATH)
+    required = {shard["name"] for shard in config["shards"] if not shard.get("advisory")}
+    for changed in (AUTH_HANDLER_CHANGE, ["src/Honua.Server/Startup/JsonContextRegistration.cs"],
+                    ["src/Honua.Core/Abstractions/Features/Metadata/Abstractions/IMetadataV2GraphProvider.cs"]):
+        result = run_selector(changed, cap=6, config_path=config_path, time_budget=True)
+        if result["reason"] != selector.FULL_SHARDS_REASON:
+            raise FixtureError(f"{changed[0]} did not select every shard; reason {result['reason']!r}")
+        if set(result["shards"]) != required or result["dropped"] or result["deferred_to_trunk"]:
+            raise FixtureError(f"{changed[0]} selected {len(result['shards'])} of {len(required)} required shards")
+        if not result["full_shard_triggers"] or not set(result["full_shard_triggers"]) <= set(changed):
+            raise FixtureError(f"{changed[0]} receipt does not name its triggering files")
+
+
+def check_ordinary_change_stays_capped() -> None:
+    """A feature-owned change, including a sibling of a listed Startup file, keeps the capped selection."""
+    for changed in FEATURE_OWNED_CHANGE:
+        result = run_selector([changed], cap=6, time_budget=True)
+        if result["reason"] == selector.FULL_SHARDS_REASON or result.get("full_shard_triggers"):
+            raise FixtureError(f"{changed} escalated to every shard")
+        if len(result["shards"]) > selector.selection_limit(result["selected"], 6):
+            raise FixtureError(f"{changed} selected {len(result['shards'])} shards past the cap")
+
+
+def expect_cross_cutting_check_rejects_missing_paths(config: dict[str, Any]) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        mutated = copy.deepcopy(config)
+        mutated.pop(selector.FULL_SHARD_PATHS_KEY, None)
+        mutated_path = Path(directory) / "ci-shards.json"
+        mutated_path.write_text(json.dumps(mutated), encoding="utf-8")
+        try:
+            check_cross_cutting_change_runs_every_shard(mutated_path)
+        except FixtureError:
+            return
+    raise FixtureError("the cross-cutting check accepted a shard map with no full_shard_paths")
+
+
 def check_skip_paths() -> None:
     """Diffs that cannot move a shard must cost no runners at all."""
     docs_only = run_selector(["docs/index.md", "README.md"])
@@ -981,8 +1038,11 @@ def main() -> int:
     check_advisory_shards_are_excluded(config)
     check_matrix_include_shape(config)
     check_protocol_changes_select_their_client_lanes()
+    check_cross_cutting_change_runs_every_shard()
+    check_ordinary_change_stays_capped()
     check_skip_paths()
     check_failure_injections(config)
+    expect_cross_cutting_check_rejects_missing_paths(config)
     subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-shard-time-budget.py")],
                    check=True, cwd=REPO_ROOT)
     print(

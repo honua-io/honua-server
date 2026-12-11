@@ -104,6 +104,15 @@ ORDERING ("largest-impact first")
     `test_ownership: unavailable` and the ranking degrades to `path_hits`,
     while preserving the router's authoritative candidate set.
 
+CROSS-CUTTING CODE RUNS EVERY SHARD
+    A changed file under one of the shard map's `full_shard_paths` (auth,
+    the middleware pipeline, host composition, the shared serialization
+    contexts, catalog core and the Honua.Core abstractions) selects every
+    non-advisory shard, with no cap and no time budget. No routing signal
+    can name the shards such a change breaks, and a capped selection of an
+    auth change once passed while five trunk shards went red. The receipt
+    names the triggering files under `full_shard_triggers`.
+
 FAIL-SAFE DIRECTION
     An untrustworthy base cannot produce a trustworthy shard selection. The
     selector emits an explicit untrustworthy_base skip without spending runners
@@ -139,6 +148,8 @@ apply_time_budget = time_budget.apply_time_budget
 
 
 CONTRACT = "honua.pr-gate-affected-shards/v1"
+FULL_SHARDS_REASON = "cross_cutting_full_shards"
+FULL_SHARD_PATHS_KEY = "full_shard_paths"
 DEFAULT_CAP = 6
 SPLIT_CHILD_SUFFIX = re.compile(r" \d+$")
 DEFAULT_CONFIG = ".github/ci-shards.json"
@@ -685,6 +696,25 @@ def select(config: dict[str, Any], changed_files: Sequence[str],
     return result
 
 
+def full_shard_triggers(config: dict[str, Any], changed_files: Sequence[str]) -> list[str]:
+    """Changed files under the shard map's cross-cutting prefixes."""
+    prefixes = tuple(config.get(FULL_SHARD_PATHS_KEY) or ())
+    if not prefixes:
+        return []
+    return [path for path in changed_files if path.startswith(prefixes)]
+
+
+def select_full(config: dict[str, Any], changed_files: Sequence[str],
+                inputs: SelectionInputs, triggers: Sequence[str]) -> dict[str, Any]:
+    """Every non-advisory shard: a cross-cutting change gets neither the cap nor project narrowing."""
+    every_shard = {**inputs.descriptor, "run_all": True, "shards": [shard["name"] for shard in config["shards"]]}
+    result = select(config, changed_files,
+                    inputs._replace(descriptor=every_shard, affected_projects=["ALL"], cap=len(config["shards"])))
+    result["reason"] = FULL_SHARDS_REASON
+    result["full_shard_triggers"] = list(triggers)
+    return result
+
+
 def interleave_split_families(ranked: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """Within each tie on the routing signals, take one child per split family per round."""
     rounds: dict[tuple[Any, ...], int] = {}
@@ -812,6 +842,12 @@ def render_summary(result: dict[str, Any]) -> str:
         ]
         return "\n".join(lines) + "\n"
 
+    if result.get("full_shard_triggers"):
+        lines += [
+            "Cross-cutting code changed, so every shard runs (no cap, no time budget): "
+            + ", ".join(f"`{path}`" for path in result["full_shard_triggers"]),
+            "",
+        ]
     lines += [
         f"- Router verdict: `{result['router_reason']}` "
         f"(`run_all={str(result['router_run_all']).lower()}`)",
@@ -944,6 +980,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                              len(config["shards"]) if budget else args.cap,
                              count_test_class_hits(root, config, changed_files),
                              tuple(proofs.server_shards))
+    triggers = full_shard_triggers(config, changed_files)
+    if triggers:
+        return emit(select_full(config, changed_files, inputs, triggers), config, args)
     result = select(config, changed_files, inputs)
     if budget:
         result = apply_time_budget(result, selection_limit(result["selected"], args.cap), budget)
