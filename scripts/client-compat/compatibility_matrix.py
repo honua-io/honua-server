@@ -92,19 +92,24 @@ def new_observation(lane: str, envelope: dict) -> dict:
             "clientVersions": [], "passed": 0, "failed": 0, "skipped": 0, "cases": {}}
 
 
-def absorb(observation: dict, envelope: dict) -> None:
-    if parse_instant(envelope["run_date"]) > parse_instant(observation["runDate"]):
-        observation["runDate"], observation["serverCommit"] = envelope["run_date"], envelope.get("server_commit")
+def absorb(observation: dict, envelope: dict) -> dict:
+    newer = parse_instant(envelope["run_date"]) > parse_instant(observation["runDate"])
     version = envelope.get("client_version")
-    if version and version not in observation["clientVersions"]:
-        observation["clientVersions"].append(version)
-    for counter in ("passed", "failed", "skipped"):
-        observation[counter] += int(envelope["summary"].get(counter, 0))
+    cases = dict(observation["cases"])
     for result in envelope.get("results", []):
         case, status = result["test_case_id"], result["status"]
-        known = observation["cases"].get(case)
+        known = cases.get(case)
         if known is None or CASE_STATUS_RANK.get(status, 3) < CASE_STATUS_RANK.get(known, 3):
-            observation["cases"][case] = status
+            cases[case] = status
+    return {
+        **observation,
+        "runDate": envelope["run_date"] if newer else observation["runDate"],
+        "serverCommit": envelope.get("server_commit") if newer else observation["serverCommit"],
+        "clientVersions": sorted({*observation["clientVersions"], *([version] if version else [])}),
+        **{counter: observation[counter] + int(envelope["summary"].get(counter, 0))
+           for counter in ("passed", "failed", "skipped")},
+        "cases": cases,
+    }
 
 
 def collect_observations(config: dict, directories: list[Path]) -> dict[tuple[str, str], dict]:
@@ -118,9 +123,7 @@ def collect_observations(config: dict, directories: list[Path]) -> dict[tuple[st
         if parse_instant(envelope["run_date"]) > dt.datetime.now(dt.timezone.utc):
             raise SystemExit(f"error: {path.name}: run_date {envelope['run_date']} is in the future")
         key = (implementation_id(implementation), protocol)
-        absorb(observations.setdefault(key, new_observation(lane, envelope)), envelope)
-    for observation in observations.values():
-        observation["clientVersions"].sort()
+        observations[key] = absorb(observations.get(key) or new_observation(lane, envelope), envelope)
     return observations
 
 
