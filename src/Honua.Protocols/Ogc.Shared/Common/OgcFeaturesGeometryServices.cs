@@ -437,7 +437,7 @@ internal sealed partial class OgcFeaturesGeometryServices
         if (inputSrid > 0 && targetSrid > 0 && inputSrid != targetSrid)
         {
             ntsGeometry = (Geometry)ntsGeometry.Copy();
-            if (!await _coordinateTransformService.TryTransformGeometryAsync(ntsGeometry, inputSrid, targetSrid, cancellationToken).ConfigureAwait(false))
+            if (!await new GeometryCoordinateTransform(_coordinateTransformService, inputSrid, targetSrid).TryTransformAsync(ntsGeometry, cancellationToken).ConfigureAwait(false))
             {
                 return WkbCreationResult.Failure(
                     $"Unable to transform geometry from SRID {inputSrid} to SRID {targetSrid}.");

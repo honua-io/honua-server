@@ -7,93 +7,71 @@ using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
 namespace Honua.Core.Features.Infrastructure.Crs;
 
-public static class GeometryCoordinateTransform
+public sealed record GeometryCoordinateTransform(ICoordinateTransformService Service, int FromSrid, int ToSrid)
 {
-    public static async Task<bool> TryTransformGeometryAsync(
-        this ICoordinateTransformService coordinateTransformService,
-        NtsGeometry geometry,
-        int fromSrid,
-        int toSrid,
-        CancellationToken cancellationToken)
+    public async Task<bool> TryTransformAsync(NtsGeometry geometry, CancellationToken cancellationToken)
     {
-        if (fromSrid == toSrid)
+        if (FromSrid == ToSrid)
         {
-            SetGeometrySridRecursive(geometry, toSrid);
+            SetGeometrySridRecursive(geometry, ToSrid);
             return true;
         }
 
         return geometry switch
         {
-            Point point => await coordinateTransformService.TryTransformCoordinateSequenceAsync(point.CoordinateSequence, point, fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
-            LineString line => await coordinateTransformService.TryTransformCoordinateSequenceAsync(line.CoordinateSequence, line, fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
-            Polygon polygon => await coordinateTransformService.TryTransformPartsAsync(polygon, [polygon.ExteriorRing, .. polygon.InteriorRings], fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
-            GeometryCollection collection => await coordinateTransformService.TryTransformPartsAsync(collection, collection.Geometries, fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
+            Point point => await TryTransformSequenceAsync(point, point.CoordinateSequence, cancellationToken).ConfigureAwait(false),
+            LineString line => await TryTransformSequenceAsync(line, line.CoordinateSequence, cancellationToken).ConfigureAwait(false),
+            Polygon polygon => await TryTransformPartsAsync(polygon, [polygon.ExteriorRing, .. polygon.InteriorRings], cancellationToken).ConfigureAwait(false),
+            GeometryCollection collection => await TryTransformPartsAsync(collection, collection.Geometries, cancellationToken).ConfigureAwait(false),
             _ => false,
         };
     }
 
-    private static async Task<bool> TryTransformPartsAsync(
-        this ICoordinateTransformService coordinateTransformService,
-        NtsGeometry parent,
-        IEnumerable<NtsGeometry> parts,
-        int fromSrid,
-        int toSrid,
-        CancellationToken cancellationToken)
+    private async Task<bool> TryTransformPartsAsync(NtsGeometry parent, IEnumerable<NtsGeometry> parts, CancellationToken cancellationToken)
     {
         foreach (var part in parts)
         {
-            if (!await coordinateTransformService.TryTransformGeometryAsync(part, fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
+            if (!await TryTransformAsync(part, cancellationToken).ConfigureAwait(false))
             {
                 return false;
             }
         }
 
-        parent.SRID = toSrid;
-        parent.GeometryChanged();
+        MarkTransformed(parent);
         return true;
     }
 
-    private static async Task<bool> TryTransformCoordinateSequenceAsync(
-        this ICoordinateTransformService coordinateTransformService,
-        CoordinateSequence sequence,
-        NtsGeometry geometry,
-        int fromSrid,
-        int toSrid,
-        CancellationToken cancellationToken)
+    // One batched call: the PostGIS-backed service would otherwise make a round trip per vertex.
+    private async Task<bool> TryTransformSequenceAsync(NtsGeometry geometry, CoordinateSequence sequence, CancellationToken cancellationToken)
     {
-        var count = sequence.Count;
-        if (count > 0)
+        var xs = new double[sequence.Count];
+        var ys = new double[sequence.Count];
+        for (var index = 0; index < sequence.Count; index++)
         {
-            // One batched call: the PostGIS-backed service would otherwise make a round trip per vertex.
-            var xs = new double[count];
-            var ys = new double[count];
-            for (var index = 0; index < count; index++)
-            {
-                xs[index] = sequence.GetX(index);
-                ys[index] = sequence.GetY(index);
-            }
-
-            var transformed = await coordinateTransformService.TransformPointsAsync(
-                xs,
-                ys,
-                fromSrid,
-                toSrid,
-                cancellationToken).ConfigureAwait(false);
-            if (!transformed)
-            {
-                return false;
-            }
-
-            for (var index = 0; index < count; index++)
-            {
-                sequence.SetX(index, xs[index]);
-                sequence.SetY(index, ys[index]);
-            }
+            xs[index] = sequence.GetX(index);
+            ys[index] = sequence.GetY(index);
         }
 
-        geometry.SRID = toSrid;
-        geometry.GeometryChanged();
+        if (sequence.Count > 0 &&
+            !await Service.TransformPointsAsync(xs, ys, FromSrid, ToSrid, cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        for (var index = 0; index < sequence.Count; index++)
+        {
+            sequence.SetX(index, xs[index]);
+            sequence.SetY(index, ys[index]);
+        }
+
+        MarkTransformed(geometry);
         return true;
+    }
+
+    private void MarkTransformed(NtsGeometry geometry)
+    {
+        geometry.SRID = ToSrid;
+        geometry.GeometryChanged();
     }
 
     private static void SetGeometrySridRecursive(NtsGeometry geometry, int srid)

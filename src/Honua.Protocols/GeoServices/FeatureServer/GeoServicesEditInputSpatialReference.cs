@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -13,25 +12,24 @@ internal static class GeoServicesEditInputSpatialReference
 {
     private const string InvalidInSrMessage = "inSR must be a well-known ID or a spatial reference object with a wkid.";
 
-    public static bool TryApply(ApplyEditsRequest request, [NotNullWhen(false)] out string? error)
-        => TryApply(request.InSr, (request.Adds ?? []).Concat(request.Updates ?? []), out error);
+    // Returns the validation error, or null once inSR is stamped onto geometries without a spatial reference.
+    public static string? Apply(ApplyEditsRequest request)
+        => Apply(request.InSr, (request.Adds ?? []).Concat(request.Updates ?? []));
 
-    public static bool TryApply(ServiceLayerEdits[] layerEdits, string? inSr, [NotNullWhen(false)] out string? error)
-        => TryApply(inSr, layerEdits.SelectMany(static layer => (layer.Adds ?? []).Concat(layer.Updates ?? [])), out error);
+    public static string? Apply(ServiceLayerEdits[] layerEdits, string? inSr)
+        => Apply(inSr, layerEdits.SelectMany(static layer => (layer.Adds ?? []).Concat(layer.Updates ?? [])));
 
-    private static bool TryApply(string? inSr, IEnumerable<GeoServicesFeature> features, [NotNullWhen(false)] out string? error)
+    private static string? Apply(string? inSr, IEnumerable<GeoServicesFeature> features)
     {
-        error = null;
         if (string.IsNullOrWhiteSpace(inSr))
         {
-            return true;
+            return null;
         }
 
         var inputSpatialReference = Parse(inSr.Trim());
         if (inputSpatialReference is null)
         {
-            error = InvalidInSrMessage;
-            return false;
+            return InvalidInSrMessage;
         }
 
         var geometries = features.Select(static feature => feature.Geometry).OfType<GeoServicesGeometry>();
@@ -40,7 +38,7 @@ internal static class GeoServicesEditInputSpatialReference
             geometry.SpatialReference = inputSpatialReference;
         }
 
-        return true;
+        return null;
     }
 
     private static GeoServicesSpatialReference? Parse(string value)

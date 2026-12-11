@@ -1841,7 +1841,7 @@ internal sealed partial class FeatureServerEditsHandler(
             {
                 var transformService = requestServices?.GetService<ICoordinateTransformService>();
                 if (transformService is null ||
-                    !await transformService.TryTransformGeometryAsync(ntsGeometry, sourceSrid, layerSrid, cancellationToken)
+                    !await new GeometryCoordinateTransform(transformService, sourceSrid, layerSrid).TryTransformAsync(ntsGeometry, cancellationToken)
                         .ConfigureAwait(false))
                 {
                     throw new ArgumentException(

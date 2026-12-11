@@ -621,7 +621,7 @@ internal static partial class FeatureServerEndpoints
 
         sharedOptions.F = normalizedFormat;
 
-        if (!GeoServicesEditInputSpatialReference.TryApply(layerEdits, sharedOptions.InSr, out var inSrError))
+        if (GeoServicesEditInputSpatialReference.Apply(layerEdits, sharedOptions.InSr) is { } inSrError)
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 "Invalid service applyEdits request",
@@ -1120,7 +1120,7 @@ internal static partial class FeatureServerEndpoints
 
         request.F = normalizedFormat;
 
-        if (!GeoServicesEditInputSpatialReference.TryApply(request, out var inSrError))
+        if (GeoServicesEditInputSpatialReference.Apply(request) is { } inSrError)
         {
             return StandardErrorHelpers.CreateBadRequest(context,
                 $"Invalid {operationName} request",
@@ -1777,6 +1777,29 @@ internal static partial class FeatureServerEndpoints
         return TryParseUnsupportedEditControls(values, request, out error);
     }
 
+    private static void ReadJsonTextOptions(JsonElement root, ApplyEditsRequest request)
+    {
+        if (root.TryGetProperty("f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
+        {
+            request.F = formatElement.GetString();
+        }
+
+        if (root.TryGetProperty("gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
+        {
+            request.GdbVersion = gdbVersionElement.GetString();
+        }
+
+        if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
+        {
+            request.Attachments = [attachmentsElement.GetRawText()];
+        }
+
+        if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
+        {
+            request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
+        }
+    }
+
     private static bool TryParseRequestOptions(
         JsonElement root,
         ApplyEditsRequest request,
@@ -1818,25 +1841,7 @@ internal static partial class FeatureServerEndpoints
             request.ReturnEditMoment = returnEditMoment;
         }
 
-        if (root.TryGetProperty("f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
-        {
-            request.F = formatElement.GetString();
-        }
-
-        if (root.TryGetProperty("gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
-        {
-            request.GdbVersion = gdbVersionElement.GetString();
-        }
-
-        if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
-        {
-            request.Attachments = [attachmentsElement.GetRawText()];
-        }
-
-        if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
-        {
-            request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
-        }
+        ReadJsonTextOptions(root, request);
 
         // Unsupported Esri controls: read them so a non-default value is rejected, not dropped.
         if (root.TryGetProperty("async", out var asyncElement))
