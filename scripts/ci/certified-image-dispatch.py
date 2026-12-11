@@ -39,15 +39,19 @@ def evidence_artifact(sha: str) -> str:
     return f"honua-compose-quickstart-{sha[:7]}"
 
 
-def decide(sha: str, nightly_runs: list[dict], has_evidence: Callable[[dict], bool],
-           now: dt.datetime) -> tuple[bool, str]:
+def quiet_window_decision(now: dt.datetime) -> tuple[bool, str] | None:
+    """A refusal when a build started now would reach the runner quiet window."""
+    if runner_quiet_window.overlaps(now):
+        return False, f"{runner_quiet_window.refusal()}; the 06:00 UTC nightly images the newest certified sha"
+    return None
+
+
+def decide(sha: str, nightly_runs: list[dict], has_evidence: Callable[[dict], bool]) -> tuple[bool, str]:
     """(dispatch, reason) given the Nightly Container Build runs whose head is `sha`.
 
     A successful run only counts as an image when it carries the evidence artifact: a trunk run
     that handed off to an older certified sha also succeeds at this head without imaging it.
     """
-    if runner_quiet_window.overlaps(now):
-        return False, f"{runner_quiet_window.refusal()}; the 06:00 UTC nightly images the newest certified sha"
     active = [run for run in nightly_runs if run.get("status") != "completed"]
     if active:
         return False, f"Nightly Container Build run {active[0].get('html_url')} at {sha} is {active[0].get('status')}"
@@ -109,9 +113,8 @@ def main(argv: list[str] | None = None) -> int:
     def fetch(path: str) -> dict:
         return gh_api.get_json(path, DispatchError)
 
-    runs = nightly_runs_at(args.repository, args.sha, fetch)
-    should_dispatch, reason = decide(args.sha, runs, run_has_evidence(args.repository, args.sha, fetch),
-                                     dt.datetime.now(dt.timezone.utc))
+    should_dispatch, reason = quiet_window_decision(dt.datetime.now(dt.timezone.utc)) or decide(
+        args.sha, nightly_runs_at(args.repository, args.sha, fetch), run_has_evidence(args.repository, args.sha, fetch))
     header = ["### Certified ECS image", "", f"Certified by full CI run {args.certifying_run or 'unknown'} at `{args.sha}`."]
     if not should_dispatch:
         print(f"::notice::no dispatch: {reason}")

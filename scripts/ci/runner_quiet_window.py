@@ -14,13 +14,12 @@ QUIET_END = dt.time(13, 15)
 RUN_BUDGET = dt.timedelta(minutes=90)
 
 
-def overlaps(now: dt.datetime, budget: dt.timedelta = RUN_BUDGET,
-             quiet_start: dt.time = QUIET_START, quiet_end: dt.time = QUIET_END) -> bool:
+def overlaps(now: dt.datetime, budget: dt.timedelta = RUN_BUDGET) -> bool:
     start = now.astimezone(dt.timezone.utc)
     end = start + budget
     for day in (start.date() - dt.timedelta(days=1), start.date(), start.date() + dt.timedelta(days=1)):
-        window_start = dt.datetime.combine(day, quiet_start, dt.timezone.utc)
-        window_end = dt.datetime.combine(day, quiet_end, dt.timezone.utc)
+        window_start = dt.datetime.combine(day, QUIET_START, dt.timezone.utc)
+        window_end = dt.datetime.combine(day, QUIET_END, dt.timezone.utc)
         if start < window_end and window_start < end:
             return True
     return False

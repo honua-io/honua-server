@@ -717,7 +717,7 @@ public sealed class ServingImageBoundaryTests
         dockerfile.Should().NotContain("ubuntugis");
         dockerfile.Should().NotContain(" noble main");
         dockerfile.Should().MatchRegex(
-            @"ARG DOTNET_ASPNET_IMAGE=mcr\.microsoft\.com/dotnet/aspnet:11\.0\.0-[^@\s]+@sha256:[0-9a-f]{64}\n");
+            @"ARG DOTNET_ASPNET_IMAGE=mcr\.microsoft\.com/dotnet/aspnet:11\.0\.1-[^@\s]+@sha256:[0-9a-f]{64}\n");
         dockerfile.Should().Contain("FROM ${DOTNET_ASPNET_IMAGE} AS aspnet-runtime");
         dockerfile.Should().Contain("COPY --from=aspnet-runtime /usr/share/dotnet /usr/share/dotnet");
         dockerfile.Should().NotContain("https://dot.net/v1/dotnet-install.sh");
