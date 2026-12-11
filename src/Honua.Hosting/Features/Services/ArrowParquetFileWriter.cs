@@ -15,6 +15,8 @@ namespace Honua.Infrastructure.Services;
 
 internal sealed record ArrowParquetWriteOptions
 {
+    public required ArrowSchema Schema { get; init; }
+
     public int? RowsPerRowGroup { get; init; }
 
     // A buffered row group closes early once its string and binary values reach this size.
@@ -51,11 +53,11 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
     }
 
     public static async Task<ArrowParquetFileWriter> CreateAsync(
-        Stream stream, ArrowSchema schema, ArrowParquetWriteOptions options, CancellationToken cancellationToken)
+        Stream stream, ArrowParquetWriteOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(options);
+        var schema = options.Schema;
 
         var columns = schema.FieldsList.Select(ColumnBuffer.For).ToArray();
         var parquetSchema = new ParquetSchema(columns.Select(column => column.ParquetField));

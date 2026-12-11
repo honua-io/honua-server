@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.OData;
 using Honua.TestKit.Attributes;
 using Honua.Tests.ParquetUnitSupport;
@@ -55,9 +56,8 @@ public sealed class ODataGeoParquetExportTests
             new Dictionary<string, object?> { [FieldNames.ObjectId] = 1L }.ToImmutableDictionary());
 
         var (payload, _) = await ODataGeoParquetExport.FormatPageAsync(
-            QueryResult<Feature>.Create(1, [feature]),
-            resource,
-            new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), resource),
+            new ODataGeoParquetStreamOptions { GeometryLimits = new GeometryLimits() });
 
         using var stream = new MemoryStream(payload.ToArray());
         using var reader = ArrowParquetTestReader.Open(stream);

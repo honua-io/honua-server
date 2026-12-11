@@ -34,14 +34,8 @@ public sealed partial class GeoParquetQueryFormatterTests
         var limits = new GeoParquetLimits { MaxRowsPerBatch = 3 }.ForQuery();
 
         var (expected, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(features.Length, features),
-            resource,
-            returnGeometry: true,
-            outputSrid: 4326,
-            returnZ: false,
-            returnM: false,
-            geometryLimits: new GeometryLimits(),
-            encodingLimits: limits);
+            new GeoParquetPage(QueryResult<Feature>.Create(features.Length, features), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, EncodingLimits = limits });
 
         var (stream, contentType) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
             ToAsyncFeatures(features),
@@ -72,14 +66,8 @@ public sealed partial class GeoParquetQueryFormatterTests
         var resource = CreateResource(Field("name", MetadataV2FieldType.String));
         var limits = new GeoParquetLimits().ForQuery();
         var (expected, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(0, []),
-            resource,
-            returnGeometry: true,
-            outputSrid: 4326,
-            returnZ: false,
-            returnM: false,
-            geometryLimits: new GeometryLimits(),
-            encodingLimits: limits);
+            new GeoParquetPage(QueryResult<Feature>.Create(0, []), resource),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, EncodingLimits = limits });
 
         var (stream, contentType) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
             ToAsyncFeatures([]),
@@ -264,7 +252,7 @@ public sealed partial class GeoParquetQueryFormatterTests
             .Add("name", new string('q', 200_000)));
         var weak = new WeakReference(feature);
         var query = QueryResult<Feature>.Create(1, [feature]);
-        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetStreamAsync(query, resource, new GeoParquetStreamEncodingOptions
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetStreamAsync(new GeoParquetPage(query, resource), new GeoParquetStreamEncodingOptions
         {
             ReturnGeometry = false,
             GeometryLimits = new GeometryLimits(),

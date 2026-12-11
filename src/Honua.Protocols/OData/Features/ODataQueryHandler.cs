@@ -916,7 +916,7 @@ internal sealed partial class ODataQueryHandler(
 
         try
         {
-            var (payload, contentType) = await ODataGeoParquetExport.FormatPageStreamAsync(queryResult, resource, new ODataGeoParquetStreamOptions
+            var (payload, contentType) = await ODataGeoParquetExport.FormatPageStreamAsync(new GeoParquetPage(queryResult, resource), new ODataGeoParquetStreamOptions
             {
                 GeometryLimits = geometryLimits,
                 OutFields = outFields,

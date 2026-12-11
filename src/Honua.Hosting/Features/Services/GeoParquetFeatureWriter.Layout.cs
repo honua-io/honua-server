@@ -93,7 +93,7 @@ public static partial class GeoParquetFeatureWriter
 
     private static async Task EncodeArrowParquetAsync(ArrowEncode encode, CancellationToken cancellationToken)
     {
-        await using var writer = await ArrowParquetFileWriter.CreateAsync(encode.Stream, encode.Schema, WriteOptions(encode.Limits),
+        await using var writer = await ArrowParquetFileWriter.CreateAsync(encode.Stream, WriteOptions(encode.Schema, encode.Limits),
             cancellationToken).ConfigureAwait(false);
         if (encode.WriteBatches is { } writeBatches)
         {
@@ -103,8 +103,9 @@ public static partial class GeoParquetFeatureWriter
         await writer.CloseAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static ArrowParquetWriteOptions WriteOptions(GeoParquetLimits? limits) => new()
+    private static ArrowParquetWriteOptions WriteOptions(Schema schema, GeoParquetLimits? limits) => new()
     {
+        Schema = schema,
         RowsPerRowGroup = limits?.RowsPerRowGroup,
         CompressWithZstd = limits?.CompressWithZstd == true,
     };

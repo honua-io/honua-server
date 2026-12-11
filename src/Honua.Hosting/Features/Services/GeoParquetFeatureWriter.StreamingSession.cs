@@ -81,7 +81,8 @@ public static partial class GeoParquetFeatureWriter
             if (!_hasWrittenRows && encoding.Scratch is null)
             {
                 await DisposeWriterOnlyAsync().ConfigureAwait(false);
-                var (emptyStream, _) = await CreateEmptyGeoParquetAsync(encoding.Resource, encoding.Options, encoding.Limits, cancellationToken)
+                var (emptyStream, _) = await CreateEmptyGeoParquetAsync(
+                    encoding.Resource, encoding.Options with { EncodingLimits = encoding.Limits }, cancellationToken)
                     .ConfigureAwait(false);
                 return emptyStream;
             }
@@ -253,7 +254,7 @@ public static partial class GeoParquetFeatureWriter
             _schemaIncludesBbox = encoding.IncludeGeometry && _includeCovering;
 
             _stream = CreateBoundedSpool();
-            _writer = await ArrowParquetFileWriter.CreateAsync(_stream, _schema, WriteOptions(encoding.Limits), cancellationToken)
+            _writer = await ArrowParquetFileWriter.CreateAsync(_stream, WriteOptions(_schema, encoding.Limits), cancellationToken)
                 .ConfigureAwait(false);
             _statistics = NativeGeometryStatistics.For(_schema, encoding.Limits);
             _batchWriter = new ParquetBatchWriter(_writer, encoding.Limits, _statistics);

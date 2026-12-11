@@ -59,33 +59,9 @@ public static partial class GeoParquetFeatureWriter
     private static WKBWriter? _wkbWriter3D;
 
     public static async Task<(ReadOnlyMemory<byte> response, string contentType)> FormatAsGeoParquetAsync(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        string objectIdFieldName,
-        bool returnGeometry,
-        int? outputSrid,
-        bool returnZ,
-        bool returnM,
-        GeometryLimits geometryLimits,
-        string[]? outFields = null,
-        ILogger? logger = null,
-        GeoParquetLimits? encodingLimits = null,
-        IReadOnlyDictionary<string, string>? fileMetadata = null,
-        CancellationToken cancellationToken = default)
+        GeoParquetPage page, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken = default)
     {
-        var (payload, contentType) = await FormatAsGeoParquetStreamAsync(result, resource, new GeoParquetStreamEncodingOptions
-        {
-            ObjectIdFieldName = objectIdFieldName,
-            ReturnGeometry = returnGeometry,
-            OutputSrid = outputSrid,
-            ReturnZ = returnZ,
-            ReturnM = returnM,
-            GeometryLimits = geometryLimits,
-            OutFields = outFields,
-            Logger = logger,
-            EncodingLimits = encodingLimits,
-            FileMetadata = fileMetadata
-        }, cancellationToken).ConfigureAwait(false);
+        var (payload, contentType) = await FormatAsGeoParquetStreamAsync(page, options, cancellationToken).ConfigureAwait(false);
         await using (payload.ConfigureAwait(false))
         using (var copy = new MemoryStream())
         {
@@ -95,127 +71,36 @@ public static partial class GeoParquetFeatureWriter
     }
 
     public static async Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        GeoParquetStreamEncodingOptions options,
-        CancellationToken cancellationToken = default)
+        GeoParquetPage page, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken = default)
     {
-        var objectIdFieldName = options.ObjectIdFieldName;
-        var returnGeometry = options.ReturnGeometry;
-        var outputSrid = options.OutputSrid;
-        var returnZ = options.ReturnZ;
-        var returnM = options.ReturnM;
-        var geometryLimits = options.GeometryLimits;
-        var outFields = options.OutFields;
-        var logger = options.Logger;
-        var encodingLimits = options.EncodingLimits;
-        var fileMetadata = options.FileMetadata;
-        ArgumentNullException.ThrowIfNull(resource);
-        encodingLimits ??= new GeoParquetLimits();
+        ArgumentNullException.ThrowIfNull(page);
+        ArgumentNullException.ThrowIfNull(page.Resource);
+        var encodingLimits = options.EncodingLimits ?? new GeoParquetLimits();
         ValidateEncodingLimits(encodingLimits);
-
-        var features = result.Items;
-        var includeGeometry = returnGeometry && resource.HasGeometry();
-        var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-
-        // Resolve (and thereby validate) the output-CRS PROJJSON up-front so a non-resolvable
-        // SRID fails fast with a precise error before any geometry encoding work happens.
-        _ = ResolveCoordinateEpoch(resource, includeGeometry, srid);
-        _ = ResolveGeoParquetCrsProjJson(includeGeometry, srid);
-        EnsureSupportedCloudNativeGeometryMeasures(includeGeometry, returnM, "GeoParquet");
-
-        // Admit the page before Hilbert decoding so an over-budget result is refused as a limit,
-        // including when its WKB would not decode. Windows are planned again after the sort.
-        _ = PlanBatches(features, encodingLimits);
-        if (encodingLimits.OrderByBboxHilbert && includeGeometry && features.Length > 1)
-        {
-            features = OrderByBboxCenterHilbert(features, new HilbertPass
-            {
-                Srid = srid,
-                GeometryLimits = geometryLimits,
-                ReturnZ = returnZ,
-                ReturnM = returnM,
-                Logger = logger,
-            });
-        }
+        var encoding = new PageEncoding(page.Resource, options with { EncodingLimits = encodingLimits });
+        var features = encoding.AdmitAndOrder(page.Result.Items);
         if (features.Length == 0)
         {
-            return await CreateEmptyGeoParquetAsync(resource, options, encodingLimits, cancellationToken).ConfigureAwait(false);
+            return await CreateEmptyGeoParquetAsync(page.Resource, encoding.Options, cancellationToken).ConfigureAwait(false);
         }
 
-        var runtimeFields = DetectRuntimeFields(features, resource);
-        var batches = PlanBatches(features, encodingLimits, resource.SchemaFields.Count + runtimeFields.Count + 6);
-        // A small type set is all the metadata pass retains. Encoding each batch later keeps
-        // Arrow buffers bounded while still describing types found in the final batch.
-        var geometryTypes = new HashSet<string>(StringComparer.Ordinal);
-        var includeCovering = true;
-        if (includeGeometry)
+        var layout = encoding.Layout(features);
+        var content = new ResponseParquet(layout.Schema, encodingLimits)
         {
-            foreach (var feature in features)
-            {
-                var (_, envelope, _, geometryType) = ProcessGeometryCore(feature.Geometry, srid,
-                    geometryLimits, returnZ, returnM, feature.Id, logger, encodeWkb: false);
-                if (geometryType is not null)
-                {
-                    geometryTypes.Add(geometryType);
-                    // A non-null empty geometry has no finite bounding box. GeoParquet
-                    // requires covering values iff geometry values exist, so omit this
-                    // optional representation for the whole file instead of writing null.
-                    if (envelope is null || envelope.IsNull
-                        || !double.IsFinite(envelope.MinX) || !double.IsFinite(envelope.MinY)
-                        || !double.IsFinite(envelope.MaxX) || !double.IsFinite(envelope.MaxY))
-                    {
-                        includeCovering = false;
-                    }
-                }
-            }
-        }
-
-        var (schema, fieldsToInclude, resolvedObjectIdFieldName, geometryColumnName, bboxColumnName) = BuildSchema(
-            resource, objectIdFieldName, returnGeometry, outFields, outputSrid, options.Version,
-            runtimeFields, geometryTypes, includeCovering: includeCovering);
-        if (options.ObjectIdAsText)
-        {
-            schema = WithTextObjectId(schema, resolvedObjectIdFieldName);
-        }
-
-        schema = DocumentedSchema(schema, new ArtifactNotes
-        {
-            FileMetadata = fileMetadata,
-            Limits = encodingLimits,
-            RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
-        });
-
-        return (await WriteArrowParquetAsync(schema, async writer =>
-        {
-            foreach (var (offset, count) in batches)
-            {
-                var batchFeatures = features.Slice(offset, count);
-                BinaryArray? geometryArray = null;
-                StructArray? bboxArray = null;
-                if (includeGeometry)
-                {
-                    (geometryArray, bboxArray, _) = BuildGeometryArray(batchFeatures, srid,
-                        returnZ, returnM, geometryLimits, logger);
-                    if (!includeCovering)
-                    {
-                        bboxArray.Dispose();
-                        bboxArray = null;
-                    }
-                }
-
-                var arrays = BuildArrays(batchFeatures, schema, returnGeometry, geometryArray,
-                    bboxArray, resolvedObjectIdFieldName, fieldsToInclude, geometryColumnName, bboxColumnName, logger);
-                using var recordBatch = new RecordBatch(schema, arrays, count);
-                await writer.WriteAsync(recordBatch, cancellationToken).ConfigureAwait(false);
-            }
-        }, encodingLimits, cancellationToken).ConfigureAwait(false), ContentType);
+            WriteBatches = writer => encoding.WriteBatchesAsync(writer, layout, cancellationToken),
+        };
+        return (await WriteResponseParquetAsync(content, cancellationToken).ConfigureAwait(false), ContentType);
     }
 
-    private static Task<BoundedParquetStream> WriteArrowParquetAsync(
-        Schema schema, Func<ParquetBatchWriter, Task>? writeBatches, GeoParquetLimits limits, CancellationToken cancellationToken)
+    private sealed record ResponseParquet(Schema Schema, GeoParquetLimits Limits)
     {
-        var statistics = NativeGeometryStatistics.For(schema, limits);
+        public Func<ParquetBatchWriter, Task>? WriteBatches { get; init; }
+    }
+
+    private static Task<BoundedParquetStream> WriteResponseParquetAsync(ResponseParquet content, CancellationToken cancellationToken)
+    {
+        var limits = content.Limits;
+        var statistics = NativeGeometryStatistics.For(content.Schema, limits);
         BoundedParquetStream stream;
         try
         {
@@ -226,9 +111,10 @@ public static partial class GeoParquetFeatureWriter
             throw new ServiceUnavailableException(ScratchFullClientMessage, ScratchFullRetryAfterSeconds);
         }
 
+        var writeBatches = content.WriteBatches;
         return WriteEncodedAsync(new ArrowEncode
         {
-            Schema = schema,
+            Schema = content.Schema,
             WriteBatches = writeBatches is null ? null : writer => writeBatches(new ParquetBatchWriter(writer, limits, statistics)),
             Stream = stream,
             Limits = limits,
@@ -239,8 +125,11 @@ public static partial class GeoParquetFeatureWriter
     // Encodes into a caller-supplied spool. A refused budget becomes 413, a full scratch
     // volume becomes a retryable 503, and the spool is disposed on every failure.
     internal static Task<BoundedParquetStream> WriteArrowParquetAsync(
-        Schema schema, Func<ArrowParquetFileWriter, Task>? writeBatches, BoundedParquetStream stream, CancellationToken cancellationToken)
-        => WriteEncodedAsync(new ArrowEncode { Schema = schema, WriteBatches = writeBatches, Stream = stream }, cancellationToken);
+        ArrowParquetBatches content, BoundedParquetStream stream, CancellationToken cancellationToken)
+        => WriteEncodedAsync(
+            new ArrowEncode { Schema = content.Schema, WriteBatches = content.WriteBatches, Stream = stream }, cancellationToken);
+
+    internal sealed record ArrowParquetBatches(Schema Schema, Func<ArrowParquetFileWriter, Task>? WriteBatches);
 
     public static List<MetadataV2Field> ResolveSelectedFields(
         MetadataV2Object resource,
@@ -280,24 +169,22 @@ public static partial class GeoParquetFeatureWriter
     }
 
     private static async Task<(Stream response, string contentType)> CreateEmptyGeoParquetAsync(
-        MetadataV2Object resource,
-        GeoParquetStreamEncodingOptions options,
-        GeoParquetLimits encodingLimits,
-        CancellationToken cancellationToken)
+        MetadataV2Object resource, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken)
     {
         var (schema, _, _, _, _) = BuildSchema(
             resource, options.ObjectIdFieldName, options.ReturnGeometry, options.OutFields, options.OutputSrid, options.Version,
             isEmpty: true);
 
+        var encodingLimits = options.EncodingLimits ?? new GeoParquetLimits();
         var includeGeometry = options.ReturnGeometry && resource.HasGeometry();
-        return (await WriteArrowParquetAsync(
-            DocumentedSchema(schema, new ArtifactNotes
-            {
-                FileMetadata = options.FileMetadata,
-                Limits = encodingLimits,
-                RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
-            }),
-            writeBatches: null, encodingLimits, cancellationToken).ConfigureAwait(false), ContentType);
+        var documented = DocumentedSchema(schema, new ArtifactNotes
+        {
+            FileMetadata = options.FileMetadata,
+            Limits = encodingLimits,
+            RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
+        });
+        return (await WriteResponseParquetAsync(new ResponseParquet(documented, encodingLimits), cancellationToken)
+            .ConfigureAwait(false), ContentType);
     }
 
     private static Schema WithTextObjectId(Schema schema, string objectIdFieldName)

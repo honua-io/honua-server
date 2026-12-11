@@ -107,40 +107,39 @@ public sealed class GeoParquetNestedAttributeReaderTests
         await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*duplicate keys*");
     }
 
-    [UnitTheory]
-    [InlineData(32, true)]
-    [InlineData(33, false)]
-    public async Task ReadRowGroupAsync_NestedStructDepth_AllowsThirtyTwoLevels(int structCount, bool accepted)
+    [UnitTest]
+    public async Task ReadRowGroupAsync_ThirtyTwoNestedStructs_AreRead()
     {
-        var leaf = new DataField<int>("leaf", false);
-        Parquet.Schema.Field field = leaf;
-        for (var level = structCount - 1; level >= 0; level--)
-        {
-            field = new StructField(level == 0 ? "value" : $"level{level}", field);
-        }
-        await using var stream = await WriteParquetNetAsync(
-            new ParquetSchema(field),
-            new ParquetDataColumn(leaf, new[] { 7 }, definitionLevels: [structCount], repetitionLevels: null));
+        await using var stream = await NestedStructsAsync(32);
+
+        var values = await ReadValuesAsync(stream);
+
+        values.Should().ContainSingle().Which.Should().EndWith("{\"leaf\":7}" + new string('}', 31));
+    }
+
+    [UnitTest]
+    public async Task ReadRowGroupAsync_ThirtyThreeNestedStructs_AreRefused()
+    {
+        await using var stream = await NestedStructsAsync(33);
 
         var act = () => ReadValuesAsync(stream);
 
-        if (accepted)
-        {
-            (await act()).Should().ContainSingle().Which.Should().EndWith("{\"leaf\":7}" + new string('}', structCount - 1));
-        }
-        else
-        {
-            await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*depth of 32*");
-        }
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*depth of 32*");
     }
 
     [UnitTheory]
-    [InlineData(TimeUnit.Millisecond, 1_700_000_000_123L, "2023-11-14T22:13:20.123000000", "1969-12-31T23:59:59.999000000")]
-    [InlineData(TimeUnit.Microsecond, 1_700_000_000_123_456L, "2023-11-14T22:13:20.123456000", "1969-12-31T23:59:59.999999000")]
-    [InlineData(TimeUnit.Nanosecond, 1_700_000_000_123_456_789L, "2023-11-14T22:13:20.123456789", "1969-12-31T23:59:59.999999999")]
+    [InlineData(TimeUnit.Millisecond, 1_700_000_000_123L, "2023-11-14T22:13:20.123000000")]
+    [InlineData(TimeUnit.Microsecond, 1_700_000_000_123_456L, "2023-11-14T22:13:20.123456000")]
+    [InlineData(TimeUnit.Nanosecond, 1_700_000_000_123_456_789L, "2023-11-14T22:13:20.123456789")]
     public async Task ReadRowGroupAsync_Timestamps_KeepUnitPrecisionAndMarkUtcAdjustedValues(
-        TimeUnit unit, long value, string expected, string expectedBeforeEpoch)
+        TimeUnit unit, long value, string expected)
     {
+        var expectedBeforeEpoch = unit switch
+        {
+            TimeUnit.Millisecond => "1969-12-31T23:59:59.999000000",
+            TimeUnit.Microsecond => "1969-12-31T23:59:59.999999000",
+            _ => "1969-12-31T23:59:59.999999999",
+        };
         foreach (var (timezone, suffix) in new[] { ("UTC", "Z"), ("Pacific/Honolulu", "Z"), (string.Empty, string.Empty) })
         {
             var type = new TimestampType(unit, timezone);
@@ -230,6 +229,20 @@ public sealed class GeoParquetNestedAttributeReaderTests
         var act = () => ReadValuesAsync(stream, new ImportLimits { MaxMemoryBytes = 1 });
 
         await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*ImportLimits.MaxMemoryBytes*");
+    }
+
+    private static Task<MemoryStream> NestedStructsAsync(int structCount)
+    {
+        var leaf = new DataField<int>("leaf", false);
+        Parquet.Schema.Field field = leaf;
+        for (var level = structCount - 1; level >= 0; level--)
+        {
+            field = new StructField(level == 0 ? "value" : $"level{level}", field);
+        }
+
+        return WriteParquetNetAsync(
+            new ParquetSchema(field),
+            new ParquetDataColumn(leaf, new[] { 7 }, definitionLevels: [structCount], repetitionLevels: null));
     }
 
     private static async Task<string?[]> ReadValuesAsync(Stream stream, ImportLimits? limits = null)

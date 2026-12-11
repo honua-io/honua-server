@@ -27,40 +27,9 @@ internal static class ArrowParquetFileReader
         for (var rowGroup = 0; rowGroup < reader.RowGroupCount; rowGroup++)
         {
             using var rowGroupReader = reader.OpenRowGroupReader(rowGroup);
-            var rows = checked((int)rowGroupReader.RowCount);
-            var arrays = new IArrowArray[schema.FieldsList.Count];
-            var leafIndex = 0;
-            try
-            {
-                for (var i = 0; i < arrays.Length; i++)
-                {
-                    var field = schema.FieldsList[i];
-                    if (field.DataType is StructType structType)
-                    {
-                        arrays[i] = await ReadStructAsync(rowGroupReader, dataFields, leafIndex, field, structType, rows, cancellationToken)
-                            .ConfigureAwait(false);
-                        leafIndex += structType.Fields.Count;
-                    }
-                    else
-                    {
-                        var leaf = ArrowParquetTypes.LeafFor(field);
-                        var column = await rowGroupReader.ReadColumnAsync(dataFields[leafIndex++], cancellationToken).ConfigureAwait(false);
-                        leaf.AppendParquet(column.Data);
-                        arrays[i] = leaf.BuildArrow();
-                    }
-                }
-            }
-            catch
-            {
-                foreach (var built in arrays)
-                {
-                    built?.Dispose();
-                }
-
-                throw;
-            }
-
-            using var batch = new RecordBatch(schema, arrays, rows);
+            var columns = new RowGroupColumns(rowGroupReader, dataFields);
+            var arrays = await columns.ReadAllAsync(schema, cancellationToken).ConfigureAwait(false);
+            using var batch = new RecordBatch(schema, arrays, columns.Rows);
             await handleBatch(batch).ConfigureAwait(false);
         }
     }
@@ -76,35 +45,76 @@ internal static class ArrowParquetFileReader
         return reader.Schema;
     }
 
-    private static async Task<IArrowArray> ReadStructAsync(
-        ParquetRowGroupReader rowGroupReader,
-        Parquet.Schema.DataField[] dataFields,
-        int firstLeaf,
-        ArrowField field,
-        StructType type,
-        int rows,
-        CancellationToken cancellationToken)
+    // Reads one row group's leaf columns in schema order; a struct field spans one leaf per child.
+    private sealed class RowGroupColumns(ParquetRowGroupReader rowGroupReader, Parquet.Schema.DataField[] dataFields)
     {
-        var children = new IArrowArray[type.Fields.Count];
-        int[]? definitionLevels = null;
-        for (var child = 0; child < children.Length; child++)
+        private int _nextLeaf;
+
+        public int Rows { get; } = checked((int)rowGroupReader.RowCount);
+
+        public async Task<IArrowArray[]> ReadAllAsync(ArrowSchema schema, CancellationToken cancellationToken)
         {
-            var leaf = ArrowParquetTypes.LeafFor(type.Fields[child]);
-            DataColumn column = await rowGroupReader.ReadColumnAsync(dataFields[firstLeaf + child], cancellationToken).ConfigureAwait(false);
+            var arrays = new IArrowArray[schema.FieldsList.Count];
+            try
+            {
+                for (var i = 0; i < arrays.Length; i++)
+                {
+                    arrays[i] = await ReadFieldAsync(schema.FieldsList[i], cancellationToken).ConfigureAwait(false);
+                }
+
+                return arrays;
+            }
+            catch
+            {
+                foreach (var built in arrays)
+                {
+                    built?.Dispose();
+                }
+
+                throw;
+            }
+        }
+
+        private async Task<IArrowArray> ReadFieldAsync(ArrowField field, CancellationToken cancellationToken)
+        {
+            if (field.DataType is StructType structType)
+            {
+                return await ReadStructAsync(field, structType, cancellationToken).ConfigureAwait(false);
+            }
+
+            return (await ReadLeafAsync(field, cancellationToken).ConfigureAwait(false)).Array;
+        }
+
+        private async Task<(IArrowArray Array, int[]? DefinitionLevels)> ReadLeafAsync(
+            ArrowField field, CancellationToken cancellationToken)
+        {
+            var leaf = ArrowParquetTypes.LeafFor(field);
+            DataColumn column = await rowGroupReader.ReadColumnAsync(dataFields[_nextLeaf++], cancellationToken).ConfigureAwait(false);
             leaf.AppendParquet(column.Data);
-            children[child] = leaf.BuildArrow();
-            definitionLevels ??= column.DefinitionLevels;
+            return (leaf.BuildArrow(), column.DefinitionLevels);
         }
 
-        var validity = new ArrowBuffer.BitmapBuilder();
-        var nullCount = 0;
-        for (var row = 0; row < rows; row++)
+        private async Task<IArrowArray> ReadStructAsync(ArrowField field, StructType type, CancellationToken cancellationToken)
         {
-            var present = !field.IsNullable || definitionLevels is null || definitionLevels[row] > 0;
-            validity.Append(present);
-            nullCount += present ? 0 : 1;
-        }
+            var children = new IArrowArray[type.Fields.Count];
+            int[]? definitionLevels = null;
+            for (var child = 0; child < children.Length; child++)
+            {
+                var (array, levels) = await ReadLeafAsync(type.Fields[child], cancellationToken).ConfigureAwait(false);
+                children[child] = array;
+                definitionLevels ??= levels;
+            }
 
-        return new StructArray(type, rows, children, validity.Build(), nullCount);
+            var validity = new ArrowBuffer.BitmapBuilder();
+            var nullCount = 0;
+            for (var row = 0; row < Rows; row++)
+            {
+                var present = !field.IsNullable || definitionLevels is null || definitionLevels[row] > 0;
+                validity.Append(present);
+                nullCount += present ? 0 : 1;
+            }
+
+            return new StructArray(type, Rows, children, validity.Build(), nullCount);
+        }
     }
 }

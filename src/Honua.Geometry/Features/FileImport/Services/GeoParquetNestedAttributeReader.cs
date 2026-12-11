@@ -28,18 +28,19 @@ internal static class GeoParquetNestedAttributeReader
         using var annotated = await OpenAsync(annotatedStream, cancellationToken);
         using var physical = await OpenAsync(physicalStream, cancellationToken);
         using var rows = physical.OpenRowGroupReader(rowGroup);
-        var budget = new MemoryBudget(limits.MaxMemoryBytes);
+        var rowGroupRead = new RowGroupRead(rows, new MemoryBudget(limits.MaxMemoryBytes));
         foreach (var name in names)
         {
             var column = GeoParquetNestedColumn.Build(TopLevelField(physical.Schema, name), TopLevelField(annotated.Schema, name));
-            result.Add(name, await ReadColumnAsync(column, rows, budget, cancellationToken));
+            result.Add(name, await ReadColumnAsync(column, rowGroupRead, cancellationToken));
         }
         return result;
     }
 
     private static async Task<List<JsonElement?>> ReadColumnAsync(
-        GeoParquetNestedColumn column, ParquetRowGroupReader rows, MemoryBudget budget, CancellationToken cancellationToken)
+        GeoParquetNestedColumn column, RowGroupRead rowGroupRead, CancellationToken cancellationToken)
     {
+        var (rows, budget) = rowGroupRead;
         var leaves = column.Leaves().ToArray();
         long columnBytes = 0;
         foreach (var leaf in leaves)
@@ -78,6 +79,8 @@ internal static class GeoParquetNestedAttributeReader
 
     private static Task<ParquetReader> OpenAsync(Stream parquet, CancellationToken cancellationToken)
         => ParquetReader.CreateAsync(parquet, CalendarDates, leaveStreamOpen: true, cancellationToken: cancellationToken);
+
+    private sealed record RowGroupRead(ParquetRowGroupReader Rows, MemoryBudget Budget);
 
     // Retained JSON is counted at four times its UTF-8 size for the JsonDocument that holds it.
     private sealed class MemoryBudget(long maxMemoryBytes)

@@ -22,7 +22,7 @@ public sealed class GeoParquetScratchFullTests
         using var spool = new FullAfterStream(capacityBytes: 4 * 1024);
         var schema = new Schema.Builder().Field(field => field.Name("payload").DataType(StringType.Default)).Build();
 
-        var act = () => GeoParquetFeatureWriter.WriteArrowParquetAsync(schema, async writer =>
+        var act = () => GeoParquetFeatureWriter.WriteArrowParquetAsync(new GeoParquetFeatureWriter.ArrowParquetBatches(schema, async writer =>
         {
             var values = new StringArray.Builder();
             for (var row = 0; row < 64; row++)
@@ -32,7 +32,7 @@ public sealed class GeoParquetScratchFullTests
 
             using var batch = new RecordBatch(schema, [values.Build()], 64);
             await writer.WriteRecordBatchAsync(batch, 64, CancellationToken.None);
-        }, new GeoParquetFeatureWriter.BoundedParquetStream(int.MaxValue, spool), CancellationToken.None);
+        }), new GeoParquetFeatureWriter.BoundedParquetStream(int.MaxValue, spool), CancellationToken.None);
 
         var refusal = (await act.Should().ThrowAsync<ServiceUnavailableException>()).Which;
         refusal.RetryAfterSeconds.Should().Be(GeoParquetFeatureWriter.ScratchFullRetryAfterSeconds);
@@ -46,7 +46,7 @@ public sealed class GeoParquetScratchFullTests
         using var spool = new FullAfterStream(capacityBytes: 1024 * 1024);
         var schema = new Schema.Builder().Field(field => field.Name("payload").DataType(StringType.Default)).Build();
 
-        var act = () => GeoParquetFeatureWriter.WriteArrowParquetAsync(schema, writeBatches: null,
+        var act = () => GeoParquetFeatureWriter.WriteArrowParquetAsync(new GeoParquetFeatureWriter.ArrowParquetBatches(schema, null),
             new GeoParquetFeatureWriter.BoundedParquetStream(maxBytes: 8, spool), CancellationToken.None);
 
         await act.Should().ThrowAsync<GeoParquetLimitExceededException>();

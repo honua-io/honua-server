@@ -235,9 +235,6 @@ public static partial class GeoParquetFeatureWriter
             }
         }
 
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-            => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
         public override void WriteByte(byte value)
         {
             Reserve(Position + 1);

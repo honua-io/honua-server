@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Tests.ParquetUnitSupport;
 using NetTopologySuite.Geometries;
@@ -54,8 +55,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
         var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Empty(), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: false, returnM: false, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Empty(), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
 
         var geo = ExtractGeoMetadata(payload);
         AssertValidGeoParquetMetadata(geo);
@@ -77,8 +78,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
         var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: true, returnM: false, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true });
 
         var geo = ExtractGeoMetadata(payload);
         AssertValidGeoParquetMetadata(geo);
@@ -137,8 +138,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
         var act = () => GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: true, returnM: true, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true, ReturnM = true });
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*GeoParquet*returnM=true*XY and XYZ*");
@@ -156,8 +157,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
 
         // returnZ=true, returnM=false: Z retained, M dropped.
         var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: true, returnM: false, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true });
 
         var point = (Point)await ReadFirstGeometryAsync(payload);
         point.Coordinate.Z.Should().Be(3.0);
@@ -193,8 +194,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
         var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: false, returnM: false, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
 
         using var stream = new MemoryStream(payload);
         using var reader = ArrowParquetTestReader.Open(stream);
@@ -229,8 +230,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
             }.ToImmutableDictionary());
 
         var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: false, returnM: false, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
 
         using var stream = new MemoryStream(payload);
         using var reader = ArrowParquetTestReader.Open(stream);
@@ -256,8 +257,8 @@ public sealed class GeoParquetSdkInteropConformanceTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
         var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: outputSrid, returnZ: false, returnM: false, new GeometryLimits());
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = outputSrid });
         return payload;
     }
 
