@@ -115,6 +115,10 @@ internal static partial class VectorTileExecution
 
     // Renders each layer through its own provider and packs the results into one tile under each layer's name. Any
     // refused query or oversized layer refuses the whole tile; layers with no features in the tile are left out.
+    // A composed tile runs one query per layer; the cap bounds that fan-out and the parallelism bounds its connection use.
+    internal const int MaxComposedLayers = 32;
+    private const int ComposedLayerParallelism = 4;
+
     internal static async Task<IResult> ExecuteComposedAsync(
         HttpContext context,
         IReadOnlyList<ComposedTileLayer> layers,
@@ -133,42 +137,87 @@ internal static partial class VectorTileExecution
                 context, "Invalid query parameters", ["The request references a field that is not available."]);
         }
 
-        var rendered = new List<NamedMvtTile>(layers.Count);
-        long encodedBytes = 0;
-        foreach (var layer in layers)
+        if (layers.Count > MaxComposedLayers)
         {
-            byte[]? tileData;
-            try
-            {
-                tileData = await layer.Provider.GetMvtTileAsync(
-                    layer.StorageLayerId,
-                    tileCol,
-                    tileRow,
-                    zoomLevel,
-                    layer.Query.Value,
-                    tileOptions,
-                    tileLimits,
-                    gridGeometry: null,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            catch (TileSizeLimitExceededException ex)
-            {
-                return RefuseOversizedTile(
-                    context, null, layer.StorageLayerId, tileCol, tileRow, zoomLevel, ex.EncodedBytes, tileLimits.MaxTileSize);
-            }
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                "Too many tile layers",
+                [$"A vector tile composes at most {MaxComposedLayers} layers; this service has {layers.Count}."]);
+        }
 
-            if (tileData is { Length: > 0 })
+        var tiles = new byte[]?[layers.Count];
+        long encodedBytes = 0;
+        var oversizedLayer = -1;
+        long oversizedBytes = 0;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        void RecordOversized(int index, long bytes)
+        {
+            if (Interlocked.CompareExchange(ref oversizedLayer, index, -1) == -1)
             {
-                encodedBytes += tileData.LongLength;
-                rendered.Add(new NamedMvtTile(layer.Name, tileData));
+                oversizedBytes = bytes;
+                budget.Cancel();
             }
         }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (encodedBytes > tileLimits.MaxTileSize)
+        try
+        {
+            await Parallel.ForEachAsync(
+                Enumerable.Range(0, layers.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = ComposedLayerParallelism, CancellationToken = budget.Token },
+                async (index, token) =>
+                {
+                    var layer = layers[index];
+                    byte[]? tileData;
+                    try
+                    {
+                        tileData = await layer.Provider.GetMvtTileAsync(
+                            layer.StorageLayerId,
+                            tileCol,
+                            tileRow,
+                            zoomLevel,
+                            layer.Query.Value,
+                            tileOptions,
+                            tileLimits,
+                            gridGeometry: null,
+                            token).ConfigureAwait(false);
+                    }
+                    catch (TileSizeLimitExceededException ex)
+                    {
+                        RecordOversized(index, ex.EncodedBytes);
+                        return;
+                    }
+
+                    if (tileData is not { Length: > 0 })
+                    {
+                        return;
+                    }
+
+                    tiles[index] = tileData;
+                    var total = Interlocked.Add(ref encodedBytes, tileData.LongLength);
+                    if (total > tileLimits.MaxTileSize)
+                    {
+                        RecordOversized(index, total);
+                    }
+                }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (oversizedLayer >= 0 && !cancellationToken.IsCancellationRequested)
+        {
+            // The budget was spent; the remaining layers were cancelled rather than rendered.
+        }
+
+        if (oversizedLayer >= 0)
         {
             return RefuseOversizedTile(
-                context, null, layers[0].StorageLayerId, tileCol, tileRow, zoomLevel, encodedBytes, tileLimits.MaxTileSize);
+                context, null, layers[oversizedLayer].StorageLayerId, tileCol, tileRow, zoomLevel, oversizedBytes, tileLimits.MaxTileSize);
+        }
+
+        var rendered = new List<NamedMvtTile>(layers.Count);
+        for (var index = 0; index < layers.Count; index++)
+        {
+            if (tiles[index] is { } tile)
+            {
+                rendered.Add(new NamedMvtTile(layers[index].Name, tile));
+            }
         }
 
         UseTilesetLifetime(context, tileOptions, serviceId, layerId: "*", layers[0].StorageLayerId);

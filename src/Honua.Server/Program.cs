@@ -1534,6 +1534,7 @@ app.UseHonuaClientCertificateAuthentication();
 
 // Authenticate the default scheme before hydrating additional credential types.
 app.UseAuthentication();
+app.UsePresentedApiKeyCheck();
 
 // Bridge ArcGIS-style portal tokens (?token=, form POST token, X-Esri-Authorization,
 // Authorization: Bearer)

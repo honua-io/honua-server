@@ -25,6 +25,50 @@ public static class ApiKeyAuthenticationFailure
     }
 
     /// <summary>
+    /// Judges a presented API key when the default scheme judged a bearer instead and did not authenticate the
+    /// request, so a rejected key cannot ride on a bearer that failed or was skipped. A key is never used to
+    /// rescue a failed bearer; only its rejection is recorded.
+    /// </summary>
+    /// <param name="app">The application pipeline.</param>
+    /// <returns>The same pipeline.</returns>
+    public static IApplicationBuilder UsePresentedApiKeyCheck(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        return app.Use(async (context, next) =>
+        {
+            if (context.User.Identity?.IsAuthenticated != true &&
+                !HasFailure(context) &&
+                !ScopedJobAuthentication.HasCandidate(context) &&
+                HasPresentedApiKey(context.Request))
+            {
+                // The API-key handler records its own rejection; its result is otherwise discarded.
+                await context.AuthenticateAsync(AuthenticationExtensions.ApiKeyScheme).ConfigureAwait(false);
+            }
+
+            await next().ConfigureAwait(false);
+        });
+    }
+
+    internal static bool HasPresentedApiKey(HttpRequest request)
+    {
+        var apiKeyValues = request.Headers[AuthenticationChallenge.ApiKeyHeader];
+        if (apiKeyValues.Count > 1 || !string.IsNullOrWhiteSpace(apiKeyValues.FirstOrDefault()))
+        {
+            return true;
+        }
+
+        foreach (var value in request.Headers.Authorization)
+        {
+            if (value is not null && value.TrimStart().StartsWith("ApiKey ", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Ends a request whose presented API key was rejected with the API-key scheme's challenge (401, or 429
     /// while the source is refused), or a gRPC <c>UNAUTHENTICATED</c> status for gRPC calls.
     /// </summary>

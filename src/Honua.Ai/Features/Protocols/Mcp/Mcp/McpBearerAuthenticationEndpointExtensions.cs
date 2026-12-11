@@ -9,12 +9,14 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Builder;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace Honua.Ai.Protocols.Mcp;
 
 internal static class McpBearerAuthenticationEndpointExtensions
 {
     private const string BearerPrefix = "Bearer ";
+    private const long MaxRequestIdProbeBytes = 64 * 1024;
     private static readonly object AuthenticationFailureKey = new();
     private static readonly object ValidatedPrincipalKey = new();
 
@@ -85,7 +87,8 @@ internal static class McpBearerAuthenticationEndpointExtensions
 
             httpContext.Response.StatusCode = StatusCodes.Status401Unauthorized;
             McpProtectedResourceMetadataEndpointExtensions.StampChallengeOnUnauthorized(httpContext);
-            await BuildInvalidTokenResult().ExecuteAsync(httpContext).ConfigureAwait(false);
+            var requestId = await ReadRequestIdAsync(httpContext).ConfigureAwait(false);
+            await BuildUnauthorizedResult(McpErrorMapper.InvalidToken(), requestId).ExecuteAsync(httpContext).ConfigureAwait(false);
         });
     }
 
@@ -260,11 +263,36 @@ internal static class McpBearerAuthenticationEndpointExtensions
 
     internal static IResult BuildAuthenticationRequiredResult() => BuildUnauthorizedResult(McpErrorMapper.Unauthenticated());
 
-    private static IResult BuildUnauthorizedResult(McpJsonRpcError error)
+    // The client's pending JSON-RPC request resolves only when its id is echoed; a batch, oversized or unreadable body answers with a null id.
+    private static async ValueTask<JsonElement> ReadRequestIdAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!HttpMethods.IsPost(request.Method) ||
+            request.ContentLength is null or 0 or > MaxRequestIdProbeBytes)
+        {
+            return McpEndpointExtensions.JsonNullId;
+        }
+
+        try
+        {
+            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: context.RequestAborted)
+                .ConfigureAwait(false);
+            return McpEndpointExtensions.ResponseIdForEarlyError(document.RootElement).Clone();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or BadHttpRequestException)
+        {
+            return McpEndpointExtensions.JsonNullId;
+        }
+    }
+
+    private static IResult BuildUnauthorizedResult(McpJsonRpcError error) =>
+        BuildUnauthorizedResult(error, McpEndpointExtensions.JsonNullId);
+
+    private static IResult BuildUnauthorizedResult(McpJsonRpcError error, JsonElement requestId)
     {
         var response = new McpJsonRpcResponse
         {
-            Id = McpEndpointExtensions.JsonNullId,
+            Id = requestId,
             Error = error
         };
 

@@ -23,6 +23,7 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
 {
     private const string OgcConformance = "/ogc/features/conformance";
     private const string GeoServicesCatalog = "/rest/services?f=json";
+    private const string OgcWmsCapabilities = "/ogc/services/test/wms?SERVICE=WMS&REQUEST=GetCapabilities";
     private const string GrpcMethod = "/geospatial.v1.SpecService/PlanSpec";
     private const string UnknownManagedKey = "hnua_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
@@ -35,7 +36,15 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
             .ConfigureWebHost(builder => builder
                 .UseSetting("HONUA_DEV_AUTH", "false")
                 .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false")
-                .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword));
+                .UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword)
+                .UseSetting("Oidc:Enabled", "true")
+                .UseSetting("Oidc:RequireHttps", "true")
+                .UseSetting("Oidc:TokenValidation:SymmetricSigningKey", "invalid-key-rejection-signing-key-at-least-32-chars")
+                .UseSetting("Oidc:Generic:Enabled", "true")
+                .UseSetting("Oidc:Generic:Authority", "https://idp.example.com")
+                .UseSetting("Oidc:Generic:ClientId", "invalid-key-rejection-client")
+                .UseSetting("Authentication:OperatorBearer:Enabled", "true")
+                .UseSetting("Authentication:OperatorBearer:SigningKey", "invalid-key-rejection-operator-key-at-least-32-bytes"));
 
         public Task InitializeAsync() => Fixture.InitializeAsync();
 
@@ -132,6 +141,121 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
 
         response.Headers.GetValues("grpc-status").Single().Should().Be("16");
     }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    [Endpoint("GET /healthz/live")]
+    public async Task RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped()
+    {
+        var revokedKey = await IssueRevokedKeyAsync();
+        using var client = _fixture.CreateClient();
+        // An unsigned token naming the operator issuer, and plain junk for the external provider.
+        var operatorLookalike = $"{Base64Url("""{"alg":"HS256","typ":"JWT"}""")}.{Base64Url("""{"iss":"honua-operator-bearer","aud":"honua-admin-api"}""")}.c2ln";
+
+        foreach (var path in new[] { OgcConformance, OgcWmsCapabilities, "/healthz/live" })
+        {
+            foreach (var bearer in new[] { "junk", operatorLookalike })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, path);
+                request.Headers.Add("X-API-Key", revokedKey);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+
+                using var response = await client.SendAsync(request);
+
+                response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path} with a {bearer.Length}-character bearer");
+            }
+
+            using var bothInAuthorization = new HttpRequestMessage(HttpMethod.Get, path);
+            bothInAuthorization.Headers.TryAddWithoutValidation("Authorization", new[] { "Bearer junk", "ApiKey " + revokedKey })
+                .Should().BeTrue();
+            using var bothResponse = await client.SendAsync(bothInAuthorization);
+            bothResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path} with the key in a second Authorization value");
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task RepeatedApiKeyHeader_IsRefusedWhicheverValueComesFirst()
+    {
+        var revokedKey = await IssueRevokedKeyAsync();
+        var validKey = await IssueKeyAsync(restrictions: null);
+        using var client = _fixture.CreateClient();
+
+        using var valid = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
+        valid.Headers.Add("X-API-Key", validKey);
+        using var validResponse = await client.SendAsync(valid);
+        validResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        foreach (var values in new[] { new[] { "", revokedKey }, new[] { validKey, revokedKey } })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
+            request.Headers.TryAddWithoutValidation("X-API-Key", values).Should().BeTrue();
+
+            using var response = await client.SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task TokenQueryParameter_KeyLikeOrConflictingValues_AreRefusedNotAnonymous()
+    {
+        var revokedKey = await IssueRevokedKeyAsync();
+        using var client = _fixture.CreateClient();
+        var queries = new[]
+        {
+            $"?token={Uri.EscapeDataString(revokedKey.ToUpperInvariant())}",
+            $"?token={Uri.EscapeDataString(" " + revokedKey)}",
+            $"?token={Uri.EscapeDataString(revokedKey)}&token=another-value",
+        };
+
+        foreach (var query in queries)
+        {
+            using var response = await client.GetAsync(OgcConformance + query);
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, query.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task RestrictedKeyOrMissingSetup_AnswerLikeAnUnknownKey()
+    {
+        // The in-process client has no address, so an IP-restricted key is refused for this request.
+        var restrictedKey = await IssueKeyAsync(new AdminApiKeyRestrictions(AllowedReferrers: null, AllowedIpRanges: ["192.0.2.0/24"]));
+        using var client = _fixture.CreateClient();
+
+        var bodies = new List<string>();
+        foreach (var key in new[] { restrictedKey, UnknownManagedKey })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
+            request.Headers.Add("X-API-Key", key);
+            using var response = await client.SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+            var body = await response.Content.ReadAsStringAsync();
+            body.Should().NotContainAny("origin", "network", "not configured");
+            bodies.Add(Normalize(body));
+        }
+
+        bodies.Distinct().Should().ContainSingle("a refused restricted key must not confirm that the key exists");
+    }
+
+    private async Task<string> IssueKeyAsync(AdminApiKeyRestrictions? restrictions)
+    {
+        var store = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var issued = await store.CreateAsync(
+            "active-key-test",
+            ["admin:*"],
+            expiresAt: null,
+            createdBy: "test-operator",
+            restrictions,
+            CancellationToken.None);
+        return issued.Key;
+    }
+
+    private static string Base64Url(string json)
+        => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     private async Task<string> IssueRevokedKeyAsync()
     {

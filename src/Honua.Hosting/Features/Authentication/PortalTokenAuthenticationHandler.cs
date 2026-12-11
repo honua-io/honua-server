@@ -33,6 +33,8 @@ internal sealed class PortalTokenAuthenticationHandler(
         var (token, hasConflictingValues, fromQuery) = await ExtractTokenAsync().ConfigureAwait(false);
         if (hasConflictingValues)
         {
+            // Two different values leave no single credential to judge; one of them may be a refused key.
+            ApiKeyAuthenticationFailure.Mark(Context);
             return AuthenticateResult.Fail("Conflicting portal token values were supplied.");
         }
 

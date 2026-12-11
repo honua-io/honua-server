@@ -941,7 +941,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
     [IntegrationTest]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task Post_ToolCallAfterSessionApiKeyIsRevoked_Returns401()
+    public async Task Post_ToolCallAfterSessionApiKeyIsRevoked_Returns401EchoingRequestId()
     {
         var keyStore = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var issued = await keyStore.CreateAsync(
@@ -965,7 +965,8 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
             apiKey: issued.Key);
         using var response = await _client.SendAsync(toolCall);
 
-        await AssertRejectedApiKeyAsync(response);
+        var (_, requestId) = await AssertRejectedApiKeyAsync(response);
+        requestId.Should().Be("revoked-key-call", "a JSON-RPC authentication error must resolve the client's pending request");
     }
 
     [IntegrationTest]
@@ -992,15 +993,15 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
         using var malformed = await _client.SendAsync(malformedRequest);
         using var anonymous = await _client.SendAsync(anonymousRequest);
 
-        var revokedMessage = await AssertRejectedApiKeyAsync(revoked);
-        var unknownMessage = await AssertRejectedApiKeyAsync(unknown);
-        var malformedMessage = await AssertRejectedApiKeyAsync(malformed);
+        var (revokedMessage, _) = await AssertRejectedApiKeyAsync(revoked);
+        var (unknownMessage, _) = await AssertRejectedApiKeyAsync(unknown);
+        var (malformedMessage, _) = await AssertRejectedApiKeyAsync(malformed);
         unknownMessage.Should().Be(revokedMessage, "the answer must not reveal whether a key ever existed");
         malformedMessage.Should().Be(revokedMessage);
         anonymous.StatusCode.Should().Be(HttpStatusCode.OK, "a request with no credential keeps anonymous discovery");
     }
 
-    private static async Task<string> AssertRejectedApiKeyAsync(HttpResponseMessage response)
+    private static async Task<(string Message, string? RequestId)> AssertRejectedApiKeyAsync(HttpResponseMessage response)
     {
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         response.Headers.WwwAuthenticate.Should().NotBeEmpty();
@@ -1009,7 +1010,8 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
         var error = document.RootElement.GetProperty("error");
         error.GetProperty("data").GetProperty("code").GetString().Should().Be("unauthenticated");
         error.GetProperty("data").GetProperty("requiresReauthentication").GetBoolean().Should().BeTrue();
-        return error.GetProperty("message").GetString()!;
+        var id = document.RootElement.GetProperty("id");
+        return (error.GetProperty("message").GetString()!, id.ValueKind == JsonValueKind.Null ? null : id.ToString());
     }
 
     // ---- Session matrix: GET/SSE and DELETE cells -----------------------
