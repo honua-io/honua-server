@@ -11,6 +11,9 @@ namespace Honua.Server.Tests.Features.ProtocolParity;
 public sealed class McpQuerySurface : IParitySurface
 {
     private const int FullPrecision = -1;
+    private const int JsonRpcInvalidParams = -32602;
+    private const int BadRequest = 400;
+    private const int InternalError = 500;
 
     public string Name => "mcp";
 
@@ -37,19 +40,20 @@ public sealed class McpQuerySurface : IParitySurface
 
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
-        if (root.TryGetProperty("error", out _))
+        if (root.TryGetProperty("error", out var error))
         {
-            return ParityHttp.Refused(http, 400);
+            var invalidParams = error.TryGetProperty("code", out var code) && code.GetInt32() == JsonRpcInvalidParams;
+            return ParityHttp.Refused(http, invalidParams ? BadRequest : InternalError);
         }
 
         var result = root.GetProperty("result");
         if (result.TryGetProperty("isError", out var isError) && isError.GetBoolean())
         {
-            return ParityHttp.Refused(http, 400);
+            return ParityHttp.Refused(http, NamesLimit(result) ? BadRequest : InternalError);
         }
 
         var features = result.GetProperty("structuredContent").GetProperty("features").EnumerateArray()
-            .Select(feature => ParityGeoJson.Feature(layer.Layer, feature, ParityNormalizer.Wgs84))
+            .Select(feature => ParityGeoJson.Feature(layer.Layer, feature, new(ParityNormalizer.Wgs84, IdPrefix: null)))
             .ToArray();
         return ParityOutcome.Answered(description, body, features);
     }
@@ -87,6 +91,10 @@ public sealed class McpQuerySurface : IParitySurface
 
         return arguments;
     }
+
+    // A tool error counts as the parameter refusal only when it names the malformed argument.
+    private static bool NamesLimit(JsonElement result)
+        => result.GetRawText().Contains("limit", StringComparison.OrdinalIgnoreCase);
 
     private static double[] Corners(ParityBbox bbox) => [bbox.Min.X, bbox.Min.Y, bbox.Max.X, bbox.Max.Y];
 }

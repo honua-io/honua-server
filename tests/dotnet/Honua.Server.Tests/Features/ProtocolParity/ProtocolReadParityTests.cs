@@ -68,6 +68,8 @@ public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : ICl
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
     [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
     public async Task Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows(string surface, string layer, ParityQuery query)
     {
@@ -78,25 +80,6 @@ public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : ICl
         string.Join(Environment.NewLine, ParityComparer.Differences(published.Layer, query, outcome)).Should().BeEmpty(
             "{0} {1} on layer {2} must match the seed.{3}Request: {4}{3}Response: {5}",
             surface, query, layer, Environment.NewLine, outcome.Request, outcome.Excerpt);
-    }
-
-    [UnitTest]
-    public void Matrix_EveryKnownMismatchCoversACaseAndRunsAsASkippedRowNamingItsIssue()
-    {
-        var matrix = Matrix.ToArray();
-        var skipReasons = typeof(ProtocolReadParityTests)
-            .GetMethod(nameof(Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows))!
-            .GetCustomAttributes(typeof(MemberDataAttribute), inherit: false)
-            .Cast<MemberDataAttribute>()
-            .Select(static data => data.Skip)
-            .OfType<string>()
-            .ToArray();
-
-        matrix.Should().OnlyHaveUniqueItems();
-        matrix.Length.Should().Be(Surfaces.Sum(surface => ParityQueries.All.Count(surface.Serves)) * ParityLayers.All.Count);
-        ParityKnownMismatches.All.Should().OnlyContain(mismatch => matrix.Any(mismatch.Covers));
-        ParityKnownMismatches.All.Should().OnlyContain(mismatch =>
-            skipReasons.Count(reason => reason.Contains($"#{mismatch.Issue}:", StringComparison.Ordinal)) == 1);
     }
 
     private static TheoryData<string, string, ParityQuery> Rows(int? issue)

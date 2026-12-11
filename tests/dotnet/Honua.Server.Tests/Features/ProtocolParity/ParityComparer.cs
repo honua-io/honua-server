@@ -11,6 +11,7 @@ public static class ParityComparer
     private const double PlanarTolerance = 1e-5;
     private const double ElevationTolerance = 1e-3;
     private const int MaxReportedBodyLength = 400;
+    private const int BadRequest = 400;
 
     public static IReadOnlyList<string> Differences(ParityLayer layer, ParityQuery query, ParityOutcome outcome)
         => query.ExpectsError() ? RefusalDifferences(outcome) : AnswerDifferences(layer, query, outcome);
@@ -23,9 +24,9 @@ public static class ParityComparer
         }
 
         var differences = new List<string>();
-        if (refusal.Status is < 400 or >= 500)
+        if (refusal.Status != BadRequest)
         {
-            differences.Add($"refused with status {refusal.Status}, not a 4xx client error");
+            differences.Add($"refused with status {refusal.Status}, not 400 for a malformed parameter");
         }
 
         if (string.IsNullOrWhiteSpace(refusal.Body))
@@ -86,30 +87,32 @@ public static class ParityComparer
 
     private static IEnumerable<string> VertexDifferences(ParityLayer layer, ParitySeedFeature seed, CanonicalFeature feature)
     {
-        var expected = Distinct(seed.Vertices);
-        var actual = Distinct(feature.Vertices);
+        var expected = Ordered(seed.Vertices);
+        var actual = Ordered(feature.Vertices);
         if (expected.Count != actual.Count)
         {
-            yield return $"feature {seed.Id} has {actual.Count} distinct vertices {Show(actual)}, expected {expected.Count} {Show(expected)}";
+            yield return $"feature {seed.Id} has {actual.Count} vertices {Show(actual)}, expected {expected.Count} {Show(expected)}";
             yield break;
         }
 
         for (var index = 0; index < expected.Count; index++)
         {
             var (want, got) = (expected[index], actual[index]);
-            if (Math.Abs(want.X - got.X) > PlanarTolerance || Math.Abs(want.Y - got.Y) > PlanarTolerance)
+            if (!(Math.Abs(want.X - got.X) <= PlanarTolerance && Math.Abs(want.Y - got.Y) <= PlanarTolerance))
             {
                 yield return $"feature {seed.Id} vertex {Show(got)} is not at {Show(want)} (EPSG:4326)";
             }
-            else if (layer.HasZ && (got.Z is not { } z || Math.Abs(z - want.Z!.Value) > ElevationTolerance))
+            else if (layer.HasZ && !(got.Z is { } z && Math.Abs(z - want.Z!.Value) <= ElevationTolerance))
             {
                 yield return $"feature {seed.Id} vertex {Show(got)} lost or changed its Z, expected {Show(want)}";
             }
         }
     }
 
-    private static List<ParityVertex> Distinct(IEnumerable<ParityVertex> vertices) => vertices
-        .DistinctBy(static vertex => (Math.Round(vertex.X, 6), Math.Round(vertex.Y, 6)))
+    // Ring orientation and start vertex legitimately differ between wire formats (GeoServices rings run
+    // clockwise, RFC 7946 rings counter-clockwise), so vertices are compared as an ordered multiset: a
+    // dropped closing vertex or an extra vertex still changes the count.
+    private static List<ParityVertex> Ordered(IEnumerable<ParityVertex> vertices) => vertices
         .OrderBy(static vertex => Math.Round(vertex.X, 6))
         .ThenBy(static vertex => Math.Round(vertex.Y, 6))
         .ToList();

@@ -59,7 +59,7 @@ public sealed class WfsSurface(string outputFormat) : IParitySurface
         var response = await ParityHttp.GetAsync(fixture.Client, request);
         return outputFormat == "text/csv"
             ? ParityTextOutcome.Csv(response, layer.Layer, layer.Layer.StorageSrid)
-            : ParityHttp.ReadJson(response, root => ParityGeoJson.Collection(layer.Layer, root));
+            : ParityHttp.ReadJson(response, root => ParityGeoJson.Collection(layer.Layer, root, $"{layer.WfsTypeName.Replace(':', '.')}."));
     }
 
     private static string Parameters(PublishedParityLayer layer, ParityQuery query) => query switch
@@ -86,9 +86,20 @@ public static class ParityTextOutcome
 {
     // WFS and OGC report a refused request as an exception document or problem details, never as CSV.
     public static ParityOutcome Csv(ParityHttpResponse response, ParityLayer layer, int srid)
-        => response.Status >= 400
-            ? ParityHttp.Refused(response, response.Status)
-            : ParityOutcome.Answered(response.Request, response.Body, ParityCsv.Parse(layer, response.Body, srid));
+    {
+        if (response.Status >= 400)
+        {
+            return ParityHttp.Refused(response, response.Status);
+        }
+
+        if (response.Status != 200 || !response.MediaType.Contains("csv", StringComparison.OrdinalIgnoreCase))
+        {
+            var unexpected = $"answered {response.Status} {response.MediaType} instead of CSV: {response.Body}";
+            return ParityOutcome.Refused(response.Request, new(response.Status, unexpected, response.CorrelationId) { IsStructured = false });
+        }
+
+        return ParityOutcome.Answered(response.Request, response.Body, ParityCsv.Parse(layer, response.Body, srid));
+    }
 }
 
 public sealed class ODataSurface : IParitySurface
@@ -130,7 +141,7 @@ public sealed class ODataSurface : IParitySurface
         var attributes = ParityNormalizer.Attributes(layer, field =>
             entity.TryGetProperty(field.Name, out var attribute) ? (true, ParityNormalizer.FromJson(field, attribute)) : (false, null));
         var geometry = entity.TryGetProperty("Geometry", out var shape) ? shape : default;
-        var crsSrid = geometry.ValueKind == JsonValueKind.Object ? ParityNormalizer.GeoJsonSrid(geometry) : srid;
+        var crsSrid = geometry.ValueKind == JsonValueKind.Object ? ParityNormalizer.GeoJsonSrid(geometry, srid) : srid;
         return new(id, attributes, geometry.ValueKind == JsonValueKind.Object ? ParityNormalizer.FromGeoJson(geometry, crsSrid) : []);
     }
 }

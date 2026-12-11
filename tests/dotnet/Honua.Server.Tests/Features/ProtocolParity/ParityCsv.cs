@@ -15,19 +15,19 @@ public static class ParityCsv
 
     public static IReadOnlyList<CanonicalFeature> Parse(ParityLayer layer, string body, int srid)
     {
-        var rows = ReadRows(body.TrimStart('﻿'));
-        if (rows.Count == 0)
+        var rows = ReadRows(body.TrimStart('\uFEFF'));
+        var header = rows.FirstOrDefault() ?? [];
+        var idColumn = header.FindIndex(static name => string.Equals(name, ParityLayer.IdField, StringComparison.OrdinalIgnoreCase));
+        if (idColumn < 0)
         {
-            return [];
+            throw new FormatException($"The CSV header has no id column: {string.Join(',', header)}");
         }
 
-        var header = rows[0];
-        var idColumn = header.FindIndex(static name => string.Equals(name, ParityLayer.IdField, StringComparison.OrdinalIgnoreCase));
         var geometryColumn = header.FindIndex(static name => GeometryColumns.Contains(name, StringComparer.OrdinalIgnoreCase));
         return rows.Skip(1)
             .Where(static row => row.Any(static cell => cell.Length > 0))
             .Select(row => new CanonicalFeature(
-                idColumn >= 0 && long.TryParse(row[idColumn], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : -1,
+                long.TryParse(row[idColumn], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : -1,
                 ParityNormalizer.Attributes(layer, field => ReadCell(header, row, field)),
                 geometryColumn >= 0 ? ReadGeometry(row[geometryColumn], srid) : []))
             .ToArray();
@@ -117,7 +117,7 @@ public static class ParityCsv
             }
         }
 
-        return body.Length;
+        throw new FormatException("The CSV body ends inside a quoted cell.");
     }
 
     private static string Take(StringBuilder cell)

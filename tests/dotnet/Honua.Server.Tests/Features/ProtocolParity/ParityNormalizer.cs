@@ -15,6 +15,7 @@ public static class ParityNormalizer
     public const int Wgs84 = 4326;
     private const double EarthRadius = 6378137.0;
     private static readonly int[] WebMercatorCodes = [3857, 900913, 102100, 102113];
+    private static readonly int[] GeographicCodes = [Wgs84, 4269];
 
     public static string? FromSeed(ParityField field, object? value) => value switch
     {
@@ -96,27 +97,35 @@ public static class ParityNormalizer
             .ToArray();
     }
 
-    // GeoJSON written without a crs member is CRS84 (RFC 7946); a named crs member overrides it.
-    public static int GeoJsonSrid(JsonElement root)
+    // GeoJSON written without a crs member is CRS84 (RFC 7946) unless it inherits one; a named crs
+    // member overrides both.
+    public static int GeoJsonSrid(JsonElement element, int inherited = Wgs84)
     {
-        if (!root.TryGetProperty("crs", out var crs) || crs.ValueKind != JsonValueKind.Object
-            || !crs.TryGetProperty("properties", out var properties) || !properties.TryGetProperty("name", out var name))
+        if (!element.TryGetProperty("crs", out var crs) || crs.ValueKind == JsonValueKind.Null)
         {
-            return Wgs84;
+            return inherited;
         }
 
-        return SridFromName(name.GetString());
+        var name = crs.TryGetProperty("properties", out var properties) && properties.TryGetProperty("name", out var named)
+            ? named.GetString()
+            : null;
+        return SridFromName(name) ?? throw new FormatException($"Unreadable GeoJSON crs member: {crs.GetRawText()}");
     }
 
-    public static int SridFromName(string? name)
+    private static int? SridFromName(string? name)
     {
-        if (string.IsNullOrEmpty(name) || name.Contains("CRS84", StringComparison.OrdinalIgnoreCase))
+        if (name is null)
+        {
+            return null;
+        }
+
+        if (name.Contains("CRS84", StringComparison.OrdinalIgnoreCase))
         {
             return Wgs84;
         }
 
         var digits = new string(name.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray());
-        return int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code) ? code : Wgs84;
+        return int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code) ? code : null;
     }
 
     public static ParityVertex ToWgs84(ParityVertex projected, int srid)
@@ -128,7 +137,14 @@ public static class ParityNormalizer
             return projected with { X = longitude, Y = latitude };
         }
 
-        return UtmNorthZone(srid) is { } zone ? UniversalTransverseMercator.ToGeographic(projected, zone) : projected;
+        if (UtmNorthZone(srid) is { } zone)
+        {
+            return UniversalTransverseMercator.ToGeographic(projected, zone);
+        }
+
+        return GeographicCodes.Contains(srid)
+            ? projected
+            : throw new NotSupportedException($"The parity normalizer cannot read coordinates declared in EPSG:{srid}.");
     }
 
     // NAD83 (269xx) and WGS 84 (326xx) UTM north zones; both datums are within a metre of EPSG:4326.
@@ -146,12 +162,8 @@ public static class ParityNormalizer
         _ => null,
     };
 
-    // WFS writes "<type name>.<key>"; every other surface writes the bare key.
     public static long? ParseFeatureId(string? id)
-    {
-        var key = id?[(id.LastIndexOf('.') + 1)..];
-        return long.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
+        => long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     private static void CollectPositions(JsonElement coordinates, int srid, List<ParityVertex> vertices)
     {

@@ -23,13 +23,17 @@ public static class ParityKnownMismatches
     public const int McpDropsZ = 10990;
     public const int StacOmitsNullProperties = 10991;
 
+    private static readonly string[] SurfacesFilteringByBbox =
+        ["ogc-features-json", "ogc-features-csv", "wfs-geojson", "wfs-csv", "odata", "stac", "gsr-query-json", "gsr-query-geojson", "grpc", "mcp"];
+
     private static readonly string[] SurfacesDroppingZ =
         ["ogc-features-json", "ogc-features-csv", "wfs-geojson", "wfs-csv", "odata", "stac"];
 
     public static readonly IReadOnlyList<KnownParityMismatch> All =
     [
         new(ProjectedWorldBboxMatchesNothing, static parityCase =>
-            parityCase.Layer == ParityLayers.UtmPoints.Key && parityCase.Query == ParityQuery.WorldBbox),
+            SurfacesFilteringByBbox.Contains(parityCase.Surface) && parityCase.Layer == ParityLayers.UtmPoints.Key
+            && parityCase.Query == ParityQuery.WorldBbox),
         new(WfsGeoJsonOmitsProjectedCrs, static parityCase =>
             parityCase.Surface == "wfs-geojson" && ParityLayers.Get(parityCase.Layer).StorageSrid != ParityNormalizer.Wgs84
             && parityCase.ReturnsFeatures),
