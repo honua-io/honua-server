@@ -17,6 +17,7 @@ namespace Honua.Server.Features.Infrastructure.Configuration;
 [JsonSerializable(typeof(ClientCertificateTrustProfile))]
 [JsonSerializable(typeof(ConfiguredTrustManifest))]
 [JsonSerializable(typeof(RuntimeCorsSettings))]
+[JsonSerializable(typeof(RuntimeServerSettings))]
 internal sealed partial class SharedConfigurationJsonContext : JsonSerializerContext;
 
 // Records which trust profiles and mappings were imported from configuration, so removing them from configuration revokes them.

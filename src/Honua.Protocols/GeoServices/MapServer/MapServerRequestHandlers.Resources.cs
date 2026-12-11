@@ -17,7 +17,6 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -69,7 +68,7 @@ internal static partial class MapServerEndpoints
             }
 
             var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limitsOptions = EffectiveLimits.For(context.RequestServices);
             var maxRecordCount = limitsOptions.Query.MaxRecordCount;
 
             var layerResponses = new List<MapServerLayerResponse>();

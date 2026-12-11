@@ -68,7 +68,7 @@ internal sealed class CapabilityManifestOptionsSnapshot
         ArgumentNullException.ThrowIfNull(deploymentProfile);
         ArgumentNullException.ThrowIfNull(deploymentIdentity);
 
-        Limits = limitsOptions.Value;
+        _configuredLimits = limitsOptions.Value;
         Streaming = streamOptions.Value;
         CursorRetentionLimit = realtimeLimits.CursorRetentionLimit;
         ClientCertificate = clientCertificateOptions.Value;
@@ -121,7 +121,12 @@ internal sealed class CapabilityManifestOptionsSnapshot
 
     public ObjectStoreImportAvailability? ObjectStoreImport { get; }
 
-    public LimitsOptions Limits { get; }
+    private readonly LimitsOptions _configuredLimits;
+    private EffectiveLimits? _effectiveLimits;
+
+    public LimitsOptions Limits => _effectiveLimits?.Current ?? _configuredLimits;
+
+    internal void ApplyEffectiveLimits(EffectiveLimits? effectiveLimits) => _effectiveLimits = effectiveLimits;
 
     public ImportLimits ImportLimits { get; private set; } = ImportLimits.Default;
 
