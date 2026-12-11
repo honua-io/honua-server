@@ -70,8 +70,7 @@ internal sealed class LayerPublishJobService(
             CurrentSchema = schemaContext?.CurrentSchema,
             ConnectionEndpointFingerprint = request.ConnectionEndpointFingerprint,
             CommittedSinkPublication = request.CommittedSinkPublication,
-            ExpectedMetadataRevision = request.ExpectedMetadataRevision,
-            ExpectedMetadataEtag = request.ExpectedMetadataEtag,
+            ExpectedPublicationScope = request.ExpectedPublicationScope,
         };
         var queued = CreateQueuedProgress(jobId, payload);
 
