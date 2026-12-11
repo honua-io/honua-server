@@ -7,7 +7,7 @@ Exercises real QGIS providers against Honua's seeded services and records
 certification evidence into per-protocol ``.cert.json`` envelopes:
 - WMS (``wms`` provider) load, extent, and ``QgsMapRendererCustomPainterJob`` render
 - WMTS (``wms`` provider with GetCapabilities-derived tileMatrixSet/layer) load and render
-- GSR MapServer (``arcgismapserver`` provider) load and render
+- GSR MapServer load and render through the QGIS map-service provider
 - Vector tiles (``QgsVectorTileLayer`` for VectorTileServer and MVT XYZ) metadata and zoom bounds.
 """
 
