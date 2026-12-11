@@ -35,10 +35,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     internal const int MetadataGraphConflictAttempts = 4;
 
-    private enum MetadataGraphConflictPolicy { Retry, Reject }
-
-    private static async Task<T> RetryMetadataGraphConflictAsync<T>(
-        Func<Task<T>> mutation, MetadataGraphConflictPolicy conflictPolicy = MetadataGraphConflictPolicy.Retry)
+    private static async Task<T> RetryMetadataGraphConflictAsync<T>(Func<Task<T>> mutation)
     {
         var attempt = 1;
         while (true)
@@ -46,12 +43,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
             try
             {
                 return await mutation().ConfigureAwait(false);
-            }
-            catch (MetadataV2GraphConcurrencyException) when (conflictPolicy == MetadataGraphConflictPolicy.Reject)
-            {
-                // A bootstrap and its first persisted snapshot can share a revision number.
-                // A pinned preview must never be rebound to a different write base on retry.
-                throw LayerPublicationBaseChanged.Create();
             }
             catch (MetadataV2GraphConcurrencyException) when (attempt < MetadataGraphConflictAttempts)
             {
@@ -122,11 +113,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return Execute();
         }
 
-        return RetryMetadataGraphConflictAsync(
-            Execute,
-            request.ExpectedMetadataRevision is not null
-                ? MetadataGraphConflictPolicy.Reject
-                : MetadataGraphConflictPolicy.Retry);
+        return RetryMetadataGraphConflictAsync(Execute);
     }
 
     private async Task<MetadataV2GraphMutation> UpsertPublishedLayerMetadataV2CoreAsync(
@@ -150,7 +137,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var (graph, expectedEtag) = await LoadCurrentOrEmptyGraphAsync(sharedMetadataTransaction, cancellationToken)
             .ConfigureAwait(false);
         var writeBaseEtag = expectedEtag;
-        if (expectedEtag is null && (request.ImportTarget is not null || request.ExpectedMetadataRevision is not null))
+        var pinned = request.ExpectedPublicationScope is not null;
+        if (expectedEtag is null && (request.ImportTarget is not null || pinned))
         {
             // Planned imports retain seeded services; pinned first publications also need
             // the synthesized bootstrap ETag so SaveAsync checks it under the store lock.
@@ -162,7 +150,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
             // snapshot rejects a first snapshot another writer commits in the meantime.
             writeBaseEtag = sharedMetadataTransaction is null ? bootstrap.Etag : null;
         }
-        ValidatePublicationRevision(graph, expectedEtag, request);
+
+        // A shared transaction checked the pin before writing its own rows.
+        if (pinned && sharedMetadataTransaction is null)
+        {
+            ValidatePublicationScopePin(graph, serviceName, request);
+        }
+
         // Recheck the exact persisted write base. A concurrent graph change is then protected
         // by its ETag; a rejected scope leaves the SQL layer transaction uncommitted.
         ValidatePublicationScope(graph, serviceName, publicationScope, requireExistingScopedService);
@@ -197,7 +191,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             storage,
             new PublishedStorageBindingContext(layerId, resource.Metadata.Id, now)
             {
-                TemporalColumn = ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
+                TemporalColumn = resource.Temporal?.StartTimeField ?? ResolveTemporalColumnForPublish(request.TemporalColumn, fields)
             });
         var serviceLayerIndex = ResolvePublishedLayerIndex(
             graph, (service.Metadata.Id, serviceName, request.ServiceLayerIndex, request.PreferredServiceLayerIndex), (resource.Metadata.Id, binding.Metadata.Id));
@@ -907,9 +901,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         int srid,
         DateTimeOffset now)
     {
-        var existing = graph.Services.FirstOrDefault(service =>
-            string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(service.Metadata.Id, serviceName, StringComparison.Ordinal));
+        var existing = graph.Services.FirstOrDefault(service => LayerPublicationScope.NamesService(service, serviceName));
 
         // Hoist to a local so every access below narrows through the same null check
         // instead of repeating `existing?.Metadata` (which CodeQL cannot correlate with
@@ -1055,7 +1047,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             // fire on the shared edit path (FeatureServer applyEdits). Calculation rules
             // whose target column was not published are dropped.
             AttributeRules = ResolveAttributeRulesForPublish(request.AttributeRules, fields),
-            Temporal = WithDataTimeSpan(ResolveTemporalForPublish(request.Temporal, fields), extent.Temporal),
+            Temporal = WithDataTimeSpan(ResolveTemporalForPublish(RequestedTemporal(request), fields), extent.Temporal),
             AccessPolicy = request.AccessPolicy,
             Extensions = request.Extensions is { Count: > 0 }
                 ? new Dictionary<string, JsonElement>(request.Extensions, StringComparer.Ordinal)
@@ -1063,6 +1055,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
             Status = LayerReadyStatus(request.Enabled, now)
         };
     }
+
+    // The publish temporalColumn is the layer's time field unless the request declares its own start field.
+    private static MetadataV2ObjectTemporal? RequestedTemporal(LayerPublishRequest request)
+        => string.IsNullOrWhiteSpace(request.TemporalColumn) || !string.IsNullOrWhiteSpace(request.Temporal?.StartTimeField)
+            ? request.Temporal
+            : (request.Temporal ?? new MetadataV2ObjectTemporal()) with { StartTimeField = request.TemporalColumn };
 
     private static MetadataV2ObjectTemporal? ResolveTemporalForPublish(
         MetadataV2ObjectTemporal? requested, IReadOnlyList<LayerFieldInsert> fields)

@@ -8,10 +8,8 @@
 # bases (scripts/ci/base-image-mirrors.sh + the nightly `mirror-base-images` job).
 #
 # glibc, not Alpine/musl (honua-server#4912). The published graph ships glibc-only native
-# libraries: ParquetSharp's ParquetSharpNative (the GeoParquet f=parquet encoder) and DuckDB's
-# libduckdb have no musl asset, so a musl RID publish copies the glibc binaries and
-# they cannot load. On Alpine every f=parquet request returned the typed 501, and gcompat +
-# libatomic loaded the library but segfaulted the server on the first request. The SDK digest
+# libraries such as DuckDB's libduckdb, which has no musl asset, so a musl RID publish copies
+# the glibc binaries and they cannot load. The SDK digest
 # and the full-profile runtime-deps digest match docker/Dockerfile.lambda.aot.
 ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:6a14ece77c00a311b43289dd63ba7ae5aec70242374648fb9c32e629a1434f7d
 # The default (postgis) image is published with invariant globalization, so it uses the plain

@@ -6,7 +6,6 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Models;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -266,7 +265,7 @@ internal static partial class FeatureServerEndpoints
 
     private static int ResolveMaxRelatedRecordsObjectIdCount(HttpContext context)
     {
-        var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+        var limits = EffectiveLimits.For(context.RequestServices);
         return Math.Clamp(limits.Query.MaxRecordCount, 1, MaxRelatedRecordsObjectIdCountUpperBound);
     }
 

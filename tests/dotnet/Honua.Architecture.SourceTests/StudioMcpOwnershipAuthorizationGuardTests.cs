@@ -61,7 +61,13 @@ public sealed class StudioMcpOwnershipAuthorizationGuardTests
                     $"Registered Studio tool '{type}' must have an auditable source declaration.");
             }
 
-            if (type is "CreateStudioDraftTool" or "ProposeStudioPublicationTool" or "ReopenStudioVersionTool" or "GetStudioVersionTool"
+            if (type is "CreateStudioDraftTool")
+            {
+                AssertCreationAuthorizesBeforePersisting(resolvedDeclaration, sourceFiles["StudioDraftToolBase.Create.cs"]);
+                continue;
+            }
+
+            if (type is "ProposeStudioPublicationTool" or "ReopenStudioVersionTool" or "GetStudioVersionTool"
                 or "ListStudioItemsTool" or "ListStudioVersionsTool")
             {
                 ExtractClassBody(resolvedDeclaration.Source, resolvedDeclaration.Index)
@@ -79,6 +85,15 @@ public sealed class StudioMcpOwnershipAuthorizationGuardTests
                 .Should().Contain("RequireAuthorizedDraftAsync(",
                     $"'{type}' must load and authorize the recorded draft owner before lifecycle execution");
         }
+    }
+
+    private static void AssertCreationAuthorizesBeforePersisting((string Source, int Index) declaration, string draftCreation)
+    {
+        ExtractClassBody(declaration.Source, declaration.Index)
+            .Should().Contain("await CreateDraftAsync(", "draft creation must go through the owner-authorized base helper");
+        draftCreation.IndexOf("EnsureStudioAuthorizedAsync(", StringComparison.Ordinal)
+            .Should().BeInRange(0, draftCreation.IndexOf("mutationRuntime.CreateAsync(", StringComparison.Ordinal),
+                "the creation helper must authorize the caller/existing item owner before persistence");
     }
 
     private static (string Source, int Index)? FindDeclaration(

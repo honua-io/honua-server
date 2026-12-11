@@ -5,6 +5,8 @@ using System.Net;
 using System.Collections.Concurrent;
 using Honua.ControlPlane;
 using Honua.Core.Features.AuditLog;
+using Honua.Core.Features.Admin.Abstractions;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.TestKit.Extensions;
 using Microsoft.Extensions.Logging;
@@ -14,6 +16,7 @@ using FluentAssertions;
 using FluentAssertions.Execution;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.TestKit;
@@ -110,6 +113,7 @@ public sealed class TypedProposalCurrentApiKeyTests(TypedProposalCurrentApiKeyTe
             await Fixture.Postgres.DataSource.ClearJobSubstrateAsync();
             Keys = Fixture.Services.GetRequiredService<IAdminApiKeyStore>();
             Proposals = Fixture.Services.GetRequiredService<IOperationProposalStore>();
+            Executor.ScopeReader = (ILayerPublicationScopeReader)Fixture.Services.GetRequiredService<ILayerPublishingService>();
             Human = await HumanApprovalHttpClient.AuthenticateAsync(Fixture, _identityProvider, "typed-proposal-reviewer");
         }
 
@@ -480,10 +484,32 @@ public sealed class TypedProposalCurrentApiKeyTests(TypedProposalCurrentApiKeyTe
         }
     }
 
-    internal sealed class CountingPublishExecutor : CanonicalExecutor
+    // Pins each new proposal to its publication scope as the real publish executor does, so the
+    // approval route finds it approvable; approved replay keeps the sealed pin.
+    internal sealed class CountingPublishExecutor : CanonicalExecutor, IOperationRequestPreparer
     {
         private int _calls;
+        internal ILayerPublicationScopeReader? ScopeReader { get; set; }
         public string OperationId => "service.publish";
+        public async Task<OperationRequest> PrepareAsync(OperationRequest request, OperationPolicyContext context,
+            CancellationToken cancellationToken = default)
+        {
+            if (context.ApprovedProposalId is not null || ScopeReader is null)
+            {
+                return request;
+            }
+
+            var target = new LayerPublicationTarget(request.ServiceName, request.Parameters.GetValueOrDefault("folderId"));
+            var scope = await ScopeReader.ReadPublicationScopeAsync(target, cancellationToken);
+            return request with
+            {
+                Parameters = new Dictionary<string, string?>(request.Parameters, StringComparer.Ordinal)
+                {
+                    ["pinnedPublicationScope"] = scope,
+                },
+            };
+        }
+
         internal int Calls => Volatile.Read(ref _calls);
         internal string? LastPrincipal { get; private set; }
         internal void Reset()

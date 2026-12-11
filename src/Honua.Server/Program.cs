@@ -1534,7 +1534,6 @@ app.UseHonuaClientCertificateAuthentication();
 
 // Authenticate the default scheme before hydrating additional credential types.
 app.UseAuthentication();
-app.UsePresentedApiKeyCheck();
 
 // Bridge ArcGIS-style portal tokens (?token=, form POST token, X-Esri-Authorization,
 // Authorization: Bearer)
@@ -1600,14 +1599,6 @@ if (mcpSurfaceEnabled)
         });
 }
 #endif
-
-// A presented API key that did not authenticate is refused on every route, anonymous ones included,
-// after audit and the invalid-credential throttle and before tenant routing can observe the request.
-app.UseWhen(ApiKeyAuthenticationFailure.HasFailure, static invalidApiKey =>
-{
-    invalidApiKey.UseInvalidCredentialThrottle();
-    invalidApiKey.UseApiKeyAuthenticationRejection();
-});
 
 // Invalid Esri portal tokens are metered here, before tenant routing or status checks can end the
 // request; the GeoServices 498 is written later so the response keeps its protocol shape.
@@ -1914,6 +1905,8 @@ app.MapRoleEndpoints();
 app.MapRlsPolicyEndpoints();
 app.MapFieldMaskPolicyEndpoints();
 app.MapRuntimeCorsEndpoints();
+app.MapRuntimeServerSettingsEndpoints();
+app.MapBasemapTileProxyEndpoints();
 
 // Enterprise identity provisioning + SSO (SCIM 2.0, SAML 2.0)
 app.MapScimEndpoints();

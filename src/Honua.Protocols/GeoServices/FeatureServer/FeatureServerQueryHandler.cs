@@ -1336,22 +1336,6 @@ internal sealed partial class FeatureServerQueryHandler(
 
             return StandardErrorHelpers.CreateFromException(context, ex);
         }
-        catch (ParquetRuntimeUnavailableException ex)
-        {
-            // f=parquet requested on a runtime image that cannot load the native
-            // ParquetSharp Arrow encoder (glibc-only; absent on Alpine/musl). Return a
-            // clean 501 capability response instead of letting the native-load failure
-            // surface as an unhandled 500.
-            FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
-            HonuaTelemetry.RecordException(featureActivity, ex);
-
-            if (context.Response.HasStarted)
-            {
-                return _streamingResult;
-            }
-
-            return StandardErrorHelpers.CreateNotImplemented(context, ParquetRuntimeUnavailableException.CapabilityMessage);
-        }
         // Intentionally generic: this is the top-level request handler boundary; any
         // unanticipated failure must map to a generic 500 (or the already-started
         // streaming result) rather than crash the request.

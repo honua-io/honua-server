@@ -170,26 +170,29 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         (await response.Content.ReadAsByteArrayAsync()).Should().HaveCountGreaterThan(100);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("bbox=garbage")]
+    [InlineData("bbox=-180,-90,180,90&size=wide")]
+    [InlineData("bbox=-180,-90,180,90&bboxSR=bogus")]
+    [InlineData("bbox=-180,-90,180,90&format=bogus")]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapServer_Export_WithMalformedBbox_AsImage_ReturnsBadRequest()
+    public async Task MapServer_Export_WithInvalidParameter_AsImage_ReturnsStandardEnvelopeWithHttp400(string parameters)
     {
-        // a binary image export (f=image) whose bbox cannot be parsed must be
-        // rejected with a real HTTP 4xx. An image client expects raster bytes and cannot
-        // interpret a 200 "success" carrying a JSON error envelope, so the malformed request
-        // has to surface as a genuine failure rather than the 200 JSON error body.
+        // An image client expects raster bytes and cannot interpret a 200 "success" carrying a
+        // JSON error envelope, so f=image refuses with a real HTTP 400 and the same envelope f=json gives.
         var response = await Fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox=garbage&f=image");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?{parameters}&f=image");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-
-        // The body is still the GeoServices {"error":{"code":400,...}} envelope.
         var content = await response.Content.ReadAsStringAsync();
         response.Content.Headers.ContentType?.MediaType.Should().Contain("json");
         using var document = JsonDocument.Parse(content);
-        document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(content);
+        var error = document.RootElement.GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(400);
+        error.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo(["code", "message", "details"], content);
+        error.GetProperty("details").EnumerateArray().Select(detail => detail.GetString())
+            .Should().Contain(detail => detail!.StartsWith("CorrelationId: ", StringComparison.Ordinal), content);
     }
 
     [IntegrationTest]

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Authorization.Domain;
@@ -97,6 +98,11 @@ internal sealed class ProposalStatusResource : IMcpResource
             await EnsureNonProposerAuthorizedAsync(httpContext, proposal, cancellationToken).ConfigureAwait(false);
         }
 
+        if (httpContext.RequestServices.GetService<IOperationProposalSettlement>() is { } settlement)
+        {
+            proposal = await settlement.SettleAsync(proposal, cancellationToken).ConfigureAwait(false);
+        }
+
         var operation = proposal.Audit.OperationInstanceId is { Length: > 0 } operationInstanceId
             ? await (httpContext.RequestServices.GetService<IOperationInstanceStore>()
                 ?? throw new InvalidOperationException("The canonical operation instance store is unavailable."))
@@ -121,6 +127,7 @@ internal sealed class ProposalStatusResource : IMcpResource
             Warnings = proposal.Plan.Warnings,
             ResolvedBy = proposal.ResolvedBy,
             ResolutionReason = execution.ResolutionReason,
+            RequiresReproposal = RequiresReproposal(execution),
             ExecutionOperationId = proposal.ExecutionOperationId,
             ResourceIds = isProposer && ReportsResourceIds(proposal, operation) ? operation!.ResourceIds : null,
             PublicationId = isActive && operation?.ResourceIds.TryGetValue("publicationId", out var publicationId) == true
@@ -135,6 +142,14 @@ internal sealed class ProposalStatusResource : IMcpResource
 
         return McpResourceHelpers.SingleJsonContent(uri, resource, McpJsonContext.Default.McpProposalResource);
     }
+
+    // A publish whose target changed after it was proposed can only succeed as a fresh proposal.
+    private static bool RequiresReproposal(OperationProposalExecutionView execution)
+        => execution.Status is nameof(OperationProposalStatus.Rejected) or nameof(OperationProposalStatus.Failed)
+            && string.Equals(
+                execution.ResolutionReason,
+                LayerPublicationBaseChanged.ProposalReason,
+                StringComparison.Ordinal);
 
     // The proposer reads back what its approved call created: a Studio item, a published service
     // layer, or the result of an approved agent tool call (the ingested table or the cancelled job).

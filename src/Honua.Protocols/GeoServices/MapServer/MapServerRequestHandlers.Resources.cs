@@ -17,7 +17,6 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -69,7 +68,7 @@ internal static partial class MapServerEndpoints
             }
 
             var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limitsOptions = EffectiveLimits.For(context.RequestServices);
             var maxRecordCount = limitsOptions.Query.MaxRecordCount;
 
             var layerResponses = new List<MapServerLayerResponse>();
@@ -230,77 +229,9 @@ internal static partial class MapServerEndpoints
         }
     }
 
-    private static async Task<IResult> HandleFeatureResource(string serviceId, int layerId, long featureId, HttpContext context)
-    {
-        if (!TryValidateMetadataFormat(context.Request.Query, out var formatError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, formatError ?? "Output format is not supported.");
-        }
-
-        var serviceError = await TryValidateMapServerServiceAsync(serviceId, context);
-        if (serviceError is not null)
-        {
-            return serviceError;
-        }
-
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "feature",
-            HonuaTelemetry.Protocols.MapServer,
-            layerId.ToString(CultureInfo.InvariantCulture));
-        scope.WithTag(HonuaTelemetry.Tags.ServiceId, serviceId)
-            .WithTag(HonuaTelemetry.Tags.Operation, "feature-resource");
-
-        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
-        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
-
-        // Translate the Feature child resource into an object-id query against the
-        // shared FeatureServer query pipeline so CRS, geometry, and field shaping
-        // stay consistent with the layer query endpoint.
-        var queryValues = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["objectIds"] = featureId.ToString(CultureInfo.InvariantCulture),
-            ["where"] = "1=1",
-            ["outFields"] = "*",
-            ["returnGeometry"] = "true",
-            ["f"] = "json"
-        };
-
-        if (!FeatureServerEndpoints.TryParseQueryParameters(queryValues, out var queryParams, out var parseError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [parseError ?? "Invalid feature request."]);
-        }
-
-        var queryHandler = context.RequestServices.GetRequiredService<FeatureServerQueryHandler>();
-        var (queryResponse, errorResult) = await queryHandler.HandleServiceQueryLayerAsync(
-            serviceId,
-            layerId,
-            queryParams,
-            context,
-            queryValidator,
-            ServiceProtocols.MapServer,
-            cancellationToken);
-        if (errorResult is not null)
-        {
-            return errorResult;
-        }
-
-        var feature = queryResponse?.Features is { Length: > 0 } features ? features[0] : null;
-        if (feature is null)
-        {
-            return StandardErrorHelpers.CreateNotFound(context,
-                $"Feature '{featureId}' was not found in layer {layerId}.");
-        }
-
-        // Serialize the shared GeoServices feature ({attributes, geometry}) and
-        // wrap it in the Esri Feature-resource envelope.
-        var featureElement = JsonSerializer.SerializeToElement(feature, FeatureServerJsonContext.Default.GeoServicesFeature);
-        var response = new FeatureResourceResponse { Feature = featureElement };
-
-        scope.SetSuccess(1);
-        return Results.Json(response, MapServerJsonContext.Default.FeatureResourceResponse, contentType: "application/json");
-    }
+    private static Task<IResult> HandleFeatureResource(string serviceId, int layerId, long featureId, HttpContext context)
+        => GeoServicesFeatureResource.HandleAsync(
+            new GeoServicesFeatureResourceRequest(serviceId, layerId, featureId), ServiceProtocols.MapServer, context);
 
     private static bool TryResolveQueryDomainsLayers(
         Dictionary<string, StringValues> values,

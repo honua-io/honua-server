@@ -17,12 +17,12 @@ public sealed class GeoParquetScratchFullTests
     private const int NoSpaceLeftOnDevice = 28;
 
     [UnitTest]
-    public void WriteArrowParquet_ScratchVolumeFills_ThrowsRetryableServiceUnavailableAndReleasesSpool()
+    public async Task WriteArrowParquet_ScratchVolumeFills_ThrowsRetryableServiceUnavailableAndReleasesSpool()
     {
         using var spool = new FullAfterStream(capacityBytes: 4 * 1024);
         var schema = new Schema.Builder().Field(field => field.Name("payload").DataType(StringType.Default)).Build();
 
-        var act = () => GeoParquetFeatureWriter.WriteArrowParquet(schema, writer =>
+        var act = () => GeoParquetFeatureWriter.WriteArrowParquetAsync(new GeoParquetFeatureWriter.ArrowParquetBatches(schema, async writer =>
         {
             var values = new StringArray.Builder();
             for (var row = 0; row < 64; row++)
@@ -31,25 +31,25 @@ public sealed class GeoParquetScratchFullTests
             }
 
             using var batch = new RecordBatch(schema, [values.Build()], 64);
-            writer.WriteRecordBatch(batch);
-        }, new GeoParquetFeatureWriter.BoundedParquetStream(int.MaxValue, spool));
+            await writer.WriteRecordBatchAsync(batch, 64, CancellationToken.None);
+        }), new GeoParquetFeatureWriter.BoundedParquetStream(int.MaxValue, spool), CancellationToken.None);
 
-        var refusal = act.Should().Throw<ServiceUnavailableException>().Which;
+        var refusal = (await act.Should().ThrowAsync<ServiceUnavailableException>()).Which;
         refusal.RetryAfterSeconds.Should().Be(GeoParquetFeatureWriter.ScratchFullRetryAfterSeconds);
         refusal.Message.Should().Be(GeoParquetFeatureWriter.ScratchFullClientMessage);
         spool.Disposed.Should().BeTrue("a refused spool must not keep its scratch space");
     }
 
     [UnitTest]
-    public void WriteArrowParquet_ResponseBudgetExceededBeforeScratchFills_StillRefusesAsPayloadTooLarge()
+    public async Task WriteArrowParquet_ResponseBudgetExceededBeforeScratchFills_StillRefusesAsPayloadTooLarge()
     {
         using var spool = new FullAfterStream(capacityBytes: 1024 * 1024);
         var schema = new Schema.Builder().Field(field => field.Name("payload").DataType(StringType.Default)).Build();
 
-        var act = () => GeoParquetFeatureWriter.WriteArrowParquet(schema, writeBatches: null,
-            new GeoParquetFeatureWriter.BoundedParquetStream(maxBytes: 8, spool));
+        var act = () => GeoParquetFeatureWriter.WriteArrowParquetAsync(new GeoParquetFeatureWriter.ArrowParquetBatches(schema, null),
+            new GeoParquetFeatureWriter.BoundedParquetStream(maxBytes: 8, spool), CancellationToken.None);
 
-        act.Should().Throw<GeoParquetLimitExceededException>();
+        await act.Should().ThrowAsync<GeoParquetLimitExceededException>();
         spool.Disposed.Should().BeTrue();
     }
 
@@ -61,7 +61,7 @@ public sealed class GeoParquetScratchFullTests
         GeoParquetFeatureWriter.IsStorageFull(new IOException("disk full", unchecked((int)0x80070070))).Should().BeTrue();
         GeoParquetFeatureWriter.IsStorageFull(
             new InvalidOperationException("native writer failed", new IOException("No space left on device", NoSpaceLeftOnDevice)))
-            .Should().BeTrue("the native encoder can wrap the managed write failure");
+            .Should().BeTrue("the encoder can wrap the managed write failure");
 
         GeoParquetFeatureWriter.IsStorageFull(new IOException("Input/output error", 5)).Should().BeFalse();
         GeoParquetFeatureWriter.IsStorageFull(new InvalidOperationException("other", new InvalidDataException("x"))).Should().BeFalse();

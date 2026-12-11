@@ -8,6 +8,7 @@ using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.TestKit.Attributes;
@@ -127,15 +128,9 @@ public sealed partial class FeatureServerQueryExecutorTests
             },
             CancellationToken.None);
 
-        var (expectedBytes, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(items.Length, items),
-            metadata.Resource,
-            returnGeometry: false,
-            outputSrid: null,
-            returnZ: false,
-            returnM: false,
-            geometryLimits: new GeometryLimits(),
-            outFields: ["name"]);
+        var (expectedBytes, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(items.Length, items), metadata.Resource),
+            new GeoParquetStreamEncodingOptions { OutFields = ["name"] });
 
         context.Response.ContentType.Should().Be("application/vnd.apache.parquet");
         context.Response.ContentLength.Should().Be(expectedBytes.Length);

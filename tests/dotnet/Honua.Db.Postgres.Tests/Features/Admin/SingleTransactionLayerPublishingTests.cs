@@ -106,7 +106,7 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
     }
 
     [IntegrationTest]
-    public async Task PublishLayerAsync_WhenMetadataRevisionIsStale_RollsBackLayerAndServiceRowsAtomically()
+    public async Task PublishLayerAsync_WhenPublicationScopeIsStale_RollsBackLayerAndServiceRowsAtomically()
     {
         var (publisher, _) = CreatePublisher();
         var generationBefore = await ReadConfigurationGenerationAsync();
@@ -122,7 +122,7 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
             GeometryType = "Point",
             Srid = 4326,
             Enabled = true,
-            ExpectedMetadataRevision = 999
+            ExpectedPublicationScope = "stale"
         });
 
         await act.Should().ThrowAsync<LayerPublishingException>()

@@ -453,6 +453,7 @@ none ANY /geospatial.v1.ProcessService/{unimplementedMethod:grpcunimplemented}
 none ANY /geospatial.v1.SceneService/{unimplementedMethod:grpcunimplemented}
 none ANY /geospatial.v1.TileService/{unimplementedMethod:grpcunimplemented}
 none ANY /grpc.health.v1.Health/{unimplementedMethod:grpcunimplemented}
+none ANY /odata/{**path}
 none ANY /{unimplementedService}/{unimplementedMethod:grpcunimplemented}
 none DELETE /healthz/live
 none DELETE /healthz/metrics
@@ -651,6 +652,7 @@ none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/queryRelatedReco
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/queryTopFeatures
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/temporalExtent
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/validateSQL
+none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments/{attachmentId:long}
 none GET /rest/services/{serviceId}/GPServer
