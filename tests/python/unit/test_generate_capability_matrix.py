@@ -17,7 +17,7 @@ SPEC.loader.exec_module(MODULE)
 
 
 def cell(lane: str, protocol: str, run_date: str, state: str = "proven", cases: list[str] | None = None) -> dict:
-    document = {"clientLane": lane, "protocol": protocol, "runDate": run_date, "state": state}
+    document = {"clientLane": lane, "protocols": [protocol], "runDate": run_date, "state": state}
     if cases:
         document["cases"] = cases
     return document

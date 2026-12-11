@@ -29,7 +29,7 @@
     {"lane": "geoservices-rest-stub", "name": "Honua wire probes", "kind": "first-party probe", "independent": false}
   ],
   "rows": [
-    {"family": "GeoServices REST (GSR)", "resource": "Services directory", "protocols": ["geoservices-root", "featureserver"], "cases": ["CERT-DISC-01", "CERT-DIRECTORY-01"]},
+    {"family": "GeoServices REST (GSR)", "resource": "Services directory", "protocols": ["geoservices-root"]},
     {"family": "GeoServices REST (GSR)", "resource": "FeatureServer", "protocols": ["featureserver"]},
     {"family": "GeoServices REST (GSR)", "resource": "MapServer", "protocols": ["mapserver"]},
     {"family": "GeoServices REST (GSR)", "resource": "ImageServer", "protocols": ["imageserver", "image-server"]},
@@ -40,7 +40,7 @@
     {"family": "GeoServices REST (GSR)", "resource": "NAServer", "protocols": ["naserver"]},
     {"family": "GeoServices REST (GSR)", "resource": "VersionManagementServer", "protocols": ["version-management-server"]},
     {"family": "GeoServices REST (GSR)", "resource": "SceneServer (I3S)", "protocols": ["i3s"]},
-    {"family": "GeoServices REST (GSR)", "resource": "Token sign-in (generateToken)", "protocols": ["portal", "featureserver"], "cases": ["CERT-AUTH-02", "CERT-PRTL-TOKN-01", "CERT-PRTL-TOKN-02"]},
+    {"family": "GeoServices REST (GSR)", "resource": "Token sign-in (generateToken)", "protocols": ["portal"], "cases": ["CERT-PRTL-TOKN-01", "CERT-PRTL-TOKN-02"]},
     {"family": "GeoServices REST (GSR)", "resource": "Portal sharing", "protocols": ["portal"]},
     {"family": "OGC API", "resource": "Features", "protocols": ["ogc-features"]},
     {"family": "OGC API", "resource": "Maps", "protocols": ["ogc-maps"]},

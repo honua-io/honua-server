@@ -89,6 +89,26 @@ class BuildMatrixTests(unittest.TestCase):
         self.assertEqual(["OData client"], self.row(matrix, "OData")["provenBy"])
         self.assertEqual(["CLI"], self.row(matrix, "FeatureServer")["provenBy"])
 
+    def test_a_failure_under_one_protocol_alias_is_not_hidden_by_a_pass_under_another(self):
+        config_rows = CONFIG["rows"]
+        CONFIG["rows"] = [{"family": "GSR", "resource": "ImageServer", "protocols": ["image-server", "imageserver"]}]
+        try:
+            matrix = self.build(
+                envelope("desktop", "image-server", "2026-07-20T00:00:00Z", [("CERT-RNDR-01", "fail")]),
+                envelope("desktop", "imageserver", "2026-07-20T00:00:00Z", [("CERT-RNDR-01", "pass")]),
+            )
+        finally:
+            CONFIG["rows"] = config_rows
+        cell = self.row(matrix, "ImageServer")["cells"]["desktop"]
+        self.assertEqual(("failing", ["image-server", "imageserver"]), (cell["state"], cell["protocols"]))
+
+    def test_a_later_skip_does_not_replace_a_pass_for_a_scoped_case(self):
+        matrix = self.build(
+            envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-AUTH-02", "pass")]),
+            envelope("desktop", "featureserver", "2026-07-20T00:00:00Z", [("CERT-AUTH-02", "skip")]),
+        )
+        self.assertEqual("proven", self.row(matrix, "Token sign-in")["cells"]["desktop"]["state"])
+
     def test_unknown_lane_and_unclaimed_protocol_are_refused(self):
         with self.assertRaises(SystemExit):
             self.build(envelope("unknown", "featureserver", "2026-07-20T00:00:00Z", [("CERT-QFLT-01", "pass")]))

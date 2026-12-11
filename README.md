@@ -69,7 +69,7 @@ Every published layer is reachable through every protocol its service enables. T
 | GeoServices VectorTileServer | `/rest/services/{id}/VectorTileServer` | Clients proven in the compatibility matrix |
 | GeoServices NAServer **(Pro)** | `/rest/services/{id}/NAServer` | Served; no independent client proven yet |
 | GeoServices VersionManagementServer **(Pro, experimental)** | `/rest/services/{id}/VersionManagementServer` | Served; no independent client proven yet |
-| Portal token issuance | `/sharing/rest/generateToken` | Clients proven in the compatibility matrix |
+| Portal token issuance | `/sharing/rest/generateToken` | Served; no independent client proven yet |
 | OGC API Features | `/ogc/features` | QGIS, GDAL, OpenLayers, any OGC client |
 | OGC API Maps | `/ogc/maps` | OGC map clients |
 | OGC API Tiles | `/ogc/tiles` | QGIS, MapLibre |

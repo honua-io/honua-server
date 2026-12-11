@@ -101,31 +101,10 @@
     {
       "family": "GeoServices REST (GSR)",
       "resource": "Services directory",
-      "status": "proven",
-      "provenBy": [
-        "RustGIS"
-      ],
+      "status": "unproven",
+      "provenBy": [],
       "cells": {
-        "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "featureserver",
-          "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-11T05:36:26.000164+00:00",
-          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
-          "clientVersions": [
-            "rustgis=0.10.0"
-          ],
-          "passed": 1,
-          "failed": 0,
-          "skipped": 0,
-          "cases": [
-            "CERT-DISC-01",
-            "CERT-DIRECTORY-01"
-          ]
-        },
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "geoservices-root",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.492537+00:00",
           "serverCommit": null,
@@ -135,10 +114,10 @@
           "passed": 1,
           "failed": 0,
           "skipped": 0,
-          "cases": [
-            "CERT-DISC-01",
-            "CERT-DIRECTORY-01"
-          ]
+          "protocols": [
+            "geoservices-root"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -154,8 +133,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "featureserver",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -164,11 +141,13 @@
           ],
           "passed": 6,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "featureserver"
+          ],
+          "state": "proven"
         },
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "featureserver",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.917509+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -177,11 +156,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "featureserver"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "featureserver",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.000164+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -190,11 +171,13 @@
           ],
           "passed": 14,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "featureserver"
+          ],
+          "state": "proven"
         },
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "featureserver",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.081300+00:00",
           "serverCommit": null,
@@ -203,11 +186,13 @@
           ],
           "passed": 14,
           "failed": 0,
-          "skipped": 9
+          "skipped": 9,
+          "protocols": [
+            "featureserver"
+          ],
+          "state": "proven"
         },
         "js-leaflet-gsr": {
-          "state": "proven",
-          "protocol": "featureserver",
           "clientLane": "js-leaflet-gsr",
           "runDate": "2026-12-11T05:38:01.120Z",
           "serverCommit": null,
@@ -216,7 +201,11 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 9
+          "skipped": 9,
+          "protocols": [
+            "featureserver"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -232,8 +221,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "mapserver",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -242,11 +229,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "mapserver"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "mapserver",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.000688+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -255,11 +244,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "mapserver"
+          ],
+          "state": "proven"
         },
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "mapserver",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.182803+00:00",
           "serverCommit": null,
@@ -268,11 +259,13 @@
           ],
           "passed": 14,
           "failed": 0,
-          "skipped": 9
+          "skipped": 9,
+          "protocols": [
+            "mapserver"
+          ],
+          "state": "proven"
         },
         "js": {
-          "state": "proven",
-          "protocol": "mapserver",
           "clientLane": "js",
           "runDate": "2026-12-11T05:37:58.802Z",
           "serverCommit": null,
@@ -281,11 +274,13 @@
           ],
           "passed": 8,
           "failed": 0,
-          "skipped": 6
+          "skipped": 6,
+          "protocols": [
+            "mapserver"
+          ],
+          "state": "proven"
         },
         "js-leaflet-gsr": {
-          "state": "proven",
-          "protocol": "mapserver",
           "clientLane": "js-leaflet-gsr",
           "runDate": "2026-12-11T05:38:01.119Z",
           "serverCommit": null,
@@ -294,7 +289,11 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 7
+          "skipped": 7,
+          "protocols": [
+            "mapserver"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -308,8 +307,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "imageserver",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -318,11 +315,13 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "imageserver"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "imageserver",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.001020+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -331,11 +330,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "imageserver"
+          ],
+          "state": "proven"
         },
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "image-server",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.489831+00:00",
           "serverCommit": null,
@@ -344,7 +345,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "image-server"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -357,8 +362,6 @@
       ],
       "cells": {
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "vectortileserver",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.001392+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -367,11 +370,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "vectortileserver"
+          ],
+          "state": "proven"
         },
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "vector-tile-server",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.596020+00:00",
           "serverCommit": null,
@@ -380,7 +385,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "vector-tile-server"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -391,8 +400,6 @@
       "provenBy": [],
       "cells": {
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "geometry-service",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.392743+00:00",
           "serverCommit": null,
@@ -401,7 +408,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "geometry-service"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -412,8 +423,6 @@
       "provenBy": [],
       "cells": {
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "geocode-server",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.369213+00:00",
           "serverCommit": null,
@@ -422,7 +431,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "geocode-server"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -454,8 +467,6 @@
       "provenBy": [],
       "cells": {
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "i3s",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.687049+00:00",
           "serverCommit": null,
@@ -464,39 +475,21 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "i3s"
+          ],
+          "state": "proven"
         }
       }
     },
     {
       "family": "GeoServices REST (GSR)",
       "resource": "Token sign-in (generateToken)",
-      "status": "proven",
-      "provenBy": [
-        "RustGIS"
-      ],
+      "status": "unproven",
+      "provenBy": [],
       "cells": {
-        "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "featureserver",
-          "clientLane": "desktop-rustgis",
-          "runDate": "2026-12-11T05:36:26.000164+00:00",
-          "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
-          "clientVersions": [
-            "rustgis=0.10.0"
-          ],
-          "passed": 1,
-          "failed": 0,
-          "skipped": 0,
-          "cases": [
-            "CERT-AUTH-02",
-            "CERT-PRTL-TOKN-01",
-            "CERT-PRTL-TOKN-02"
-          ]
-        },
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "portal",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.355473+00:00",
           "serverCommit": null,
@@ -507,10 +500,13 @@
           "failed": 0,
           "skipped": 0,
           "cases": [
-            "CERT-AUTH-02",
             "CERT-PRTL-TOKN-01",
             "CERT-PRTL-TOKN-02"
-          ]
+          ],
+          "protocols": [
+            "portal"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -521,8 +517,6 @@
       "provenBy": [],
       "cells": {
         "geoservices-rest-stub": {
-          "state": "proven",
-          "protocol": "portal",
           "clientLane": "geoservices-rest-stub",
           "runDate": "2026-12-11T05:36:38.355473+00:00",
           "serverCommit": null,
@@ -531,7 +525,11 @@
           ],
           "passed": 13,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "portal"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -551,8 +549,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -561,11 +557,13 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.916813+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -574,11 +572,13 @@
           ],
           "passed": 18,
           "failed": 0,
-          "skipped": 3
+          "skipped": 3,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.002615+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -587,11 +587,13 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "duckdb": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "duckdb",
           "runDate": "2026-12-11T05:37:19.208854+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -600,11 +602,13 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "js": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "js",
           "runDate": "2026-12-11T05:37:54.406Z",
           "serverCommit": null,
@@ -613,11 +617,13 @@
           ],
           "passed": 12,
           "failed": 0,
-          "skipped": 32
+          "skipped": 32,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "py-geopandas": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "py-geopandas",
           "runDate": "2026-12-11T05:36:44.888097+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -626,11 +632,13 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "py-owslib": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "py-owslib",
           "runDate": "2026-12-11T05:37:32.085154+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -639,11 +647,13 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         },
         "r-sf": {
-          "state": "proven",
-          "protocol": "ogc-features",
           "clientLane": "r-sf",
           "runDate": "2026-12-11T05:37:29.666033+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -652,7 +662,11 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-features"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -666,8 +680,6 @@
       ],
       "cells": {
         "js": {
-          "state": "proven",
-          "protocol": "ogc-maps",
           "clientLane": "js",
           "runDate": "2026-12-11T05:37:54.187Z",
           "serverCommit": null,
@@ -676,11 +688,13 @@
           ],
           "passed": 10,
           "failed": 0,
-          "skipped": 6
+          "skipped": 6,
+          "protocols": [
+            "ogc-maps"
+          ],
+          "state": "proven"
         },
         "js-cesium": {
-          "state": "proven",
-          "protocol": "ogc-maps",
           "clientLane": "js-cesium",
           "runDate": "2026-12-11T05:38:13.932Z",
           "serverCommit": null,
@@ -689,7 +703,11 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 6
+          "skipped": 6,
+          "protocols": [
+            "ogc-maps"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -703,8 +721,6 @@
       ],
       "cells": {
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "ogc-tiles",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.002911+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -713,11 +729,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-tiles"
+          ],
+          "state": "proven"
         },
         "js-cesium": {
-          "state": "proven",
-          "protocol": "ogc-tiles",
           "clientLane": "js-cesium",
           "runDate": "2026-12-11T05:38:13.932Z",
           "serverCommit": null,
@@ -726,7 +744,11 @@
           ],
           "passed": 3,
           "failed": 0,
-          "skipped": 5
+          "skipped": 5,
+          "protocols": [
+            "ogc-tiles"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -739,8 +761,6 @@
       ],
       "cells": {
         "py-owslib": {
-          "state": "proven",
-          "protocol": "ogc-api-records",
           "clientLane": "py-owslib",
           "runDate": "2026-12-11T05:37:32.085682+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -749,7 +769,11 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "ogc-api-records"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -768,8 +792,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -778,11 +800,13 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         },
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.917144+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -791,11 +815,13 @@
           ],
           "passed": 12,
           "failed": 0,
-          "skipped": 4
+          "skipped": 4,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.002281+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -804,11 +830,13 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         },
         "js": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "js",
           "runDate": "2026-12-11T05:37:55.096Z",
           "serverCommit": null,
@@ -817,11 +845,13 @@
           ],
           "passed": 8,
           "failed": 0,
-          "skipped": 14
+          "skipped": 14,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         },
         "py-geopandas": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "py-geopandas",
           "runDate": "2026-12-11T05:36:44.888658+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -830,11 +860,13 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 1
+          "skipped": 1,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         },
         "py-owslib": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "py-owslib",
           "runDate": "2026-12-11T05:37:32.085971+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -843,11 +875,13 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         },
         "r-sf": {
-          "state": "proven",
-          "protocol": "wfs",
           "clientLane": "r-sf",
           "runDate": "2026-12-11T05:37:31.159669+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -856,7 +890,11 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wfs"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -873,8 +911,6 @@
       ],
       "cells": {
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "wms",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.917779+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -883,11 +919,13 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wms"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "wms",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.001717+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -896,11 +934,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wms"
+          ],
+          "state": "proven"
         },
         "js": {
-          "state": "proven",
-          "protocol": "wms",
           "clientLane": "js",
           "runDate": "2026-12-11T05:37:53.528Z",
           "serverCommit": null,
@@ -909,11 +949,13 @@
           ],
           "passed": 8,
           "failed": 0,
-          "skipped": 8
+          "skipped": 8,
+          "protocols": [
+            "wms"
+          ],
+          "state": "proven"
         },
         "js-cesium": {
-          "state": "proven",
-          "protocol": "wms",
           "clientLane": "js-cesium",
           "runDate": "2026-12-11T05:38:13.932Z",
           "serverCommit": null,
@@ -922,11 +964,13 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 4
+          "skipped": 4,
+          "protocols": [
+            "wms"
+          ],
+          "state": "proven"
         },
         "py-owslib": {
-          "state": "proven",
-          "protocol": "wms",
           "clientLane": "py-owslib",
           "runDate": "2026-12-11T05:37:32.086345+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -935,7 +979,11 @@
           ],
           "passed": 8,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wms"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -952,8 +1000,6 @@
       ],
       "cells": {
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "wmts",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.917905+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -962,11 +1008,13 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wmts"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "wmts",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.002008+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -975,11 +1023,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wmts"
+          ],
+          "state": "proven"
         },
         "js": {
-          "state": "proven",
-          "protocol": "wmts",
           "clientLane": "js",
           "runDate": "2026-12-11T05:37:52.201Z",
           "serverCommit": null,
@@ -988,11 +1038,13 @@
           ],
           "passed": 8,
           "failed": 0,
-          "skipped": 8
+          "skipped": 8,
+          "protocols": [
+            "wmts"
+          ],
+          "state": "proven"
         },
         "js-cesium": {
-          "state": "proven",
-          "protocol": "wmts",
           "clientLane": "js-cesium",
           "runDate": "2026-12-11T05:38:13.932Z",
           "serverCommit": null,
@@ -1001,11 +1053,13 @@
           ],
           "passed": 3,
           "failed": 0,
-          "skipped": 5
+          "skipped": 5,
+          "protocols": [
+            "wmts"
+          ],
+          "state": "proven"
         },
         "py-owslib": {
-          "state": "proven",
-          "protocol": "wmts",
           "clientLane": "py-owslib",
           "runDate": "2026-12-11T05:37:32.086705+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1014,7 +1068,11 @@
           ],
           "passed": 8,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wmts"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1027,8 +1085,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "wcs",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -1037,7 +1093,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "wcs"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1051,8 +1111,6 @@
       ],
       "cells": {
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "mvt",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.917647+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1061,11 +1119,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "mvt"
+          ],
+          "state": "proven"
         },
         "js": {
-          "state": "proven",
-          "protocol": "mvt",
           "clientLane": "js",
           "runDate": "2026-12-11T05:38:07.660Z",
           "serverCommit": null,
@@ -1075,7 +1135,11 @@
           ],
           "passed": 14,
           "failed": 0,
-          "skipped": 20
+          "skipped": 20,
+          "protocols": [
+            "mvt"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1088,8 +1152,6 @@
       ],
       "cells": {
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "pmtiles",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.003566+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1098,7 +1160,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "pmtiles"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1113,8 +1179,6 @@
       ],
       "cells": {
         "cli": {
-          "state": "proven",
-          "protocol": "cog",
           "clientLane": "cli",
           "runDate": "2026-12-11T05:39:05.574665+00:00",
           "serverCommit": null,
@@ -1123,11 +1187,13 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "cog"
+          ],
+          "state": "proven"
         },
         "desktop-qgis": {
-          "state": "proven",
-          "protocol": "cog",
           "clientLane": "desktop-qgis",
           "runDate": "2026-12-11T05:39:24.917349+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1136,11 +1202,13 @@
           ],
           "passed": 4,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "cog"
+          ],
+          "state": "proven"
         },
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "cog",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.003875+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1149,7 +1217,11 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "cog"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1162,8 +1234,6 @@
       ],
       "cells": {
         "js-cesium": {
-          "state": "proven",
-          "protocol": "elevation",
           "clientLane": "js-cesium",
           "runDate": "2026-12-11T05:38:13.932Z",
           "serverCommit": null,
@@ -1172,7 +1242,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "elevation"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1185,8 +1259,6 @@
       ],
       "cells": {
         "js-cesium": {
-          "state": "proven",
-          "protocol": "quantized-mesh",
           "clientLane": "js-cesium",
           "runDate": "2026-12-11T05:38:13.932Z",
           "serverCommit": null,
@@ -1195,7 +1267,11 @@
           ],
           "passed": 1,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "quantized-mesh"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1209,8 +1285,6 @@
       ],
       "cells": {
         "desktop-rustgis": {
-          "state": "proven",
-          "protocol": "stac",
           "clientLane": "desktop-rustgis",
           "runDate": "2026-12-11T05:36:26.003227+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1219,11 +1293,13 @@
           ],
           "passed": 2,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "stac"
+          ],
+          "state": "proven"
         },
         "py-pystac": {
-          "state": "proven",
-          "protocol": "stac",
           "clientLane": "py-pystac",
           "runDate": "2026-12-11T05:36:55.236969+00:00",
           "serverCommit": "4a4bd058ac2200e6b0dd1331c4e947d196be19d1",
@@ -1232,7 +1308,11 @@
           ],
           "passed": 15,
           "failed": 0,
-          "skipped": 0
+          "skipped": 0,
+          "protocols": [
+            "stac"
+          ],
+          "state": "proven"
         }
       }
     },
@@ -1245,8 +1325,6 @@
       ],
       "cells": {
         "odata-client": {
-          "state": "proven",
-          "protocol": "odata",
           "clientLane": "cli",
           "runDate": "2026-12-11T04:27:16Z",
           "serverCommit": null,
@@ -1255,7 +1333,11 @@
           ],
           "passed": 11,
           "failed": 0,
-          "skipped": 1
+          "skipped": 1,
+          "protocols": [
+            "odata"
+          ],
+          "state": "proven"
         }
       }
     }

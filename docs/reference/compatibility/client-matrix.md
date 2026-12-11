@@ -13,7 +13,7 @@ Honua is GeoServices REST (GSR) compatible on the proven GSR rows. These are pro
 
 | Family | Surface | Status | Proven by | Other evidence |
 |---|---|---|---|---|
-| GeoServices REST (GSR) | Services directory | proven | RustGIS | Honua wire probes (passed) |
+| GeoServices REST (GSR) | Services directory | unproven | — | Honua wire probes (passed) |
 | GeoServices REST (GSR) | FeatureServer | proven | GDAL/OGR, Leaflet GSR plugin, QGIS (PyQGIS), RustGIS | Honua wire probes (passed) |
 | GeoServices REST (GSR) | MapServer | proven | GDAL/OGR, Leaflet GSR plugin, OpenLayers and MapLibre GL JS, RustGIS | Honua wire probes (passed) |
 | GeoServices REST (GSR) | ImageServer | proven | GDAL/OGR, RustGIS | Honua wire probes (passed) |
@@ -24,7 +24,7 @@ Honua is GeoServices REST (GSR) compatible on the proven GSR rows. These are pro
 | GeoServices REST (GSR) | NAServer | unproven | — | — |
 | GeoServices REST (GSR) | VersionManagementServer | unproven | — | — |
 | GeoServices REST (GSR) | SceneServer (I3S) | unproven | — | Honua wire probes (passed) |
-| GeoServices REST (GSR) | Token sign-in (generateToken) | proven | RustGIS | Honua wire probes (passed) |
+| GeoServices REST (GSR) | Token sign-in (generateToken) | unproven | — | Honua wire probes (passed) |
 | GeoServices REST (GSR) | Portal sharing | unproven | — | Honua wire probes (passed) |
 | OGC API | Features | proven | DuckDB spatial, GDAL/OGR, GeoPandas, OWSLib, OpenLayers and MapLibre GL JS, QGIS (PyQGIS), R sf, RustGIS | — |
 | OGC API | Maps | proven | CesiumJS, OpenLayers and MapLibre GL JS | — |

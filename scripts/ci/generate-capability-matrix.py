@@ -99,7 +99,8 @@ def load_interop_evidence(matrix_path: Path) -> tuple[dict[tuple[str, str], dict
     cells: dict[tuple[str, str], dict] = {}
     # A cell scoped to a few cases stands in for its pair only when no whole-protocol cell exists.
     for cell in sorted((c for row in matrix["rows"] for c in row["cells"].values()), key=lambda c: not c.get("cases")):
-        cells[(cell["clientLane"], cell["protocol"])] = cell
+        for protocol in cell["protocols"]:
+            cells[(cell["clientLane"], protocol)] = cell
     anchor = dt.datetime.fromisoformat(matrix["asOf"].replace("Z", "+00:00"))
     return cells, anchor
 

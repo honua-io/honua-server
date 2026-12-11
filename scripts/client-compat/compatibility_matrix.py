@@ -27,6 +27,8 @@ MATRIX = ROOT / "docs/gis/data/compatibility-matrix.v1.json"
 PAGE = ROOT / "docs/reference/compatibility/client-matrix.md"
 REPOSITORY = "honua-io/honua-server"
 SCHEMA = "honua.compatibility-matrix/v1"
+# When envelopes disagree on one case, the stronger result stands: a failure, then a pass.
+CASE_STATUS_RANK = {"fail": 0, "pass": 1, "skip": 2}
 STATE_MARK = {"proven": "passed", "failing": "FAILING", "stale": "stale", "unproven": "unproven"}
 
 
@@ -53,7 +55,8 @@ def newest_run(source: dict) -> dict | None:
     for run in runs:
         if run["status"] == "completed" and run["displayTitle"].startswith(source["runTitlePrefix"]):
             artifacts = json.loads(gh("api", f"repos/{REPOSITORY}/actions/runs/{run['databaseId']}/artifacts?per_page=100"))
-            names = [a["name"] for a in artifacts["artifacts"] if source["artifactPattern"] in a["name"]]
+            names = [a["name"] for a in artifacts["artifacts"]
+                     if source["artifactPattern"] in a["name"] and not a["expired"]]
             if names:
                 return {**run, "artifacts": sorted(names)}
     return None
@@ -110,7 +113,8 @@ def collect_observations(config: dict, directories: list[Path]) -> dict[tuple[st
                 merged[counter] += int(summary.get(counter, 0))
             for result in envelope.get("results", []):
                 case, status = result["test_case_id"], result["status"]
-                if merged["cases"].get(case) != "fail":
+                known = merged["cases"].get(case)
+                if known is None or CASE_STATUS_RANK.get(status, 3) < CASE_STATUS_RANK.get(known, 3):
                     merged["cases"][case] = status
     for observation in observations.values():
         observation["clientVersions"].sort()
@@ -134,6 +138,18 @@ def scoped_to_cases(observation: dict, cases: list[str] | None) -> dict:
     return scoped
 
 
+def merge_into(cell: dict | None, scoped: dict, protocol: str) -> dict:
+    if cell is None:
+        return {**scoped, "protocols": [protocol]}
+    merged = {**cell, "protocols": sorted({*cell["protocols"], protocol}),
+              "clientVersions": sorted({*cell["clientVersions"], *scoped["clientVersions"]})}
+    for counter in ("passed", "failed", "skipped"):
+        merged[counter] = cell[counter] + scoped[counter]
+    if parse_instant(scoped["runDate"]) > parse_instant(cell["runDate"]):
+        merged["runDate"], merged["serverCommit"] = scoped["runDate"], scoped["serverCommit"]
+    return merged
+
+
 def build_matrix(config: dict, directories: list[Path], sources: list[dict]) -> dict:
     observations = collect_observations(config, directories)
     if not observations:
@@ -144,13 +160,15 @@ def build_matrix(config: dict, directories: list[Path], sources: list[dict]) -> 
     names = {implementation_id(i): i["name"] for i in config["implementations"]}
     rows = []
     for row in config["rows"]:
-        cells = {}
+        cells: dict[str, dict] = {}
         for (implementation, protocol), observation in sorted(observations.items()):
             if protocol in row["protocols"]:
                 scoped = scoped_to_cases(observation, row.get("cases"))
                 if row.get("cases") and not (scoped["passed"] or scoped["failed"]):
                     continue
-                cells[implementation] = {"state": cell_state(scoped, as_of, window), "protocol": protocol, **scoped}
+                cells[implementation] = merge_into(cells.get(implementation), scoped, protocol)
+        for cell in cells.values():
+            cell["state"] = cell_state(cell, as_of, window)
         proven_by = sorted(names[i] for i, cell in cells.items() if cell["state"] == "proven" and independent[i])
         failing = any(cell["state"] == "failing" for cell in cells.values())
         rows.append({"family": row["family"], "resource": row["resource"],
