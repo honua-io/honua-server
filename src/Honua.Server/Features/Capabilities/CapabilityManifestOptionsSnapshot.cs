@@ -47,10 +47,8 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IJobQueue? jobQueue = null,
         Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? backgroundImportRunner = null,
         ObjectStoreImportAvailability? objectStoreImport = null,
-        IOperationProposalStore? proposalStore = null,
-        EffectiveLimits? effectiveLimits = null)
+        IOperationProposalStore? proposalStore = null)
     {
-        _effectiveLimits = effectiveLimits;
         BackgroundImportRunner = backgroundImportRunner;
         ObjectStoreImport = objectStoreImport;
         ArgumentNullException.ThrowIfNull(limitsOptions);
@@ -124,9 +122,11 @@ internal sealed class CapabilityManifestOptionsSnapshot
     public ObjectStoreImportAvailability? ObjectStoreImport { get; }
 
     private readonly LimitsOptions _configuredLimits;
-    private readonly EffectiveLimits? _effectiveLimits;
+    private EffectiveLimits? _effectiveLimits;
 
     public LimitsOptions Limits => _effectiveLimits?.Current ?? _configuredLimits;
+
+    internal void ApplyEffectiveLimits(EffectiveLimits? effectiveLimits) => _effectiveLimits = effectiveLimits;
 
     public ImportLimits ImportLimits { get; private set; } = ImportLimits.Default;
 

@@ -42,21 +42,19 @@ internal static class RuntimeServerSettingsEndpoints
     }
 
     private static async Task<IResult> HandleGetServerSettings(
-        HttpContext context,
-        [FromServices] IRuntimeServerSettingsStore store,
-        [FromServices] IOptions<LimitsOptions> limits)
+        HttpContext context, [AsParameters] RuntimeServerSettingsSources sources)
     {
-        var saved = await store.GetAsync(context.RequestAborted).ConfigureAwait(false);
-        return SettingsResult(ToResponse(saved, limits.Value.Query.MaxRecordCount));
+        var saved = await sources.Store.GetAsync(context.RequestAborted).ConfigureAwait(false);
+        return SettingsResult(ToResponse(saved, sources.Limits.Value.Query.MaxRecordCount));
     }
 
     private static async Task<IResult> HandleUpdateServerSettings(
         UpdateServerSettingsRequest request,
         HttpContext context,
-        [FromServices] IRuntimeServerSettingsStore store,
-        [FromServices] IOptions<LimitsOptions> limits)
+        [AsParameters] RuntimeServerSettingsSources sources)
     {
-        var ceiling = limits.Value.Query.MaxRecordCount;
+        var store = sources.Store;
+        var ceiling = sources.Limits.Value.Query.MaxRecordCount;
         if (ValidateRequest(request, ceiling) is { } error)
         {
             return TypedResults.BadRequest(ApiResponse<object>.Failure(error));
@@ -162,4 +160,13 @@ internal static class RuntimeServerSettingsEndpoints
         UpdatedAt = settings?.UpdatedAt,
         UpdatedBy = settings?.UpdatedBy,
     };
+}
+
+internal sealed class RuntimeServerSettingsSources
+{
+    [FromServices]
+    public IRuntimeServerSettingsStore Store { get; init; } = null!;
+
+    [FromServices]
+    public IOptions<LimitsOptions> Limits { get; init; } = null!;
 }

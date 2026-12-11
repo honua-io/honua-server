@@ -31,13 +31,7 @@ public static class AdminServiceCollectionExtensions
         .ConfigurePrimaryHttpMessageHandler(static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
             ExternalServiceDiscoveryService.PinnedDnsOptions));
 
-        services.AddHttpClient(BasemapTileProxyEndpoints.HttpClientName, client =>
-        {
-            client.Timeout = TimeSpan.FromSeconds(10);
-            client.MaxResponseContentBufferSize = BasemapTileProxyEndpoints.MaxTileBytes;
-        })
-        .ConfigurePrimaryHttpMessageHandler(static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
-            BasemapTileProxyEndpoints.PinnedDnsOptions));
+        services.AddBasemapTileProxyClient();
 
         // Register configuration documentation service (existing)
         services.TryAddScoped<ConfigurationDocumentationService>();
@@ -58,4 +52,13 @@ public static class AdminServiceCollectionExtensions
 
         return services;
     }
+
+    private static void AddBasemapTileProxyClient(this IServiceCollection services)
+        => services.AddHttpClient(BasemapTileProxyEndpoints.HttpClientName, client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(10);
+                client.MaxResponseContentBufferSize = BasemapTileProxyEndpoints.MaxTileBytes;
+            })
+            .ConfigurePrimaryHttpMessageHandler(static () => PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                BasemapTileProxyEndpoints.PinnedDnsOptions));
 }

@@ -38,37 +38,37 @@ internal static class BasemapTileProxyEndpoints
             .WithDisplayName("Get Default Basemap Tile");
     }
 
-    private static async Task<IResult> HandleGetTile(
-        int z,
-        int x,
-        int y,
-        HttpContext context,
-        [FromServices] IRuntimeServerSettingsStore store,
-        [FromServices] IHttpClientFactory clients)
+    private static async Task<IResult> HandleGetTile([AsParameters] BasemapTileRequest request, HttpContext context)
     {
-        if (!IsTileInRange(z, x, y))
+        var tile = new TileCoordinate(request.Z, request.X, request.Y);
+        if (!tile.IsInRange(MaxZoom))
         {
             return TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Tile out of range",
                 detail: $"z must be between 0 and {MaxZoom}, and x and y between 0 and 2^z - 1.");
         }
 
-        var settings = await store.GetAsync(context.RequestAborted).ConfigureAwait(false);
+        var settings = await request.Store.GetAsync(context.RequestAborted).ConfigureAwait(false);
         if (settings?.DefaultBasemapUrl is not { } template)
         {
             return TypedResults.Problem(statusCode: StatusCodes.Status404NotFound, title: "No default basemap",
                 detail: "No default basemap is configured.");
         }
 
-        if (!Uri.TryCreate(ResolveTileUrl(template, settings.BasemapToken, z, x, y), UriKind.Absolute, out var upstream)
+        if (!Uri.TryCreate(ResolveTileUrl(template, settings.BasemapToken, tile), UriKind.Absolute, out var upstream)
             || upstream.Scheme != Uri.UriSchemeHttps)
         {
             return UpstreamFailed();
         }
 
+        return await FetchTileAsync(request.Clients.CreateClient(HttpClientName), upstream, context).ConfigureAwait(false);
+    }
+
+    private static async Task<IResult> FetchTileAsync(HttpClient client, Uri upstream, HttpContext context)
+    {
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, upstream);
-            using var response = await clients.CreateClient(HttpClientName)
+            using var response = await client
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted).ConfigureAwait(false);
             var contentType = response.Content.Headers.ContentType?.MediaType;
             if (!response.IsSuccessStatusCode
@@ -95,23 +95,12 @@ internal static class BasemapTileProxyEndpoints
         }
     }
 
-    internal static string ResolveTileUrl(string template, string? token, int z, int x, int y)
+    internal static string ResolveTileUrl(string template, string? token, TileCoordinate tile)
         => template
-            .Replace("{z}", z.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{x}", x.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
-            .Replace("{y}", y.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{z}", tile.Z.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{x}", tile.X.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{y}", tile.Y.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
             .Replace("{token}", Uri.EscapeDataString(token ?? string.Empty), StringComparison.Ordinal);
-
-    private static bool IsTileInRange(int z, int x, int y)
-    {
-        if (z is < 0 or > MaxZoom)
-        {
-            return false;
-        }
-
-        var tilesPerAxis = 1L << z;
-        return x >= 0 && y >= 0 && x < tilesPerAxis && y < tilesPerAxis;
-    }
 
     private static async Task<byte[]?> ReadBoundedAsync(HttpContent content, CancellationToken cancellationToken)
     {
@@ -135,4 +124,36 @@ internal static class BasemapTileProxyEndpoints
     private static ProblemHttpResult UpstreamFailed()
         => TypedResults.Problem(statusCode: StatusCodes.Status502BadGateway, title: "Basemap tile unavailable",
             detail: "The basemap provider did not return the tile.");
+}
+
+internal readonly record struct TileCoordinate(int Z, int X, int Y)
+{
+    public bool IsInRange(int maxZoom)
+    {
+        if (Z < 0 || Z > maxZoom)
+        {
+            return false;
+        }
+
+        var tilesPerAxis = 1L << Z;
+        return X >= 0 && Y >= 0 && X < tilesPerAxis && Y < tilesPerAxis;
+    }
+}
+
+internal sealed class BasemapTileRequest
+{
+    [FromRoute(Name = "z")]
+    public int Z { get; init; }
+
+    [FromRoute(Name = "x")]
+    public int X { get; init; }
+
+    [FromRoute(Name = "y")]
+    public int Y { get; init; }
+
+    [FromServices]
+    public IRuntimeServerSettingsStore Store { get; init; } = null!;
+
+    [FromServices]
+    public IHttpClientFactory Clients { get; init; } = null!;
 }

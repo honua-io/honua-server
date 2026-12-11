@@ -33,10 +33,7 @@ internal static class ConsoleSessionEndpoints
     }
 
     private static async Task<Results<Ok<ApiResponse<ConsoleSessionContext>>, ProblemHttpResult>> HandleGetSession(
-        [FromServices] ProjectedConsoleContentStore store,
-        [FromServices] IConsoleActionEvaluator evaluator,
-        [FromServices] ConsolePersistenceNotice persistence,
-        [FromServices] IRuntimeServerSettingsStore serverSettings,
+        [AsParameters] ConsoleSessionSources sources,
         [FromServices] ILogger<ConsoleSessionEndpointLog> logger,
         HttpContext context,
         [FromQuery] int limit = 25)
@@ -44,15 +41,15 @@ internal static class ConsoleSessionEndpoints
         try
         {
             var principal = context.User;
-            var capabilities = await evaluator.ResolveCapabilitiesAsync(principal, context.RequestAborted).ConfigureAwait(false);
-            var entitlements = await evaluator.EvaluateRouteEntitlementsAsync(principal, ConsoleActionEvaluator.DefaultRouteKeys, context.RequestAborted).ConfigureAwait(false);
+            var capabilities = await sources.Evaluator.ResolveCapabilitiesAsync(principal, context.RequestAborted).ConfigureAwait(false);
+            var entitlements = await sources.Evaluator.EvaluateRouteEntitlementsAsync(principal, ConsoleActionEvaluator.DefaultRouteKeys, context.RequestAborted).ConfigureAwait(false);
 
             var query = new ConsoleContentQuery { Limit = limit <= 0 ? 25 : limit };
             ConsoleContentListResult listResult;
             var degraded = false;
             try
             {
-                listResult = await store.ListAsync(query, context.RequestAborted).ConfigureAwait(false);
+                listResult = await sources.Store.ListAsync(query, context.RequestAborted).ConfigureAwait(false);
             }
             catch (Exception listEx) when (listEx is not OperationCanceledException)
             {
@@ -61,7 +58,7 @@ internal static class ConsoleSessionEndpoints
                 degraded = true;
             }
 
-            var items = await ConsoleContentMapper.WithComputedActionsAsync(listResult.Items, evaluator, principal, context.RequestAborted).ConfigureAwait(false);
+            var items = await ConsoleContentMapper.WithComputedActionsAsync(listResult.Items, sources.Evaluator, principal, context.RequestAborted).ConfigureAwait(false);
 
             var response = new ConsoleSessionContext
             {
@@ -75,9 +72,9 @@ internal static class ConsoleSessionEndpoints
                     NextCursor = listResult.NextCursor,
                 },
                 Degraded = degraded,
-                Persistence = persistence,
+                Persistence = sources.Persistence,
                 DefaultBasemapTileUrl = ResolveBasemapTileUrl(
-                    await serverSettings.GetAsync(context.RequestAborted).ConfigureAwait(false), context.Request.PathBase),
+                    await sources.ServerSettings.GetAsync(context.RequestAborted).ConfigureAwait(false), context.Request.PathBase),
             };
 
             ConsoleEndpointsLog.SessionLoaded(logger, response.User.Id, items.Count, entitlements.Count);
@@ -121,4 +118,19 @@ internal static class ConsoleSessionEndpoints
             Roles = roles,
         };
     }
+}
+
+internal sealed class ConsoleSessionSources
+{
+    [FromServices]
+    public ProjectedConsoleContentStore Store { get; init; } = null!;
+
+    [FromServices]
+    public IConsoleActionEvaluator Evaluator { get; init; } = null!;
+
+    [FromServices]
+    public ConsolePersistenceNotice Persistence { get; init; } = null!;
+
+    [FromServices]
+    public IRuntimeServerSettingsStore ServerSettings { get; init; } = null!;
 }
