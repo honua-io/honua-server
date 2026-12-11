@@ -10,18 +10,21 @@ certification itself.
 
 It skips the dispatch when a Nightly Container Build run at that sha already published the image
 (a successful run carrying its Compose quickstart evidence artifact, the nightly's own proof) or
-when one is still active (a second hand-off for the same sha would fail).
+when one is still active (a second hand-off for the same sha would fail), and when a build started
+now would overlap the runner quiet window; the 06:00 UTC nightly then images the newest certified sha.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import os
 import re
 import sys
 from typing import Callable
 
 import gh_api
+import runner_quiet_window
 
 NIGHTLY_WORKFLOW = "nightly-container-build.yml"
 SHA = re.compile(r"[0-9a-f]{40}\Z")
@@ -36,12 +39,15 @@ def evidence_artifact(sha: str) -> str:
     return f"honua-compose-quickstart-{sha[:7]}"
 
 
-def decide(sha: str, nightly_runs: list[dict], has_evidence: Callable[[dict], bool]) -> tuple[bool, str]:
+def decide(sha: str, nightly_runs: list[dict], has_evidence: Callable[[dict], bool],
+           now: dt.datetime) -> tuple[bool, str]:
     """(dispatch, reason) given the Nightly Container Build runs whose head is `sha`.
 
     A successful run only counts as an image when it carries the evidence artifact: a trunk run
     that handed off to an older certified sha also succeeds at this head without imaging it.
     """
+    if runner_quiet_window.overlaps(now):
+        return False, f"{runner_quiet_window.refusal()}; the 06:00 UTC nightly images the newest certified sha"
     active = [run for run in nightly_runs if run.get("status") != "completed"]
     if active:
         return False, f"Nightly Container Build run {active[0].get('html_url')} at {sha} is {active[0].get('status')}"
@@ -104,7 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         return gh_api.get_json(path, DispatchError)
 
     runs = nightly_runs_at(args.repository, args.sha, fetch)
-    should_dispatch, reason = decide(args.sha, runs, run_has_evidence(args.repository, args.sha, fetch))
+    should_dispatch, reason = decide(args.sha, runs, run_has_evidence(args.repository, args.sha, fetch),
+                                     dt.datetime.now(dt.timezone.utc))
     header = ["### Certified ECS image", "", f"Certified by full CI run {args.certifying_run or 'unknown'} at `{args.sha}`."]
     if not should_dispatch:
         print(f"::notice::no dispatch: {reason}")
