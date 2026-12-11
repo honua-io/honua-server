@@ -232,8 +232,7 @@ internal static partial class MapServerEndpoints
 
     private static Task<IResult> HandleFeatureResource(string serviceId, int layerId, long featureId, HttpContext context)
         => GeoServicesFeatureResource.HandleAsync(
-            new GeoServicesFeatureResourceRequest(serviceId, layerId, featureId, ServiceProtocols.MapServer),
-            context);
+            new GeoServicesFeatureResourceRequest(serviceId, layerId, featureId), ServiceProtocols.MapServer, context);
 
     private static bool TryResolveQueryDomainsLayers(
         Dictionary<string, StringValues> values,

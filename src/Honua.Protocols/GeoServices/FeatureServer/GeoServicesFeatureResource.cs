@@ -19,7 +19,39 @@ internal static class GeoServicesFeatureResource
 
     internal static async Task<IResult> HandleAsync(
         GeoServicesFeatureResourceRequest request,
+        string protocol,
         HttpContext context)
+    {
+        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
+        var rejection = await ValidateRequestAsync(request.ServiceId, protocol, context, cancellationToken);
+        if (rejection is not null)
+        {
+            return rejection;
+        }
+
+        using var scope = HonuaTelemetryScope.StartFeature(
+            "feature",
+            protocol,
+            request.LayerId.ToString(CultureInfo.InvariantCulture));
+        scope.WithTag(HonuaTelemetry.Tags.ServiceId, request.ServiceId)
+            .WithTag(HonuaTelemetry.Tags.Operation, "feature-resource");
+
+        var (feature, errorResult) = await QueryFeatureAsync(request, protocol, context, cancellationToken);
+        if (errorResult is not null)
+        {
+            return errorResult;
+        }
+
+        var featureElement = JsonSerializer.SerializeToElement(feature, FeatureServerJsonContext.Default.GeoServicesFeature);
+        scope.SetSuccess(1);
+        return Results.Json(
+            new FeatureResourceResponse { Feature = featureElement },
+            MapServerJsonContext.Default.FeatureResourceResponse,
+            contentType: "application/json");
+    }
+
+    private static async Task<IResult?> ValidateRequestAsync(
+        string serviceId, string protocol, HttpContext context, CancellationToken cancellationToken)
     {
         var format = context.Request.Query.TryGetValue("f", out var formatValues) ? formatValues.ToString() : null;
         if (!IsJsonFormat(format))
@@ -27,34 +59,20 @@ internal static class GeoServicesFeatureResource
             return StandardErrorHelpers.CreateBadRequest(context, $"Output format '{format}' is not supported.");
         }
 
-        var cancellationToken = GeoServicesRequestValueHelpers.GetTimeoutAwareCancellationToken(context);
         var resourceValidator = context.RequestServices.GetRequiredService<IResourceValidator>();
         var serviceResult = await ServiceResourceValidationHelpers.ValidateServiceV2Async(
-            resourceValidator,
-            request.ServiceId,
-            request.Protocol,
-            context,
-            cancellationToken: cancellationToken);
-        if (!serviceResult.IsValid)
-        {
-            return serviceResult.ErrorResult!;
-        }
+            resourceValidator, serviceId, protocol, context, cancellationToken: cancellationToken);
+        return serviceResult.IsValid ? null : serviceResult.ErrorResult!;
+    }
 
-        using var scope = HonuaTelemetryScope.StartFeature(
-            "feature",
-            request.Protocol,
-            request.LayerId.ToString(CultureInfo.InvariantCulture));
-        scope.WithTag(HonuaTelemetry.Tags.ServiceId, request.ServiceId)
-            .WithTag(HonuaTelemetry.Tags.Operation, "feature-resource");
-
+    private static async Task<(GeoServicesFeature? Feature, IResult? Error)> QueryFeatureAsync(
+        GeoServicesFeatureResourceRequest request, string protocol, HttpContext context, CancellationToken cancellationToken)
+    {
         if (!FeatureServerEndpoints.TryParseQueryParameters(
-                BuildObjectIdQuery(request.FeatureId, context.Request.Query),
-                out var queryParams,
-                out var parseError))
+                BuildObjectIdQuery(request.FeatureId, context.Request.Query), out var queryParams, out var parseError))
         {
-            return StandardErrorHelpers.CreateBadRequest(context,
-                "Invalid query parameters",
-                [parseError ?? "Invalid feature request."]);
+            return (null, StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid query parameters", [parseError ?? "Invalid feature request."]));
         }
 
         var queryHandler = context.RequestServices.GetRequiredService<FeatureServerQueryHandler>();
@@ -64,25 +82,17 @@ internal static class GeoServicesFeatureResource
             queryParams,
             context,
             context.RequestServices.GetRequiredService<ICommonQueryValidator>(),
-            request.Protocol,
+            protocol,
             cancellationToken);
         if (errorResult is not null)
         {
-            return errorResult;
+            return (null, errorResult);
         }
 
-        var feature = queryResponse?.Features is { Length: > 0 } features ? features[0] : null;
-        if (feature is null)
-        {
-            return StandardErrorHelpers.CreateNotFound(context,
-                $"Feature '{request.FeatureId}' was not found in layer {request.LayerId}.");
-        }
-
-        var featureElement = JsonSerializer.SerializeToElement(feature, FeatureServerJsonContext.Default.GeoServicesFeature);
-        var response = new FeatureResourceResponse { Feature = featureElement };
-
-        scope.SetSuccess(1);
-        return Results.Json(response, MapServerJsonContext.Default.FeatureResourceResponse, contentType: "application/json");
+        return queryResponse?.Features is { Length: > 0 } features
+            ? (features[0], null)
+            : (null, StandardErrorHelpers.CreateNotFound(context,
+                $"Feature '{request.FeatureId}' was not found in layer {request.LayerId}."));
     }
 
     private static Dictionary<string, StringValues> BuildObjectIdQuery(long featureId, IQueryCollection requestQuery)
@@ -113,8 +123,4 @@ internal static class GeoServicesFeatureResource
            string.Equals(format, "pjson", StringComparison.OrdinalIgnoreCase);
 }
 
-internal readonly record struct GeoServicesFeatureResourceRequest(
-    string ServiceId,
-    int LayerId,
-    long FeatureId,
-    string Protocol);
+internal readonly record struct GeoServicesFeatureResourceRequest(string ServiceId, int LayerId, long FeatureId);
