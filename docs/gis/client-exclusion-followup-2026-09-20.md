@@ -1,6 +1,6 @@
 # Deeper client exclusion audit, September 20, 2026
 
-Historical SDK-only stage: the later [QGIS ImageServer UI diagnostic](qgis-imageserver-ui-2026-09-20.md) adds two inspected GUI operations and carries current totals.
+Historical SDK-only stage: a later QGIS ImageServer UI diagnostic added two inspected GUI operations; the generated checklist carries current totals.
 
 The follow-up overturns more unsupported exclusion claims and proves four more
 native PyQGIS operations. This does not assert that all reopened paths work. It
@@ -87,7 +87,6 @@ native-client coverage and does not prove every optional protocol parameter.
 Vendor procedure and source-inspection notes stay with those evidence commits.
 
 The generated checklist carries the current operation-by-operation status. The
-[first audit](client-exclusion-audit-2026-09-20.md) and [earlier Python report](python-lane-status-2026-09-20.md)
-retain their original totals as historical stages of this investigation.
+[first audit](client-exclusion-audit-2026-09-20.md) retains its original totals as a historical stage of this investigation.
 
 Server checklist validation: 158 tests and 43 subtests passed; generated JSON/Markdown checks and diff whitespace checks passed.

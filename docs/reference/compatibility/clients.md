@@ -1,31 +1,25 @@
 ---
 type: reference
 title: "Supported clients and known limitations"
-description: "This page lists the clients Honua Server is tested against, the protocol each one uses, and the honest list of current gaps."
+description: "Known limitations clients meet on the protocol surfaces the client compatibility matrix proves."
 ---
 # Supported clients and known limitations
 
-This page lists the clients Honua Server is tested against, the protocol each one
-uses, and the honest list of current gaps. Tested versions come from the test evidence the project keeps with the
-server; rows without checked-in evidence are marked accordingly rather than claimed. These are compatibility
-tests, not certifications: Honua makes no certification claim for any client.
+Which clients and libraries prove each protocol surface is generated from the latest client-lane runs in the
+[client compatibility matrix](client-matrix.md); a surface without a recent independent pass reads unproven there,
+and Honua makes no compatibility claim for it. These are compatibility tests, not certifications.
 
-## Client × protocol matrix
+This page lists the known limitations clients meet on the proven surfaces.
 
-| Client | Protocols | Tested version | Evidence and guides |
-|---|---|---|---|
-| QGIS | OGC API Features, WFS 2.0, WMS, WMTS | 3.40.0 (manual smoke) + nightly automated PyQGIS runs | [Connect QGIS](../../guides/connect/qgis.md) |
-| MapLibre GL JS | Vector tiles (MVT), TileJSON, auto-generated styles | 4.7.1 baseline; retested automatically at the installed version | [Publish tiles](../../guides/publish/publish-tiles.md) |
-| Esri Leaflet | FeatureServer, MapServer | 3.0.19 (lockfile-resolved, automated Playwright suite) | Automated browser suite |
-| CesiumJS | WMS, WMTS, OGC API Tiles, OGC API Maps (imagery providers), hosted 3D Tiles | Automated Playwright suite; version not pinned in the evidence matrix | [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) |
-| GeoPandas / Python | OGC API Features, FeatureServer (incl. GeoParquet/GeoArrow query export), STAC | Automated pytest suite (server-side validation); client version not pinned | [Integration patterns](../integration-patterns.md) |
-| GDAL/OGR (`ogrinfo`/`ogr2ogr`) | OGC API Features, WFS 2.0 | GDAL 3.4+ | [Migrating from GeoServer](../../guides/migrate/from-geoserver.md) |
-| gRPC SDKs | `Geospatial.V1` gRPC surface | Generated from the stable proto contract; no per-client version matrix | [gRPC reference](../protocols/grpc.md) |
-| AI agents / MCP | MCP over admin + query surfaces | — | [Connect AI agents](../../guides/connect/ai-agents-mcp.md) |
-
-QGIS manual-lane evidence is the 2026-04-02 test snapshot; the PyQGIS, MapLibre, Leaflet GSR plugin,
-and Cesium lanes are retested automatically in CI and nightly runs. Clients without a current
-automated run are not listed.
+| Client | Guide |
+|---|---|
+| QGIS | [Connect QGIS](../../guides/connect/qgis.md) |
+| MapLibre GL JS | [Publish tiles](../../guides/publish/publish-tiles.md) |
+| CesiumJS | [Publish 3D scenes](../../guides/publish/publish-3d-scenes.md) |
+| GeoPandas and Python | [Integration patterns](../integration-patterns.md) |
+| GDAL/OGR | [Migrating from GeoServer](../../guides/migrate/from-geoserver.md) |
+| gRPC SDKs | [gRPC reference](../protocols/grpc.md) |
+| AI agents and MCP | [Connect AI agents](../../guides/connect/ai-agents-mcp.md) |
 
 ## Policies on resources sharing managed storage
 

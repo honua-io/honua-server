@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Data;
 using System.Data.Common;
 using Honua.Core.Configuration;
@@ -213,6 +214,63 @@ public sealed partial class DenseLowZoomMvtBudgetIntegrationTests : IAsyncLifeti
             .And.HaveCountLessThanOrEqualTo(64 * 64);
         first.Span.SequenceEqual(second!.Span).Should().BeTrue("the same data always yields the same tile");
     }
+
+    [IntegrationTest]
+    public async Task GetMvtTilePooled_StatisticsShowADensePointTile_SamplesWithoutCountingRows()
+    {
+        var remaining = await InsertPointsThenDeleteAllButTenAfterAnalyzeAsync();
+
+        using var tile = await ReadStalePointTileAsync(new FeatureQuery());
+
+        tile!.EncodingStrategy.Should().Be("point-grid-64", "only the statistics, not the ten remaining rows, call this tile dense");
+        TileObjectIds(tile).Should().Equal(remaining, "each remaining point lies in its own sample cell, so none is dropped");
+    }
+
+    [IntegrationTest]
+    public async Task GetMvtTilePooled_FilteredReadOfAStatisticallyDenseTile_CountsRowsAndEncodesInFull()
+    {
+        var remaining = await InsertPointsThenDeleteAllButTenAfterAnalyzeAsync();
+
+        using var tile = await ReadStalePointTileAsync(new FeatureQuery { ObjectIds = ImmutableArray.Create(remaining) });
+
+        tile!.EncodingStrategy.Should().Be("full", "table statistics say nothing about a filtered read");
+        TileObjectIds(tile).Should().Equal(remaining);
+    }
+
+    // The statistics describe 40,000 points; all but ten points far apart are then deleted without a fresh ANALYZE.
+    private async Task<long[]> InsertPointsThenDeleteAllButTenAfterAnalyzeAsync()
+    {
+        await _fixture.ExecuteAsync($"""
+            TRUNCATE {_schema}.dense_features;
+            ALTER TABLE {_schema}.dense_features ALTER COLUMN geom TYPE geometry(Point,4326);
+            ALTER TABLE {_schema}.dense_features SET (autovacuum_enabled = false);
+            INSERT INTO {_schema}.dense_features (objectid, geom, name)
+            SELECT g, ST_SetSRID(ST_MakePoint(-170 + (g % 200) * 1.7, -80 + (g / 200) * 0.8), 4326), 'point-' || g::text
+            FROM generate_series(0, 39999) AS g;
+            CREATE INDEX ON {_schema}.dense_features USING gist (geom);
+            ANALYZE {_schema}.dense_features;
+            DELETE FROM {_schema}.dense_features WHERE objectid % 4001 <> 0;
+            """);
+        return Enumerable.Range(0, 40_000).Where(id => id % 4001 == 0).Select(id => (long)id).ToArray();
+    }
+
+    private Task<PooledTileData?> ReadStalePointTileAsync(FeatureQuery query)
+        => CreateReader(new FixtureConnectionProvider(_fixture.ConnectionString), MetadataV2GeometryType.Point)
+            .GetMvtTilePooledAsync(new MvtTileRequest
+            {
+                LayerId = 1,
+                X = 0,
+                Y = 0,
+                Z = 0,
+                Query = query,
+                TileOptions = Options,
+                TileLimits = new TileLimits { MaxTileSize = 512_000, MaxFeaturesPerTile = 50_000 },
+            });
+
+    private static IEnumerable<long> TileObjectIds(PooledTileData tile)
+        => MvtTileDecoder.Decode(tile.Span.ToArray()).Layer("layer").Features
+            .Select(feature => Convert.ToInt64(feature.Attributes["objectid"], System.Globalization.CultureInfo.InvariantCulture))
+            .Order();
 
     [IntegrationTest]
     public async Task BuildMvtTileQuery_ManagedPointLayerDenserThanTheThreshold_ProbesThenSamplesOnePointPerCell()

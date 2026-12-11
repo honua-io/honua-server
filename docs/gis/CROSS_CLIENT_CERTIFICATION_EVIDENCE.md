@@ -2,8 +2,8 @@
 
 > These pages record tested compatibility with third-party clients. Honua makes no certification claim for any client; "certification" in identifiers and file names names the test program, not a claim.
 
-Maintained-client protocol-version and advertised-profile witnesses are tracked
-in [Maintained-client OGC version coverage](MAINTAINED_CLIENT_OGC_VERSION_COVERAGE.md).
+Which implementations currently prove each protocol surface is generated from these envelopes in the
+[client compatibility matrix](../reference/compatibility/client-matrix.md).
 
 This document defines the standardized evidence output format for cross-client certification results. All client lanes produce evidence in this format so results are directly comparable.
 
@@ -146,7 +146,7 @@ The JS lane covers FeatureServer direct JS tests and OpenLayers protocol-client 
 
 The CLI lane lists FeatureServer, OGC API Features, OData, and Admin API evidence files. The OData envelope (`*-cli-odata.cert.json`) is produced automatically by `tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataClientCertificationTests.cs` (Microsoft.OData.Client 8.4.3) on every `test-all` run; FeatureServer and OGC API Features files will follow once `@pytest.mark.cert` markers and xUnit `[Trait("CertId", …)]` attributes are added to those suites; the Admin API file covers CLI-EXT-01/CLI-EXT-02 extensions.
 
-The automated PyQGIS nightly lane (`pyqgis-client-compat-nightly.yml`) produces `*-desktop-qgis-ogc-features.cert.json` and `*-desktop-qgis-wfs.cert.json` envelopes under `artifacts/test-results/`. These are uploaded as CI artifacts and use the `desktop-qgis` client lane value.
+The `pyqgis` lane of the client interop nightly produces `*-desktop-qgis-ogc-features.cert.json` and `*-desktop-qgis-wfs.cert.json` envelopes under `artifacts/test-results/`. These are uploaded as CI artifacts and use the `desktop-qgis` client lane value.
 
 When extension-protocol testing is active, additional per-protocol files are produced (e.g., `*-js-mvt.cert.json`, `*-desktop-qgis-wms.cert.json`, `*-desktop-qgis-wmts.cert.json`). See the [Certification Matrix — Lane-Specific Extensions](CROSS_CLIENT_CERTIFICATION_MATRIX.md#lane-specific-extensions) for the full list.
 
@@ -218,7 +218,7 @@ The lane → `client_lane` mapping is intentional:
 
 - `cesium` lane → `client_lane: "js-cesium"` (separate from the umbrella `js` lane so the Docker matrix can be diff-baselined independently of the merge-blocking Esri Leaflet / MapLibre lanes that ride on `ci.yml`)
 - `geoservices-rest-stub` lane → `client_lane: "geoservices-rest-stub"` (REST-only stub; the FeatureServer-applicable render IDs `CERT-RNDR-01`, `CERT-RNDR-02`, and the visual / style slice IDs `CERT-RNDR-{SYM,LIN,FIL,LBL,URL}-01` are recorded as `skip` rather than `pass`, because rendering needs a separate desktop client lane. `CERT-RNDR-SPR-01` is MVT-only per the [matrix](CROSS_CLIENT_CERTIFICATION_MATRIX.md#common-core-test-cases) and is recorded as `not-applicable` for this lane); both `featureserver` and `mapserver` envelopes are emitted from the same run
-- `pyqgis` lane → `client_lane: "desktop-qgis"` (same lane as the standalone `pyqgis-client-compat-nightly.yml`)
+- `pyqgis` lane → `client_lane: "desktop-qgis"` 
 - `openlayers` lane → `client_lane: "js"` (same lane as the in-tree OpenLayers Vitest tests)
 - `gdal` lane → emits the raw `gdal-ogr-results.json` for human inspection plus per-protocol cert envelopes via `scripts/client-compat/convert-gdal-results.py` under `client_lane: "cli"` (`oapif`→`ogc-features`, `wfs`→`wfs`, `featureserver`→`featureserver`, `mapserver`→`mapserver`); the converter projects the GDAL test category labels many-to-one onto CERT-* IDs with worst-status aggregation (`fail > pass > skip > not-applicable`): `discovery` and `feature_count` → CERT-DISC-01; `schema_introspection` → CERT-SCHM-01; `feature_read`/`read` → CERT-CONN-01; `attribute_query`/`spatial_query`/`query` → CERT-QFLT-01. The `export_geojson`/`export_gpkg`/`export_csv`/`export` categories are intentionally **unmapped** — they exercise ogr2ogr serialization paths and [the certification matrix](CROSS_CLIENT_CERTIFICATION_MATRIX.md#client-lane-coverage) excludes CERT-RNDR for feature protocols, so a passing GDAL export does not certify CERT-RNDR-01 in the cert envelope (the raw `gdal-ogr-results.json` still records the export pass/fail status). The remaining 24-ID common-core IDs are seeded as `skip` (applicable but not exercised) or `not-applicable`; CERT-RNDR-01 / CERT-RNDR-02 and the visual / style slice IDs appear as `not-applicable` for the feature protocols. Applicability is per protocol (`APPLICABLE_BY_PROTOCOL`): `featureserver` (ESRIJSON driver against `browser_compat`/layer 2000, via `HONUA_GDAL_GEOSERVICES_SERVICE`/`HONUA_GDAL_GEOSERVICES_LAYER`) certifies CONN, SCHM (`schema`), QFLT, `paging` → CERT-PAGE-01, `errors` → CERT-ERRH-01 (GDAL fails and the server sent a structured GeoServices error) and `geometry` → CERT-GEOM-01, but not CERT-DISC-01 (the driver cannot list layers); `mapserver` certifies only `read` → CERT-CONN-01 (GDAL opens the server's export PNG over `/vsicurl/`) and `render` → CERT-RNDR-01 (the WMS driver AGS minidriver draws over the seeded points and is uniform outside the service extent). Unknown category labels emit a stderr warning so newly-added test categories stay visible until `CATEGORY_MAP` is updated.
 
@@ -501,7 +501,7 @@ generic HTTP probe as an application client.
 
 ## Related protocol and contract references
 
-- [Client Certification Roster](CLIENT_CERTIFICATION_ROSTER.md)
+- [Client compatibility matrix](../reference/compatibility/client-matrix.md)
 - [ImageServer Identify Reference](IMAGESERVER_IDENTIFY_REFERENCE.md)
 - [Portal Facade Seed Contract](PORTAL_FACADE_SEED_CONTRACT.md)
 - [Temporal Animation API](temporal-animation-api.md)
