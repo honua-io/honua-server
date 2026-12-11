@@ -664,11 +664,13 @@ AUTH_HANDLER_CHANGE = [
 FEATURE_OWNED_CHANGE = [
     "src/Honua.Protocols/OgcClassic/Wps20/Wps20Endpoint.cs",
     "src/Honua.Server/Startup/ImportExportTileOperationsRegistration.cs",
+    "src/Honua.Server/Program.cs",
+    "src/Honua.Core/Abstractions/Features/Metadata/Abstractions/IMetadataV2GraphProvider.cs",
 ]
 
 
 def check_cross_cutting_change_runs_every_shard(config_path: Path = CONFIG_PATH) -> None:
-    """Auth, pipeline, host-composition, serialization and catalog-core changes run every shard.
+    """Auth, request-pipeline and shared-serialization changes run every shard.
 
     Driven through the CLI exactly as PR Gate calls it (cap 6 plus the time
     budget), so neither the cap nor the budget may trim the selection.
@@ -676,7 +678,7 @@ def check_cross_cutting_change_runs_every_shard(config_path: Path = CONFIG_PATH)
     config = selector.load_config(CONFIG_PATH)
     required = {shard["name"] for shard in config["shards"] if not shard.get("advisory")}
     for changed in (AUTH_HANDLER_CHANGE, ["src/Honua.Server/Startup/JsonContextRegistration.cs"],
-                    ["src/Honua.Core/Abstractions/Features/Metadata/Abstractions/IMetadataV2GraphProvider.cs"]):
+                    ["src/Honua.Core/Abstractions/Serialization/PreservedEnumJsonConverter.cs"]):
         result = run_selector(changed, cap=6, config_path=config_path, time_budget=True)
         if result["reason"] != selector.FULL_SHARDS_REASON:
             raise FixtureError(f"{changed[0]} did not select every shard; reason {result['reason']!r}")
@@ -687,7 +689,7 @@ def check_cross_cutting_change_runs_every_shard(config_path: Path = CONFIG_PATH)
 
 
 def check_ordinary_change_stays_capped() -> None:
-    """A feature-owned change, including a sibling of a listed Startup file, keeps the capped selection."""
+    """Feature-owned and host-composition changes, including a sibling of a listed Startup file, stay capped."""
     for changed in FEATURE_OWNED_CHANGE:
         result = run_selector([changed], cap=6, time_budget=True)
         if result["reason"] == selector.FULL_SHARDS_REASON or result.get("full_shard_triggers"):

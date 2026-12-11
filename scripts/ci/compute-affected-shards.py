@@ -106,8 +106,7 @@ ORDERING ("largest-impact first")
 
 CROSS-CUTTING CODE RUNS EVERY SHARD
     A changed file under one of the shard map's `full_shard_paths` (auth,
-    the middleware pipeline, host composition, the shared serialization
-    contexts, catalog core and the Honua.Core abstractions) selects every
+    the middleware pipeline and the shared serialization contexts) selects every
     non-advisory shard, with no cap and no time budget. No routing signal
     can name the shards such a change breaks, and a capped selection of an
     auth change once passed while five trunk shards went red. The receipt
