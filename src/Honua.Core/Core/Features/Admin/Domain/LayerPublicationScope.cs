@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Globalization;
 using System.Text;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
 
 namespace Honua.Core.Features.Admin.Domain;
 
@@ -30,12 +31,13 @@ public static class LayerPublicationScope
             .Where(folder => target.FolderId is not null
                 && string.Equals(folder.Metadata.Id, target.FolderId, StringComparison.Ordinal));
 
-        // Identity and placement only: data refreshes (extents, status) must not make a proposal stale.
+        // Identity, placement and access only: data refreshes (extents, status) must not make a proposal stale.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var service in services)
         {
             Append(hash, "service", service.Metadata.Id, service.Metadata.Name, service.EffectivePublicName,
                 service.Metadata.Namespace, service.Metadata.Tenant, service.FolderId, service.ConnectionId);
+            AppendAccess(hash, service.AccessPolicy);
         }
 
         foreach (var layer in layers)
@@ -58,6 +60,21 @@ public static class LayerPublicationScope
         return serviceName is not null
             && (string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(service.Metadata.Id, serviceName, StringComparison.Ordinal));
+    }
+
+    private static void AppendAccess(IncrementalHash hash, AccessPolicy? policy)
+    {
+        if (policy is null)
+        {
+            Append(hash, "access", "unset");
+            return;
+        }
+
+        Append(hash, "access",
+            policy.AllowAnonymous ? "anonymous-read" : "authenticated-read",
+            policy.AllowAnonymousWrite ? "anonymous-write" : "authenticated-write",
+            string.Join(',', policy.AllowedRoles ?? []),
+            string.Join(',', policy.AllowedWriteRoles ?? []));
     }
 
     private static void Append(IncrementalHash hash, params string?[] values)

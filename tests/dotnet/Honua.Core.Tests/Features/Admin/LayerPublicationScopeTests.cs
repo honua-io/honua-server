@@ -4,12 +4,13 @@
 using FluentAssertions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Security.Domain;
 using Honua.TestKit.Attributes;
 
 namespace Honua.Core.Tests.Features.Admin;
 
 // A publish proposal stays approvable while people work elsewhere in the catalog; only a change to
-// the service it publishes into, that service's layers or its folder makes it need a fresh proposal.
+// the service it publishes into (including its access policy), that service's layers or its folder makes it need a fresh proposal.
 public sealed class LayerPublicationScopeTests
 {
     private static readonly LayerPublicationTarget Target = new("parks", "folder-parks");
@@ -60,6 +61,18 @@ public sealed class LayerPublicationScopeTests
         };
 
         LayerPublicationScope.Fingerprint(after, Target).Should().Be(LayerPublicationScope.Fingerprint(before, Target));
+    }
+
+    [UnitTest]
+    public void Fingerprint_TargetServiceAccessPolicyChanged_Changes()
+    {
+        var before = Catalog();
+        var after = before with
+        {
+            Services = [Service("svc-parks", "parks") with { AccessPolicy = new AccessPolicy { AllowAnonymous = true } }],
+        };
+
+        LayerPublicationScope.Fingerprint(after, Target).Should().NotBe(LayerPublicationScope.Fingerprint(before, Target));
     }
 
     [UnitTest]
