@@ -103,7 +103,7 @@ public sealed class GeometryValidationTests : IAsyncLifetime
                     {
                         ["name"] = "Feature with Nulls",
                         ["description"] = null,
-                        ["optional_field"] = null
+                        ["notes"] = null
                     },
                     Geometry = new GeoServicesGeometry
                     {
