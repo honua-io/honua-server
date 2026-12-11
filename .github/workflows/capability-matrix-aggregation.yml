@@ -2,8 +2,8 @@ name: Capability Matrix Aggregation
 
 # Phase-A aggregation for the canonical capability layer (issue #2893, epic
 # #2892). Joins feature-catalog.json, docs/cite-status.md, the geoservices
-# REST parity index, capability-keys.v1.json's crosswalks, and the committed
-# client-compat evidence envelopes (interop freshness, #2897) into
+# REST parity index, capability-keys.v1.json's crosswalks, and the client
+# compatibility matrix built from lane runs (interop freshness) into
 # docs/gis/data/capability-matrix.v1.json.
 #
 # ci.yml intentionally has no per-PR pull_request trigger (to avoid storming
@@ -31,6 +31,17 @@ on:
       - 'docs/gis/CLIENT_CERTIFICATION_CHECKLIST.md'
       - 'docs/gis/data/operation-capability.v1.json'
       - 'tests/baselines/client-compat/**'
+      - 'docs/gis/data/compatibility-matrix.v1.json'
+      - 'docs/reference/compatibility/client-matrix.md'
+      - 'scripts/client-compat/compatibility_matrix.py'
+      - 'scripts/client-compat/compatibility-matrix.config.json'
+      - 'tests/python/unit/test_compatibility_matrix.py'
+      - 'tests/python/unit/test_generate_capability_matrix.py'
+      - 'scripts/client-compat/generate-fixture-constants.py'
+      - 'docs/gis/data/client-certification-fixture.v1.json'
+      - 'tests/python/shared/canonical_fixture.py'
+      - 'docker/client-compat/r-sf/certification/canonical_fixture.R'
+      - 'tests/js-browser/cesium/support/constants.ts'
       - 'scripts/client-compat/diff-baselines.py'
       - 'scripts/ci/generate-capability-matrix.py'
       - 'scripts/certification/build-client-checklist.py'
@@ -92,6 +103,21 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
+
+      - name: Test the compatibility and capability matrix generators
+        run: |
+          python3 -m unittest discover -s tests/python/unit -p test_compatibility_matrix.py -v
+          python3 -m unittest discover -s tests/python/unit -p test_generate_capability_matrix.py -v
+
+      - name: Check the public client matrix page against the compatibility matrix
+        run: python3 scripts/client-compat/compatibility_matrix.py render --check
+
+      - name: Check the R and Cesium fixture constants against the canonical fixture
+        run: python3 scripts/client-compat/generate-fixture-constants.py --check
+
+      - name: Check the compatibility matrix is backed by recent runs
+        if: github.event_name == 'schedule'
+        run: python3 scripts/client-compat/compatibility_matrix.py check-freshness
 
       - name: Regenerate capability-matrix.v1.json
         run: python3 scripts/ci/generate-capability-matrix.py
