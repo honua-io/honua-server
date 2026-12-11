@@ -104,7 +104,7 @@ FlatGeobuf responses include a readable header even when no rows match. The head
 
 ### OData v4 (`/odata`)
 
-JSON (`application/json`) responses by default; geometry is emitted as GeoJSON-shaped values inside the JSON payload. `$format=parquet` exports GeoParquet via the shared writer (same [glibc runtime requirement](#geoparquet-runtime-requirement) — returns HTTP 501 on a musl image). See the [OData reference](protocols/odata.md).
+JSON (`application/json`) responses by default; geometry is emitted as GeoJSON-shaped values inside the JSON payload. `$format=parquet` exports GeoParquet via the shared writer (same [glibc runtime requirement](#geoparquet-runtime-requirement) — returns HTTP 501 on a musl image). Like FeatureServer `f=parquet` without `outSR`, it writes the layer CRS when it has a PROJJSON definition and EPSG:4326 otherwise, and names the CRS written in a `Content-Crs` header. See the [OData reference](protocols/odata.md).
 
 ### Admin layer export (`GET /api/v1/admin/services/{service}/layers/{layerId}/export?format=...`)
 

@@ -565,6 +565,12 @@ internal sealed partial class ODataQueryHandler(
                 featureQuery = featureQuery with { Limit = featureQuery.Limit.Value + 1 };
             }
 
+            var parquetOutputSrid = ResolveParquetOutputSrid(format, resource);
+            if (parquetOutputSrid is { } reprojectedSrid && reprojectedSrid != resource.ReadSrid())
+            {
+                featureQuery = featureQuery with { OutputSrid = reprojectedSrid };
+            }
+
             var canCache = ResponseCacheUtilities.ShouldCache(context, _cacheOptions) &&
                            string.IsNullOrWhiteSpace(expand) &&
                            string.IsNullOrWhiteSpace(deltatoken) &&
@@ -611,7 +617,7 @@ internal sealed partial class ODataQueryHandler(
             if (ODataUtilityService.IsParquetFormat(format))
             {
                 HonuaTelemetry.SetSuccess(featureActivity, queryResult.Items.Length);
-                return WriteGeoParquetResult(context, resource, queryResult, select);
+                return WriteGeoParquetResult(context, resource, queryResult, select, parquetOutputSrid!.Value);
             }
 
             // Process $expand for related entities
@@ -890,11 +896,19 @@ internal sealed partial class ODataQueryHandler(
             contentType: ODataUtilityService.GetODataContentType(context.Request, format));
     }
 
+    // Same rule as the admin export and GeoServices f=parquet: keep the layer CRS when a
+    // PROJJSON definition exists for it, otherwise write WGS84 and say so in Content-Crs.
+    private static int? ResolveParquetOutputSrid(string? format, MetadataV2Object resource)
+        => ODataUtilityService.IsParquetFormat(format)
+            ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(resource.ReadSrid() ?? SpatialReference.WGS84.Wkid)
+            : null;
+
     private IResult WriteGeoParquetResult(
         HttpContext context,
         MetadataV2Object resource,
         QueryResult<Feature> queryResult,
-        string? select)
+        string? select,
+        int outputSrid)
     {
         var limitsOptions = context.RequestServices.GetService<IOptions<LimitsOptions>>();
         var geometryLimits = limitsOptions?.Value?.Geometry ?? new GeometryLimits();
@@ -908,10 +922,12 @@ internal sealed partial class ODataQueryHandler(
                 GeometryLimits = geometryLimits,
                 OutFields = outFields,
                 Logger = _logger,
-                EncodingLimits = (limitsOptions?.Value?.GeoParquet ?? new GeoParquetLimits()).ForQuery()
+                EncodingLimits = (limitsOptions?.Value?.GeoParquet ?? new GeoParquetLimits()).ForQuery(),
+                OutputSrid = outputSrid
             });
 
             ODataUtilityService.SetODataHeaders(context);
+            context.Response.Headers["Content-Crs"] = GeoParquetFeatureWriter.FormatContentCrsHeader(outputSrid);
             return Results.Stream(payload, contentType);
         }
         catch (GeoParquetLimitExceededException)
