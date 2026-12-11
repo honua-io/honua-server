@@ -601,7 +601,7 @@ internal static partial class MapServerEndpoints
         }
 
         if (!TryParseBoundingBoxWithMapServerAxisFallback(
-                bbox,
+                axisOrder == AxisOrder.EastNorth ? OrderPositionalBboxY(bbox) : bbox,
                 axisOrder,
                 isGeographic,
                 out var minX,
@@ -612,12 +612,7 @@ internal static partial class MapServerEndpoints
             return false;
         }
 
-        // The positional form may list the y values max-first (a GSR dynamic map layer does);
-        // it names the same envelope.
-        if (minY > maxY)
-            (minY, maxY) = (maxY, minY);
-
-        if (!(minY < maxY))
+        if (minY >= maxY)
             return false;
 
         if (minX >= maxX && !CoordinateTransformer.IsWrappedGeographicExtent(new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY)))
@@ -625,6 +620,22 @@ internal static partial class MapServerEndpoints
 
         extent = new SkiaMapRenderer.RenderExtent(minX, minY, maxX, maxY);
         return true;
+    }
+
+    // The positional xmin,ymin,xmax,ymax form may list the y values max-first (a GSR dynamic
+    // map layer does); it names the same envelope, so order y before any parse or axis fallback.
+    private static string OrderPositionalBboxY(string bbox)
+    {
+        var parts = bbox.Split(',');
+        if (parts.Length != 4
+            || !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var first)
+            || !double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var second)
+            || !(first > second))
+        {
+            return bbox;
+        }
+
+        return string.Join(',', parts[0], parts[3], parts[2], parts[1]);
     }
 
     private static bool TryParseBoundingBoxWithMapServerAxisFallback(

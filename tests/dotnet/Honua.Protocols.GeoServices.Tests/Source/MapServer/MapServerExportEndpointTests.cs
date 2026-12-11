@@ -325,21 +325,25 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         export.Extent.Ymax.Should().BeApproximately(4500000, 0.01);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("-13600000,4500000,-13500000,4400000", 3857, 4400000d, 4500000d)]
+    [InlineData("10,50,20,40", 4326, 40d, 50d)]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapServer_Export_WithMaxFirstYBbox_RendersTheOrderedEnvelope()
+    public async Task MapServer_Export_WithMaxFirstYBbox_RendersTheOrderedEnvelope(
+        string bbox, int srid, double expectedYmin, double expectedYmax)
     {
         var response = await Fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox=-13600000,4500000,-13500000,4400000&bboxSR=3857&imageSR=3857&size=64,64&f=json");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox={bbox}&bboxSR={srid}&imageSR={srid}&size=64,64&f=json");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         var export = JsonSerializer.Deserialize(content, MapServerJsonContext.Default.ExportImageResponse);
         export.Should().NotBeNull(content);
         export!.Extent.Should().NotBeNull(content);
-        export.Extent!.Ymin.Should().BeApproximately(4400000, 0.01);
-        export.Extent.Ymax.Should().BeApproximately(4500000, 0.01);
+        export.Extent!.Ymin.Should().BeApproximately(expectedYmin, 0.01);
+        export.Extent.Ymax.Should().BeApproximately(expectedYmax, 0.01);
+        export.Extent.Xmin.Should().BeLessThan(export.Extent.Xmax);
     }
 
     [IntegrationTheory]
