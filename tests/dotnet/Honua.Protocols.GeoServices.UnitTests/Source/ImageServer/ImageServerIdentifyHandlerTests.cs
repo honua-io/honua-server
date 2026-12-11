@@ -45,7 +45,7 @@ public class ImageServerIdentifyHandlerTests
     [InlineData(true)]
     [InlineData(false)]
     [Operation(Operations.Identify)]
-    public async Task IdentifyAsync_CatalogMatchesEsriFeatureSet(bool returnGeometry)
+    public async Task IdentifyAsync_CatalogMatchesGsrFeatureSet(bool returnGeometry)
     {
         SetupSuccessfulIdentify();
         using var json = await ExecuteIdentifyJsonAsync(new IdentifyRequest
@@ -617,7 +617,7 @@ public class ImageServerIdentifyHandlerTests
     // the location with its spatial reference.
     [UnitTest]
     [Operation(Operations.Identify)]
-    public async Task IdentifyAsync_MultiBandPixel_ReturnsEsriCommaSeparatedValueAndLocationSpatialReference()
+    public async Task IdentifyAsync_MultiBandPixel_ReturnsGsrCommaSeparatedValueAndLocationSpatialReference()
     {
         _rasterStore.QueryRastersAsync(default, default, default)
             .ReturnsForAnyArgs([CreateTestRasterInfo()]);

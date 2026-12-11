@@ -82,7 +82,7 @@ public sealed partial class QueryFormatterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task FormatQueryResultAsync_RuntimeBigInteger_UsesEsriTypeAndPreservesValue(bool nonNegative)
+    public async Task FormatQueryResultAsync_RuntimeBigInteger_UsesGsrTypeAndPreservesValue(bool nonNegative)
     {
         var limitsOptions = Options.Create(new LimitsOptions());
         var formatter = new QueryFormatter(limitsOptions, new PbfQueryFormatter(limitsOptions),

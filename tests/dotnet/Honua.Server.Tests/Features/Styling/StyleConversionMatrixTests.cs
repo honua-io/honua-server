@@ -151,7 +151,7 @@ public class StyleConversionMatrixTests
     }
 
     [Fact]
-    public void MapLibreToGeoServices_LineDash_MapsEsriLineStyle()
+    public void MapLibreToGeoServices_LineDash_MapsGsrLineStyle()
     {
         var layer = new StyleLayerDescriptor(1, "lines", MetadataV2GeometryType.LineString);
         const string mapLibreJson = """
@@ -215,7 +215,7 @@ public class StyleConversionMatrixTests
     }
 
     [Fact]
-    public void MapLibreToGeoServices_NullFill_MapsEsriNullStyle()
+    public void MapLibreToGeoServices_NullFill_MapsGsrNullStyle()
     {
         var layer = new StyleLayerDescriptor(1, "polygons", MetadataV2GeometryType.Polygon);
         const string mapLibreJson = """

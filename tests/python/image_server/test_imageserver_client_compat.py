@@ -44,7 +44,7 @@ class ImageServerClient:
         )
 
 
-def _assert_esri_error(response: httpx.Response, expected_code: int) -> dict[str, Any]:
+def _assert_gsr_error(response: httpx.Response, expected_code: int) -> dict[str, Any]:
     data = response.json()
     assert data["error"]["code"] == expected_code
     assert data["error"]["message"]
@@ -99,13 +99,13 @@ def test_imageserver_python_client_error_shapes(
     # PA-070/PA-117 (#2418): GeoServices errors are HTTP 200 + {"error":{"code":400}}
     # (or a legacy 400 status).
     assert_geoservices_error(invalid_format, body_codes={400})
-    invalid_format_error = _assert_esri_error(invalid_format, 400)
+    invalid_format_error = _assert_gsr_error(invalid_format, 400)
     assert "Only JSON format is supported" in " ".join(
         invalid_format_error["error"].get("details") or []
     )
 
     assert_geoservices_error(invalid_identify_format, body_codes={400})
-    identify_error = _assert_esri_error(invalid_identify_format, 400)
+    identify_error = _assert_gsr_error(invalid_identify_format, 400)
     assert "Only JSON format is supported" in " ".join(
         identify_error["error"].get("details") or []
     )

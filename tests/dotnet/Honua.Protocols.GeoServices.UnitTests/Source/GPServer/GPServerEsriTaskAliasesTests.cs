@@ -15,7 +15,7 @@ public sealed class GPServerEsriTaskAliasesTests
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}")]
-    public void GetAlias_KnownProcessId_ReturnsEsriName()
+    public void GetAlias_KnownProcessId_ReturnsGsrName()
     {
         GPServerEsriTaskAliases.GetAlias("geometry.buffer").Should().Be("Buffer");
     }
@@ -23,7 +23,7 @@ public sealed class GPServerEsriTaskAliasesTests
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}")]
-    public void GetAlias_ProcessWithoutEsriEquivalent_ReturnsNull()
+    public void GetAlias_ProcessWithoutGsrEquivalent_ReturnsNull()
     {
         // analytics.cluster has no single unambiguous GSR GP tool name (it spans
         // both DBSCAN and K-Means, which are two distinct GSR tools) and must keep

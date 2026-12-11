@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 
-from .conftest import OgrResult, esrijson_dsn
+from .conftest import OgrResult, gsrjson_dsn
 
 SEEDED_NAMES = frozenset({"pt-alpha", "pt-beta", "pt-gamma"})
 
@@ -27,7 +27,7 @@ def read_features(ogr_run: Callable[..., OgrResult], layer_url: str, *open_optio
     ``open_options`` are ESRIJSON open options such as ``FEATURE_SERVER_PAGING=NO``.
     """
     options = [arg for option in open_options for arg in ("-oo", option)]
-    result = ogr_run(["ogr2ogr", "-f", "GeoJSON", *options, "/vsistdout/", esrijson_dsn(layer_url, **params)])
+    result = ogr_run(["ogr2ogr", "-f", "GeoJSON", *options, "/vsistdout/", gsrjson_dsn(layer_url, **params)])
     result.assert_success("ogr2ogr could not read the FeatureServer query through ESRIJSON")
     return json.loads(result.stdout)["features"]
 

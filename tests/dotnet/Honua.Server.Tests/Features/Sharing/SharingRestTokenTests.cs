@@ -249,7 +249,7 @@ public sealed partial class SharingRestTokenTests : IClassFixture<SharingRestTok
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("OPTIONS /rest/services")]
-    public async Task CorsPreflight_AllowsEsriAuthorizationHeader()
+    public async Task CorsPreflight_AllowsGsrAuthorizationHeader()
     {
         using var request = new HttpRequestMessage(HttpMethod.Options, "/rest/services");
         request.Headers.TryAddWithoutValidation("Origin", "http://localhost:3000");

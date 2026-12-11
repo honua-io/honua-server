@@ -60,14 +60,14 @@ class TestGeometry:
             return None
         return shape(self.geojson)
 
-    def to_esri_json(self) -> dict[str, Any] | None:
+    def to_gsr_json(self) -> dict[str, Any] | None:
         """Convert to Esri JSON format for FeatureServer tests."""
         if self.is_null:
             return None
-        return geojson_to_esri(self.geojson)
+        return geojson_to_gsr(self.geojson)
 
 
-def geojson_to_esri(geojson: dict[str, Any]) -> dict[str, Any]:
+def geojson_to_gsr(geojson: dict[str, Any]) -> dict[str, Any]:
     """Convert GeoJSON geometry to Esri JSON format."""
     geom_type = geojson.get("type", "")
     coords = geojson.get("coordinates", [])
@@ -114,7 +114,7 @@ def geojson_to_esri(geojson: dict[str, Any]) -> dict[str, Any]:
         # Return the first geometry or None
         geometries = geojson.get("geometries", [])
         if geometries:
-            return geojson_to_esri(geometries[0])
+            return geojson_to_gsr(geometries[0])
         return None
 
     return {}

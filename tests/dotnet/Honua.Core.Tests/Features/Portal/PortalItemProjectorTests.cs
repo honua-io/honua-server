@@ -53,7 +53,7 @@ public sealed class PortalItemProjectorTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public void ProjectVisibleItems_FeatureService_MapsEsriItemShape()
+    public void ProjectVisibleItems_FeatureService_MapsGsrItemShape()
     {
         var snapshot = BuildSnapshot(
             BuildService("service.parcels", "Parcels", ServiceProtocols.FeatureServer, publicAccess: true),
@@ -122,7 +122,7 @@ public sealed class PortalItemProjectorTests
 
     [UnitTest]
     [Operation(Operations.Metadata)]
-    public void ProjectVisibleItems_SkipsNonEsriServiceTypes()
+    public void ProjectVisibleItems_SkipsNonGsrServiceTypes()
     {
         var snapshot = BuildSnapshot(
             BuildService("service.ogc", "OgcFeatures", ServiceProtocols.OgcFeatures, publicAccess: true),

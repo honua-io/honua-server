@@ -25,7 +25,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.ServiceArea)]
-    public void ParseTravelDirection_EsriTokensAndNumbers_MapToEnum()
+    public void ParseTravelDirection_GsrTokensAndNumbers_MapToEnum()
     {
         NAServerParameterTranslation.ParseTravelDirection("esriNATravelDirectionToFacility")
             .Should().Be(ServiceAreaTravelDirection.ToFacility);
@@ -51,7 +51,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void ParsePoints_EsriFeatureSet_ReadsGeometryXy()
+    public void ParsePoints_GsrFeatureSet_ReadsGeometryXy()
     {
         const string featureSet = """
         {
@@ -86,7 +86,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void MapRoute_LineStringResult_ProducesEsriPathsAndAttributesInAdvertisedKilometers()
+    public void MapRoute_LineStringResult_ProducesGsrPathsAndAttributesInAdvertisedKilometers()
     {
         var result = new RouteSolveResult(
             "{\"type\":\"LineString\",\"coordinates\":[[-157.85,21.30],[-157.86,21.31]]}",
@@ -485,7 +485,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.ServiceArea)]
-    public void MapServiceArea_GeoJsonCcwOuterRing_IsNormalizedToClockwiseForEsri()
+    public void MapServiceArea_GeoJsonCcwOuterRing_IsNormalizedToClockwiseForGsr()
     {
         // GeoJSON outer rings are CCW (RFC 7946). GSR expects CW outer rings, so
         // the mapper must reverse this ring's winding. The unit square below is
@@ -526,7 +526,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void ParseTravelMode_EsriObject_UsesName()
+    public void ParseTravelMode_GsrObject_UsesName()
     {
         var parameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {

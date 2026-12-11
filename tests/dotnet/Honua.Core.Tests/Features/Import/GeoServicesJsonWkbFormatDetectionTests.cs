@@ -21,7 +21,7 @@ public sealed class GeoServicesJsonWkbFormatDetectionTests
     [Theory]
     [InlineData("sample.esrijson")]
     [InlineData("SAMPLE.EsriJson")]
-    public void DetectFormat_EsriJsonExtension_ReturnsEsriJson(string fileName)
+    public void DetectFormat_GsrJsonExtension_ReturnsGsrJson(string fileName)
     {
         _service.DetectFormat(fileName).Should().Be(SupportedFileFormat.GeoServicesJson);
     }
@@ -37,7 +37,7 @@ public sealed class GeoServicesJsonWkbFormatDetectionTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void GetSupportedExtensions_IncludesEsriJsonAndWkb()
+    public void GetSupportedExtensions_IncludesGsrJsonAndWkb()
     {
         var extensions = _service.GetSupportedExtensions();
         extensions.Should().Contain(".esrijson");
@@ -46,7 +46,7 @@ public sealed class GeoServicesJsonWkbFormatDetectionTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void DetectFormatFromContent_EsriFeatureSet_ReturnsEsriJson_NotGeoJson()
+    public void DetectFormatFromContent_GsrFeatureSet_ReturnsGsrJson_NotGeoJson()
     {
         const string esriJson = """
             {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[
@@ -60,7 +60,7 @@ public sealed class GeoServicesJsonWkbFormatDetectionTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void DetectFormatFromContent_EsriPolygonRings_ReturnsEsriJson()
+    public void DetectFormatFromContent_GsrPolygonRings_ReturnsGsrJson()
     {
         const string esriJson = """
             {"geometryType":"esriGeometryPolygon","spatialReference":{"wkid":4326},"features":[

@@ -624,7 +624,7 @@ public sealed class ApiKeyTokenParameterPrincipalTests
 
     [Fact]
     [Trait("Tier", "Fast")]
-    public async Task TokenPresentedBootstrapKey_ViaEsriAuthorizationHeader_YieldsTheXApiKeyPrincipal()
+    public async Task TokenPresentedBootstrapKey_ViaGsrAuthorizationHeader_YieldsTheXApiKeyPrincipal()
     {
         var dependencies = CreateDependencies(new InMemoryAdminApiKeyStore());
 

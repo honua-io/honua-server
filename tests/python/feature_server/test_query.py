@@ -329,7 +329,7 @@ class TestQuerySpatial:
     ):
         """Query with point geometry filter."""
         point = geometry_generator.point()
-        esri_point = point.to_esri_json()
+        esri_point = point.to_gsr_json()
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
@@ -354,7 +354,7 @@ class TestQuerySpatial:
     ):
         """Query with polygon geometry filter."""
         polygon = geometry_generator.polygon_simple()
-        esri_polygon = polygon.to_esri_json()
+        esri_polygon = polygon.to_gsr_json()
         response = http_client.get(
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
@@ -610,7 +610,7 @@ class TestQueryGeometry:
     @pytest.mark.integration
     @pytest.mark.featureserver
     @pytest.mark.geometry
-    def test_query_esri_geometry_format(
+    def test_query_gsr_geometry_format(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
         """Esri JSON format should use Esri geometry structure."""

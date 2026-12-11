@@ -54,7 +54,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     }
 
     [UnitTest]
-    public async Task GetStylesheet_EsriEncoding_ServesTheSavedDrawingInfoAsSaved()
+    public async Task GetStylesheet_GsrEncoding_ServesTheSavedDrawingInfoAsSaved()
     {
         var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("bng_points", OgcStyleEncoding.GeoServicesDrawingInfo);
 

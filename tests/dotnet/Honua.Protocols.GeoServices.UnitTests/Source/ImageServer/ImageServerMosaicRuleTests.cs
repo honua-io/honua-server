@@ -141,7 +141,7 @@ public class ImageServerMosaicRuleTests
     // service cannot execute (501 on a multi-raster request) must not be advertised.
     [UnitTest]
     [Operation(Operations.GetServiceInfo)]
-    public void AllowedMosaicMethods_AdvertisesExactlyTheExecutableEsriMethods()
+    public void AllowedMosaicMethods_AdvertisesExactlyTheExecutableGsrMethods()
     {
         var advertised = ImageServerMosaicRule.AllowedMosaicMethods.Split(',');
         advertised.Should().Equal("None", "NorthWest", "LockRaster", "ByAttribute", "Nadir", "Seamline");

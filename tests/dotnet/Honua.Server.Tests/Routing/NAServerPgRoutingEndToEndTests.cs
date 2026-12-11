@@ -52,7 +52,7 @@ public sealed class NAServerPgRoutingEndToEndTests : IClassFixture<PgRoutingFixt
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
     [RoutingTest(RoutingTestEnv)]
-    public async Task RouteSolve_OverRealPgRouting_ReturnsEsriRouteWithPaths()
+    public async Task RouteSolve_OverRealPgRouting_ReturnsGsrRouteWithPaths()
     {
         // Two stops at the SW (0,0 -> vertex 1) and NE (.02,.02 -> vertex 9) corners.
         using var payload = new FormUrlEncodedContent(

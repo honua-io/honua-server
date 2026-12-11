@@ -42,7 +42,7 @@ public sealed partial class MigrationCatalogReconcilerTests
     [InlineData(102100, 3857)]
     [InlineData(900913, 3857)]
     [InlineData(3857, 102100)]
-    public void Reconcile_EsriWebMercatorAliasAgainstEpsg3857_DoesNotReportSridMismatch(int inventorySrid, int publishedSrid)
+    public void Reconcile_GsrWebMercatorAliasAgainstEpsg3857_DoesNotReportSridMismatch(int inventorySrid, int publishedSrid)
     {
         var inventory = BuildInventoryResource() with
         {
@@ -66,7 +66,7 @@ public sealed partial class MigrationCatalogReconcilerTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Reconcile_PlannedEsriWebMercatorTargetPublishedAs3857_DoesNotReportSridMismatch()
+    public void Reconcile_PlannedGsrWebMercatorTargetPublishedAs3857_DoesNotReportSridMismatch()
     {
         var published = BuildPublishedResource() with
         {

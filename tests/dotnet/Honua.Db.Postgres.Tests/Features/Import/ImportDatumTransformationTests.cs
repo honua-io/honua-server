@@ -119,7 +119,7 @@ public sealed partial class ImportDatumTransformationTests(PostgresFixture fixtu
         """;
 
     [IntegrationTest]
-    public async Task ImportFileAsync_Nad83ToWgs84_WithCatalog_AppliesEsriDefaultPipelineAndSucceeds()
+    public async Task ImportFileAsync_Nad83ToWgs84_WithCatalog_AppliesGsrDefaultPipelineAndSucceeds()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(ImportDatumTransformationTests));
         try

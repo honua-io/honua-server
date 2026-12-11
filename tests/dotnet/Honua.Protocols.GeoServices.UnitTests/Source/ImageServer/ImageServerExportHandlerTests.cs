@@ -1240,7 +1240,7 @@ public class ImageServerExportHandlerTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public async Task ExportImageAsync_WithEsriJsonBboxSr_PassesParsedSridToRasterStore()
+    public async Task ExportImageAsync_WithGsrJsonBboxSr_PassesParsedSridToRasterStore()
     {
         // GSR API for Python sends spatial references as GSR JSON ({"wkid":N}).
         SetupSuccessfulExport();

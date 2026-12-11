@@ -144,7 +144,7 @@ public sealed class ImportZmRoundTripTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToGeoJson_PolygonZ_CarriesZ()
+    public void ConvertGsrGeometryToGeoJson_PolygonZ_CarriesZ()
     {
         // GSR polygon ring with Z (single CW shell). Z values are the third ordinate.
         const string esriJson = """
@@ -177,7 +177,7 @@ public sealed class ImportZmRoundTripTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToGeoJson_PolygonM_DoesNotMistakeMeasureForZ()
+    public void ConvertGsrGeometryToGeoJson_PolygonM_DoesNotMistakeMeasureForZ()
     {
         // hasZ:false, hasM:true — the third ordinate is M, which GeoJSON/ST_GeomFromGeoJSON
         // cannot represent. It must NOT be promoted to GeoJSON Z.
@@ -203,7 +203,7 @@ public sealed class ImportZmRoundTripTests
     }
 
     [Fact]
-    public void ConvertEsriGeometryToGeoJson_PolylineZ_CarriesZ()
+    public void ConvertGsrGeometryToGeoJson_PolylineZ_CarriesZ()
     {
         const string esriJson = """
         {
@@ -225,7 +225,7 @@ public sealed class ImportZmRoundTripTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ConvertEsriGeometryToWkt_PolygonWithMeasures_PreservesDimensionAndOrdinates(bool hasZ)
+    public void ConvertGsrGeometryToWkt_PolygonWithMeasures_PreservesDimensionAndOrdinates(bool hasZ)
     {
         var coordinates = hasZ
             ? "[[0,0,10,500],[0,1,11,501],[1,1,12,502],[1,0,13,503],[0,0,10,500]]"

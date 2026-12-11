@@ -64,7 +64,7 @@ public sealed class GeoServicesTemporalQueryBuilderTests
     [InlineData("esriTimeRelationOverlaps")]
     [InlineData("esriTimeRelationOverlapsStartWithinEnd")]
     [Operation(Operations.Query)]
-    public void BuildTemporalExpression_StandardEsriTimeRelations_ProduceAPredicate(string timeRelation)
+    public void BuildTemporalExpression_StandardGsrTimeRelations_ProduceAPredicate(string timeRelation)
     {
         // All six standard GSR start/end-relative timeRelation spellings must map onto the
         // interval engine and produce a real predicate (not throw ArgumentException -> 400).

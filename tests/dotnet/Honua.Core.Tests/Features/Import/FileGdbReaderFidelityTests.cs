@@ -189,7 +189,7 @@ public sealed class FileGdbReaderFidelityTests
     }
 
     [UnitTest]
-    public async Task ReadLayerStreamingAsync_RowDeletedInArcGis_KeepsEachRowsObjectIdAsAnAttribute()
+    public async Task ReadLayerStreamingAsync_RowDeletedInGsr_KeepsEachRowsObjectIdAsAnAttribute()
     {
         using var gdb = ExtractedGdb.Open();
         var layer = FileGdbReader.DiscoverLayers(gdb.Path).Single(candidate => candidate.Name == "point");

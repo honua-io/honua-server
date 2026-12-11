@@ -309,7 +309,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    public async Task DetectFromPrjAsync_WithEsriUtmName_ReturnsComputedSrid()
+    public async Task DetectFromPrjAsync_WithGsrUtmName_ReturnsComputedSrid()
     {
         // Typical GSR-authored .prj: no AUTHORITY/ID node at all; the projected CRS name
         // encodes datum + UTM zone + hemisphere (NAD_1983_UTM_Zone_17N => EPSG:26917).
@@ -334,7 +334,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    public async Task DetectFromPrjAsync_WithEsriWebMercatorName_ReturnsSrid()
+    public async Task DetectFromPrjAsync_WithGsrWebMercatorName_ReturnsSrid()
     {
         // GSR Web Mercator .prj name maps to EPSG:3857 via the explicit GSR-name table.
         var esriPrj = """
@@ -393,7 +393,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [InlineData("NAD_1983_BC_Environment_Albers", 3005)]
     [InlineData("GDA_1994_MGA_Zone_55", 28355)]
     [InlineData("GDA_1994_Australia_Albers", 3577)]
-    public async Task DetectFromPrjAsync_WithEsriProjectedNameWithoutAuthority_ReturnsEpsg(string name, int epsg)
+    public async Task DetectFromPrjAsync_WithGsrProjectedNameWithoutAuthority_ReturnsEpsg(string name, int epsg)
     {
         // Desktop GIS and the Shapefile driver write GSR WKT1 with no AUTHORITY node.
         var prj = $"""
@@ -413,7 +413,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     }
 
     [IntegrationTest]
-    public async Task DetectFromPrjAsync_WithEsriNameAndBaseGeographicAuthority_ReturnsProjectedCode()
+    public async Task DetectFromPrjAsync_WithGsrNameAndBaseGeographicAuthority_ReturnsProjectedCode()
     {
         // The only AUTHORITY node is the base geographic CRS. It must not beat the projected name.
         var prj = """
@@ -538,7 +538,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [InlineData(nameof(EsriProjectedPrj.BcAlbers), 3005)]
     [InlineData(nameof(EsriProjectedPrj.MgaZone55), 28355)]
     [InlineData(nameof(EsriProjectedPrj.AustralianAlbers), 3577)]
-    public async Task DetectFromPrjAsync_EsriProjectedWithoutAuthority_MatchesEpsgByParameters(string fixture, int expected)
+    public async Task DetectFromPrjAsync_GsrProjectedWithoutAuthority_MatchesEpsgByParameters(string fixture, int expected)
     {
         var prj = (string)typeof(EsriProjectedPrj).GetField(fixture)!.GetValue(null)!;
         // Known GSR names resolve before parameter matching. Replace only the projected name
@@ -555,7 +555,7 @@ public class CrsDetectionServiceTests : IAsyncLifetime
     [Theory]
     [InlineData(nameof(EsriProjectedPrj.NewYorkLongIslandInternationalFeet))]
     [InlineData(nameof(EsriProjectedPrj.MgaZone55UnknownDatum))]
-    public async Task DetectFromPrjAsync_EsriProjectedWithNoVerifiableEpsgEquivalent_ReturnsNull(string fixture)
+    public async Task DetectFromPrjAsync_GsrProjectedWithNoVerifiableEpsgEquivalent_ReturnsNull(string fixture)
     {
         // International feet on a CRS EPSG defines only in US survey feet has no candidate; an unrecognised datum
         // with GDA94 MGA parameters must not be inferred as GDA94. Either way the import asks for the SRID.

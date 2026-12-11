@@ -62,7 +62,7 @@ public sealed class GeoServicesJsonFormatReaderTests
     [InlineData("{\"spatialReference\":{\"wkid\":102100,\"latestWkid\":3857},\"features\":[]}", 3857)]
     // No spatial reference at all → undetected.
     [InlineData("{\"features\":[]}", null)]
-    public async Task TryDetectSridAsync_ResolvesEsriWkid(string json, int? expected)
+    public async Task TryDetectSridAsync_ResolvesGsrWkid(string json, int? expected)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
         var srid = await GeoServicesJsonFormatReader.TryDetectSridAsync(stream, CancellationToken.None);
