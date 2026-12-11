@@ -90,7 +90,7 @@ internal static class VectorTileStyleComposer
                     ? existingId
                     : styleLayers.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 copy["id"] = $"{layer.SourceLayer}/{id}";
-                styleLayers.Add(copy);
+                styleLayers.Add((JsonNode)copy);
             }
         }
 
