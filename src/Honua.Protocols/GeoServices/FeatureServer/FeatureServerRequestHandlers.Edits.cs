@@ -621,6 +621,13 @@ internal static partial class FeatureServerEndpoints
 
         sharedOptions.F = normalizedFormat;
 
+        if (GeoServicesEditInputSpatialReference.Apply(layerEdits, sharedOptions.InSr) is { } inSrError)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid service applyEdits request",
+                [inSrError]);
+        }
+
         // Service-level callers are permitted to place the edit controls in each
         // layer object instead of the query string. Apply the first supplied value
         // consistently to every layer; conflicting values are rejected below rather
@@ -1113,6 +1120,13 @@ internal static partial class FeatureServerEndpoints
 
         request.F = normalizedFormat;
 
+        if (GeoServicesEditInputSpatialReference.Apply(request) is { } inSrError)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                $"Invalid {operationName} request",
+                [inSrError]);
+        }
+
         var unsupportedControlError = CreateUnsupportedEditControlError(context, request);
         if (unsupportedControlError is not null)
         {
@@ -1261,6 +1275,12 @@ internal static partial class FeatureServerEndpoints
         if (!string.IsNullOrWhiteSpace(gdbVersion))
         {
             request.GdbVersion = gdbVersion;
+        }
+
+        var inSr = GetValueString(values, "inSR");
+        if (!string.IsNullOrWhiteSpace(inSr))
+        {
+            request.InSr = inSr;
         }
 
         if (TryGetValue(values, "attachments", out var attachmentsRaw) && !IsEmptyEditPayload(attachmentsRaw.ToString()))
@@ -1745,15 +1765,42 @@ internal static partial class FeatureServerEndpoints
         request.RollbackOnFailure = rollbackOnFailure;
         request.UseGlobalIds = useGlobalIds;
         request.ReturnEditMoment = returnEditMoment;
+        ReadFormTextOptions(values, request);
+        return TryParseUnsupportedEditControls(values, request, out error);
+    }
+
+    private static void ReadFormTextOptions(IReadOnlyDictionary<string, StringValues> values, ApplyEditsRequest request)
+    {
         request.F = GetValueString(values, "f");
         request.GdbVersion = GetValueString(values, "gdbVersion");
-
+        request.InSr = GetValueString(values, "inSR");
         if (TryGetValue(values, "attachments", out var attachmentsRaw) && !IsEmptyEditPayload(attachmentsRaw.ToString()))
         {
             request.Attachments = [attachmentsRaw.ToString()];
         }
+    }
 
-        return TryParseUnsupportedEditControls(values, request, out error);
+    private static void ReadJsonTextOptions(JsonElement root, ApplyEditsRequest request)
+    {
+        if (root.TryGetProperty("f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
+        {
+            request.F = formatElement.GetString();
+        }
+
+        if (root.TryGetProperty("gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
+        {
+            request.GdbVersion = gdbVersionElement.GetString();
+        }
+
+        if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
+        {
+            request.Attachments = [attachmentsElement.GetRawText()];
+        }
+
+        if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
+        {
+            request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
+        }
     }
 
     private static bool TryParseRequestOptions(
@@ -1797,20 +1844,7 @@ internal static partial class FeatureServerEndpoints
             request.ReturnEditMoment = returnEditMoment;
         }
 
-        if (root.TryGetProperty("f", out var formatElement) && formatElement.ValueKind == JsonValueKind.String)
-        {
-            request.F = formatElement.GetString();
-        }
-
-        if (root.TryGetProperty("gdbVersion", out var gdbVersionElement) && gdbVersionElement.ValueKind == JsonValueKind.String)
-        {
-            request.GdbVersion = gdbVersionElement.GetString();
-        }
-
-        if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
-        {
-            request.Attachments = [attachmentsElement.GetRawText()];
-        }
+        ReadJsonTextOptions(root, request);
 
         // Unsupported GSR controls: read them so a non-default value is rejected, not dropped.
         if (root.TryGetProperty("async", out var asyncElement))

@@ -651,6 +651,7 @@ none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/queryRelatedReco
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/queryTopFeatures
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/temporalExtent
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/validateSQL
+none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments
 none GET /rest/services/{serviceId}/FeatureServer/{layerId:int}/{featureId:long}/attachments/{attachmentId:long}
 none GET /rest/services/{serviceId}/GPServer

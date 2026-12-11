@@ -102,6 +102,7 @@ internal static partial class FeatureServerEndpoints
                 "gdbVersion",
                 "returnEditMoment",
                 "attachments",
+                "inSR",
                 "token",
                 // Accepted and ignored: no effect on a server without branch-version edit
                 // sessions or true curves that always returns per-edit results.
