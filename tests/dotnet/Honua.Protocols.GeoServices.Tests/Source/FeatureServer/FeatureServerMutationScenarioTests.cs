@@ -99,6 +99,34 @@ public sealed partial class FeatureServerMutationScenarioTests : IAsyncLifetime
     }
 
     [IntegrationTest]
+    [Operation(Operations.ApplyEdits, Operations.BulkUpdate)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/updateFeatures")]
+    public async Task Edits_WithUnknownFieldName_FailPerFeatureNamingTheFieldAndChangeNothing()
+    {
+        var addResponse = await PostJsonAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/applyEdits",
+            """{"adds":[{"attributes":{"name":"unknown-field-add","nosuchfield":1},"geometry":{"x":-122.42,"y":37.78}}]}""");
+        var add = await DeserializeEditsAsync(addResponse);
+        add.Success.Should().BeFalse();
+        add.AddResults.Should().ContainSingle().Which.Success.Should().BeFalse();
+        add.AddResults![0].Error!.Description.Should().Contain("nosuchfield");
+
+        var seedResponse = await PostJsonAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/addFeatures",
+            """{"features":[{"attributes":{"name":"unknown-field-seed"},"geometry":{"x":-122.43,"y":37.79}}]}""");
+        var objectId = (await DeserializeEditsAsync(seedResponse)).AddResults![0].ObjectId!.Value;
+
+        var updateResponse = await PostJsonAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/updateFeatures",
+            $$$"""{"features":[{"attributes":{"objectid":{{{objectId}}},"nme":"typo"}}]}""");
+        var update = await DeserializeEditsAsync(updateResponse);
+        update.UpdateResults.Should().ContainSingle().Which.Success.Should().BeFalse();
+        update.UpdateResults![0].Error!.Description.Should().Contain("nme");
+        await AssertFeatureNameAsync(objectId, "unknown-field-seed");
+    }
+
+    [IntegrationTest]
     [Operation(Operations.BulkCreate)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/addFeatures")]
     public async Task AddFeatures_NullObjectIdAttribute_SucceedsAndAutoGeneratesObjectId()
