@@ -191,10 +191,10 @@ public sealed partial class GeoParquetQueryFormatterTests
                 ReturnM = false,
                 GeometryLimits = new GeometryLimits(),
                 EncodingLimits = new GeoParquetLimits
-            {
-                MaxEstimatedInputBytes = 128,
-                OrderByBboxHilbert = true,
-            },
+                {
+                    MaxEstimatedInputBytes = 128,
+                    OrderByBboxHilbert = true,
+                },
             });
         await act.Should().ThrowAsync<GeoParquetLimitExceededException>();
     }
