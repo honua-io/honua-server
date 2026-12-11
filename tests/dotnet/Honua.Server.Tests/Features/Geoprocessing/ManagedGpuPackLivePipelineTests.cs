@@ -55,9 +55,9 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
     private const string ProcessId = "nvidia.geonemo.wildfire_burn_impact";
     private const string GpServerTaskName = "WildfireBurnImpact";
     private const string WorkerImage =
-        "585192672263.dkr.ecr.us-west-2.amazonaws.com/honua-worker-nvidia-geoai@sha256:7a39022ccdea2c2902e59e740aee4c6e4349de7082b7fd3fba417185e8b936ee";
+        "123456789012.dkr.ecr.us-west-2.amazonaws.com/honua-worker-nvidia-geoai@sha256:7a39022ccdea2c2902e59e740aee4c6e4349de7082b7fd3fba417185e8b936ee";
     private const string JobDefArn =
-        "arn:aws:batch:us-west-2:585192672263:job-definition/honua-geonemo-wildfire-v2:1";
+        "arn:aws:batch:us-west-2:123456789012:job-definition/honua-geonemo-wildfire-v2:1";
     // Compact ~1 km x 1 km Lahaina Front Street waterfront slice (single 512x512 tile) for fast live runs.
     private const string LahainaAoiJson =
         """{"type":"Polygon","coordinates":[[[-156.685,20.872],[-156.675,20.872],[-156.675,20.882],[-156.685,20.882],[-156.685,20.872]]]}""";
@@ -65,10 +65,17 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
     [Fact]
     public async Task LahainaWildfireScenario_ExecutesEndToEnd_AcrossMcpOgcGpServerAndBakedHarness()
     {
-        var pythonBin = "/home/mike/honua-io/honua-nvidia-packs/.venv/bin/python";
-        var packsRoot = "/home/mike/honua-io/honua-nvidia-packs";
-        var harnessRoot = Path.GetFullPath(
-            Path.Join(AppContext.BaseDirectory, "../../../../../../docker/worker-customcode-python/harness"));
+        var repoRoot = Path.GetFullPath(Path.Join(AppContext.BaseDirectory, "../../../../../.."));
+        var packsRoot = Environment.GetEnvironmentVariable("HONUA_NVIDIA_PACKS_ROOT");
+        if (string.IsNullOrWhiteSpace(packsRoot))
+        {
+            var siblingPacks = Path.GetFullPath(Path.Join(repoRoot, "..", "honua-nvidia-packs"));
+            var worktreeParentPacks = Path.GetFullPath(Path.Join(repoRoot, "..", "..", "honua-nvidia-packs"));
+            packsRoot = Directory.Exists(siblingPacks) ? siblingPacks : worktreeParentPacks;
+        }
+        var pythonBin = Environment.GetEnvironmentVariable("HONUA_NVIDIA_PACKS_PYTHON")
+            ?? Path.Join(packsRoot, ".venv", "bin", "python");
+        var harnessRoot = Path.Join(repoRoot, "docker", "worker-customcode-python", "harness");
         File.Exists(pythonBin).Should().BeTrue($"expected live venv python at {pythonBin}");
         Directory.Exists(packsRoot).Should().BeTrue($"expected packs root at {packsRoot}");
         Directory.Exists(harnessRoot).Should().BeTrue($"expected harness root at {harnessRoot}");
@@ -141,7 +148,7 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
                 ArtifactReference = WorkerImage,
                 Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
                 {
-                    ["batch.job_queue_arn"] = "arn:aws:batch:us-west-2:585192672263:job-queue/honua-geonemo-gpu-queue",
+                    ["batch.job_queue_arn"] = "arn:aws:batch:us-west-2:123456789012:job-queue/honua-geonemo-gpu-queue",
                     [GpProcessReleaseAdmission.AwsBatchJobDefinitionParam] = JobDefArn,
                 },
             },
@@ -166,7 +173,7 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
                 {
                     JobId = "aws-batch-" + Guid.NewGuid().ToString("N")[..10],
                     JobName = submission.JobName,
-                    JobArn = "arn:aws:batch:us-west-2:585192672263:job/live-test",
+                    JobArn = "arn:aws:batch:us-west-2:123456789012:job/live-test",
                 });
             });
 
@@ -533,6 +540,8 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
             Image = WorkerImage,
             User = "1001:1001",
             Privileged = false,
+            ReadonlyRootFilesystem = true,
+            ExecutionRoleArn = "arn:aws:iam::123456789012:role/honua-gpu-batch-exec",
             ResourceRequirements =
             [
                 new ResourceRequirement { Type = ResourceType.GPU, Value = "1" },

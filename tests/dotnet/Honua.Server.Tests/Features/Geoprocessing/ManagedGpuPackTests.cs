@@ -333,6 +333,8 @@ public sealed class ManagedGpuPackTests
             Image = ValidImage,
             User = "1001:1001",
             Privileged = false,
+            ReadonlyRootFilesystem = true,
+            ExecutionRoleArn = "arn:aws:iam::123456789012:role/honua-gpu-batch-exec",
             ResourceRequirements =
             [
                 new ResourceRequirement { Type = ResourceType.GPU, Value = "1" },

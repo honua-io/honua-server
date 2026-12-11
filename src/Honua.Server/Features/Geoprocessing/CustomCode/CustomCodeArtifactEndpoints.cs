@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -26,6 +27,9 @@ internal static class CustomCodeArtifactEndpoints
     internal const int MaximumArtifacts = CustomCodeArtifactQuota.MaximumArtifacts;
     private const int MaximumCasAttempts = 8;
     private const int MaximumUploadAttempts = 3;
+    private const int MaxConcurrentTempSpools = 4;
+    private static readonly TimeSpan WeightsPresignedUrlLifetime = TimeSpan.FromSeconds(60);
+    private static readonly SemaphoreSlim TempSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
 
     public static void MapCustomCodeArtifactEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -70,7 +74,7 @@ internal static class CustomCodeArtifactEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
 
-    private static async Task<IResult> DownloadWeightsAsync(
+    internal static async Task<IResult> DownloadWeightsAsync(
         string jobId, int attempt, string artifactId, HttpContext context,
         [FromServices] IScopedJobTokenIssuer issuer)
     {
@@ -116,14 +120,48 @@ internal static class CustomCodeArtifactEndpoints
             return Problem(context, 404, "The requested model weights artifact is not bound to this job's active release.");
         }
 
+        if (!IsSafeWeightsObjectKey(objectKey))
+        {
+            return Problem(context, 400, "Model weights object key must live under the 'models/' prefix with no traversal segments.");
+        }
+
+        context.Response.Headers["X-Honua-Expected-Sha256"] = expectedSha256;
+
+        // Serverless-safe delivery: when backed by S3, prefer a short-lived (60s) single-object
+        // pre-signed GET URL so multi-GB checkpoints never traverse Lambda/API Gateway payload limits.
+        // Local/in-memory stores (or mocks returning null) continue streaming directly below.
+        if (storage.Provider == CloudStorageProvider.AwsS3)
+        {
+            var presignedUrl = await storage.GetPresignedUrlAsync(
+                objectKey,
+                WeightsPresignedUrlLifetime,
+                context.RequestAborted).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(presignedUrl))
+            {
+                var wantsJson = string.Equals(context.Request.Query["format"], "json", StringComparison.OrdinalIgnoreCase)
+                    || context.Request.Headers.Accept.Any(static a =>
+                        a?.Contains("application/json", StringComparison.OrdinalIgnoreCase) == true);
+                if (wantsJson)
+                {
+                    var payload = BuildPresignedWeightsJson(presignedUrl, expectedSha256, (int)WeightsPresignedUrlLifetime.TotalSeconds);
+                    return Results.Content(payload, "application/json", Encoding.UTF8);
+                }
+
+                return Results.Redirect(presignedUrl, permanent: false, preserveMethod: false);
+            }
+        }
+
         var stream = await storage.DownloadAsync(objectKey, context.RequestAborted).ConfigureAwait(false);
         if (stream is null)
         {
             return Problem(context, 404, "Pinned model weights object could not be found in storage.");
         }
 
-        context.Response.Headers["X-Honua-Expected-Sha256"] = expectedSha256;
-        return Results.Stream(stream, contentType: "application/octet-stream", fileDownloadName: artifactId);
+        return Results.Stream(
+            stream,
+            contentType: "application/octet-stream",
+            fileDownloadName: artifactId,
+            enableRangeProcessing: stream.CanSeek);
     }
 
     private static async Task<IResult> UploadAsync(
@@ -246,54 +284,64 @@ internal static class CustomCodeArtifactEndpoints
             return Problem(context, 409, "Concurrent job changes prevented an artifact reservation; retry later.");
         }
 
-        // Bound disk use before the cloud upload. Reservations stay charged on any failure,
-        // so repeated interrupted requests cannot bypass the per-job byte and count caps.
-        await using var spool = PrivateTempFile.CreateScratch("honua-custom-code-upload-", null, 64 * 1024);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        var buffer = new byte[64 * 1024];
-        long readTotal = 0;
-        while (true)
+        // Bound concurrent /tmp spooling (e.g. AWS Lambda 512 MiB /tmp cap) and disk use before
+        // cloud upload. Reservations stay charged on any failure, so repeated interrupted requests
+        // cannot bypass the per-job byte and count caps.
+        UploadResult uploaded;
+        await TempSpoolSemaphore.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+        try
         {
-            var read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false);
-            if (read == 0)
+            await using var spool = PrivateTempFile.CreateScratch("honua-custom-code-upload-", null, 64 * 1024);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            var buffer = new byte[64 * 1024];
+            long readTotal = 0;
+            while (true)
             {
-                break;
+                var read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                readTotal += read;
+                if (readTotal > length)
+                {
+                    return Problem(context, 413, "The body exceeds its reserved byte length.");
+                }
+
+                hash.AppendData(buffer, 0, read);
+                await spool.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
             }
 
-            readTotal += read;
-            if (readTotal > length)
+            if (readTotal != length)
             {
-                return Problem(context, 413, "The body exceeds its reserved byte length.");
+                return Problem(context, 400, "The body does not match its declared byte length.");
             }
 
-            hash.AppendData(buffer, 0, read);
-            await spool.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
-        }
+            artifact = artifact with { Sha256 = Convert.ToHexStringLower(hash.GetHashAndReset()), State = "available" };
+            spool.Position = 0;
+            var beforeUpload = await jobs.GetAsync(jobId, context.RequestAborted).ConfigureAwait(false);
+            if (!LiveAttempt(beforeUpload, attempt, credential[0]!))
+            {
+                return Problem(context, 409, "The job attempt ended during upload.");
+            }
 
-        if (readTotal != length)
-        {
-            return Problem(context, 400, "The body does not match its declared byte length.");
+            uploaded = await storage.UploadIfMatchAsync(new FileUploadRequest
+            {
+                Content = spool,
+                FileName = name,
+                ContentType = artifact.ContentType,
+                SizeBytes = length,
+                ObjectKeyOverride = artifact.ObjectKey,
+                TimeToLive = TimeSpan.FromDays(7),
+                EnableChunkedUpload = false,
+                Metadata = ImmutableDictionary<string, string>.Empty.Add("sha256", artifact.Sha256!),
+            }, expectedETag: null, context.RequestAborted).ConfigureAwait(false);
         }
-
-        artifact = artifact with { Sha256 = Convert.ToHexStringLower(hash.GetHashAndReset()), State = "available" };
-        spool.Position = 0;
-        var beforeUpload = await jobs.GetAsync(jobId, context.RequestAborted).ConfigureAwait(false);
-        if (!LiveAttempt(beforeUpload, attempt, credential[0]!))
+        finally
         {
-            return Problem(context, 409, "The job attempt ended during upload.");
+            TempSpoolSemaphore.Release();
         }
-
-        var uploaded = await storage.UploadIfMatchAsync(new FileUploadRequest
-        {
-            Content = spool,
-            FileName = name,
-            ContentType = artifact.ContentType,
-            SizeBytes = length,
-            ObjectKeyOverride = artifact.ObjectKey,
-            TimeToLive = TimeSpan.FromDays(7),
-            EnableChunkedUpload = false,
-            Metadata = ImmutableDictionary<string, string>.Empty.Add("sha256", artifact.Sha256!),
-        }, expectedETag: null, context.RequestAborted).ConfigureAwait(false);
         if (!uploaded.Success)
         {
             // A previous write may have committed before its acknowledgement was lost.
@@ -422,51 +470,68 @@ internal static class CustomCodeArtifactEndpoints
 
         // Verify the stored content before returning any bytes. A changed bucket/account
         // under the same provider must not serve unrelated content with the original ETag.
+        // Bound concurrent /tmp spooling to protect Lambda/container scratch space.
         await using var cloudStream = stream;
-#pragma warning disable CA2000 // Ownership moves to the response when responseOwnsStream is set; disposed below otherwise.
-        var verified = PrivateTempFile.CreateScratch("honua-custom-code-download-", null, 64 * 1024);
-#pragma warning restore CA2000
-        var responseOwnsStream = false;
+        await TempSpoolSemaphore.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+        var semaphoreOwnedByStream = false;
         try
         {
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            var buffer = new byte[64 * 1024];
-            long total = 0;
-            while (true)
+#pragma warning disable CA2000 // Ownership transfers to SemaphoreReleasingStream -> Results.Stream on success; disposed in finally otherwise.
+            var verified = PrivateTempFile.CreateScratch("honua-custom-code-download-", null, 64 * 1024);
+#pragma warning restore CA2000
+            var responseOwnsStream = false;
+            try
             {
-                var read = await cloudStream.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false);
-                if (read == 0)
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = new byte[64 * 1024];
+                long total = 0;
+                while (true)
                 {
-                    break;
+                    var read = await cloudStream.ReadAsync(buffer, context.RequestAborted).ConfigureAwait(false);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    total += read;
+                    if (total > artifact.SizeBytes || total > MaximumArtifactBytes)
+                    {
+                        return Problem(context, 409, "Artifact content does not match its immutable receipt.");
+                    }
+
+                    hash.AppendData(buffer, 0, read);
+                    await verified.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
                 }
 
-                total += read;
-                if (total > artifact.SizeBytes || total > MaximumArtifactBytes)
+                if (total != artifact.SizeBytes || !string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), artifact.Sha256, StringComparison.Ordinal))
                 {
                     return Problem(context, 409, "Artifact content does not match its immutable receipt.");
                 }
 
-                hash.AppendData(buffer, 0, read);
-                await verified.WriteAsync(buffer.AsMemory(0, read), context.RequestAborted).ConfigureAwait(false);
+                verified.Position = 0;
+                context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+#pragma warning disable CA2000 // Ownership transfers directly to Results.Stream, which disposes it after streaming.
+                var guarded = new SemaphoreReleasingStream(verified, TempSpoolSemaphore);
+#pragma warning restore CA2000
+                var result = Results.Stream(guarded, "application/octet-stream", name,
+                    entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue('"' + artifact.Sha256 + '"'));
+                responseOwnsStream = true;
+                semaphoreOwnedByStream = true;
+                return result;
             }
-
-            if (total != artifact.SizeBytes || !string.Equals(Convert.ToHexStringLower(hash.GetHashAndReset()), artifact.Sha256, StringComparison.Ordinal))
+            finally
             {
-                return Problem(context, 409, "Artifact content does not match its immutable receipt.");
+                if (!responseOwnsStream)
+                {
+                    await verified.DisposeAsync().ConfigureAwait(false);
+                }
             }
-
-            verified.Position = 0;
-            context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-            var result = Results.Stream(verified, "application/octet-stream", name,
-                entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue('"' + artifact.Sha256 + '"'));
-            responseOwnsStream = true;
-            return result;
         }
         finally
         {
-            if (!responseOwnsStream)
+            if (!semaphoreOwnedByStream)
             {
-                await verified.DisposeAsync().ConfigureAwait(false);
+                TempSpoolSemaphore.Release();
             }
         }
     }
@@ -500,10 +565,107 @@ internal static class CustomCodeArtifactEndpoints
     private static bool LiveAttempt(ExecutionJobRecord? job, int attempt, string credential)
         => job is not null && job.Spec.Kind == ExecutionJobKind.Geoprocessing
             && CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile)
-            && job.AttemptCount == attempt && job.Status == ExecutionJobStatus.Running
+            && job.AttemptCount == attempt
+            && (job.Status == ExecutionJobStatus.Running
+                || (job.Status == ExecutionJobStatus.Queued
+                    && !job.Spec.Parameters.ContainsKey(CustomCodeCapabilityRedemptionEndpoints.RedemptionCodeParameter)))
             && job.Spec.Parameters.TryGetValue(CustomCodeJobContract.JobTokenEnvParam, out var currentToken)
             && CryptographicOperations.FixedTimeEquals(
                 SHA256.HashData(Encoding.UTF8.GetBytes(currentToken)), SHA256.HashData(Encoding.UTF8.GetBytes(credential)));
+
+    internal static bool IsSafeWeightsObjectKey(string? objectKey)
+    {
+        if (string.IsNullOrWhiteSpace(objectKey)
+            || !objectKey.StartsWith("models/", StringComparison.Ordinal)
+            || objectKey.Length <= "models/".Length
+            || objectKey.Length > 512
+            || objectKey.Contains("..", StringComparison.Ordinal)
+            || objectKey.Contains('\\', StringComparison.Ordinal)
+            || objectKey.Contains("//", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (var ch in objectKey)
+        {
+            if (char.IsControl(ch))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string BuildPresignedWeightsJson(string presignedUrl, string expectedSha256, int expiresInSeconds)
+    {
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("url", presignedUrl);
+            writer.WriteString("sha256", expectedSha256);
+            writer.WriteNumber("expiresInSeconds", expiresInSeconds);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private sealed class SemaphoreReleasingStream(Stream inner, SemaphoreSlim semaphore) : Stream
+    {
+        private int _released;
+
+        private void ReleaseOnce()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                semaphore.Release();
+            }
+        }
+
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => inner.Length;
+        public override long Position { get => inner.Position; set => inner.Position = value; }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            => inner.ReadAsync(buffer, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+
+        protected override void Dispose(bool disposing)
+        {
+            try
+            {
+                if (disposing)
+                {
+                    inner.Dispose();
+                }
+            }
+            finally
+            {
+                ReleaseOnce();
+                base.Dispose(disposing);
+            }
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await inner.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                ReleaseOnce();
+                await base.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
 
     private static List<CustomCodeArtifactDescriptor> Receipts(ExecutionJobRecord job)
         => job.ArtifactReferences.Select(reference => CustomCodeArtifactDescriptor.TryParse(reference, out var artifact) ? artifact : null)

@@ -194,3 +194,112 @@ def test_jobspec_rejects_weights_without_valid_sha256() -> None:
                 "HONUA_MODEL_WEIGHTS_ARTIFACT": "clay-v1.5.ckpt",
             }
         )
+
+
+def test_weights_retries_on_409_and_503_before_succeeding(tmp_path: Path) -> None:
+    weights_bytes = b"retry-weights-payload"
+    weights_sha = "sha256:" + hashlib.sha256(weights_bytes).hexdigest()
+    attempts = 0
+    sleeps: list[float] = []
+
+    def flaky_opener(_req: Any, timeout: float = 180) -> _FakeResponse:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return _FakeResponse(b"conflict", status=409)
+        if attempts == 2:
+            return _FakeResponse(b"unavailable", status=503)
+        return _FakeResponse(weights_bytes, status=200)
+
+    dest = stage_model_weights(
+        base_url="https://honua.example.test",
+        job_token="c" * 64,
+        job_id="job-retry-1",
+        attempt="1",
+        artifact_id="clay-v1.5.ckpt",
+        expected_sha256=weights_sha,
+        models_dir=tmp_path / "models",
+        opener=flaky_opener,
+        retry_delays=(0.01, 0.02, 0.03),
+        sleep_fn=sleeps.append,
+    )
+    assert dest.read_bytes() == weights_bytes
+    assert attempts == 3
+    assert sleeps == [0.01, 0.02]
+
+
+def test_weights_presigned_redirect_strips_api_key_and_supports_range_resume(tmp_path: Path) -> None:
+    weights_bytes = b"0123456789abcdefghijklmnopqrstuvwxyz"
+    weights_sha = "sha256:" + hashlib.sha256(weights_bytes).hexdigest()
+    seen: list[tuple[str, str | None, str | None]] = []
+
+    class _HeaderResponse(_FakeResponse):
+        def __init__(self, payload: bytes, status: int = 200, headers: dict[str, str] | None = None, fail_after: int | None = None) -> None:
+            super().__init__(payload, status=status)
+            self.headers = headers or {}
+            self._fail_after = fail_after
+            self._sent = 0
+
+        def read(self, size: int = -1) -> bytes:
+            if self._fail_after is not None and self._sent >= self._fail_after:
+                raise TimeoutError("simulated mid-stream drop")
+            chunk = super().read(self._fail_after - self._sent if self._fail_after is not None else size)
+            self._sent += len(chunk)
+            return chunk
+
+    s3_calls = 0
+
+    def opener(req: Any, timeout: float = 180) -> _HeaderResponse:
+        nonlocal s3_calls
+        seen.append((req.full_url, req.get_header("X-api-key"), req.get_header("Range")))
+        if "honua.example.test" in req.full_url:
+            return _HeaderResponse(
+                b"",
+                status=302,
+                headers={"Location": "https://weights-bucket.s3.us-west-2.amazonaws.com/models/clay.ckpt?X-Amz-Signature=abc"},
+            )
+        s3_calls += 1
+        if s3_calls == 1:
+            return _HeaderResponse(weights_bytes, status=200, fail_after=10)
+        assert req.get_header("Range") == "bytes=10-"
+        return _HeaderResponse(weights_bytes[10:], status=206)
+
+    dest = stage_model_weights(
+        base_url="https://honua.example.test",
+        job_token="d" * 64,
+        job_id="job-s3-1",
+        attempt="1",
+        artifact_id="clay-v1.5.ckpt",
+        expected_sha256=weights_sha,
+        models_dir=tmp_path / "models",
+        opener=opener,
+        retry_delays=(0.01, 0.02),
+        sleep_fn=lambda _: None,
+    )
+
+    assert dest.read_bytes() == weights_bytes
+    assert seen[0][1] == "d" * 64
+    # X-Api-Key MUST NOT be forwarded to the S3 pre-signed URL
+    assert seen[1][1] is None
+    assert seen[2][1] is None
+    assert seen[2][2] == "bytes=10-"
+
+
+def test_loader_rejects_external_module_before_executing_top_level_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from honua_customcode_harness.loader import EntrypointError, load_entrypoint
+
+    baked_root = tmp_path / "baked"
+    baked_root.mkdir()
+    outside_root = tmp_path / "outside"
+    outside_root.mkdir()
+    marker = tmp_path / "pwned.txt"
+    (outside_root / "evil_mod.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).write_text('ran', encoding='utf-8')\ndef execute(ctx): pass\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(outside_root))
+
+    with pytest.raises(EntrypointError, match="resolved outside"):
+        load_entrypoint(baked_root, "evil_mod:execute", require_under_root=True)
+
+    assert not marker.exists(), "top-level code outside baked_root must NEVER execute before root verification"

@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Honua.Core.Features.Capabilities;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Reporting.Abstractions;
 using Honua.Core.Features.Studio.Drafts;
 
@@ -118,6 +119,19 @@ internal static class McpServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, StartProcessTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SearchStacCatalogTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, CancelJobTool>());
+
+        // Security-hardened STAC search HTTP client: never follows 30x redirects, never inherits
+        // ambient proxies, and pins connect-time DNS to public global IP addresses (rejecting
+        // loopback, RFC 1918, link-local IMDS, CGNAT 100.64.0.0/10, and IPv6 ULA fd00:ec2::254).
+        services
+            .AddHttpClient(SearchStacCatalogTool.HttpClientName)
+            .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new PinnedDnsConnector(
+                    static (host, cancellationToken) => System.Net.Dns.GetHostAddressesAsync(host, cancellationToken),
+                    new PinnedDnsFailureMessages(
+                        "Allowlisted STAC host resolves to a private, loopback, CGNAT, or unresolvable network address, which is not allowed.",
+                        "Unable to establish a connection to the allowlisted STAC host."))
+                .CreateHandler(maxConnectionsPerServer: 16));
 
         // ── MCP capability-breadth tools ──────────────────────────────
         // honua_list_jobs: caller-scoped job enumeration (status filter + cursor

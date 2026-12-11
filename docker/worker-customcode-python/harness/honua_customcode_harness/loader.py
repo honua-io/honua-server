@@ -45,6 +45,9 @@ def load_entrypoint(
     # pinned source is what actually loads.
     _evict_stale_module(module_name, source_root)
 
+    if require_under_root:
+        _verify_spec_under_root(module_name, source_root)
+
     try:
         module = importlib.import_module(module_name)
     except Exception as exc:  # noqa: BLE001 - user import errors surface verbatim
@@ -75,6 +78,40 @@ def load_entrypoint(
             f"entrypoint {entrypoint!r} resolved to a non-callable {type(func)!r}."
         )
     return func
+
+
+def _verify_spec_under_root(module_name: str, source_root: Path) -> None:
+    """Locate ``module_name`` via ``find_spec`` BEFORE importing so code outside ``source_root`` never runs."""
+    resolved_root = source_root.resolve()
+    parts = module_name.split(".")
+    for idx in range(1, len(parts) + 1):
+        prefix = ".".join(parts[:idx])
+        try:
+            spec = importlib.util.find_spec(prefix)
+        except Exception as exc:  # noqa: BLE001
+            raise EntrypointError(
+                f"failed to locate baked entrypoint module {prefix!r}: {exc}"
+            ) from exc
+        if spec is None:
+            raise EntrypointError(
+                f"failed to import entrypoint module {module_name!r}: module {prefix!r} not found under {source_root}."
+            )
+        candidate_paths: list[str] = []
+        if spec.origin and spec.origin not in {"built-in", "frozen", "namespace"}:
+            candidate_paths.append(spec.origin)
+        if spec.submodule_search_locations:
+            candidate_paths.extend(str(p) for p in spec.submodule_search_locations)
+        if not candidate_paths:
+            raise EntrypointError(
+                f"baked entrypoint module {prefix!r} has no file path under {source_root}."
+            )
+        for candidate in candidate_paths:
+            try:
+                Path(candidate).resolve().relative_to(resolved_root)
+            except ValueError as exc:
+                raise EntrypointError(
+                    f"baked entrypoint module {prefix!r} resolved outside {source_root}: {candidate}"
+                ) from exc
 
 
 def _evict_stale_module(module_name: str, source_root: Path) -> None:

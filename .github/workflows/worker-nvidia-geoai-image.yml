@@ -1,0 +1,171 @@
+name: NVIDIA GeoAI Worker Image
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [trunk]
+    paths:
+      - 'docker/worker-nvidia-geoai/**'
+      - 'docker/worker-customcode-python/harness/**'
+      - 'THIRD-PARTY-NOTICES.md'
+      - '.github/workflows/worker-nvidia-geoai-image.yml'
+  workflow_dispatch:
+    inputs:
+      push_ecr:
+        description: Push digest-pinned, Cosign-signed image to ECR
+        type: boolean
+        default: false
+      ecr_repository:
+        description: Target ECR repository URI (e.g. 123456789012.dkr.ecr.us-west-2.amazonaws.com/honua-worker-nvidia-geoai)
+        type: string
+        default: ''
+      image_tag:
+        description: Optional immutable release tag (defaults to git SHA)
+        type: string
+        default: ''
+      base_image_digest:
+        description: Optional @sha256:<64-hex> digest pin for NVIDIA_BASE_IMAGE
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+
+concurrency:
+  group: worker-nvidia-geoai-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harness-unit-tests:
+    name: Python harness unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Run harness pytest suite
+        working-directory: docker/worker-customcode-python/harness
+        run: |
+          python3 -m pip install --no-cache-dir pytest==8.3.5 -e .
+          pytest -v
+
+  build-scan-sign:
+    name: Build, Trivy scan, SPDX SBOM, and Cosign sign
+    needs: harness-unit-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      LOCAL_IMAGE_TAG: honua-worker-nvidia-geoai:ci-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify Dockerfile supply-chain pins
+        run: |
+          set -euo pipefail
+          grep -Eq '^ARG GEONEMO_GIT_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
+          grep -Eq '^ARG CLAY_SOURCE_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
+          grep -Eq '^ARG HONUA_NVIDIA_PACKS_SHA=[0-9a-f]{40}$' docker/worker-nvidia-geoai/Dockerfile
+          ! grep -Eq 'GEONEMO_GIT_REF=main' docker/worker-nvidia-geoai/Dockerfile
+          ! grep -Eq '">=' docker/worker-nvidia-geoai/Dockerfile
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Resolve immutable base image digest
+        id: base_digest
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.base_image_digest }}" ]; then
+            echo "digest=${{ inputs.base_image_digest }}" >> "$GITHUB_OUTPUT"
+          else
+            resolved=$(docker buildx imagetools inspect pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime --format '{{json .Manifest.Digest}}' | tr -d '"')
+            echo "digest=@${resolved}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build local image for scan and SBOM
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/worker-nvidia-geoai/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.LOCAL_IMAGE_TAG }}
+          build-args: |
+            NVIDIA_BASE_IMAGE_DIGEST=${{ steps.base_digest.outputs.digest }}
+
+      - name: Verify non-root user and harness entrypoint
+        run: |
+          set -euo pipefail
+          user=$(docker image inspect "${LOCAL_IMAGE_TAG}" --format '{{.Config.User}}')
+          test "${user}" = "1001:1001"
+          entrypoint=$(docker image inspect "${LOCAL_IMAGE_TAG}" --format '{{json .Config.Entrypoint}}')
+          test "${entrypoint}" = '["honua-customcode-harness"]'
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.LOCAL_IMAGE_TAG }}
+          format: spdx-json
+          output-file: worker-nvidia-geoai.spdx.json
+
+      - name: Scan image with Trivy (CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.LOCAL_IMAGE_TAG }}
+          format: sarif
+          output: trivy-worker-nvidia-geoai.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Upload SBOM and Trivy artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: worker-nvidia-geoai-supply-chain
+          path: |
+            worker-nvidia-geoai.spdx.json
+            trivy-worker-nvidia-geoai.sarif
+          if-no-files-found: warn
+
+      - name: Configure AWS credentials for ECR push
+        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+      - name: Log in to Amazon ECR
+        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2
+
+      - name: Push digest-pinned image to ECR
+        id: push
+        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: docker/worker-nvidia-geoai/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ inputs.ecr_repository }}:${{ inputs.image_tag || github.sha }}
+          build-args: |
+            NVIDIA_BASE_IMAGE_DIGEST=${{ steps.base_digest.outputs.digest }}
+
+      - name: Install Cosign
+        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign pushed ECR digest and attach SPDX attestation with Cosign
+        if: github.event_name == 'workflow_dispatch' && inputs.push_ecr && inputs.ecr_repository != ''
+        env:
+          IMAGE_DIGEST_REF: ${{ inputs.ecr_repository }}@${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${IMAGE_DIGEST_REF}"
+          cosign attest --yes --predicate worker-nvidia-geoai.spdx.json --type spdxjson "${IMAGE_DIGEST_REF}"

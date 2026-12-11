@@ -212,6 +212,104 @@ internal sealed class CustomCodeJobSubmissionGate
             specParams[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.WeightsSha256EnvName)] = weights.Sha256;
         }
 
+        var ownerScope = BuildOwnerScope(principal, securityContext);
+
+        return (ownerScope, workload);
+    }
+
+    /// <summary>
+    /// Server-side bridge for built-in <c>surface.*</c>/<c>raster.*</c> jobs escalated by
+    /// <see cref="RasterGpuRoutingPolicy"/> into the baked <c>packs.gpu_raster_ops.tool:execute</c>
+    /// lane. Guarantees a non-null <see cref="CustomCodeOwnerScope"/>, <c>CredentialFreeManagedGpu</c>
+    /// isolation, pinned <c>@sha256:</c> GPU worker image, and mapped <c>CUSTOMCODE_PARAMS_JSON</c>.
+    /// </summary>
+    public async Task<(CustomCodeOwnerScope OwnerScope, ExecutionJobDefinition Workload, Dictionary<string, string> StampedParams)>
+        PrepareBuiltInRasterGpuAsync(
+            string jobId,
+            System.Security.Claims.ClaimsPrincipal principal,
+            JobSecurityContext securityContext,
+            Honua.Core.Features.Geoprocessing.Domain.AnalysisPlanStep step,
+            Honua.Core.Configuration.GpuPacksOptions gpuOptions,
+            CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        if (!RasterGpuRoutingPolicy.IsImplemented(step.ProcessId))
+        {
+            throw new GeoprocessingValidationException(
+                $"Built-in process '{step.ProcessId}' does not have an implemented GPU raster kernel.");
+        }
+
+        if (_scopedJobTokenIssuer is null)
+        {
+            throw new GeoprocessingValidationException(
+                "Built-in GPU raster execution requires a configured scoped-job token issuer for broker authentication.");
+        }
+
+        if (_artifactStorage?.Provider is not (CloudStorageProvider.AwsS3 or CloudStorageProvider.AzureBlob))
+        {
+            throw new GeoprocessingValidationException(
+                "Built-in GPU raster execution requires durable cloud storage (AWS S3 or Azure Blob) for the authenticated artifact broker.");
+        }
+
+        var definitions = _workloads is null
+            ? Array.Empty<ExecutionJobDefinition>()
+            : await _workloads.ListAsync(cancellationToken).ConfigureAwait(false);
+        var workload = definitions.FirstOrDefault(definition =>
+            definition.Kind == ExecutionJobKind.Geoprocessing
+            && definition.TargetKind == BatchComputeTargetKind.AwsBatch
+            && string.Equals(definition.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(definition.ArtifactReference)
+            && definition.ArtifactReference.Contains("@sha256:", StringComparison.Ordinal)
+            && definition.Parameters.ContainsKey(GpProcessReleaseAdmission.AwsBatchJobDefinitionParam))
+            ?? throw new GeoprocessingValidationException(
+                "Built-in GPU raster execution requires a registered AWS Batch workload with runtime profile "
+                + "'gpu-nvidia', an immutable @sha256 worker image, and a pinned job-definition revision.");
+
+        var stamped = new Dictionary<string, string>(StringComparer.Ordinal);
+        GpProcessReleaseAdmission.ApplyWorkloadManifest(stamped, workload.Parameters);
+
+        if (!string.IsNullOrWhiteSpace(_customCodeOptions?.CurrentValue.ApiBaseUrl))
+        {
+            stamped[CustomCodeJobContract.BaseUrlEnvParam] = _customCodeOptions.CurrentValue.ApiBaseUrl;
+        }
+
+        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.SourceModeEnvName)] = "baked";
+        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.RuntimeEnvName)] = CustomCodeJobContract.PythonRuntime;
+        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.EntrypointEnvName)] = "packs.gpu_raster_ops.tool:execute";
+        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.OutputPrefixEnvName)] = $"s3://honua-broker/{jobId}";
+
+        var mappedParams = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["operation"] = step.ProcessId!,
+            ["device"] = "cuda",
+        };
+        foreach (var (key, value) in step.Inputs)
+        {
+            if (string.Equals(key, RasterGpuRoutingPolicy.ComputeTierParameterName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            mappedParams[key] = value;
+        }
+
+        stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.ParamsJsonEnvName)] =
+            System.Text.Json.JsonSerializer.Serialize(mappedParams);
+
+        if (gpuOptions.AllowedStacHosts.Length > 0)
+        {
+            stamped[CustomCodeJobContract.ToEnvParamKey(CustomCodeJobContract.AllowedStacHostsEnvName)] =
+                string.Join(",", gpuOptions.AllowedStacHosts);
+        }
+
+        var ownerScope = BuildOwnerScope(principal, securityContext);
+        return (ownerScope, workload, stamped);
+    }
+
+    private static CustomCodeOwnerScope BuildOwnerScope(
+        System.Security.Claims.ClaimsPrincipal principal,
+        JobSecurityContext securityContext)
+    {
         var roleClaimType = securityContext.RoleClaimType ?? System.Security.Claims.ClaimTypes.Role;
         var roles = securityContext.Claims
             .Where(claim => string.Equals(claim.Type, roleClaimType, StringComparison.Ordinal))
@@ -219,14 +317,12 @@ internal sealed class CustomCodeJobSubmissionGate
             .Distinct(StringComparer.Ordinal)
             .ToArray();
 
-        var ownerScope = new CustomCodeOwnerScope(
+        return new CustomCodeOwnerScope(
             PrincipalId: securityContext.PrincipalId ?? principal.Identity?.Name ?? "unknown",
             TenantId: securityContext.TenantId,
             Roles: roles,
             Grants: [],
             DeclaredScope: []);
-
-        return (ownerScope, workload);
     }
 
     // The callback token is revoked when submission rolls back so the credential does not outlive the job.

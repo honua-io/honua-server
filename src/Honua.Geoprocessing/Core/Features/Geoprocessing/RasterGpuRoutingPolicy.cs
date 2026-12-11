@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Frozen;
-using System.Globalization;
 using Honua.Core.Configuration;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
@@ -30,11 +29,24 @@ internal static class RasterGpuRoutingPolicy
     public const string ReasonGpuEntitlementMissing = "gpu-entitlement-missing";
     public const string ReasonAutoRoutingDisabled = "auto-routing-disabled";
     public const string ReasonProcessNotGpuEligible = "process-not-gpu-eligible";
+    public const string ReasonGpuKernelNotImplemented = "gpu-kernel-not-implemented";
     public const string ReasonCallerCpuTier = "caller-cpu-tier";
     public const string ReasonCallerGpuTier = "caller-gpu-tier";
     public const string ReasonBelowPixelThreshold = "below-pixel-threshold";
     public const string ReasonAutoPixelEscalation = "auto-pixel-escalation";
     public const string ReasonGpuConcurrencyFallbackNative = "gpu-concurrency-fallback-native";
+
+    /// <summary>
+    /// Built-in raster/surface processes that currently have an implemented, parity-verified
+    /// GPU kernel in <c>packs.gpu_raster_ops.tool:execute</c>. Routing never escalates
+    /// unimplemented operations to GPU.
+    /// </summary>
+    public static readonly FrozenSet<string> ImplementedGpuRasterProcesses = new[]
+    {
+        "surface.hillshade",
+        "surface.viewshed",
+        "raster.zonal-statistics",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Tier 1 compute-heavy processes with 30-100x CUDA speedup and lower pixel break-even threshold.
@@ -81,6 +93,9 @@ internal static class RasterGpuRoutingPolicy
     public static bool IsEligible(string? processId)
         => !string.IsNullOrWhiteSpace(processId) && GpuEligibleRasterProcesses.Contains(processId);
 
+    public static bool IsImplemented(string? processId)
+        => !string.IsNullOrWhiteSpace(processId) && ImplementedGpuRasterProcesses.Contains(processId);
+
     public static bool IsComputeHeavy(string? processId)
         => !string.IsNullOrWhiteSpace(processId) && Tier1ComputeHeavyProcesses.Contains(processId);
 
@@ -113,7 +128,7 @@ internal static class RasterGpuRoutingPolicy
         GpuPacksOptions options,
         bool isEntitled,
         bool gpuSlotAvailable)
-        => Evaluate(plan, options, isEntitled, gpuSlotAvailable, protocolMetadata: null);
+        => Evaluate(plan, options, isEntitled, gpuSlotAvailable, protocolMetadata: null, isAdminOverride: false);
 
     public static (string SelectedRuntime, string RoutingReason, bool UsedGpuFallback) Evaluate(
         AnalysisPlan plan,
@@ -121,6 +136,15 @@ internal static class RasterGpuRoutingPolicy
         bool isEntitled,
         bool gpuSlotAvailable,
         IReadOnlyDictionary<string, string>? protocolMetadata)
+        => Evaluate(plan, options, isEntitled, gpuSlotAvailable, protocolMetadata, isAdminOverride: false);
+
+    public static (string SelectedRuntime, string RoutingReason, bool UsedGpuFallback) Evaluate(
+        AnalysisPlan plan,
+        GpuPacksOptions options,
+        bool isEntitled,
+        bool gpuSlotAvailable,
+        IReadOnlyDictionary<string, string>? protocolMetadata,
+        bool isAdminOverride)
     {
         ArgumentNullException.ThrowIfNull(plan);
         options ??= new GpuPacksOptions();
@@ -190,6 +214,22 @@ internal static class RasterGpuRoutingPolicy
                     "Tenant is not entitled to GPU raster execution (requires gp.gpu-packs entitlement).");
             }
 
+            if (!IsImplemented(targetStep.ProcessId))
+            {
+                throw new GeoprocessingValidationException(
+                    $"Process '{targetStep.ProcessId}' does not yet have an implemented GPU raster kernel; "
+                    + "currently implemented GPU raster operations are surface.hillshade, surface.viewshed, and raster.zonal-statistics.");
+            }
+
+            var explicitPixels = EstimatePixelCount(targetStep);
+            var minExplicitPixels = Math.Max(1L, options.RasterGpuExplicitTierMinPixels);
+            if (!isAdminOverride && explicitPixels < minExplicitPixels)
+            {
+                throw new GeoprocessingValidationException(
+                    $"computeTier='gpu' requires server-verified raster dimensions of at least {minExplicitPixels:N0} pixels "
+                    + $"(verified: {explicitPixels:N0}) unless submitted by an administrator.");
+            }
+
             if (!gpuSlotAvailable && options.FallbackToNativeWhenGpuBusy)
             {
                 return (RuntimeProfiles.Native, ReasonGpuConcurrencyFallbackNative, true);
@@ -214,10 +254,13 @@ internal static class RasterGpuRoutingPolicy
             return (RuntimeProfiles.Native, ReasonAutoRoutingDisabled, false);
         }
 
+        if (!IsImplemented(targetStep.ProcessId))
+        {
+            return (RuntimeProfiles.Native, ReasonGpuKernelNotImplemented, false);
+        }
+
         var estimatedPixels = EstimatePixelCount(targetStep);
-        var threshold = IsComputeHeavy(targetStep.ProcessId)
-            ? Math.Max(1L, options.RasterGpuComputeHeavyMinPixels)
-            : Math.Max(1L, options.RasterGpuDefaultMinPixels);
+        var threshold = ResolveAutoPixelThreshold(targetStep.ProcessId, options);
 
         if (estimatedPixels < threshold)
         {
@@ -237,11 +280,28 @@ internal static class RasterGpuRoutingPolicy
         return (RuntimeProfiles.GpuPack, ReasonAutoPixelEscalation, false);
     }
 
+    internal static long ResolveAutoPixelThreshold(string processId, GpuPacksOptions options)
+    {
+        var computeHeavy = IsComputeHeavy(processId);
+        if (options.RasterGpuWarmPoolAvailable)
+        {
+            return computeHeavy
+                ? Math.Max(1L, options.RasterGpuComputeHeavyMinPixels)
+                : Math.Max(1L, options.RasterGpuDefaultMinPixels);
+        }
+
+        return computeHeavy
+            ? Math.Max(1L, options.RasterGpuColdSpotComputeHeavyMinPixels)
+            : Math.Max(1L, options.RasterGpuColdSpotDefaultMinPixels);
+    }
+
     internal static long EstimatePixelCount(AnalysisPlanStep step)
     {
         ArgumentNullException.ThrowIfNull(step);
 
-        // 1. Prefer server-resolved / typed raster source descriptors when dimensions are present.
+        // Trust ONLY server-resolved / typed raster source descriptors with verified
+        // DeclaredDimensions. Raw caller strings (estimatedPixels, pixelCount, width/height)
+        // are untrusted and must never trigger GPU Spot boots.
         long descriptorPixels = 0;
         if (step.RasterSources is { Count: > 0 })
         {
@@ -255,38 +315,7 @@ internal static class RasterGpuRoutingPolicy
             }
         }
 
-        if (descriptorPixels > 0)
-        {
-            return descriptorPixels;
-        }
-
-        // 2. Fall back to explicit step dimension inputs (e.g. width/height on interpolate-idw/kriging).
-        if (TryReadPositiveLong(step.Inputs, "width", out var width)
-            && TryReadPositiveLong(step.Inputs, "height", out var height))
-        {
-            var bands = TryReadBandCount(step.Inputs);
-            return SaturatingMultiply(SaturatingMultiply(width, height), bands);
-        }
-
-        if (TryReadPositiveLong(step.Inputs, "rasterWidth", out var rasterWidth)
-            && TryReadPositiveLong(step.Inputs, "rasterHeight", out var rasterHeight))
-        {
-            var bands = TryReadBandCount(step.Inputs);
-            return SaturatingMultiply(SaturatingMultiply(rasterWidth, rasterHeight), bands);
-        }
-
-        if (TryReadPositiveLong(step.Inputs, "estimatedPixels", out var explicitPixels))
-        {
-            return explicitPixels;
-        }
-
-        if (TryReadPositiveLong(step.Inputs, "pixelCount", out var pixelCount))
-        {
-            return pixelCount;
-        }
-
-        // 3. Conservative default: unknown-size rasters stay on native CPU to avoid GPU cold-boot overhead.
-        return 0;
+        return descriptorPixels;
     }
 
     private static long EstimateDescriptorPixels(RasterSourceDescriptor source)
@@ -354,33 +383,6 @@ internal static class RasterGpuRoutingPolicy
                     $"Parameter '{key}' is not permitted; raw caller compute sizing is forbidden. Use bounded computeTier ('auto', 'cpu', or 'gpu') instead.");
             }
         }
-    }
-
-    private static long TryReadBandCount(IReadOnlyDictionary<string, string> inputs)
-    {
-        if (TryReadPositiveLong(inputs, "bandCount", out var bandCount))
-        {
-            return bandCount;
-        }
-
-        if (TryReadPositiveLong(inputs, "bands", out var bands))
-        {
-            return bands;
-        }
-
-        return 1;
-    }
-
-    private static bool TryReadPositiveLong(IReadOnlyDictionary<string, string> inputs, string key, out long value)
-    {
-        value = 0;
-        if (!inputs.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw))
-        {
-            return false;
-        }
-
-        return long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)
-            && value > 0;
     }
 
     private static long SaturatingMultiply(long a, long b)

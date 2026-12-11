@@ -47,6 +47,10 @@ internal sealed class StartProcessTool : IMcpProposingTool
               "minLength": 1,
               "maxLength": 128,
               "description": "Optional deduplication key so retries reuse an existing GPU job rather than launching duplicate compute."
+            },
+            "confirmHeavyOperation": {
+              "type": "boolean",
+              "description": "Explicit human confirmation when dry-run reports requiresHeavyOperationConfirmation=true (agents still require human approval via proposal)."
             }
           }
         }
@@ -93,6 +97,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
             + "Does not accept resourceHints. Poll honua://jobs/{jobId}, read honua://jobs/{jobId}/results, "
             + "and promote verified outputs with honua_publish_result.",
         InputSchema = InputSchemaDoc,
+        OutputSchema = McpToolOutputSchemas.StartProcessOutputSchema,
         Annotations = McpToolAnnotationSets.Write("Start catalog process", destructive: false, idempotent: true)
     };
 
@@ -104,18 +109,18 @@ internal sealed class StartProcessTool : IMcpProposingTool
         McpTelemetry.EnrichActivity("StartProcess");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var (principal, processId, plan, idempotencyKey, dryRun) = await PrepareAsync(
+        var (principal, processId, plan, idempotencyKey, dryRun, confirmHeavy) = await PrepareAsync(
             httpContext, arguments, cancellationToken).ConfigureAwait(false);
 
-        if (dryRun.RequiresHeavyOperationConfirmation)
-        {
-            throw new GeoprocessingValidationException(
-                $"Heavy GPU operation ({dryRun.EstimatedTiles} tiles, {dryRun.EstimatedGpuMinutes:F2} GPU-minutes) "
-                + "exceeds the automatic MCP threshold and requires human approval via proposal.");
-        }
+        var metadata = confirmHeavy
+            ? new Dictionary<string, string>(SubmissionMetadata, StringComparer.Ordinal)
+            {
+                [GeoprocessingJobService.ConfirmHeavyOperationMetadataKey] = "true"
+            }
+            : SubmissionMetadata;
 
         var jobRecord = await _jobService
-            .SubmitJobAsync(plan, idempotencyKey, principal, SubmissionMetadata, cancellationToken)
+            .SubmitJobAsync(plan, idempotencyKey, principal, metadata, cancellationToken)
             .ConfigureAwait(false);
 
         var output = new McpStartProcessOutput
@@ -141,7 +146,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
         McpTelemetry.EnrichActivity("ProposeStartProcess");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var (principal, processId, plan, idempotencyKey, dryRun) = await PrepareAsync(
+        var (principal, processId, plan, idempotencyKey, dryRun, _) = await PrepareAsync(
             httpContext, arguments, cancellationToken).ConfigureAwait(false);
 
         var proposal = await _jobService
@@ -170,7 +175,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
         });
     }
 
-    private async Task<(ClaimsPrincipal Principal, string ProcessId, AnalysisPlan Plan, string? IdempotencyKey, DryRunResult DryRun)> PrepareAsync(
+    private async Task<(ClaimsPrincipal Principal, string ProcessId, AnalysisPlan Plan, string? IdempotencyKey, DryRunResult DryRun, bool ConfirmHeavyOperation)> PrepareAsync(
         HttpContext httpContext,
         JsonElement? arguments,
         CancellationToken cancellationToken)
@@ -192,7 +197,7 @@ internal sealed class StartProcessTool : IMcpProposingTool
         {
             foreach (var prop in rawObj.EnumerateObject())
             {
-                if (prop.Name is not ("processId" or "inputs" or "idempotencyKey"))
+                if (prop.Name is not ("processId" or "inputs" or "idempotencyKey" or "confirmHeavyOperation"))
                 {
                     throw new GeoprocessingValidationException(
                         $"Unsupported argument '{prop.Name}'. Compute sizing cannot be overridden via start_process.");
@@ -240,6 +245,6 @@ internal sealed class StartProcessTool : IMcpProposingTool
 
         var dryRun = _jobService.DryRunPlan(plan, principal);
         var idempotencyKey = string.IsNullOrWhiteSpace(parsed.IdempotencyKey) ? null : parsed.IdempotencyKey.Trim();
-        return (principal, definition.ProcessId, plan, idempotencyKey, dryRun);
+        return (principal, definition.ProcessId, plan, idempotencyKey, dryRun, parsed.ConfirmHeavyOperation == true);
     }
 }

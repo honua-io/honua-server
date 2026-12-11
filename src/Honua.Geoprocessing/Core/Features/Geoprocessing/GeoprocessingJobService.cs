@@ -54,6 +54,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
     private readonly PackReleaseProcessCatalog? _packCatalog;
     private readonly IOptionsMonitor<GpuPacksOptions>? _gpuPacksOptions;
     private readonly ILicenseEntitlementService? _licenseService;
+    private readonly IOptionsMonitor<ExecutionAdmissionOptions>? _admissionOptions;
+
+    public const string ConfirmHeavyOperationMetadataKey = "confirmHeavyOperation";
 
     public GeoprocessingJobService(
         IUniversalProgressStore progressStore,
@@ -71,13 +74,15 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         IOptions<DurableJobSubstrateOptions>? substrateOptions = null,
         PackReleaseProcessCatalog? packCatalog = null,
         IOptionsMonitor<GpuPacksOptions>? gpuPacksOptions = null,
-        ILicenseEntitlementService? licenseService = null)
+        ILicenseEntitlementService? licenseService = null,
+        IOptionsMonitor<ExecutionAdmissionOptions>? admissionOptions = null)
     {
         _rbacOptions = rbacOptions?.Value ?? new RbacOptions();
         _substrateOptions = substrateOptions?.Value ?? new DurableJobSubstrateOptions();
         _packCatalog = packCatalog;
         _gpuPacksOptions = gpuPacksOptions;
         _licenseService = licenseService;
+        _admissionOptions = admissionOptions;
         _progressStore = progressStore;
         _cancellationNotifiers = cancellationNotifiers.ToArray();
         _processCatalog = processCatalog;
@@ -124,7 +129,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
         IGeoprocessingHostRuntime? hostRuntime = null,
         IJobSecurityContextSealer? jobSecurityContextSealer = null,
         IOptionsMonitor<GpuPacksOptions>? gpuPacksOptions = null,
-        ILicenseEntitlementService? licenseService = null)
+        ILicenseEntitlementService? licenseService = null,
+        IOptionsMonitor<ExecutionAdmissionOptions>? admissionOptions = null)
         : this(
             progressStore,
             cancellationNotifiers,
@@ -173,7 +179,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             substrateOptions: null,
             packCatalog: null,
             gpuPacksOptions: gpuPacksOptions,
-            licenseService: licenseService)
+            licenseService: licenseService,
+            admissionOptions: admissionOptions)
     {
     }
 
@@ -427,7 +434,9 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 plan,
                 _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions(),
                 IsGpuRasterEntitled(),
-                gpuSlotAvailable: true);
+                gpuSlotAvailable: true,
+                protocolMetadata: null,
+                isAdminOverride: principal.IsInRole("admin"));
             selectedRuntime = rasterRouting.SelectedRuntime;
             routingReason = rasterRouting.RoutingReason;
             if (string.Equals(selectedRuntime, RuntimeProfiles.GpuPack, StringComparison.Ordinal))
@@ -843,7 +852,8 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                     _gpuPacksOptions?.CurrentValue ?? new GpuPacksOptions(),
                     IsGpuRasterEntitled(),
                     gpuSlotAvailable: true,
-                    protocolMetadata);
+                    protocolMetadata,
+                    isAdminOverride: principal.IsInRole("admin"));
             }
         }
 
@@ -1074,6 +1084,19 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 activeManagedPack.Pack,
                 gpuOpts);
 
+            var heavyOperationConfirmed = resumingApproved
+                || (protocolMetadata is not null
+                    && protocolMetadata.TryGetValue(ConfirmHeavyOperationMetadataKey, out var confirmRaw)
+                    && string.Equals(confirmRaw?.Trim(), "true", StringComparison.OrdinalIgnoreCase));
+            if (managedPackEstimate.RequiresMcpConfirmation && !heavyOperationConfirmed)
+            {
+                throw new GeoprocessingApprovalRequiredException(
+                    "gp.heavy-gpu-operation",
+                    $"Heavy GPU operation ({managedPackEstimate.EstimatedTiles} tiles, {managedPackEstimate.EstimatedGpuMinutes:F2} GPU-minutes) "
+                    + $"exceeds the automatic threshold ({gpuOpts.McpConfirmationThresholdGpuMinutes:F1} GPU-minutes) "
+                    + "and requires explicit heavy-operation confirmation or human approval via proposal.");
+            }
+
             (ownerScope, workload) = await _customCodeGate.PrepareManagedPackAsync(
                 jobId,
                 principal,
@@ -1105,26 +1128,44 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
             && activeManagedPack is null
             && RasterGpuRoutingPolicy.IsRasterOrSurfacePlan(plan);
         var rasterGpuEscalated = false;
+        var isAdminOverride = principal.IsInRole("admin");
+        AnalysisPlanStep? rasterTargetStep = null;
+        CustomCodeOwnerScope? pendingRasterGpuOwnerScope = null;
+        ExecutionJobDefinition? pendingRasterGpuWorkload = null;
+        Dictionary<string, string>? pendingRasterGpuParams = null;
+
         if (isRasterGpuPolicyApplicable)
         {
+            rasterTargetStep = plan.Steps.FirstOrDefault(static s =>
+                s.Kind == AnalysisPlanStepKind.Geoprocess && !string.IsNullOrWhiteSpace(s.ProcessId));
             var rasterRouting = RasterGpuRoutingPolicy.Evaluate(
                 plan,
                 rasterGpuOptions,
                 IsGpuRasterEntitled(),
                 gpuSlotAvailable: true,
-                protocolMetadata);
+                protocolMetadata,
+                isAdminOverride);
             specParams[RasterGpuRoutingPolicy.RoutingRuntimeParameterKey] = rasterRouting.SelectedRuntime;
             specParams[RasterGpuRoutingPolicy.RoutingReasonParameterKey] = rasterRouting.RoutingReason;
+            GpuTelemetry.RecordRoutingDecision(
+                rasterTargetStep?.ProcessId ?? "unknown",
+                rasterRouting.SelectedRuntime,
+                rasterRouting.RoutingReason);
 
-            if (string.Equals(rasterRouting.SelectedRuntime, RuntimeProfiles.GpuPack, StringComparison.Ordinal))
+            if (string.Equals(rasterRouting.SelectedRuntime, RuntimeProfiles.GpuPack, StringComparison.Ordinal)
+                && rasterTargetStep is not null)
             {
                 rasterGpuEscalated = true;
                 requiredRuntimeProfile = RuntimeProfiles.GpuPack;
-                workload = await _dispatcher.ResolveWorkloadAsync(
-                    isCustomCode: false,
-                    requiredRuntimeProfile,
-                    cancellationToken,
-                    resolvedKey is null ? null : ConfirmKeyedReplayAsync).ConfigureAwait(false);
+                (pendingRasterGpuOwnerScope, pendingRasterGpuWorkload, pendingRasterGpuParams) =
+                    await _customCodeGate.PrepareBuiltInRasterGpuAsync(
+                        jobId,
+                        principal,
+                        resolvedSecurityContext,
+                        rasterTargetStep,
+                        rasterGpuOptions,
+                        cancellationToken).ConfigureAwait(false);
+                workload = pendingRasterGpuWorkload;
             }
         }
 
@@ -1146,31 +1187,43 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 Vcpus = gpuRes.Vcpus,
                 MemoryMib = gpuRes.MemoryMib,
                 TimeoutSeconds = gpuRes.MaxTimeoutSeconds,
-                RetryAttempts = gpuRes.MaxRetryAttempts,
+                RetryAttempts = 1,
             };
             var estimatedGpuMinutes = managedPackEstimate?.EstimatedGpuMinutes ?? 1.0;
+            var gpuCostPerMinute = _admissionOptions?.CurrentValue.GpuCostWeightPerGpuMinute ?? 2.0;
             costWeight = Math.Max(
                 gpuRes.GpuCount * 4.0,
-                Math.Round(estimatedGpuMinutes * 2.0, 2, MidpointRounding.AwayFromZero));
+                Math.Round(estimatedGpuMinutes * gpuCostPerMinute, 2, MidpointRounding.AwayFromZero));
         }
         else if (rasterGpuEscalated)
         {
             (cpuFallbackProfile, cpuFallbackCostWeight) = ResolveAdmissionResources(plan, specParams, catalogResources);
+            var maxGpuTimeout = Math.Clamp(rasterGpuOptions.RasterGpuMaxTimeoutSeconds, 60, 7200);
+            var clampedGpuTimeout = cpuFallbackProfile.TimeoutSeconds is { } requestedTimeout && requestedTimeout > 0
+                ? Math.Min(requestedTimeout, maxGpuTimeout)
+                : maxGpuTimeout;
             resourceProfile = new GpResourceProfile
             {
                 GpuCount = 1,
                 Vcpus = cpuFallbackProfile.Vcpus ?? 4,
                 MemoryMib = cpuFallbackProfile.MemoryMib ?? 14_336,
-                TimeoutSeconds = cpuFallbackProfile.TimeoutSeconds,
-                RetryAttempts = cpuFallbackProfile.RetryAttempts,
+                TimeoutSeconds = clampedGpuTimeout,
+                RetryAttempts = 1,
             };
             costWeight = Math.Max(4.0, cpuFallbackCostWeight);
             isGpuJob = true;
         }
         else
         {
+            if (specParams.ContainsKey(GpResourceProfile.GpuCountRequestKey))
+            {
+                throw new GeoprocessingValidationException(
+                    $"Parameter '{GpResourceProfile.GpuCountRequestKey}' is not permitted on non-GPU jobs; "
+                    + "GPU allocation is governed by release-pinned GPU packs or bounded raster computeTier.");
+            }
+
             (resourceProfile, costWeight) = ResolveAdmissionResources(plan, specParams, catalogResources);
-            isGpuJob = (resourceProfile.GpuCount ?? 0) > 0;
+            isGpuJob = false;
         }
         var priority = ResolvePriority(specParams);
 
@@ -1220,13 +1273,20 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                             rasterGpuOptions,
                             IsGpuRasterEntitled(),
                             gpuSlotAvailable: false,
-                            protocolMetadata);
+                            protocolMetadata,
+                            isAdminOverride);
                         requiredRuntimeProfile = fallbackRouting.SelectedRuntime;
                         specParams[RasterGpuRoutingPolicy.RoutingRuntimeParameterKey] = fallbackRouting.SelectedRuntime;
                         specParams[RasterGpuRoutingPolicy.RoutingReasonParameterKey] = fallbackRouting.RoutingReason;
+                        GpuTelemetry.RecordFallbackToCpu(
+                            rasterTargetStep?.ProcessId ?? "unknown",
+                            fallbackRouting.RoutingReason);
                         resourceProfile = cpuFallbackProfile;
                         costWeight = cpuFallbackCostWeight;
                         isGpuJob = false;
+                        pendingRasterGpuOwnerScope = null;
+                        pendingRasterGpuParams = null;
+                        pendingRasterGpuWorkload = null;
                         workload = await _dispatcher.ResolveWorkloadAsync(
                             isCustomCode: false,
                             requiredRuntimeProfile,
@@ -1240,6 +1300,16 @@ internal sealed partial class GeoprocessingJobService : IGeoprocessingJobService
                 {
                     admission = await _dispatcher.EnsureAdmittedAsync(
                         ownerId, partitionKey, costWeight, priority, cancellationToken, isGpuJob: isGpuJob).ConfigureAwait(false);
+                }
+
+                if (rasterGpuEscalated && isGpuJob && pendingRasterGpuOwnerScope is not null && pendingRasterGpuParams is not null)
+                {
+                    ownerScope = pendingRasterGpuOwnerScope;
+                    workload = pendingRasterGpuWorkload;
+                    foreach (var pair in pendingRasterGpuParams)
+                    {
+                        specParams[pair.Key] = pair.Value;
+                    }
                 }
 
                 if (admission != null)

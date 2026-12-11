@@ -184,6 +184,9 @@ internal sealed class McpDeployMutationArgument
 
     [JsonPropertyName("idempotencyKey")]
     public string? IdempotencyKey { get; set; }
+
+    [JsonPropertyName("confirmHeavyOperation")]
+    public bool? ConfirmHeavyOperation { get; set; }
 }
 
 internal sealed class McpMetadataReleaseMutationArgument
@@ -214,6 +217,9 @@ internal sealed class McpMetadataReleaseMutationArgument
 
     [JsonPropertyName("idempotencyKey")]
     public string? IdempotencyKey { get; set; }
+
+    [JsonPropertyName("confirmHeavyOperation")]
+    public bool? ConfirmHeavyOperation { get; set; }
 }
 
 internal sealed class McpPlatformReleaseConvergenceArgument
@@ -1051,6 +1057,9 @@ internal sealed class McpStartProcessArgument
 
     [JsonPropertyName("idempotencyKey")]
     public string? IdempotencyKey { get; set; }
+
+    [JsonPropertyName("confirmHeavyOperation")]
+    public bool? ConfirmHeavyOperation { get; set; }
 }
 
 internal sealed class McpStartProcessOutput
@@ -1118,6 +1127,9 @@ internal sealed class McpStacItemSummary
     [JsonPropertyName("selfHref")]
     public string? SelfHref { get; set; }
 
+    [JsonPropertyName("bbox")]
+    public IReadOnlyList<double>? Bbox { get; set; }
+
     [JsonPropertyName("assetKeys")]
     public IReadOnlyList<string> AssetKeys { get; set; } = [];
 }
@@ -1126,6 +1138,9 @@ internal sealed class McpSearchStacOutput
 {
     [JsonPropertyName("endpointHost")]
     public string EndpointHost { get; set; } = string.Empty;
+
+    [JsonPropertyName("catalogId")]
+    public string? CatalogId { get; set; }
 
     [JsonPropertyName("returned")]
     public int Returned { get; set; }

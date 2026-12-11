@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Core.Configuration;
@@ -19,6 +17,8 @@ namespace Honua.Ai.Protocols.Mcp.Tools;
 internal sealed class SearchStacCatalogTool : IMcpTool
 {
     public const string ToolName = "honua_search_stac";
+    public const string HttpClientName = "honua-stac-search";
+    internal const int MaxResponseBytes = 4 * 1024 * 1024; // 4 MiB hard response ceiling
     private const int MaxLimit = 20;
 
     private static readonly JsonElement InputSchemaDoc = JsonElement.Parse(
@@ -43,6 +43,8 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             },
             "collections": {
               "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
               "items": { "type": "string" }
             },
             "maxCloudCover": {
@@ -52,7 +54,8 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             },
             "catalogId": {
               "type": "string",
-              "description": "Optional allowlisted STAC host identifier (never an arbitrary URL)."
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "description": "Optional allowlisted STAC catalog identifier or hostname (never an arbitrary URL)."
             },
             "limit": {
               "type": "integer",
@@ -92,8 +95,9 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         Name = ToolName,
         Title = "Search STAC catalog",
         Description = "Read-only bounded STAC item discovery (limit <= 20) over operator-allowlisted HTTPS STAC hosts. "
-            + "Verify item id, datetime, cloud cover, and selfHref before calling honua_start_process.",
+            + "Verify item id, datetime, cloudCover, and selfHref before calling honua_start_process.",
         InputSchema = InputSchemaDoc,
+        OutputSchema = McpToolOutputSchemas.SearchStacOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("Search STAC catalog")
     };
 
@@ -110,6 +114,13 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             .EnsureCallerAuthorizedAsync(principal, OperatorResourceType.Process, OperatorOperation.Read, cancellationToken)
             .ConfigureAwait(false);
 
+        var options = _gpuOptions.CurrentValue;
+        if (!options.Enabled)
+        {
+            throw new GeoprocessingPreconditionFailedException(
+                "STAC catalog discovery is disabled (enable Features:GpuPacks:Enabled).");
+        }
+
         var args = McpToolHelpers.ParseArguments(arguments, McpJsonContext.Default.McpSearchStacArgument);
         if (args.Bbox is not { Length: 4 }
             || args.Bbox[0] < -180 || args.Bbox[2] > 180 || args.Bbox[1] < -90 || args.Bbox[3] > 90
@@ -123,19 +134,28 @@ internal sealed class SearchStacCatalogTool : IMcpTool
             throw new GeoprocessingValidationException("datetime is required.");
         }
 
+        if (args.MaxCloudCover is < 0 or > 100)
+        {
+            throw new GeoprocessingValidationException("maxCloudCover must be between 0 and 100.");
+        }
+
         var limit = Math.Clamp(args.Limit ?? 10, 1, MaxLimit);
-        var allowedHosts = _gpuOptions.CurrentValue.AllowedStacHosts;
+        var allowedHosts = options.AllowedStacHosts;
         if (allowedHosts is null || allowedHosts.Length == 0)
         {
             throw new GeoprocessingValidationException(
                 "No STAC hosts are allowlisted (configure Features:GpuPacks:AllowedStacHosts).");
         }
 
-        var selectedHost = ResolveAllowedHost(args.CatalogId, allowedHosts);
-        var searchUrl = $"https://{selectedHost}/v1/search";
-        PackAdmissionValidator.ValidateAllowedStacUrl(searchUrl, "stac_search_url", allowedHosts);
+        var normalizedAllowedHosts = ExtractAllowedHostnames(allowedHosts);
+        var (searchUrl, selectedHost, resolvedCatalogId) = ResolveSearchEndpoint(
+            args.CatalogId,
+            allowedHosts,
+            normalizedAllowedHosts,
+            options.StacCatalogEndpoints);
+        PackAdmissionValidator.ValidateAllowedStacUrl(searchUrl, "stac_search_url", normalizedAllowedHosts);
 
-        using var client = _httpClientFactory.CreateClient("honua-stac-search");
+        using var client = _httpClientFactory.CreateClient(HttpClientName);
         client.Timeout = TimeSpan.FromSeconds(15);
 
         using var payloadStream = new MemoryStream();
@@ -155,6 +175,19 @@ internal sealed class SearchStacCatalogTool : IMcpTool
                 foreach (var col in args.Collections.Take(10)) writer.WriteStringValue(col);
                 writer.WriteEndArray();
             }
+
+            if (args.MaxCloudCover.HasValue)
+            {
+                // Push cloud-cover filtering upstream to STAC search so limit applies to clear scenes.
+                writer.WritePropertyName("query");
+                writer.WriteStartObject();
+                writer.WritePropertyName("eo:cloud_cover");
+                writer.WriteStartObject();
+                writer.WriteNumber("lte", args.MaxCloudCover.Value);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -164,15 +197,25 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         };
         request.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
 
-        using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        using var response = await client
+            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+        var statusCode = (int)response.StatusCode;
+        if (statusCode is >= 300 and < 400)
+        {
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' attempted an HTTP {statusCode} redirect, which is refused.");
+        }
+
         if (!response.IsSuccessStatusCode)
         {
             throw new InvalidOperationException(
-                $"Allowlisted STAC endpoint '{selectedHost}' returned HTTP {(int)response.StatusCode}.");
+                $"Allowlisted STAC endpoint '{selectedHost}' returned HTTP {statusCode}.");
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var responseBytes = await ReadBoundedResponseBytesAsync(response, selectedHost, cancellationToken)
+            .ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(responseBytes);
 
         var items = new List<McpStacItemSummary>();
         if (doc.RootElement.TryGetProperty("features", out var features) && features.ValueKind == JsonValueKind.Array)
@@ -203,9 +246,40 @@ internal sealed class SearchStacCatalogTool : IMcpTool
                         if (link.TryGetProperty("rel", out var rel) && rel.GetString() == "self"
                             && link.TryGetProperty("href", out var href) && href.ValueKind == JsonValueKind.String)
                         {
-                            selfHref = href.GetString();
+                            var candidateHref = href.GetString();
+                            if (!string.IsNullOrWhiteSpace(candidateHref)
+                                && IsAllowlistedStacUrl(candidateHref, normalizedAllowedHosts))
+                            {
+                                selfHref = candidateHref;
+                            }
+
                             break;
                         }
+                    }
+                }
+
+                double[]? itemBbox = null;
+                if (feature.TryGetProperty("bbox", out var bboxProp)
+                    && bboxProp.ValueKind == JsonValueKind.Array
+                    && bboxProp.GetArrayLength() is 4 or 6)
+                {
+                    var parsedBbox = new double[bboxProp.GetArrayLength()];
+                    var allNums = true;
+                    var idx = 0;
+                    foreach (var coord in bboxProp.EnumerateArray())
+                    {
+                        if (!coord.TryGetDouble(out var val) || !double.IsFinite(val))
+                        {
+                            allNums = false;
+                            break;
+                        }
+
+                        parsedBbox[idx++] = val;
+                    }
+
+                    if (allNums)
+                    {
+                        itemBbox = parsedBbox;
                     }
                 }
 
@@ -222,6 +296,7 @@ internal sealed class SearchStacCatalogTool : IMcpTool
                     Datetime = dt,
                     CloudCover = cloud,
                     SelfHref = selfHref,
+                    Bbox = itemBbox,
                     AssetKeys = assetKeys,
                 });
             }
@@ -230,6 +305,7 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         var output = new McpSearchStacOutput
         {
             EndpointHost = selectedHost,
+            CatalogId = resolvedCatalogId,
             Returned = items.Count,
             Items = items,
         };
@@ -237,22 +313,155 @@ internal sealed class SearchStacCatalogTool : IMcpTool
         return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpSearchStacOutput);
     }
 
-    private static string ResolveAllowedHost(string? catalogId, string[] allowedHosts)
+    private static async Task<byte[]> ReadBoundedResponseBytesAsync(
+        HttpResponseMessage response,
+        string selectedHost,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(catalogId))
+        if (response.Content.Headers.ContentLength is long declaredLength && declaredLength > MaxResponseBytes)
         {
-            return allowedHosts[0].Trim().TrimEnd('.').ToLowerInvariant();
+            throw new InvalidOperationException(
+                $"Allowlisted STAC endpoint '{selectedHost}' response exceeded maximum allowed size of {MaxResponseBytes} bytes.");
         }
 
-        var requested = catalogId.Trim().TrimEnd('.').ToLowerInvariant();
-        var match = allowedHosts.FirstOrDefault(h =>
-            string.Equals(h.Trim().TrimEnd('.'), requested, StringComparison.OrdinalIgnoreCase));
-        if (match is null)
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[64 * 1024];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return buffer.ToArray();
+            }
+
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw new InvalidOperationException(
+                    $"Allowlisted STAC endpoint '{selectedHost}' response exceeded maximum allowed size of {MaxResponseBytes} bytes.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+    }
+
+    private static bool IsAllowlistedStacUrl(string url, string[] allowedHosts)
+    {
+        try
+        {
+            PackAdmissionValidator.ValidateAllowedStacUrl(url, "selfHref", allowedHosts);
+            return true;
+        }
+        catch (GeoprocessingValidationException)
+        {
+            return false;
+        }
+    }
+
+    private static string[] ExtractAllowedHostnames(string[] allowedEntries)
+    {
+        var hosts = new List<string>(allowedEntries.Length);
+        foreach (var raw in allowedEntries)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            var trimmed = raw.Trim();
+            if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+                && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                hosts.Add(uri.IdnHost.Trim().TrimEnd('.').ToLowerInvariant());
+            }
+            else
+            {
+                hosts.Add(trimmed.TrimEnd('.').ToLowerInvariant());
+            }
+        }
+
+        return hosts.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal static (string SearchUrl, string EndpointHost, string? CatalogId) ResolveSearchEndpoint(
+        string? catalogId,
+        string[] rawAllowedEntries,
+        string[] normalizedAllowedHosts,
+        Dictionary<string, string>? catalogEndpoints)
+    {
+        var requested = string.IsNullOrWhiteSpace(catalogId) ? null : catalogId.Trim().TrimEnd('.').ToLowerInvariant();
+
+        if (catalogEndpoints is { Count: > 0 })
+        {
+            if (requested is not null && catalogEndpoints.TryGetValue(requested, out var mappedUrl) && !string.IsNullOrWhiteSpace(mappedUrl))
+            {
+                var fullSearchUrl = NormalizeSearchUrl(mappedUrl);
+                var uri = new Uri(fullSearchUrl);
+                return (fullSearchUrl, uri.IdnHost.Trim().TrimEnd('.').ToLowerInvariant(), requested);
+            }
+
+            if (requested is null)
+            {
+                var first = catalogEndpoints.FirstOrDefault(static kv => !string.IsNullOrWhiteSpace(kv.Value));
+                if (!string.IsNullOrWhiteSpace(first.Value))
+                {
+                    var fullSearchUrl = NormalizeSearchUrl(first.Value);
+                    var uri = new Uri(fullSearchUrl);
+                    return (fullSearchUrl, uri.IdnHost.Trim().TrimEnd('.').ToLowerInvariant(), first.Key.Trim().ToLowerInvariant());
+                }
+            }
+        }
+
+        string selectedEntry;
+        if (requested is null)
+        {
+            selectedEntry = rawAllowedEntries[0].Trim();
+        }
+        else
+        {
+            var match = rawAllowedEntries.FirstOrDefault(entry =>
+            {
+                var trimmed = entry.Trim();
+                if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+                    && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    return string.Equals(uri.IdnHost.Trim().TrimEnd('.'), requested, StringComparison.OrdinalIgnoreCase);
+                }
+
+                return string.Equals(trimmed.TrimEnd('.'), requested, StringComparison.OrdinalIgnoreCase);
+            });
+            if (match is null)
+            {
+                throw new GeoprocessingValidationException(
+                    $"catalogId '{catalogId}' is not in the operator-configured STAC catalog allowlist.");
+            }
+
+            selectedEntry = match.Trim();
+        }
+
+        if (Uri.TryCreate(selectedEntry, UriKind.Absolute, out var entryUri)
+            && string.Equals(entryUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            var searchUrl = NormalizeSearchUrl(selectedEntry);
+            var host = entryUri.IdnHost.Trim().TrimEnd('.').ToLowerInvariant();
+            return (searchUrl, host, requested ?? host);
+        }
+
+        var normalizedHost = selectedEntry.TrimEnd('.').ToLowerInvariant();
+        if (!normalizedAllowedHosts.Contains(normalizedHost, StringComparer.OrdinalIgnoreCase))
         {
             throw new GeoprocessingValidationException(
                 $"catalogId '{catalogId}' is not in the operator-configured STAC host allowlist.");
         }
 
-        return match.Trim().TrimEnd('.').ToLowerInvariant();
+        return ($"https://{normalizedHost}/v1/search", normalizedHost, requested ?? normalizedHost);
+    }
+
+    private static string NormalizeSearchUrl(string configuredUrl)
+    {
+        var trimmed = configuredUrl.Trim().TrimEnd('/');
+        return trimmed.EndsWith("/search", StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : trimmed + "/search";
     }
 }

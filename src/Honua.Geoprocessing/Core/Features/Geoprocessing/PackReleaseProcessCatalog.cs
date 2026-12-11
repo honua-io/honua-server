@@ -30,6 +30,16 @@ internal sealed class PackReleaseProcessCatalog(
     IOptionsMonitor<GpuPacksOptions> gpuPacksOptions,
     ILicenseEntitlementService? licenseService = null) : IProcessCatalog
 {
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(15);
+
+    private readonly object _refreshGate = new();
+    private volatile CachedSnapshot _snapshot = new([], DateTimeOffset.MinValue);
+    private int _refreshInFlight;
+
+    private sealed record CachedSnapshot(
+        IReadOnlyList<ActiveManagedPackRelease> Releases,
+        DateTimeOffset LoadedAt);
+
     public bool IsEnabledAndEntitled()
     {
         if (!gpuPacksOptions.CurrentValue.Enabled)
@@ -43,6 +53,37 @@ internal sealed class PackReleaseProcessCatalog(
         }
 
         return licenseService.CheckEntitlement(FeatureCatalog.GpuGeoprocessingKey).IsActive;
+    }
+
+    public async Task RefreshAsync(CancellationToken cancellationToken = default)
+    {
+        var bindings = await releaseStore.ListBindingsAsync(cancellationToken).ConfigureAwait(false);
+        if (bindings.Count == 0)
+        {
+            _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
+            return;
+        }
+
+        var releaseTasks = bindings
+            .Select(binding => releaseStore.GetReleaseAsync(binding.LockDigest, cancellationToken))
+            .ToArray();
+        var releases = await Task.WhenAll(releaseTasks).ConfigureAwait(false);
+
+        var results = new List<ActiveManagedPackRelease>(bindings.Count);
+        for (var i = 0; i < bindings.Count; i++)
+        {
+            var binding = bindings[i];
+            var release = releases[i];
+            if (release?.Lock.ManagedPack is not { } pack
+                || !string.Equals(pack.ExecutionMode, GpReleaseManagedPack.BakedPackMode, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            results.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
+        }
+
+        _snapshot = new CachedSnapshot(results, DateTimeOffset.UtcNow);
     }
 
     public IReadOnlyList<ProcessDefinition> ListProcesses()
@@ -95,28 +136,83 @@ internal sealed class PackReleaseProcessCatalog(
         return false;
     }
 
-    private List<ActiveManagedPackRelease> ResolveActiveReleases()
+    private IReadOnlyList<ActiveManagedPackRelease> ResolveActiveReleases()
     {
-        var bindings = releaseStore.ListBindingsAsync(CancellationToken.None).GetAwaiter().GetResult();
-        if (bindings.Count == 0)
+        // Fast non-blocking path for in-memory stores whose tasks complete synchronously:
+        // zero thread-pool blocking and immediate visibility for tests/activations.
+        var bindingsTask = releaseStore.ListBindingsAsync(CancellationToken.None);
+        if (bindingsTask.IsCompletedSuccessfully)
         {
-            return [];
-        }
-
-        var results = new List<ActiveManagedPackRelease>(bindings.Count);
-        foreach (var binding in bindings)
-        {
-            var release = releaseStore.GetReleaseAsync(binding.LockDigest, CancellationToken.None).GetAwaiter().GetResult();
-            if (release?.Lock.ManagedPack is not { } pack
-                || !string.Equals(pack.ExecutionMode, GpReleaseManagedPack.BakedPackMode, StringComparison.Ordinal))
+            var bindings = bindingsTask.Result;
+            if (bindings.Count == 0)
             {
-                continue;
+                _snapshot = new CachedSnapshot([], DateTimeOffset.UtcNow);
+                return [];
             }
 
-            results.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
+            var syncResults = new List<ActiveManagedPackRelease>(bindings.Count);
+            var allSync = true;
+            foreach (var binding in bindings)
+            {
+                var relTask = releaseStore.GetReleaseAsync(binding.LockDigest, CancellationToken.None);
+                if (!relTask.IsCompletedSuccessfully)
+                {
+                    allSync = false;
+                    break;
+                }
+
+                var release = relTask.Result;
+                if (release?.Lock.ManagedPack is not { } pack
+                    || !string.Equals(pack.ExecutionMode, GpReleaseManagedPack.BakedPackMode, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                syncResults.Add(new ActiveManagedPackRelease(binding, release, pack, ToProcessDefinition(binding, release.Lock, pack)));
+            }
+
+            if (allSync)
+            {
+                _snapshot = new CachedSnapshot(syncResults, DateTimeOffset.UtcNow);
+                return syncResults;
+            }
         }
 
-        return results;
+        // Async-safe cached path for durable stores (never blocks request threads with sync-over-async).
+        var cached = _snapshot;
+        if (DateTimeOffset.UtcNow - cached.LoadedAt >= CacheTtl)
+        {
+            TriggerBackgroundRefresh();
+        }
+
+        return cached.Releases;
+    }
+
+    private void TriggerBackgroundRefresh()
+    {
+        if (Interlocked.CompareExchange(ref _refreshInFlight, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await RefreshAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Preserve last known-good snapshot on transient store failures.
+            }
+            finally
+            {
+                lock (_refreshGate)
+                {
+                    Volatile.Write(ref _refreshInFlight, 0);
+                }
+            }
+        });
     }
 
     private static ProcessDefinition ToProcessDefinition(
@@ -127,6 +223,9 @@ internal sealed class PackReleaseProcessCatalog(
         var processId = !string.IsNullOrWhiteSpace(pack.ProtocolMetadata.OgcProcessId)
             ? pack.ProtocolMetadata.OgcProcessId!
             : binding.Process;
+
+        var parameters = BuildParameters(binding.Process, processId, pack);
+        var outputKinds = BuildOutputArtifactKinds(binding.Process, processId, pack);
 
         return new ProcessDefinition
         {
@@ -139,7 +238,38 @@ internal sealed class PackReleaseProcessCatalog(
             SupportedExecutionModes = ProcessExecutionModes.Async,
             SupportedEntryPoints = ProcessEntryPoints.Job | ProcessEntryPoints.Protocol | ProcessEntryPoints.Workflow,
             ConfigurationDependency = "batch.gpu_queue_arn",
-            Parameters =
+            GPServerTaskName = pack.ProtocolMetadata.GpServerTaskName,
+            Parameters = parameters,
+            OutputArtifactKinds = outputKinds,
+        };
+    }
+
+    private static ProcessParameterSpec[] BuildParameters(
+        string bindingProcess,
+        string processId,
+        GpReleaseManagedPack pack)
+    {
+        if (pack.ProtocolMetadata.Parameters is { Count: > 0 } declared)
+        {
+            return declared.Select(static p => new ProcessParameterSpec
+            {
+                Name = p.Name,
+                DisplayName = p.DisplayName ?? p.Name,
+                Description = p.Description ?? string.Empty,
+                ValueType = Enum.TryParse<ProcessParameterValueType>(p.ValueType, ignoreCase: true, out var vt)
+                    ? vt
+                    : ProcessParameterValueType.Text,
+                Required = p.Required,
+                DefaultValue = p.DefaultValue,
+            }).ToArray();
+        }
+
+        // Legacy fallback strictly for wildfire burn-impact locks published before v2 parameter metadata.
+        var isLegacyWildfire = bindingProcess.Contains("wildfire", StringComparison.OrdinalIgnoreCase)
+            || processId.Contains("wildfire", StringComparison.OrdinalIgnoreCase);
+        if (isLegacyWildfire)
+        {
+            return
             [
                 new ProcessParameterSpec
                 {
@@ -190,8 +320,46 @@ internal sealed class PackReleaseProcessCatalog(
                     Required = false,
                     DefaultValue = "0.70",
                 },
-            ],
-            OutputArtifactKinds =
+            ];
+        }
+
+        // Generic non-wildfire pack without declared parameters: expose minimal bounded AOI input.
+        return
+        [
+            new ProcessParameterSpec
+            {
+                Name = "aoi_geojson",
+                DisplayName = "Area of Interest (GeoJSON)",
+                Description = $"WGS84 GeoJSON polygon or bbox (max {pack.AdmissionLimits.MaxAoiAreaKm2:F0} km²).",
+                ValueType = ProcessParameterValueType.Text,
+                Required = false,
+            },
+        ];
+    }
+
+    private static ArtifactKind[] BuildOutputArtifactKinds(
+        string bindingProcess,
+        string processId,
+        GpReleaseManagedPack pack)
+    {
+        if (pack.ProtocolMetadata.OutputArtifactKinds is { Count: > 0 } declared)
+        {
+            var parsed = declared
+                .Select(static k => Enum.TryParse<ArtifactKind>(k, ignoreCase: true, out var kind) ? (ArtifactKind?)kind : null)
+                .Where(static k => k.HasValue)
+                .Select(static k => k!.Value)
+                .ToArray();
+            if (parsed.Length > 0)
+            {
+                return parsed;
+            }
+        }
+
+        var isLegacyWildfire = bindingProcess.Contains("wildfire", StringComparison.OrdinalIgnoreCase)
+            || processId.Contains("wildfire", StringComparison.OrdinalIgnoreCase);
+        if (isLegacyWildfire)
+        {
+            return
             [
                 ArtifactKind.FeatureLayer,
                 ArtifactKind.FeatureLayer,
@@ -199,8 +367,16 @@ internal sealed class PackReleaseProcessCatalog(
                 ArtifactKind.Raster,
                 ArtifactKind.Report,
                 ArtifactKind.File,
-            ],
-        };
+            ];
+        }
+
+        return
+        [
+            ArtifactKind.Raster,
+            ArtifactKind.FeatureLayer,
+            ArtifactKind.Report,
+            ArtifactKind.File,
+        ];
     }
 }
 

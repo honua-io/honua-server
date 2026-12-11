@@ -241,6 +241,20 @@ internal static class McpToolOutputSchemas
               "items": { "type": "string", "enum": {{ArtifactKindEnum}} }
             },
             "sideEffects": { "type": "array", "items": { "type": "string" } },
+            "estimatedTiles": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Deterministic estimated tile count for release-pinned GPU packs."
+            },
+            "estimatedGpuMinutes": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Deterministic estimated GPU-minutes for release-pinned GPU packs."
+            },
+            "requiresHeavyOperationConfirmation": {
+              "type": "boolean",
+              "description": "True when estimated GPU-minutes exceed the automatic confirmation threshold."
+            },
             "selectedRuntime": {
               "type": "string",
               "description": "Resolved execution runtime profile (e.g. managed, native, gpu-nvidia)."
@@ -248,6 +262,66 @@ internal static class McpToolOutputSchemas
             "routingReason": {
               "type": "string",
               "description": "Server-determined reason for the selected runtime profile."
+            }
+          }
+        }
+        """);
+
+    public static readonly JsonElement StartProcessOutputSchema = Parse(
+        $$"""
+        {
+          "type": "object",
+          "oneOf": [
+            { "required": ["jobId", "processId", "status", "createdAt", "resourceUri", "resultsUri"] },
+            {{McpApprovalProposals.ProposalSchemaBranch}}
+          ],
+          "properties": {
+            "jobId": { "type": "string" },
+            "processId": { "type": "string" },
+            "status": { "type": "string" },
+            "createdAt": { "type": "string", "format": "date-time" },
+            "resourceUri": { "type": "string" },
+            "resultsUri": { "type": "string" },
+            "estimatedTiles": { "type": "integer", "minimum": 0 },
+            "estimatedGpuMinutes": { "type": "number", "minimum": 0 },
+            "requiresHeavyOperationConfirmation": { "type": "boolean" },
+            {{McpApprovalProposals.ProposalSchemaProperties}}
+          }
+        }
+        """);
+
+    public static readonly JsonElement SearchStacOutputSchema = Parse(
+        """
+        {
+          "type": "object",
+          "required": ["endpointHost", "returned", "items"],
+          "properties": {
+            "endpointHost": { "type": "string" },
+            "catalogId": { "type": "string" },
+            "returned": { "type": "integer", "minimum": 0, "maximum": 20 },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "assetKeys"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "collection": { "type": "string" },
+                  "datetime": { "type": "string" },
+                  "cloudCover": { "type": "number", "minimum": 0, "maximum": 100 },
+                  "selfHref": { "type": "string" },
+                  "bbox": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 4,
+                    "maxItems": 6
+                  },
+                  "assetKeys": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
             }
           }
         }

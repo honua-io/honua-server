@@ -252,35 +252,62 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             && string.Equals(entry.Value, "true", StringComparison.OrdinalIgnoreCase)) == true;
         var hasHostDevices = container?.LinuxParameters?.Devices is { Count: > 0 };
         var shmExceedsCap = container?.LinuxParameters?.SharedMemorySize is > 16384;
+        var hasCommandOverride = container?.Command is { Count: > 0 };
+        var hasExecutionRole = !string.IsNullOrWhiteSpace(container?.ExecutionRoleArn);
+        var hasReadonlyRootFs = container?.ReadonlyRootFilesystem == true;
+        var hasForbiddenDefinitionEnv = container?.Environment?.Any(entry =>
+            IsCredentialEnvironmentName(entry.Name, entry.Value)
+            || IsDangerousGpuEnvironmentName(entry.Name)
+            || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Name, "HONUA_MODEL_WEIGHTS_URL", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Name, "HONUA_ALLOWED_STAC_HOSTS", StringComparison.OrdinalIgnoreCase)) == true;
         var hasForbiddenOverride = overrides.Any(entry =>
-            IsCredentialEnvironmentName(entry.Name)
+            IsCredentialEnvironmentName(entry.Name, entry.Value)
+            || IsDangerousGpuEnvironmentName(entry.Name)
             || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)
             || string.Equals(entry.Name, "HONUA_MODEL_WEIGHTS_URL", StringComparison.OrdinalIgnoreCase));
 
+        // Note: AWSSDK.Batch's single-container ContainerProperties.LinuxParameters model does not
+        // expose a Capabilities property; capability dropping (ALL) and ulimits are enforced in
+        // infrastructure/terraform/modules/aws-serverless/gpu-batch.tf alongside the checks below.
         if (definition.PlatformCapabilities is not { Count: 1 } ||
             !string.Equals(definition.PlatformCapabilities[0].ToString(), "EC2", StringComparison.Ordinal) ||
             definition.EcsProperties is not null || definition.EksProperties is not null || definition.NodeProperties is not null ||
-            container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) ||
-            container.Privileged == true || container.User is not "1001" and not "1001:1001" ||
+            container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) || !hasExecutionRole ||
+            container.Privileged == true || !hasReadonlyRootFs || hasCommandOverride ||
+            container.User is not "1001" and not "1001:1001" ||
             container.Secrets is { Count: > 0 } || container.Volumes is { Count: > 0 } ||
             container.MountPoints is { Count: > 0 } || hasHostDevices || shmExceedsCap ||
             !hasExpectedGpu || !hasImdsDisabled ||
-            container.Environment?.Any(entry => IsCredentialEnvironmentName(entry.Name)) == true ||
+            hasForbiddenDefinitionEnv ||
             hasForbiddenOverride)
         {
             throw new InvalidOperationException(
                 "Managed GPU pack execution requires EC2 (no ecsProperties/eksProperties/nodeProperties), "
-                + "exact release-pinned GPU resource requirement, uid 1001:1001, non-privileged, no task role, "
-                + "no secrets/volumes/mountPoints/devices, AWS_EC2_METADATA_DISABLED=true, and zero secret or cloud credential overrides.");
+                + "exact release-pinned GPU resource requirement, uid 1001:1001, non-privileged, readonlyRootFilesystem, "
+                + "scoped executionRoleArn, no task jobRoleArn, no command overrides, no secrets/volumes/mountPoints/devices, "
+                + "AWS_EC2_METADATA_DISABLED=true, and zero secret, proxy, loader, or cloud credential variables.");
         }
     }
 
-    internal static bool IsCredentialEnvironmentName(string name)
+    internal static bool IsCredentialEnvironmentName(string name, string? value = null)
         => (name.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase) &&
-            name is not "AWS_REGION" and not "AWS_DEFAULT_REGION" and not "AWS_EC2_METADATA_DISABLED") ||
+            name is not "AWS_REGION" and not "AWS_DEFAULT_REGION" and not "AWS_EC2_METADATA_DISABLED" &&
+            !(string.Equals(name, "AWS_NO_SIGN_REQUEST", StringComparison.OrdinalIgnoreCase)
+              && string.Equals(value?.Trim(), "YES", StringComparison.OrdinalIgnoreCase))) ||
             name.StartsWith("AZURE_", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith("GOOGLE_", StringComparison.OrdinalIgnoreCase) ||
             name is "CLOUDSDK_CONFIG";
+
+    internal static bool IsDangerousGpuEnvironmentName(string name)
+        => name.Equals("LD_PRELOAD", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("LD_LIBRARY_PATH", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("PYTHONPATH", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("HTTPS_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("HTTP_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("ALL_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("GDAL_HTTP_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("CURL_CA_BUNDLE", StringComparison.OrdinalIgnoreCase);
 
     public async Task<AwsBatchJobState?> DescribeJobAsync(
         string jobId,

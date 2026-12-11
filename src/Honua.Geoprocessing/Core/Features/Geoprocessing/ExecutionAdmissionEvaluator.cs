@@ -96,7 +96,9 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
                 // same fail-closed rule the shared rate limit follows.
                 if (options.MaxConcurrentJobsGlobal > 0
                     || options.MaxConcurrentJobsPerPartition > 0
-                    || options.MaxCostWeightPerPartition > 0)
+                    || options.MaxCostWeightPerPartition > 0
+                    || options.MaxConcurrentGpuJobsGlobal > 0
+                    || options.MaxConcurrentGpuJobsPerPartition > 0)
                 {
                     return Deny(
                         ExecutionAdmissionDimension.Backpressure,

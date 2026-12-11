@@ -3,25 +3,28 @@
 # Honua NVIDIA GeoAI GP Worker (AWS Batch Managed EC2 GPU — RuntimeProfile: gpu-nvidia)
 #
 # Commercial Honua Server worker image (LicenseRef-FCL-1.0-ALv2) bundling:
-#   - Pinned NVIDIA PyTorch CUDA runtime (@sha256 digest required for release builds)
+#   - Pinned NVIDIA PyTorch CUDA runtime (pass --build-arg NVIDIA_BASE_IMAGE=pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime@sha256:<digest>
+#     or NVIDIA_BASE_IMAGE_DIGEST=@sha256:<64-hex> for immutable release builds)
 #   - Honua's shared honua_customcode_harness ENTRYPOINT (single-use capability redemption,
 #     authenticated broker weights download with SHA-256 verification, env scrub, structured
 #     honua.gp.events/v1 journal, BrokerArtifactUploader)
 #   - Pinned Apache-2.0 honua-nvidia-packs + NVIDIA/GeoNeMo ClayEncoder (see THIRD-PARTY-NOTICES.md)
 #
 # Option A security invariants (verified by AwsBatchJobClient.ValidateCredentialFreeGpuDefinition):
-#   - Non-root USER 1001:1001
-#   - Zero JobRoleArn, zero Secrets, zero Volumes/MountPoints/Devices
-#   - AWS_EC2_METADATA_DISABLED=true (+ EC2 Launch Template hop_limit=1 & DOCKER-USER IMDS DROP)
+#   - Non-root USER 1001:1001, readonlyRootFilesystem=true
+#   - Zero JobRoleArn, zero Secrets, zero Volumes/MountPoints/Devices, zero command overrides
+#   - AWS_EC2_METADATA_DISABLED=true (+ EC2 Launch Template hop_limit=1 & persistent iptables/ip6tables IMDS DROP)
 
+# Release CI overrides NVIDIA_BASE_IMAGE_DIGEST to an immutable @sha256:<64-hex> digest.
 ARG NVIDIA_BASE_IMAGE=pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
-FROM ${NVIDIA_BASE_IMAGE} AS runtime
+ARG NVIDIA_BASE_IMAGE_DIGEST=
+FROM ${NVIDIA_BASE_IMAGE}${NVIDIA_BASE_IMAGE_DIGEST} AS runtime
 
 ARG HONUA_SDK_VERSION=0.1.16
-ARG GEONEMO_GIT_REF=main
+ARG GEONEMO_GIT_SHA=d7d7f93cc6d8f9fb28ed6e3d832c229bd32e9d81
 ARG CLAY_SOURCE_SHA=f14e698f3c237cabf8d28dec669a362d66625381
 ARG HONUA_NVIDIA_PACKS_REPO=https://github.com/honua-io/honua-nvidia-packs.git
-ARG HONUA_NVIDIA_PACKS_SHA=e2f4fc575711fd6ed2c84bc2ab7e2926d6395286
+ARG HONUA_NVIDIA_PACKS_SHA=059047b29be74bfc050804a6f869a2f040b4c210
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
@@ -34,6 +37,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HONUA_CUSTOMCODE_WORKDIR=/work/out \
     GDAL_NUM_THREADS=ALL_CPUS \
     GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR \
+    GDAL_HTTP_MAX_REDIRECTS=0 \
     CPL_VSIL_CURL_ALLOWED_EXTENSIONS=.tif,.tiff,.ovr \
     CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt \
     AWS_NO_SIGN_REQUEST=YES \
@@ -47,24 +51,26 @@ RUN apt-get update \
       git \
  && rm -rf /var/lib/apt/lists/*
 
-# Geospatial stack + GeoNeMo Clay dependencies + Honua SDK
+# Geospatial stack + GeoNeMo Clay dependencies + Honua SDK (strictly pinned versions)
 # hadolint ignore=DL3013
 RUN python3 -m pip install --no-cache-dir \
       "timm==1.0.22" \
       "einops==0.8.1" \
-      "rasterio>=1.4" \
-      "geopandas>=1.0" \
-      "shapely>=2.0" \
-      "pyproj>=3.6" \
-      "pyarrow>=16.0" \
-      "pystac-client>=0.8" \
-      "requests>=2.32" \
+      "rasterio==1.4.3" \
+      "geopandas==1.0.1" \
+      "shapely==2.0.7" \
+      "pyproj==3.7.1" \
+      "pyarrow==19.0.1" \
+      "pystac-client==0.8.6" \
+      "requests==2.32.3" \
+      "pandas==2.2.3" \
       "honua-sdk==${HONUA_SDK_VERSION}" \
- && git clone https://github.com/Clay-foundation/model.git /opt/clay-source \
+ && git clone --no-checkout https://github.com/Clay-foundation/model.git /opt/clay-source \
  && git -C /opt/clay-source checkout "${CLAY_SOURCE_SHA}" \
  && python3 -m pip install --no-cache-dir --no-deps /opt/clay-source \
  && rm -rf /opt/clay-source/.git \
- && git clone --depth 1 --branch "${GEONEMO_GIT_REF}" https://github.com/NVIDIA/GeoNeMo.git /opt/geonemo-src \
+ && git clone --no-checkout https://github.com/NVIDIA/GeoNeMo.git /opt/geonemo-src \
+ && git -C /opt/geonemo-src checkout "${GEONEMO_GIT_SHA}" \
  && mkdir -p /opt/geonemo/geonemo/packs \
  && cp -r /opt/geonemo-src/packs/clay /opt/geonemo/geonemo/packs/clay \
  && cp -r /opt/geonemo-src/packs/sentinel /opt/geonemo/geonemo/packs/sentinel \
@@ -77,12 +83,12 @@ COPY docker/worker-customcode-python/harness /opt/honua-customcode-harness
 RUN python3 -m pip install --no-cache-dir /opt/honua-customcode-harness
 
 # Bake pinned Apache-2.0 honua-nvidia-packs at exact 40-hex commit SHA
-RUN git clone "${HONUA_NVIDIA_PACKS_REPO}" /opt/honua-packs \
+RUN git clone --no-checkout "${HONUA_NVIDIA_PACKS_REPO}" /opt/honua-packs \
  && git -C /opt/honua-packs checkout "${HONUA_NVIDIA_PACKS_SHA}" \
  && rm -rf /opt/honua-packs/.git
 
 # Build-time ABI & import smoke check
-RUN python3 -c "import torch, timm, einops, rasterio, geopandas, shapely, pyarrow, honua_sdk, honua_customcode_harness as h; \
+RUN python3 -c "import torch, timm, einops, rasterio, geopandas, shapely, pyarrow, pandas, honua_sdk, honua_customcode_harness as h; \
     from geonemo.packs.clay.encoder import ClayEncoder; \
     assert hasattr(h, 'run')" \
  && command -v honua-customcode-harness

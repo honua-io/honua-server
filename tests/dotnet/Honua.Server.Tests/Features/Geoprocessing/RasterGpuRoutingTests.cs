@@ -33,7 +33,6 @@ namespace Honua.Server.Tests.Features.Geoprocessing;
 public sealed class RasterGpuRoutingTests
 {
     private const string StubBase64 = "ZmFrZS1yYXN0ZXI=";
-    private const string StubPointsBase64 = "eyJ0eXBlIjoiRmVhdHVyZUNvbGxlY3Rpb24iLCJmZWF0dXJlcyI6W119";
 
     [Theory]
     [InlineData("surface.viewshed")]
@@ -245,30 +244,31 @@ public sealed class RasterGpuRoutingTests
         var gpuOptions = CreateRasterGpuEnabledOptions();
         var service = CreateJobService(gpuOptions, isEntitled: true, out _);
 
-        var largeIdwPlan = new AnalysisPlan
+        var gpuViewshedPlan = new AnalysisPlan
         {
-            PlanId = "dry-run-idw-gpu",
-            IntentId = "intent-idw-gpu",
+            PlanId = "dry-run-viewshed-gpu",
+            IntentId = "intent-viewshed-gpu",
             Steps =
             [
                 new AnalysisPlanStep
                 {
                     StepId = "s1",
                     Kind = AnalysisPlanStepKind.Geoprocess,
-                    ProcessId = "raster.interpolate-idw",
+                    ProcessId = "surface.viewshed",
                     Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
                     {
-                        ["points"] = StubPointsBase64,
-                        ["width"] = "4000",
-                        ["height"] = "3000",
+                        ["source"] = StubBase64,
+                        ["observerX"] = "10",
+                        ["observerY"] = "20",
+                        ["computeTier"] = "gpu",
                     },
                 },
             ],
         };
 
-        var gpuDryRun = service.DryRunPlan(largeIdwPlan, CreatePrincipal());
+        var gpuDryRun = service.DryRunPlan(gpuViewshedPlan, CreatePrincipal(isAdmin: true));
         gpuDryRun.SelectedRuntime.Should().Be(RuntimeProfiles.GpuPack);
-        gpuDryRun.RoutingReason.Should().Be(RasterGpuRoutingPolicy.ReasonAutoPixelEscalation);
+        gpuDryRun.RoutingReason.Should().Be(RasterGpuRoutingPolicy.ReasonCallerGpuTier);
 
         var smallViewshedPlan = new AnalysisPlan
         {
@@ -303,7 +303,7 @@ public sealed class RasterGpuRoutingTests
         var jobService = CreateJobService(gpuOptions, isEntitled: true, out _);
         var tool = new DryRunPlanTool(jobService, NullLogger<DryRunPlanTool>.Instance);
 
-        var httpContext = new DefaultHttpContext { User = CreatePrincipal() };
+        var httpContext = new DefaultHttpContext { User = CreatePrincipal(isAdmin: true) };
         var args = JsonElement.Parse(
             """
             {
@@ -422,32 +422,165 @@ public sealed class RasterGpuRoutingTests
             jobStoreOverride: busyStore,
             admissionEvaluator: admissionEvaluator);
 
-        var gpuIdwPlan = new AnalysisPlan
+        var gpuViewshedPlan = new AnalysisPlan
         {
-            PlanId = "submit-idw-fallback",
-            IntentId = "intent-idw-fallback",
+            PlanId = "submit-viewshed-fallback",
+            IntentId = "intent-viewshed-fallback",
             Steps =
             [
                 new AnalysisPlanStep
                 {
                     StepId = "s1",
                     Kind = AnalysisPlanStepKind.Geoprocess,
-                    ProcessId = "raster.interpolate-idw",
+                    ProcessId = "surface.viewshed",
                     Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
                     {
-                        ["points"] = StubPointsBase64,
-                        ["width"] = "4000",
-                        ["height"] = "3000",
+                        ["source"] = StubBase64,
+                        ["observerX"] = "10",
+                        ["observerY"] = "20",
+                        ["computeTier"] = "gpu",
                     },
                 },
             ],
         };
 
-        var fallbackJob = await gpuFallbackService.SubmitJobAsync(gpuIdwPlan, idempotencyKey: null, CreatePrincipal("tenant-a"));
+        var fallbackJob = await gpuFallbackService.SubmitJobAsync(gpuViewshedPlan, idempotencyKey: null, CreatePrincipal("tenant-a", isAdmin: true));
         fallbackJob.Spec.RuntimeProfile.Should().Be(RuntimeProfiles.Native);
         fallbackJob.Spec.Parameters[RasterGpuRoutingPolicy.RoutingRuntimeParameterKey].Should().Be(RuntimeProfiles.Native);
         fallbackJob.Spec.Parameters[RasterGpuRoutingPolicy.RoutingReasonParameterKey]
             .Should().Be(RasterGpuRoutingPolicy.ReasonGpuConcurrencyFallbackNative);
+        fallbackJob.Audit.CustomCodeOwnerScope.Should().BeNull();
+        fallbackJob.Spec.Parameters.Should().NotContainKey("env.CUSTOMCODE_ENTRYPOINT");
+    }
+
+    [Fact]
+    public void Evaluate_ColdSpotDefaults_KeepSmallRastersOnNativeAndEscalateAtEmpiricalBreakEven()
+    {
+        var coldSpotOptions = new GpuPacksOptions
+        {
+            Enabled = true,
+            RasterGpuEnabled = true,
+            RasterGpuAutoRouting = true,
+            RasterGpuWarmPoolAvailable = false, // default for scale-to-zero Spot
+        };
+
+        // Viewshed: 12 MP stays native on cold Spot (< 300 MP), 350 MP escalates
+        var viewshed12Mp = CreateRasterPlan("surface.viewshed", width: 4_000, height: 3_000);
+        RasterGpuRoutingPolicy.Evaluate(viewshed12Mp, coldSpotOptions, true, true)
+            .Should().Be((RuntimeProfiles.Native, RasterGpuRoutingPolicy.ReasonBelowPixelThreshold, false));
+
+        var viewshed350Mp = CreateRasterPlan("surface.viewshed", width: 20_000, height: 17_500);
+        RasterGpuRoutingPolicy.Evaluate(viewshed350Mp, coldSpotOptions, true, true)
+            .Should().Be((RuntimeProfiles.GpuPack, RasterGpuRoutingPolicy.ReasonAutoPixelEscalation, false));
+
+        // Hillshade: 120 MP stays native on cold Spot (< 4 GP), 4.5 GP escalates
+        var hillshade120Mp = CreateRasterPlan("surface.hillshade", width: 12_000, height: 10_000);
+        RasterGpuRoutingPolicy.Evaluate(hillshade120Mp, coldSpotOptions, true, true)
+            .Should().Be((RuntimeProfiles.Native, RasterGpuRoutingPolicy.ReasonBelowPixelThreshold, false));
+
+        var hillshade4_5Gp = CreateRasterPlan("surface.hillshade", width: 75_000, height: 60_000);
+        RasterGpuRoutingPolicy.Evaluate(hillshade4_5Gp, coldSpotOptions, true, true)
+            .Should().Be((RuntimeProfiles.GpuPack, RasterGpuRoutingPolicy.ReasonAutoPixelEscalation, false));
+    }
+
+    [Theory]
+    [InlineData("surface.slope")]
+    [InlineData("raster.interpolate-idw")]
+    [InlineData("raster.map-algebra")]
+    public void Evaluate_UnimplementedGpuRasterProcess_NeverRoutesToGpu(string processId)
+    {
+        var options = CreateRasterGpuEnabledOptions();
+        var autoPlan = CreateRasterPlan(processId, width: 20_000, height: 20_000, computeTier: "auto");
+        RasterGpuRoutingPolicy.Evaluate(autoPlan, options, true, true)
+            .Should().Be((RuntimeProfiles.Native, RasterGpuRoutingPolicy.ReasonGpuKernelNotImplemented, false));
+
+        var gpuPlan = CreateRasterPlan(processId, width: 20_000, height: 20_000, computeTier: "gpu");
+        Action act = () => RasterGpuRoutingPolicy.Evaluate(gpuPlan, options, true, true);
+        act.Should().Throw<GeoprocessingValidationException>().WithMessage("*implemented GPU raster kernel*");
+    }
+
+    [Fact]
+    public void Evaluate_FinOpsGuards_BlockTinyRasterGpuTierAndUntrustedPixelHints()
+    {
+        var options = CreateRasterGpuEnabledOptions();
+
+        // 1x1 raster cannot boot GPU for non-admin callers
+        var tinyPlan = CreateRasterPlan("surface.hillshade", width: 1, height: 1, computeTier: "gpu");
+        Action nonAdminAct = () => RasterGpuRoutingPolicy.Evaluate(tinyPlan, options, true, true, protocolMetadata: null, isAdminOverride: false);
+        nonAdminAct.Should().Throw<GeoprocessingValidationException>().WithMessage("*server-verified raster dimensions*");
+
+        // Admin override is permitted
+        RasterGpuRoutingPolicy.Evaluate(tinyPlan, options, true, true, protocolMetadata: null, isAdminOverride: true)
+            .Should().Be((RuntimeProfiles.GpuPack, RasterGpuRoutingPolicy.ReasonCallerGpuTier, false));
+
+        // Caller-spoofed estimatedPixels / pixelCount / width+height strings are ignored
+        var spoofedStep = new AnalysisPlanStep
+        {
+            StepId = "s1",
+            Kind = AnalysisPlanStepKind.Geoprocess,
+            ProcessId = "surface.viewshed",
+            Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["source"] = StubBase64,
+                ["estimatedPixels"] = "999999999999",
+                ["pixelCount"] = "999999999999",
+                ["width"] = "50000",
+                ["height"] = "50000",
+            },
+        };
+        RasterGpuRoutingPolicy.EstimatePixelCount(spoofedStep).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SubmitJobAsync_BuiltInRasterGpuEscalation_BridgesToBakedGpuRasterOpsWithOwnerScopeAndClampedTimeout()
+    {
+        var options = CreateRasterGpuEnabledOptions();
+        options.RasterGpuMaxTimeoutSeconds = 900;
+        options.AllowedStacHosts = ["earth-search.aws.element84.com"];
+
+        var jobService = CreateJobService(
+            options,
+            isEntitled: true,
+            out _,
+            withGpuBridge: true);
+
+        var plan = new AnalysisPlan
+        {
+            PlanId = "submit-viewshed-gpu-bridge",
+            IntentId = "intent-viewshed-gpu-bridge",
+            Steps =
+            [
+                new AnalysisPlanStep
+                {
+                    StepId = "s1",
+                    Kind = AnalysisPlanStepKind.Geoprocess,
+                    ProcessId = "surface.viewshed",
+                    Inputs = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["source"] = StubBase64,
+                        ["observerX"] = "10",
+                        ["observerY"] = "20",
+                        ["computeTier"] = "gpu",
+                    },
+                },
+            ],
+        };
+
+        var job = await jobService.SubmitJobAsync(plan, idempotencyKey: null, CreatePrincipal("tenant-a", isAdmin: true));
+
+        job.Spec.RuntimeProfile.Should().Be(RuntimeProfiles.GpuPack);
+        job.Audit.CustomCodeOwnerScope.Should().NotBeNull();
+        job.Audit.CustomCodeOwnerScope!.TenantId.Should().Be("tenant-a");
+        job.Spec.Parameters["env.CUSTOMCODE_SOURCE_MODE"].Should().Be("baked");
+        job.Spec.Parameters["env.CUSTOMCODE_ENTRYPOINT"].Should().Be("packs.gpu_raster_ops.tool:execute");
+        job.Spec.Parameters["env.HONUA_BASE_URL"].Should().Be("https://api.honua.test");
+        job.Spec.Parameters["batch.timeout_seconds"].Should().Be("900");
+        job.Spec.Parameters["batch.retry_attempts"].Should().Be("1");
+
+        using var paramsDoc = JsonDocument.Parse(job.Spec.Parameters["env.CUSTOMCODE_PARAMS_JSON"]);
+        paramsDoc.RootElement.GetProperty("operation").GetString().Should().Be("surface.viewshed");
+        paramsDoc.RootElement.GetProperty("device").GetString().Should().Be("cuda");
+        paramsDoc.RootElement.GetProperty("observerX").GetString().Should().Be("10");
     }
 
     private static GpuPacksOptions CreateRasterGpuEnabledOptions(bool fallbackToNativeWhenGpuBusy = true) => new()
@@ -455,6 +588,7 @@ public sealed class RasterGpuRoutingTests
         Enabled = true,
         RasterGpuEnabled = true,
         RasterGpuAutoRouting = true,
+        RasterGpuWarmPoolAvailable = true,
         RasterGpuComputeHeavyMinPixels = 10_000_000,
         RasterGpuDefaultMinPixels = 100_000_000,
         FallbackToNativeWhenGpuBusy = fallbackToNativeWhenGpuBusy,
@@ -465,9 +599,17 @@ public sealed class RasterGpuRoutingTests
         long width,
         long height,
         int bands = 1,
-        string? computeTier = null)
+        string? computeTier = null,
+        IReadOnlyDictionary<string, string>? extraInputs = null)
     {
         var inputs = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (extraInputs is not null)
+        {
+            foreach (var (k, v) in extraInputs)
+            {
+                inputs[k] = v;
+            }
+        }
         if (!string.IsNullOrWhiteSpace(computeTier))
         {
             inputs[RasterGpuRoutingPolicy.ComputeTierParameterName] = computeTier;
@@ -477,7 +619,7 @@ public sealed class RasterGpuRoutingTests
         {
             Version = "v1",
             Provider = CloudStorageProvider.AwsS3,
-            StoreReference = "s3://test-bucket",
+            StoreReference = "test-bucket",
             ObjectKey = "rasters/dem.tif",
             DeclaredDimensions = new RasterSourceDimensions(width, height, bands, BitsPerSample: 32),
             Content = new RasterContentIdentity
@@ -518,7 +660,8 @@ public sealed class RasterGpuRoutingTests
         bool isEntitled,
         out IExecutionJobStore jobStore,
         IExecutionJobStore? jobStoreOverride = null,
-        IExecutionAdmissionEvaluator? admissionEvaluator = null)
+        IExecutionAdmissionEvaluator? admissionEvaluator = null,
+        bool withGpuBridge = true)
     {
         var progressStore = Substitute.For<IUniversalProgressStore>();
         var cancellationNotifier = Substitute.For<IJobCancellationNotifier>();
@@ -554,6 +697,67 @@ public sealed class RasterGpuRoutingTests
                 RequiredEdition: HonuaEdition.Enterprise,
                 UpgradeMessage: string.Empty));
 
+        IExecutionJobDefinitionRegistry? workloadRegistry = null;
+        IScopedJobTokenIssuer? tokenIssuer = null;
+        ICloudFileStorage? artifactStorage = null;
+        IOptionsMonitor<Honua.Geoprocessing.CustomCode.CustomCodeOptions>? customCodeOptions = null;
+        IReadOnlyList<IBatchComputeBackend>? backends = null;
+
+        if (withGpuBridge)
+        {
+            const string gpuImage = "123456789012.dkr.ecr.us-west-2.amazonaws.com/honua-worker-nvidia-geoai@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            workloadRegistry = Substitute.For<IExecutionJobDefinitionRegistry>();
+            workloadRegistry.ListAsync(Arg.Any<CancellationToken>()).Returns(Task.FromResult<IReadOnlyList<ExecutionJobDefinition>>(
+            [
+                new ExecutionJobDefinition
+                {
+                    WorkloadId = "gpu-raster-workload",
+                    WorkloadName = "GPU Raster Workload",
+                    Kind = ExecutionJobKind.Geoprocessing,
+                    TargetKind = BatchComputeTargetKind.AwsBatch,
+                    Backend = "aws-batch",
+                    RuntimeProfile = RuntimeProfiles.GpuPack,
+                    ArtifactReference = gpuImage,
+                    Parameters = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["batch.job_queue_arn"] = "arn:aws:batch:us-west-2:123456789012:job-queue/gpu-queue",
+                        ["batch.job_definition_arn"] = "arn:aws:batch:us-west-2:123456789012:job-definition/gpu-def:1",
+                    },
+                },
+                new ExecutionJobDefinition
+                {
+                    WorkloadId = "native-raster-workload",
+                    WorkloadName = "Native Raster Workload",
+                    Kind = ExecutionJobKind.Geoprocessing,
+                    TargetKind = BatchComputeTargetKind.LocalProcess,
+                    Backend = LocalBatchComputeBackend.BackendId,
+                    RuntimeProfile = RuntimeProfiles.Native,
+                    ArtifactReference = "local",
+                },
+            ]));
+
+            var mockGpuBackend = Substitute.For<IBatchComputeBackend>();
+            mockGpuBackend.BackendName.Returns("aws-batch");
+            mockGpuBackend.TargetKind.Returns(BatchComputeTargetKind.AwsBatch);
+            mockGpuBackend.StartAsync(Arg.Any<ExecutionJobRecord>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromResult(new BatchComputeSubmissionResult
+                {
+                    Status = ExecutionJobStatus.Queued,
+                    ProviderOperationId = "aws-batch-raster-1",
+                    Message = "Submitted",
+                }));
+            backends = [mockGpuBackend];
+
+            tokenIssuer = Substitute.For<IScopedJobTokenIssuer>();
+            artifactStorage = Substitute.For<ICloudFileStorage>();
+            artifactStorage.Provider.Returns(CloudStorageProvider.AwsS3);
+            customCodeOptions = Substitute.For<IOptionsMonitor<Honua.Geoprocessing.CustomCode.CustomCodeOptions>>();
+            customCodeOptions.CurrentValue.Returns(new Honua.Geoprocessing.CustomCode.CustomCodeOptions
+            {
+                ApiBaseUrl = "https://api.honua.test",
+            });
+        }
+
         return new GeoprocessingJobService(
             progressStore,
             [cancellationNotifier],
@@ -563,12 +767,17 @@ public sealed class RasterGpuRoutingTests
             NullLogger<GeoprocessingJobService>.Instance,
             executorOptions,
             jobStore: jobStore,
+            workloadRegistry: workloadRegistry,
+            backends: backends,
             admissionEvaluator: admissionEvaluator,
+            scopedJobTokenIssuer: tokenIssuer,
+            customCodeOptions: customCodeOptions,
+            customCodeArtifactStorage: artifactStorage,
             gpuPacksOptions: gpuOptionsMonitor,
             licenseService: licenseService);
     }
 
-    private static ClaimsPrincipal CreatePrincipal(string tenantId = "tenant-a")
+    private static ClaimsPrincipal CreatePrincipal(string tenantId = "tenant-a", bool isAdmin = false)
     {
         var claims = new List<Claim>
         {
@@ -576,6 +785,11 @@ public sealed class RasterGpuRoutingTests
             new(ClaimTypes.Name, "user-1"),
             new("tenant_id", tenantId),
         };
+        if (isAdmin)
+        {
+            claims.Add(new(ClaimTypes.Role, "admin"));
+        }
+
         return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "TestAuth"));
     }
 }
