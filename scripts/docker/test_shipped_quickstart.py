@@ -154,7 +154,7 @@ class AssertionTests(unittest.TestCase):
     def test_failed_documented_block_reports_its_name_and_exception_class_only(self):
         blocks = {"seed": "seed", "clients": "clients", "publish": "example", "query": "python publish.py"}
         failure = subprocess.CompletedProcess([], 1, "private stdout",
-            "Traceback (most recent call last):\n  File \"publish.py\", line 12, in <module>\n"
+            "Traceback (most recent call last):\n  File \"/tmp/honua-package-x/publish.py\", line 12, in <module>\n"
             "  File \"/private/site-packages/client.py\", line 40, in call\n"
             "honua_admin.errors.ApiError: HTTP 503: private password rejected\n")
         with tempfile.TemporaryDirectory() as directory:

@@ -154,7 +154,8 @@ STATE_OPERATIONS = ("initialize", "service-health")
 PYTHON_EXCEPTION = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]{0,127}(?:Error|Exception))(?::|$)", re.M)
 # The HTTP status a client error reported, and the documented script line that made the failing call.
 HTTP_STATUS = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}Error: HTTP ([1-5][0-9]{2})\b", re.M)
-SCRIPT_FRAME = re.compile(r'^\s*File "([A-Za-z0-9_-]{1,64}\.py)", line ([0-9]{1,5})\b', re.M)
+SCRIPT_FRAME = re.compile(r'^\s*File "(?:[^"\n]*/)?([A-Za-z0-9_-]{1,64}\.py)", line ([0-9]{1,5})\b', re.M)
+LIBRARY_FRAME = re.compile(r"/(?:site-packages|lib/python[0-9.]*)/")
 COMPOSE_VERSION = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]{0,32}")
 
 
@@ -208,7 +209,8 @@ class CommandFailure(RuntimeError):
             self.diagnostic["exceptionType"] = exceptions[-1]
         if statuses := HTTP_STATUS.findall(output):
             self.diagnostic["httpStatus"] = int(statuses[-1])
-        if frames := SCRIPT_FRAME.findall(output):
+        frames = [match.groups() for match in SCRIPT_FRAME.finditer(output) if not LIBRARY_FRAME.search(match[0])]
+        if frames:
             self.diagnostic["scriptLine"] = "%s:%s" % frames[-1]
 
 
