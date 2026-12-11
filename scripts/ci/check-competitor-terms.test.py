@@ -63,6 +63,10 @@ class CompetitorTermsTests(unittest.TestCase):
         status, output = self.run_check()
         self.assertEqual(0, status, output)
 
+    def test_capitalised_style_name_in_prose_is_not_the_wire_id(self):
+        self.write("docs/styles.md", "Returns Mapbox-style JSON.\n")
+        self.assertEqual(1, self.run_check()[0])
+
     def test_ordinary_words_are_not_competitor_names(self):
         self.write("docs/notes.md", "Cartography and cartesian axes; the user felt the hexagon grid helped.\n")
         self.assertEqual(0, self.run_check()[0])

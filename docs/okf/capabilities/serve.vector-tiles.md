@@ -1,7 +1,7 @@
 ---
 type: capability
 title: "Vector Tiles (MVT/TileJSON/PMTiles)"
-description: "Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives."
+description: "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."
 resource: "honua://capability/serve.vector-tiles"
 tags: [capability, serve, community]
 ---
@@ -9,7 +9,7 @@ tags: [capability, serve, community]
 
 # Vector Tiles (MVT/TileJSON/PMTiles)
 
-Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives.
+Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives.
 
 | | |
 | --- | --- |

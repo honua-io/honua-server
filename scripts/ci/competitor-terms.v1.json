@@ -27,7 +27,7 @@
     { "id": "consumer-map-platforms", "pattern": "\\bGoogle Maps\\b|\\bBing Maps\\b|\\bHERE Technologies\\b|\\bTomTom\\b" }
   ],
   "allowed": [
-    { "pattern": "mapbox-style", "reason": "OGC API Styles style encoding name" },
+    { "pattern": "(?-i:mapbox-style)", "reason": "OGC API Styles style encoding name" },
     { "pattern": "vnd\\.mapbox[\\w.+-]*", "reason": "registered media types for the GL style and vector tile formats" },
     { "pattern": "mapbox[-_]vector[-_]tile", "reason": "vector tile media type and the Python decoder package name" },
     { "pattern": "mapbox-terrain-rgb", "reason": "Terrain-RGB encoding identifier in TileJSON" },
