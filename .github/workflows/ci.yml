@@ -3769,6 +3769,30 @@ jobs:
           path: artifacts/pr-gate/postgis-policy/
           if-no-files-found: warn
 
+  # A green affected trunk run asks the Dev image workflow to build its sha. That workflow cannot
+  # listen for this run's completion (runs dispatched with GITHUB_TOKEN raise no workflow_run), and
+  # its scheduled polls are delivered late or not at all; a dispatch from GITHUB_TOKEN does start it.
+  dev-image-handoff:
+    name: Hand the green sha to the Dev image workflow
+    needs: ci-gate
+    if: >-
+      needs.ci-gate.result == 'success'
+      && github.repository == 'honua-io/honua-server'
+      && github.ref == 'refs/heads/trunk'
+      && github.event_name == 'workflow_dispatch'
+      && inputs.selective_base != ''
+      && !inputs.full_ci
+      && !inputs.inherit_verdict_from
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the Dev image workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run dev-image.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f sha="${GITHUB_SHA}"
+
   # Summary gate: a single job that branch-protection can require.
   # Add every job whose failure should block merge.
   ci-gate:
