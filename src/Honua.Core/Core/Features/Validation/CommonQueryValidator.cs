@@ -189,7 +189,10 @@ public sealed class CommonQueryValidator : ICommonQueryValidator
             : ValidationResult.Success();
     }
 
-    private static readonly TimeSpan WhereClauseRegexTimeout = TimeSpan.FromMilliseconds(250);
+    // The non-backtracking engine is linear in the input, which is capped at 4000 characters, so a
+    // wall-clock limit cannot stop a runaway match; it could only fail a first match on a busy host,
+    // where the engine builds its automaton lazily inside the timed call.
+    private static readonly TimeSpan WhereClauseRegexTimeout = System.Text.RegularExpressions.Regex.InfiniteMatchTimeout;
 
     private static readonly System.Text.RegularExpressions.Regex SingleQuotedLiteralRegex = new(
         @"'(?:[^']|'')*'",
