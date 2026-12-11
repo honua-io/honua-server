@@ -3775,8 +3775,10 @@ jobs:
   dev-image-handoff:
     name: Hand the green sha to the Dev image workflow
     needs: ci-gate
+    # always(): CI Gate's own needs are often skipped, which would otherwise skip this job too.
     if: >-
-      needs.ci-gate.result == 'success'
+      always()
+      && needs.ci-gate.result == 'success'
       && github.repository == 'honua-io/honua-server'
       && github.ref == 'refs/heads/trunk'
       && github.event_name == 'workflow_dispatch'
