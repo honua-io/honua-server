@@ -154,8 +154,9 @@ class AssertionTests(unittest.TestCase):
     def test_failed_documented_block_reports_its_name_and_exception_class_only(self):
         blocks = {"seed": "seed", "clients": "clients", "publish": "example", "query": "python publish.py"}
         failure = subprocess.CompletedProcess([], 1, "private stdout",
-            "Traceback (most recent call last):\n  File \"publish.py\"\n"
-            "honua_admin.errors.ApiError: private password rejected\n")
+            "Traceback (most recent call last):\n  File \"publish.py\", line 12, in <module>\n"
+            "  File \"/private/site-packages/client.py\", line 40, in call\n"
+            "honua_admin.errors.ApiError: HTTP 503: private password rejected\n")
         with tempfile.TemporaryDirectory() as directory:
             installation = proof.Installation(Path(directory))
             succeeded = subprocess.CompletedProcess([], 0, "", "")
@@ -164,6 +165,8 @@ class AssertionTests(unittest.TestCase):
                 installation.publish(blocks)
         self.assertEqual("query", result.exception.diagnostic["documentedBlock"])
         self.assertEqual("honua_admin.errors.ApiError", result.exception.diagnostic["exceptionType"])
+        self.assertEqual(503, result.exception.diagnostic["httpStatus"])
+        self.assertEqual("publish.py:12", result.exception.diagnostic["scriptLine"])
         self.assertNotIn("private", json.dumps(result.exception.diagnostic))
 
     def test_build_tooling_failure_emits_only_fixed_labels(self):
