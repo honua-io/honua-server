@@ -10,6 +10,8 @@ using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.ReadOnlyProviders;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -1815,6 +1817,48 @@ internal sealed partial class FeatureServerEditsHandler(
     private static string? ReadStringOption(MetadataV2StorageBinding binding, string name)
         => binding.Options.TryGetValue(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
+    // Edits arrive in the client map's spatial reference (usually Web Mercator); they are
+    // projected into the layer's SRID, as the OGC create path does with Content-Crs.
+    private async Task<byte[]> ConvertEditGeometryToLayerWkbAsync(
+        GeoServicesGeometry editGeometry,
+        int layerSrid,
+        CancellationToken cancellationToken)
+    {
+        var requestServices = _httpContextAccessor.HttpContext?.RequestServices;
+        var geometrySrid = editGeometry.SpatialReference?.Wkid ?? editGeometry.SpatialReference?.LatestWkid;
+        var sourceSrid = geometrySrid.HasValue &&
+                         SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
+                         != SpatialReferenceExtensions.NormalizeWebMercatorSrid(layerSrid)
+            ? geometrySrid.Value
+            : layerSrid;
+        try
+        {
+            var ntsGeometry = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToNts(
+                editGeometry,
+                sourceSrid,
+                GeoServicesGeometryConverter.ResolveConfiguredEditCurveVertexBudget(requestServices));
+            if (sourceSrid != layerSrid)
+            {
+                var transformService = requestServices?.GetService<ICoordinateTransformService>();
+                if (transformService is null ||
+                    !await transformService.TryTransformGeometryAsync(ntsGeometry, sourceSrid, layerSrid, cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    throw new ArgumentException(
+                        $"Geometry spatial reference {sourceSrid} cannot be projected to layer SRID {layerSrid}.");
+                }
+            }
+
+            return GeoServicesGeometryConverter.WriteWkb(ntsGeometry);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException(
+                SanitizeEditErrorMessage(ex.Message, InvalidGeometryPayloadMessage),
+                ex);
+        }
+    }
+
     internal async Task<Feature> BuildFeatureFromGeoServicesAsync(
         GeoServicesFeature feature,
         long objectId,
@@ -1856,41 +1900,10 @@ internal sealed partial class FeatureServerEditsHandler(
                 throw new ArgumentException(safeError);
             }
 
-            var layerSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-            var geometrySrid = feature.Geometry.SpatialReference?.Wkid
-                ?? feature.Geometry.SpatialReference?.LatestWkid;
-            // Treat Web Mercator aliases as equivalent. Desktop and browser GSR clients send
-            // {wkid:102100, latestWkid:3857} against a layer stored as 3857; these are the same
-            // CRS with identical coordinate values. Normalize both sides through the shared
-            // Web Mercator alias table (the same normalization the query and import paths use)
-            // before comparing so the edit is accepted. A genuinely different CRS still fails
-            // here because the edit path does not reproject geometry.
-            if (geometrySrid.HasValue &&
-                SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
-                    != SpatialReferenceExtensions.NormalizeWebMercatorSrid(layerSrid))
-            {
-                var safeError = SanitizeEditErrorMessage(
-                    $"Geometry spatial reference {geometrySrid.Value} does not match layer SRID {layerSrid}.",
-                    "Geometry spatial reference does not match layer SRID.");
-                throw new ArgumentException(safeError);
-            }
-
-            // The incoming spatial reference either matches the layer or is a Web Mercator
-            // alias of it, so store the geometry tagged with the layer's canonical SRID.
-            try
-            {
-                geometry = GeoServicesGeometryConverter.ConvertGeoServicesGeometryToWkb(
-                    feature.Geometry,
-                    layerSrid,
-                    GeoServicesGeometryConverter.ResolveConfiguredEditCurveVertexBudget(
-                        _httpContextAccessor.HttpContext?.RequestServices));
-            }
-            catch (ArgumentException ex)
-            {
-                throw new ArgumentException(
-                    SanitizeEditErrorMessage(ex.Message, InvalidGeometryPayloadMessage),
-                    ex);
-            }
+            geometry = await ConvertEditGeometryToLayerWkbAsync(
+                feature.Geometry,
+                resource.ReadSrid() ?? SpatialReference.WGS84.Wkid,
+                cancellationToken);
 
             var geometryValidation = await _mutationValidator.ValidateGeometryAsync(resource, geometry, cancellationToken);
             if (!geometryValidation.IsValid)

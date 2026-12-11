@@ -1113,6 +1113,13 @@ internal static partial class FeatureServerEndpoints
 
         request.F = normalizedFormat;
 
+        if (!GeoServicesEditInputSpatialReference.TryApply(request, out var inSrError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                $"Invalid {operationName} request",
+                [inSrError]);
+        }
+
         var unsupportedControlError = CreateUnsupportedEditControlError(context, request);
         if (unsupportedControlError is not null)
         {
@@ -1261,6 +1268,12 @@ internal static partial class FeatureServerEndpoints
         if (!string.IsNullOrWhiteSpace(gdbVersion))
         {
             request.GdbVersion = gdbVersion;
+        }
+
+        var inSr = GetValueString(values, "inSR");
+        if (!string.IsNullOrWhiteSpace(inSr))
+        {
+            request.InSr = inSr;
         }
 
         if (TryGetValue(values, "attachments", out var attachmentsRaw) && !IsEmptyEditPayload(attachmentsRaw.ToString()))
@@ -1747,6 +1760,7 @@ internal static partial class FeatureServerEndpoints
         request.ReturnEditMoment = returnEditMoment;
         request.F = GetValueString(values, "f");
         request.GdbVersion = GetValueString(values, "gdbVersion");
+        request.InSr = GetValueString(values, "inSR");
 
         if (TryGetValue(values, "attachments", out var attachmentsRaw) && !IsEmptyEditPayload(attachmentsRaw.ToString()))
         {
@@ -1810,6 +1824,11 @@ internal static partial class FeatureServerEndpoints
         if (root.TryGetProperty("attachments", out var attachmentsElement) && !IsEmptyEditPayload(attachmentsElement.GetRawText()))
         {
             request.Attachments = [attachmentsElement.GetRawText()];
+        }
+
+        if (root.TryGetProperty("inSR", out var inSrElement) && inSrElement.ValueKind != JsonValueKind.Null)
+        {
+            request.InSr = inSrElement.ValueKind == JsonValueKind.String ? inSrElement.GetString() : inSrElement.GetRawText();
         }
 
         // Unsupported Esri controls: read them so a non-default value is rejected, not dropped.

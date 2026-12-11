@@ -192,6 +192,12 @@ internal static partial class GeoServicesGeometryConverter
         GeoServicesGeometry geometry,
         int? srid = null,
         int? maxCurveVertices = null)
+        => WriteWkb(ConvertGeoServicesGeometryToNts(geometry, srid, maxCurveVertices));
+
+    public static Geometry ConvertGeoServicesGeometryToNts(
+        GeoServicesGeometry geometry,
+        int? srid = null,
+        int? maxCurveVertices = null)
     {
         ArgumentNullException.ThrowIfNull(geometry);
 
@@ -221,15 +227,21 @@ internal static partial class GeoServicesGeometryConverter
         if (targetSrid.HasValue)
         {
             ntsGeometry.SRID = targetSrid.Value;
-            if (IsGeographicSrid(targetSrid.Value))
-            {
-                ValidateGeographicCoordinateRange(ntsGeometry, targetSrid.Value);
-            }
+        }
+
+        return ntsGeometry;
+    }
+
+    public static byte[] WriteWkb(Geometry ntsGeometry)
+    {
+        ArgumentNullException.ThrowIfNull(ntsGeometry);
+        if (ntsGeometry.SRID > 0 && IsGeographicSrid(ntsGeometry.SRID))
+        {
+            ValidateGeographicCoordinateRange(ntsGeometry, ntsGeometry.SRID);
         }
 
         var (hasZ, hasM) = GetHasZandM(ntsGeometry);
-        var includeSrid = targetSrid.HasValue && targetSrid.Value > 0;
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: includeSrid, emitZ: hasZ, emitM: hasM);
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: ntsGeometry.SRID > 0, emitZ: hasZ, emitM: hasM);
         return writer.Write(ntsGeometry);
     }
 
