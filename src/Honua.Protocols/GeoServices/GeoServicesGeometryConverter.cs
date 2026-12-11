@@ -227,6 +227,10 @@ internal static partial class GeoServicesGeometryConverter
         if (targetSrid.HasValue)
         {
             ntsGeometry.SRID = targetSrid.Value;
+            if (IsGeographicSrid(targetSrid.Value))
+            {
+                ValidateGeographicCoordinateRange(ntsGeometry, targetSrid.Value);
+            }
         }
 
         return ntsGeometry;

@@ -555,6 +555,39 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
         applyResponse.AddResults[0].Error!.Description.Should().Contain("cannot be projected to layer SRID");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_WithOutOfRangeWgs84Coordinate_ReturnsPerFeatureErrorInsteadOfClamping()
+    {
+        var applyResponse = await ApplyPointEditAsync(
+            new GeoServicesGeometry { X = -122.4194, Y = 200, SpatialReference = new GeoServicesSpatialReference { Wkid = 4326 } },
+            inSr: null);
+
+        applyResponse.Success.Should().BeFalse();
+        applyResponse.AddResults![0].Success.Should().BeFalse();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/applyEdits")]
+    public async Task ServiceApplyEdits_WithInSr_ProjectsGeometryIntoLayerSrid()
+    {
+        var payload = $$"""
+            [{"id":{{SpatialReferenceTestLayerCatalog.PointLayerId}},"adds":[{"attributes":{"name":"Projected Point"},"geometry":{"x":-122.4194,"y":37.7749}}]}]
+            """;
+        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var response = await _fixture.Client.PostAsync(
+            $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/applyEdits?inSR=4326",
+            content);
+
+        response.Be200Ok();
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var add = document.RootElement[0].GetProperty("addResults")[0];
+        add.GetProperty("success").GetBoolean().Should().BeTrue();
+        await AssertStoredWebMercatorPointAsync(add.GetProperty("objectId").GetInt64());
+    }
+
     private async Task<ApplyEditsResponse> ApplyPointEditAsync(GeoServicesGeometry geometry, string? inSr)
     {
         var request = new ApplyEditsRequest

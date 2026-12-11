@@ -1825,11 +1825,11 @@ internal sealed partial class FeatureServerEditsHandler(
         CancellationToken cancellationToken)
     {
         var requestServices = _httpContextAccessor.HttpContext?.RequestServices;
-        var geometrySrid = editGeometry.SpatialReference?.Wkid ?? editGeometry.SpatialReference?.LatestWkid;
+        var geometrySrid = editGeometry.SpatialReference?.LatestWkid ?? editGeometry.SpatialReference?.Wkid;
         var sourceSrid = geometrySrid.HasValue &&
                          SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
                          != SpatialReferenceExtensions.NormalizeWebMercatorSrid(layerSrid)
-            ? geometrySrid.Value
+            ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(geometrySrid.Value)
             : layerSrid;
         try
         {

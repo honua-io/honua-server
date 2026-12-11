@@ -621,6 +621,13 @@ internal static partial class FeatureServerEndpoints
 
         sharedOptions.F = normalizedFormat;
 
+        if (!GeoServicesEditInputSpatialReference.TryApply(layerEdits, sharedOptions.InSr, out var inSrError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid service applyEdits request",
+                [inSrError]);
+        }
+
         // Service-level callers are permitted to place the edit controls in each
         // layer object instead of the query string. Apply the first supplied value
         // consistently to every layer; conflicting values are rejected below rather

@@ -22,50 +22,35 @@ public static class GeometryCoordinateTransform
             return true;
         }
 
-        switch (geometry)
+        return geometry switch
         {
-            case Point point:
-                return await coordinateTransformService.TryTransformCoordinateSequenceAsync(point.CoordinateSequence, point, fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-            case LinearRing linearRing:
-                return await coordinateTransformService.TryTransformCoordinateSequenceAsync(linearRing.CoordinateSequence, linearRing, fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-            case LineString lineString:
-                return await coordinateTransformService.TryTransformCoordinateSequenceAsync(lineString.CoordinateSequence, lineString, fromSrid, toSrid, cancellationToken).ConfigureAwait(false);
-            case Polygon polygon:
-                if (!await coordinateTransformService.TryTransformGeometryAsync(polygon.ExteriorRing, fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
-                {
-                    return false;
-                }
+            Point point => await coordinateTransformService.TryTransformCoordinateSequenceAsync(point.CoordinateSequence, point, fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
+            LineString line => await coordinateTransformService.TryTransformCoordinateSequenceAsync(line.CoordinateSequence, line, fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
+            Polygon polygon => await coordinateTransformService.TryTransformPartsAsync(polygon, [polygon.ExteriorRing, .. polygon.InteriorRings], fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
+            GeometryCollection collection => await coordinateTransformService.TryTransformPartsAsync(collection, collection.Geometries, fromSrid, toSrid, cancellationToken).ConfigureAwait(false),
+            _ => false,
+        };
+    }
 
-                for (var index = 0; index < polygon.NumInteriorRings; index++)
-                {
-                    if (!await coordinateTransformService.TryTransformGeometryAsync(polygon.GetInteriorRingN(index), fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
-                    {
-                        return false;
-                    }
-                }
-
-                polygon.SRID = toSrid;
-                polygon.GeometryChanged();
-                return true;
-            case GeometryCollection geometryCollection:
-                // Not rewritten with .Where()/.Any(): the predicate is an awaited recursive async
-                // call, which synchronous LINQ over IEnumerable cannot express, so the explicit
-                // foreach + early return is the clearest form here.
-                foreach (NtsGeometry child in geometryCollection.Geometries)
-                {
-                    switch (await coordinateTransformService.TryTransformGeometryAsync(child, fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
-                    {
-                        case false:
-                            return false;
-                    }
-                }
-
-                geometryCollection.SRID = toSrid;
-                geometryCollection.GeometryChanged();
-                return true;
-            default:
+    private static async Task<bool> TryTransformPartsAsync(
+        this ICoordinateTransformService coordinateTransformService,
+        NtsGeometry parent,
+        IEnumerable<NtsGeometry> parts,
+        int fromSrid,
+        int toSrid,
+        CancellationToken cancellationToken)
+    {
+        foreach (var part in parts)
+        {
+            if (!await coordinateTransformService.TryTransformGeometryAsync(part, fromSrid, toSrid, cancellationToken).ConfigureAwait(false))
+            {
                 return false;
+            }
         }
+
+        parent.SRID = toSrid;
+        parent.GeometryChanged();
+        return true;
     }
 
     private static async Task<bool> TryTransformCoordinateSequenceAsync(
@@ -79,10 +64,7 @@ public static class GeometryCoordinateTransform
         var count = sequence.Count;
         if (count > 0)
         {
-            // Transform the whole sequence in a single batched call instead of awaiting
-            // TransformPointAsync per vertex: for SRID pairs without an in-memory fast
-            // path the PostGIS-backed service would otherwise issue one database round
-            // trip per coordinate on the mutation path.
+            // One batched call: the PostGIS-backed service would otherwise make a round trip per vertex.
             var xs = new double[count];
             var ys = new double[count];
             for (var index = 0; index < count; index++)
