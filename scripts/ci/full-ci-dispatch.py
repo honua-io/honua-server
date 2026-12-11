@@ -2,8 +2,8 @@
 """Dispatch the full ci.yml matrix on trunk after merges, coalesced to one running and one queued run.
 
 full-ci-dispatch.yml calls this on every trunk push after a short debounce. It dispatches a full run (`full_ci=true`, the same scope as the scheduled
-run) unless trunk head already has an active or finished full run, or the time is inside the
-12:00-13:15 UTC runner quiet window.
+run) unless trunk head already has an active or finished full run, or a run started now (budgeted at
+90 minutes, the slowest recent full runs) would overlap the 12:00-13:15 UTC runner quiet window.
 
 The bound on full runs comes from ci.yml's concurrency group: every full trunk run shares
 `ci-refs/heads/trunk` without cancel-in-progress, so at most one full run is in progress and one
@@ -37,6 +37,7 @@ from typing import Callable
 from urllib.parse import urlencode
 
 import gh_api
+import runner_quiet_window
 from routed_certification import CERTIFYING_TITLE_PREFIXES, changed_paths, routable
 
 FULL_EVENTS = frozenset({"schedule", "workflow_dispatch"})
@@ -62,10 +63,7 @@ def is_full_run(run: dict, branch: str) -> bool:
 
 @dataclass(frozen=True)
 class Policy:
-    """The UTC runner quiet window in which nothing dispatches a full run."""
     branch: str = "trunk"
-    quiet_start: dt.time = dt.time(12, 0)
-    quiet_end: dt.time = dt.time(13, 15)
 
 
 @dataclass(frozen=True)
@@ -75,16 +73,10 @@ class Snapshot:
     trunk_head: str
 
 
-def in_quiet_window(now: dt.datetime, policy: Policy) -> bool:
-    moment = now.astimezone(dt.timezone.utc).time()
-    return policy.quiet_start <= moment < policy.quiet_end
-
-
 def decide(snapshot: Snapshot, policy: Policy = Policy()) -> tuple[bool, str]:
     """(dispatch, reason) for one trunk push."""
-    if in_quiet_window(snapshot.now, policy):
-        return False, (f"inside the {policy.quiet_start:%H:%M}-{policy.quiet_end:%H:%M} UTC runner quiet window; "
-                       "ci.yml's 13:23 UTC scheduled run catches up")
+    if runner_quiet_window.overlaps(snapshot.now):
+        return False, f"{runner_quiet_window.refusal()}; ci.yml's 13:23 UTC scheduled run catches up"
     head = snapshot.trunk_head
     full = [run for run in snapshot.runs if is_full_run(run, policy.branch)]
     at_head = [run for run in full if run.get("head_sha") == head]
@@ -269,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     policy = Policy(branch=target.branch)
     now = dt.datetime.now(dt.timezone.utc)
     head, runs = "", []
-    if not in_quiet_window(now, policy):
+    if not runner_quiet_window.overlaps(now):
         head = gh_json(f"repos/{target.repository}/commits/{target.branch}")["sha"]
         runs = RunHistory(gh_json, target).collect(head)
     dispatch, reason = decide(Snapshot(now, runs, head), policy)
