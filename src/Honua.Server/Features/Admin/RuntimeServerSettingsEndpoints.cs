@@ -62,26 +62,16 @@ internal static class RuntimeServerSettingsEndpoints
             return TypedResults.BadRequest(ApiResponse<object>.Failure(error));
         }
 
-        var actor = context.GetUserIdentity();
-        var settings = await store.UpdateAsync(saved => new RuntimeServerSettings
+        var stored = await store.GetAsync(context.RequestAborted).ConfigureAwait(false);
+        if (ValidateMerged(Merge(request, stored is { IsUnreadable: true } ? null : stored)) is { } mergedError)
         {
-            PublicCatalogEnabled = request.PublicCatalogEnabled ?? saved?.PublicCatalogEnabled ?? true,
-            DefaultMaxRecordCount = request.DefaultMaxRecordCount ?? saved?.DefaultMaxRecordCount,
-            DefaultBasemapUrl = request.DefaultBasemapUrl switch
-            {
-                null => saved?.DefaultBasemapUrl,
-                var url when string.IsNullOrWhiteSpace(url) => null,
-                var url => url.Trim(),
-            },
-            BasemapToken = request.BasemapToken switch
-            {
-                null => saved?.BasemapToken,
-                "" => null,
-                var token => token.Trim(),
-            },
-            UpdatedAt = DateTimeOffset.UtcNow,
-            UpdatedBy = actor,
-        }, context.RequestAborted).ConfigureAwait(false);
+            return TypedResults.BadRequest(ApiResponse<object>.Failure(mergedError));
+        }
+
+        var actor = context.GetUserIdentity();
+        var settings = await store.UpdateAsync(
+            saved => Merge(request, saved) with { UpdatedAt = DateTimeOffset.UtcNow, UpdatedBy = actor },
+            context.RequestAborted).ConfigureAwait(false);
         context.Items[HttpAuditEventFactory.ExtraDetailsItemKey] = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["publicCatalogEnabled"] = settings.PublicCatalogEnabled ? "true" : "false",
@@ -92,8 +82,41 @@ internal static class RuntimeServerSettingsEndpoints
         return SettingsResult(ToResponse(settings, ceiling));
     }
 
+    // A field left out keeps its stored value; an empty basemap URL or token removes it.
+    private static RuntimeServerSettings Merge(UpdateServerSettingsRequest request, RuntimeServerSettings? saved) => new()
+    {
+        PublicCatalogEnabled = request.PublicCatalogEnabled ?? saved?.PublicCatalogEnabled ?? true,
+        DefaultMaxRecordCount = request.ResetDefaultMaxRecordCount is true
+            ? null
+            : request.DefaultMaxRecordCount ?? saved?.DefaultMaxRecordCount,
+        DefaultBasemapUrl = request.DefaultBasemapUrl switch
+        {
+            null => saved?.DefaultBasemapUrl,
+            var url when string.IsNullOrWhiteSpace(url) => null,
+            var url => url.Trim(),
+        },
+        BasemapToken = request.BasemapToken switch
+        {
+            null => saved?.BasemapToken,
+            "" => null,
+            var token => token.Trim(),
+        },
+        UpdatedAt = saved?.UpdatedAt,
+        UpdatedBy = saved?.UpdatedBy,
+    };
+
+    private static string? ValidateMerged(RuntimeServerSettings merged)
+        => merged.DefaultBasemapUrl?.Contains("{token}", StringComparison.Ordinal) == true && string.IsNullOrEmpty(merged.BasemapToken)
+            ? "defaultBasemapUrl uses {token}, but no basemapToken is stored or provided."
+            : null;
+
     internal static string? ValidateRequest(UpdateServerSettingsRequest request, int maxRecordCountLimit)
     {
+        if (request.ResetDefaultMaxRecordCount is true && request.DefaultMaxRecordCount is not null)
+        {
+            return "Send either defaultMaxRecordCount or resetDefaultMaxRecordCount, not both.";
+        }
+
         if (request.DefaultMaxRecordCount is { } count && (count < MinRecordCount || count > maxRecordCountLimit))
         {
             return $"defaultMaxRecordCount must be between {MinRecordCount} and {maxRecordCountLimit}.";
@@ -130,7 +153,12 @@ internal static class RuntimeServerSettingsEndpoints
         MaxRecordCountLimit = maxRecordCountLimit,
         DefaultBasemapUrl = settings?.DefaultBasemapUrl,
         BasemapTokenConfigured = !string.IsNullOrEmpty(settings?.BasemapToken),
-        Source = settings is null ? "configuration" : "runtime",
+        Source = settings switch
+        {
+            null => "configuration",
+            { IsUnreadable: true } => "unreadable",
+            _ => "runtime",
+        },
         UpdatedAt = settings?.UpdatedAt,
         UpdatedBy = settings?.UpdatedBy,
     };

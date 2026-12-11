@@ -250,7 +250,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var resolveResult = await TryResolveDeleteIdsFromFilterAsync(
-            serviceId, layerId, context, filter, limitsOptions.Value, cancellationToken);
+            serviceId, layerId, context, filter, EffectiveLimits.For(context.RequestServices), cancellationToken);
         if (resolveResult.Error != null)
         {
             return resolveResult.Error;

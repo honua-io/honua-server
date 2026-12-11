@@ -7,6 +7,13 @@ public class LimitsOptions
 {
     public const string SectionName = "Limits";
 
+    internal LimitsOptions WithQuery(QueryLimits query)
+    {
+        var limits = (LimitsOptions)MemberwiseClone();
+        limits.Query = query;
+        return limits;
+    }
+
     [Range(1, 1000000)]
     public int MaxFeatures { get; set; } = 10000;
 

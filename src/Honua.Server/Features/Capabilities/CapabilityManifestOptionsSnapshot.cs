@@ -47,8 +47,10 @@ internal sealed class CapabilityManifestOptionsSnapshot
         IJobQueue? jobQueue = null,
         Honua.Core.Features.FileImport.Abstractions.IBackgroundImportRunnerInfo? backgroundImportRunner = null,
         ObjectStoreImportAvailability? objectStoreImport = null,
-        IOperationProposalStore? proposalStore = null)
+        IOperationProposalStore? proposalStore = null,
+        EffectiveLimits? effectiveLimits = null)
     {
+        _effectiveLimits = effectiveLimits;
         BackgroundImportRunner = backgroundImportRunner;
         ObjectStoreImport = objectStoreImport;
         ArgumentNullException.ThrowIfNull(limitsOptions);
@@ -68,7 +70,7 @@ internal sealed class CapabilityManifestOptionsSnapshot
         ArgumentNullException.ThrowIfNull(deploymentProfile);
         ArgumentNullException.ThrowIfNull(deploymentIdentity);
 
-        Limits = limitsOptions.Value;
+        _configuredLimits = limitsOptions.Value;
         Streaming = streamOptions.Value;
         CursorRetentionLimit = realtimeLimits.CursorRetentionLimit;
         ClientCertificate = clientCertificateOptions.Value;
@@ -121,7 +123,10 @@ internal sealed class CapabilityManifestOptionsSnapshot
 
     public ObjectStoreImportAvailability? ObjectStoreImport { get; }
 
-    public LimitsOptions Limits { get; }
+    private readonly LimitsOptions _configuredLimits;
+    private readonly EffectiveLimits? _effectiveLimits;
+
+    public LimitsOptions Limits => _effectiveLimits?.Current ?? _configuredLimits;
 
     public ImportLimits ImportLimits { get; private set; } = ImportLimits.Default;
 

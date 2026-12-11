@@ -235,7 +235,7 @@ internal static partial class FeatureServerEndpoints
                 storageLayerId.Value,
                 fallbackReader,
                 cancellationToken).ConfigureAwait(false);
-        var queryLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         if (HasSpatialAggregationSummaries(values))
         {
             SpatialAggregationResultResponse? summaryResponse;

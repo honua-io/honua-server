@@ -13,39 +13,14 @@ namespace Honua.Core.Features.Validation;
 
 public sealed class CommonQueryValidator : ICommonQueryValidator
 {
-    private readonly LimitsOptions _limitsOptions;
-    private readonly IRuntimeServerSettingsStore? _runtimeSettings;
-    private QueryLimits? _runtimeLimits;
+    private readonly EffectiveLimits _limits;
 
     public CommonQueryValidator(IOptions<LimitsOptions> limitsOptions, IRuntimeServerSettingsStore? runtimeSettings = null)
     {
-        _limitsOptions = limitsOptions?.Value ?? throw new ArgumentNullException(nameof(limitsOptions));
-        _runtimeSettings = runtimeSettings;
+        _limits = new EffectiveLimits(limitsOptions, runtimeSettings);
     }
 
-    // A platform administrator's runtime record count replaces the configured maximum, never above it.
-    public QueryLimits QueryLimits
-    {
-        get
-        {
-            var configured = _limitsOptions.Query;
-            if (_runtimeSettings?.Current?.DefaultMaxRecordCount is not { } runtimeMaximum)
-            {
-                return configured;
-            }
-
-            var maximum = Math.Min(runtimeMaximum, configured.MaxRecordCount);
-            var current = Volatile.Read(ref _runtimeLimits);
-            if (current?.MaxRecordCount == maximum)
-            {
-                return current;
-            }
-
-            var limits = configured.WithMaxRecordCount(maximum);
-            Volatile.Write(ref _runtimeLimits, limits);
-            return limits;
-        }
-    }
+    public QueryLimits QueryLimits => _limits.Current.Query;
 
     public ValidationResult ValidatePagination(int? offset, int? limit)
     {

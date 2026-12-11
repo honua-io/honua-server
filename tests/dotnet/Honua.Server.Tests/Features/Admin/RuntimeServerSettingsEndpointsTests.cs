@@ -7,6 +7,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -45,14 +46,17 @@ public sealed class RuntimeServerSettingsEndpointsTests
     [Endpoint("PUT /api/v1/admin/server/settings")]
     [Endpoint("GET /api/v1/admin/server/settings")]
     [Endpoint("GET /api/v1/console/session")]
-    public async Task Put_Basemap_ReachesTheConsoleSessionWithoutReturningTheToken()
+    [Endpoint("GET /api/v1/admin/server/basemap/tiles/{z}/{x}/{y}")]
+    public async Task Put_Basemap_IsServedThroughTheTileRouteWithoutTheTokenLeavingTheServer()
     {
-        await using var fixture = await StartAsync();
+        using var upstream = new StubTileProvider();
+        await using var fixture = await StartAsync(upstream);
         using var admin = CreateAdminClient(fixture);
 
         using var put = await PutAsync(admin, $$"""{"defaultBasemapUrl":"https://tiles.example.com/{z}/{x}/{y}.png?key={token}","basemapToken":"{{Token}}"}""");
         using var get = await admin.GetAsync(SettingsPath);
         using var session = await admin.GetAsync("/api/v1/console/session");
+        using var tile = await admin.GetAsync("/api/v1/admin/server/basemap/tiles/3/2/1");
 
         put.Be200Ok();
         (await put.Content.ReadAsStringAsync()).Should().NotContain(Token);
@@ -61,9 +65,62 @@ public sealed class RuntimeServerSettingsEndpointsTests
         using var settings = JsonDocument.Parse(settingsBody);
         settings.RootElement.GetProperty("data").GetProperty("basemapTokenConfigured").GetBoolean().Should().BeTrue();
         settings.RootElement.GetProperty("data").GetProperty("source").GetString().Should().Be("runtime");
-        using var sessionDocument = JsonDocument.Parse(await session.Content.ReadAsStringAsync());
-        sessionDocument.RootElement.GetProperty("data").GetProperty("defaultBasemapUrl").GetString()
-            .Should().Be($"https://tiles.example.com/{{z}}/{{x}}/{{y}}.png?key={Token}");
+        var sessionBody = await session.Content.ReadAsStringAsync();
+        sessionBody.Should().NotContain(Token);
+        using var sessionDocument = JsonDocument.Parse(sessionBody);
+        sessionDocument.RootElement.GetProperty("data").GetProperty("defaultBasemapTileUrl").GetString()
+            .Should().Be("/api/v1/admin/server/basemap/tiles/{z}/{x}/{y}");
+        tile.Be200Ok();
+        tile.Content.Headers.ContentType!.MediaType.Should().Be("image/png");
+        (await tile.Content.ReadAsByteArrayAsync()).Should().Equal(StubTileProvider.Tile);
+        upstream.Requested.Should().ContainSingle().Which.Should().Be($"https://tiles.example.com/3/2/1.png?key={Token}");
+    }
+
+    [IntegrationTheory]
+    [InlineData("/api/v1/admin/server/basemap/tiles/2/4/0", HttpStatusCode.BadRequest)]
+    [InlineData("/api/v1/admin/server/basemap/tiles/25/0/0", HttpStatusCode.BadRequest)]
+    [InlineData("/api/v1/admin/server/basemap/tiles/1/0/0", HttpStatusCode.BadGateway)]
+    [Endpoint("GET /api/v1/admin/server/basemap/tiles/{z}/{x}/{y}")]
+    public async Task GetTile_OutOfRangeOrNonImageUpstream_IsRefusedWithoutUpstreamDetail(string path, HttpStatusCode expected)
+    {
+        using var upstream = new StubTileProvider { ContentType = "text/html", Body = Encoding.UTF8.GetBytes("upstream-secret-error") };
+        await using var fixture = await StartAsync(upstream);
+        using var admin = CreateAdminClient(fixture);
+        using var put = await PutAsync(admin, """{"defaultBasemapUrl":"https://tiles.example.com/{z}/{x}/{y}.png"}""");
+
+        using var response = await admin.GetAsync(path);
+
+        response.StatusCode.Should().Be(expected);
+        (await response.Content.ReadAsStringAsync()).Should().NotContain("upstream-secret-error");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/admin/server/basemap/tiles/{z}/{x}/{y}")]
+    public async Task GetTile_WithoutADefaultBasemap_IsNotFound()
+    {
+        await using var fixture = await StartAsync();
+        using var admin = CreateAdminClient(fixture);
+
+        using var response = await admin.GetAsync("/api/v1/admin/server/basemap/tiles/0/0/0");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/server/settings")]
+    public async Task Put_ResetRecordCount_ReturnsToTheConfiguredMaximum()
+    {
+        await using var fixture = await StartAsync();
+        using var admin = CreateAdminClient(fixture);
+        var validator = fixture.Services.GetRequiredService<ICommonQueryValidator>();
+        var configured = validator.QueryLimits.MaxRecordCount;
+        using var lowered = await PutAsync(admin, """{"defaultMaxRecordCount":250}""");
+
+        using var reset = await PutAsync(admin, """{"resetDefaultMaxRecordCount":true}""");
+
+        reset.Be200Ok();
+        validator.QueryLimits.MaxRecordCount.Should().Be(configured);
+        (await GetSettingsAsync(admin)).GetProperty("defaultMaxRecordCount").GetInt32().Should().Be(configured);
     }
 
     [IntegrationTest]
@@ -129,6 +186,8 @@ public sealed class RuntimeServerSettingsEndpointsTests
     [InlineData("""{"defaultMaxRecordCount":0}""", "defaultMaxRecordCount")]
     [InlineData("""{"defaultMaxRecordCount":100000000}""", "defaultMaxRecordCount")]
     [InlineData("""{"basemapToken":"   "}""", "basemapToken")]
+    [InlineData("""{"defaultBasemapUrl":"https://tiles.example.com/{z}/{x}/{y}.png?key={token}"}""", "basemapToken")]
+    [InlineData("""{"defaultMaxRecordCount":250,"resetDefaultMaxRecordCount":true}""", "resetDefaultMaxRecordCount")]
     [Endpoint("PUT /api/v1/admin/server/settings")]
     public async Task Put_InvalidSettings_AnswersBadRequestAndKeepsTheStoredSettings(string payload, string reason)
     {
@@ -169,7 +228,7 @@ public sealed class RuntimeServerSettingsEndpointsTests
         (await GetSettingsAsync(admin)).GetProperty("publicCatalogEnabled").GetBoolean().Should().BeTrue();
     }
 
-    private static async Task<WebAppFixture> StartAsync()
+    private static async Task<WebAppFixture> StartAsync(StubTileProvider? upstream = null)
     {
         var fixture = new WebAppFixture().ConfigureWebHost(builder =>
         {
@@ -181,6 +240,10 @@ public sealed class RuntimeServerSettingsEndpointsTests
             // Each host keeps its own settings; the shared test database would carry them between tests.
             services.RemoveAll<IRuntimeServerSettingsStore>();
             services.AddSingleton<IRuntimeServerSettingsStore>(new InMemoryRuntimeServerSettingsStore());
+            if (upstream is not null)
+            {
+                services.AddHttpClient(BasemapTileProxyEndpoints.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => upstream);
+            }
         });
         await fixture.InitializeAsync();
         return fixture;
@@ -193,6 +256,25 @@ public sealed class RuntimeServerSettingsEndpointsTests
     {
         using var content = new StringContent(payload, Encoding.UTF8, "application/json");
         return await client.PutAsync(SettingsPath, content);
+    }
+
+    private sealed class StubTileProvider : HttpMessageHandler
+    {
+        public static readonly byte[] Tile = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+        public string ContentType { get; init; } = "image/png";
+
+        public byte[] Body { get; init; } = Tile;
+
+        public List<string> Requested { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requested.Add(request.RequestUri!.ToString());
+            var content = new ByteArrayContent(Body);
+            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(ContentType);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+        }
     }
 
     private static async Task<JsonElement> GetSettingsAsync(HttpClient admin)

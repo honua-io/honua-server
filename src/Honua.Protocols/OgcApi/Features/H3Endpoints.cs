@@ -20,7 +20,6 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Api.Features.Models;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.Ogc.Api.Features;
 
@@ -118,7 +117,7 @@ internal static class H3Endpoints
             return h3Error;
         }
 
-        var queryLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         var h3Query = new H3AggregationQuery
         {
             Resolution = resolution,

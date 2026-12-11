@@ -19,9 +19,6 @@ internal sealed class PostgresRuntimeServerSettingsStore(
     private static readonly ConfigurationCollection<RuntimeServerSettings> Collection =
         new("runtime-server-settings", SharedConfigurationJsonContext.Default.RuntimeServerSettings);
 
-    // A document that cannot be decrypted or read closes the public catalog and keeps configured limits.
-    private static readonly RuntimeServerSettings Unreadable = new() { PublicCatalogEnabled = false };
-
     private readonly ConfigurationCollectionStore<RuntimeServerSettings> _store = new(documents, Collection);
     private Cached? _current;
 
@@ -30,36 +27,55 @@ internal sealed class PostgresRuntimeServerSettingsStore(
     public async Task<RuntimeServerSettings?> GetAsync(CancellationToken cancellationToken = default)
     {
         var current = Volatile.Read(ref _current);
+        long generation;
+        long localWrites;
         try
         {
-            var generation = await observedGeneration.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
-            var localWrites = documents.CommittedWrites;
-            if (current is not null && current.Generation == generation && current.LocalWrites == localWrites)
-            {
-                return current.Settings;
-            }
-
-            var snapshot = await _store.ReadAsync(cancellationToken).ConfigureAwait(false);
-            var settings = snapshot.Documents.FirstOrDefault(document => document.Key == DocumentKey)?.Value;
-            Volatile.Write(ref _current, new Cached(generation, localWrites, settings));
-            return settings;
+            generation = await observedGeneration.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
+            localWrites = documents.CommittedWrites;
         }
         catch (DbException)
         {
-            return current is null ? Unreadable : current.Settings;
+            return current is null ? RuntimeServerSettings.Unreadable : current.Settings;
+        }
+
+        if (current is not null && current.Generation == generation && current.LocalWrites == localWrites)
+        {
+            return current.Settings;
+        }
+
+        RuntimeServerSettings? settings;
+        try
+        {
+            var snapshot = await _store.ReadAsync(cancellationToken).ConfigureAwait(false);
+            settings = snapshot.Documents.FirstOrDefault(document => document.Key == DocumentKey)?.Value;
+        }
+        catch (DbException)
+        {
+            return current is null ? RuntimeServerSettings.Unreadable : current.Settings;
         }
         catch (Exception exception) when (exception is CryptographicException or JsonException)
         {
-            return Unreadable;
+            settings = RuntimeServerSettings.Unreadable;
         }
+
+        Volatile.Write(ref _current, new Cached(generation, localWrites, settings));
+        return settings;
     }
 
     public async Task<RuntimeServerSettings> UpdateAsync(
         Func<RuntimeServerSettings?, RuntimeServerSettings> change, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(change);
-        var settings = await _store.MutateAsync(DocumentKey, change, cancellationToken).ConfigureAwait(false);
-        return settings!;
+        try
+        {
+            return (await _store.MutateAsync(DocumentKey, change, cancellationToken).ConfigureAwait(false))!;
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException)
+        {
+            await documents.DeleteKeyAsync([Collection.Kind], DocumentKey, cancellationToken).ConfigureAwait(false);
+            return (await _store.MutateAsync(DocumentKey, _ => change(null), cancellationToken).ConfigureAwait(false))!;
+        }
     }
 
     private sealed record Cached(long Generation, long LocalWrites, RuntimeServerSettings? Settings);

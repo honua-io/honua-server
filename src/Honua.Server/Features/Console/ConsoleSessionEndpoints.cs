@@ -7,6 +7,7 @@ using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
+using Honua.Server.Features.Admin;
 using Honua.Server.Features.Console.Services;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -75,7 +76,8 @@ internal static class ConsoleSessionEndpoints
                 },
                 Degraded = degraded,
                 Persistence = persistence,
-                DefaultBasemapUrl = ResolveBasemapUrl(await serverSettings.GetAsync(context.RequestAborted).ConfigureAwait(false)),
+                DefaultBasemapTileUrl = ResolveBasemapTileUrl(
+                    await serverSettings.GetAsync(context.RequestAborted).ConfigureAwait(false), context.Request.PathBase),
             };
 
             ConsoleEndpointsLog.SessionLoaded(logger, response.User.Id, items.Count, entitlements.Count);
@@ -97,15 +99,8 @@ internal static class ConsoleSessionEndpoints
         }
     }
 
-    internal static string? ResolveBasemapUrl(RuntimeServerSettings? settings)
-    {
-        if (settings?.DefaultBasemapUrl is not { } url)
-        {
-            return null;
-        }
-
-        return url.Replace("{token}", Uri.EscapeDataString(settings.BasemapToken ?? string.Empty), StringComparison.Ordinal);
-    }
+    private static string? ResolveBasemapTileUrl(RuntimeServerSettings? settings, PathString pathBase)
+        => settings?.DefaultBasemapUrl is null ? null : pathBase.Value + BasemapTileProxyEndpoints.TileRouteTemplate;
 
     private static ConsoleUserProfile BuildUserProfile(ClaimsPrincipal principal)
     {

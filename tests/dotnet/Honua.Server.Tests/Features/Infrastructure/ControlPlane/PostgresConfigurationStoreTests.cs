@@ -377,6 +377,35 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         System.Text.Encoding.UTF8.GetString(payload!).Should().NotContain("provider-token-value");
     }
 
+    [IntegrationTest]
+    public async Task RuntimeServerSettings_UnreadableDocument_ClosesTheCatalogAndIsReplacedByTheNextSave()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var foreignDocuments = harness.CreateConfigurationDocuments(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        using var foreignRefresh = new ConfigurationRuntimeRefresh(foreignDocuments, new OidcRuntimeProviderRegistry());
+        await new PostgresRuntimeServerSettingsStore(foreignDocuments, foreignRefresh)
+            .UpdateAsync(_ => new RuntimeServerSettings { DefaultMaxRecordCount = 10 });
+        var documents = harness.CreateConfigurationDocuments();
+        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        var store = new PostgresRuntimeServerSettingsStore(documents, refresh);
+
+        var unreadable = await store.GetAsync();
+        var cachedAfterRead = store.Current;
+        var saved = await store.UpdateAsync(previous => new RuntimeServerSettings
+        {
+            PublicCatalogEnabled = previous is null,
+            DefaultMaxRecordCount = 300,
+        });
+        var reread = await store.GetAsync();
+
+        unreadable!.IsUnreadable.Should().BeTrue();
+        unreadable.PublicCatalogEnabled.Should().BeFalse();
+        cachedAfterRead.Should().BeSameAs(RuntimeServerSettings.Unreadable);
+        saved.PublicCatalogEnabled.Should().BeTrue("the change receives null in place of the unreadable document");
+        reread!.IsUnreadable.Should().BeFalse();
+        reread.DefaultMaxRecordCount.Should().Be(300);
+    }
+
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()
         => ControlPlaneStateHarness.CreateAsync(database, nameof(PostgresConfigurationStoreTests));
 

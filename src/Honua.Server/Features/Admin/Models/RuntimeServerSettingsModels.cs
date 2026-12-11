@@ -24,7 +24,7 @@ public sealed class ServerSettingsResponse
     /// <summary>Whether a basemap provider token is stored.</summary>
     public bool BasemapTokenConfigured { get; init; }
 
-    /// <summary>"configuration" until an administrator saves settings, "runtime" after.</summary>
+    /// <summary>"configuration" until an administrator saves settings, "runtime" after, or "unreadable" when the stored settings cannot be read; saving replaces them.</summary>
     public required string Source { get; init; }
 
     /// <summary>When the settings were last saved.</summary>
@@ -41,10 +41,13 @@ public sealed class UpdateServerSettingsRequest
     /// <summary>Whether anonymous visitors can read the public catalog.</summary>
     public bool? PublicCatalogEnabled { get; init; }
 
-    /// <summary>The maximum record count a query returns.</summary>
+    /// <summary>The maximum record count a query returns, from 1 to the configured maximum.</summary>
     public int? DefaultMaxRecordCount { get; init; }
 
-    /// <summary>An absolute HTTPS basemap URL; empty removes it.</summary>
+    /// <summary>True returns the record count to the configured maximum; cannot be sent with a record count.</summary>
+    public bool? ResetDefaultMaxRecordCount { get; init; }
+
+    /// <summary>An absolute HTTPS basemap URL template with {z}, {x}, {y} and optionally {token}; empty removes it.</summary>
     public string? DefaultBasemapUrl { get; init; }
 
     /// <summary>A new basemap provider token; empty removes the stored token.</summary>

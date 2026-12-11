@@ -4202,6 +4202,16 @@
     {
       "spec": "admin-api",
       "method": "GET",
+      "path": "/api/v1/admin/server/basemap/tiles/{z}/{x}/{y}",
+      "operationId": "getDefaultBasemapTile",
+      "capability": "admin.control-plane",
+      "family": "Admin API",
+      "maturity": "implemented",
+      "catalogEntryId": "get-api-v1-admin-server-basemap-tiles-z-x-y"
+    },
+    {
+      "spec": "admin-api",
+      "method": "GET",
       "path": "/api/v1/admin/services",
       "operationId": "listServices",
       "capability": "admin.control-plane",
