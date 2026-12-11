@@ -62,10 +62,7 @@ public static partial class FeatureAttributeValidator
             }
             if (!_index.FieldsByName.TryGetValue(key, out var field))
             {
-                if (_options.Profile == AttributeValidationProfile.Strict)
-                {
-                    _errors.Add($"Unknown field '{key}'.");
-                }
+                _errors.Add($"Unknown field '{key}'.");
                 return;
             }
             if (IsServerAssignedKeyOnInsert(field))

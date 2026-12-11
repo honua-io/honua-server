@@ -27,16 +27,29 @@ public sealed class FeatureAttributeValidatorTests
     }
 
     [UnitTest]
-    public void Compatibility_OmitsUnknownFieldsAndNormalizesJsonNumericBoolean()
+    public void Compatibility_NormalizesJsonNumericBoolean()
     {
         var result = FeatureAttributeValidator.Validate(Resource(MetadataV2FieldType.Boolean), new Dictionary<string, object?>
         {
-            ["unknown"] = 4,
             ["VALUE"] = JsonSerializer.SerializeToElement(1),
         }, new(AttributeValidationProfile.GeoServices));
         result.IsValid.Should().BeTrue(result.ErrorMessage);
         result.Value!.Should().HaveCount(1).And.Contain("value", true);
         result.Value["VALUE"].Should().Be(true);
+    }
+
+    [UnitTheory]
+    [InlineData(AttributeValidationProfile.Strict, AttributeMutationOperation.Insert)]
+    [InlineData(AttributeValidationProfile.GeoServices, AttributeMutationOperation.Insert)]
+    [InlineData(AttributeValidationProfile.GeoServices, AttributeMutationOperation.Update)]
+    public void UnknownField_IsRejectedOnEveryProfile(AttributeValidationProfile profile, AttributeMutationOperation operation)
+    {
+        var result = FeatureAttributeValidator.Validate(Resource(MetadataV2FieldType.Boolean), new Dictionary<string, object?>
+        {
+            ["nme"] = "typo",
+        }, new(profile, operation));
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Unknown field 'nme'.");
     }
 
     [UnitTheory]
