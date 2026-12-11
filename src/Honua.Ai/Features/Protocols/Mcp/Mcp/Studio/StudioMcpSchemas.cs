@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.Studio.Domain;
+using Honua.Core.Features.Studio.Services;
 
 namespace Honua.Ai.Protocols.Mcp.Studio;
 
@@ -65,6 +66,14 @@ internal static class StudioMcpSchemas
           "maxLength": 200,
           "pattern": "^[A-Za-z0-9_.-]+$",
           "description": "Caller-supplied package key."
+        }
+        """;
+
+    private static readonly string SchemaVersionPropertyJson = $$"""
+        {
+          "type": "string",
+          "enum": ["{{StudioPackageFamilyRegistry.CurrentSchemaVersion}}"],
+          "description": "The only accepted value; omit it."
         }
         """;
 
@@ -237,7 +246,7 @@ internal static class StudioMcpSchemas
     private static readonly string CreateDraftArgumentSchemaJson = $$"""
         {
           "type": "object",
-          "required": ["packageKey", "family", "schemaVersion"],
+          "required": ["packageKey", "family"],
           "additionalProperties": false,
           "properties": {
             "packageKey": {{PackageKeyPropertyJson}},
@@ -246,7 +255,7 @@ internal static class StudioMcpSchemas
               "enum": {{FamilyEnumJson}},
               "description": "Caller-supplied. Studio package family."
             },
-            "schemaVersion": { "type": "string", "minLength": 1, "maxLength": 50, "description": "Caller-supplied family schema version." },
+            "schemaVersion": {{SchemaVersionPropertyJson}},
             "workspaceId": { "type": "string", "maxLength": 200, "description": "Workspace identifier." },
             "ownerId": { "type": "string", "maxLength": 200, "description": "Admin-only owner id; non-admin callers omit it and become owner." },
             "body": { "type": "object", "description": "Initial composition/family body; omit to start empty." },
@@ -270,13 +279,13 @@ internal static class StudioMcpSchemas
     private static readonly string UpdateDraftArgumentSchemaJson = $$"""
         {
           "type": "object",
-          "required": ["draftId", "generation", "packageKey", "schemaVersion"],
+          "required": ["draftId", "generation"],
           "additionalProperties": false,
           "properties": {
             "draftId": { "type": "string", "format": "uuid", "description": "From honua_studio_create_draft: map/app/dashboard." },
             "generation": { "type": "integer", "minimum": 1, "description": "From honua_studio_get_draft; stale fails." },
             "packageKey": {{PackageKeyPropertyJson}},
-            "schemaVersion": { "type": "string", "minLength": 1, "maxLength": 50, "description": "Caller-supplied family schema version." },
+            "schemaVersion": {{SchemaVersionPropertyJson}},
             "format": { "type": "string", "maxLength": 100, "description": "Family-specific package format." },
             "workspaceId": { "type": "string", "maxLength": 200, "description": "Workspace identifier." },
             "ownerId": { "type": "string", "maxLength": 200, "description": "Admin-only owner id; non-admin assignment is rejected." },

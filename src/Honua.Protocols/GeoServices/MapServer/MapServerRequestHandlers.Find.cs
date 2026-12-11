@@ -22,7 +22,6 @@ using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using static Honua.Infrastructure.Helpers.DelimitedParameterHelpers;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 
@@ -189,7 +188,7 @@ internal static partial class MapServerEndpoints
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
             var fieldMaskSource = context.RequestServices.GetService<IFieldMaskSource>();
-            var maxFindResults = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query.MaxRecordCount;
+            var maxFindResults = EffectiveLimits.For(context.RequestServices).Query.MaxRecordCount;
 
             var results = new List<FindResult>();
 

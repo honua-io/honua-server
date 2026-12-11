@@ -66,29 +66,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     // Only this short transaction retries when another catalog change commits meanwhile; the rows stay copied.
+    // Each attempt rechecks a pinned publication's target against its new snapshot.
     private async Task<PublishedLayerSummary> CommitPublicationCatalogAsync(
         NpgsqlConnection connection, PublicationCatalogPlan plan, CancellationToken cancellationToken)
     {
-        var pinned = plan.Request.ExpectedMetadataRevision is not null;
         for (var attempt = 1; ; attempt++)
         {
             try
             {
                 return await CommitPublicationCatalogOnceAsync(connection, plan, cancellationToken).ConfigureAwait(false);
             }
-            catch (MetadataV2GraphConcurrencyException) when (pinned)
-            {
-                throw LayerPublicationBaseChanged.Create();
-            }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure
                 && attempt < MetadataGraphConflictAttempts)
             {
-                // Any configuration write committed meanwhile can cause this, so a pinned publication
-                // retries too: the next attempt rechecks the pinned revision against a new snapshot.
-            }
-            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure && pinned)
-            {
-                throw LayerPublicationBaseChanged.Create();
+                // Any configuration write committed meanwhile can cause this; the next attempt takes a new snapshot.
             }
             catch (MetadataV2GraphConcurrencyException) when (attempt < MetadataGraphConflictAttempts)
             {
@@ -103,6 +94,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var transaction = await connection.BeginTransactionAsync(
             System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
         await plan.RequireSourceSchemaUnchanged(transaction).ConfigureAwait(false);
+        await RequirePublicationScopeUnchangedAsync(transaction, plan, cancellationToken).ConfigureAwait(false);
         await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
                 transaction, plan.Request.ConnectionId, cancellationToken)
             .ConfigureAwait(false);

@@ -70,6 +70,7 @@ internal static class JsonContextRegistration
         Honua.Server.Features.Admin.Models.OidcProviderJsonContext.Default,
         Honua.Server.Features.Admin.Models.UserManagementJsonContext.Default,
         Honua.Server.Features.Admin.Models.RuntimeCorsJsonContext.Default,
+        Honua.Server.Features.Admin.Models.RuntimeServerSettingsJsonContext.Default,
         Honua.Server.Features.Admin.Models.RoleJsonContext.Default,
         Honua.Server.Features.Admin.Models.RlsPolicyJsonContext.Default,
         Honua.Server.Features.Admin.Models.FieldMaskPolicyJsonContext.Default,

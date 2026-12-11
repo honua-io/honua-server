@@ -8,7 +8,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Validation;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20;
@@ -353,7 +352,7 @@ internal static class Wfs20Utilities
     }
 
     public static LimitsOptions? ResolveLimits(HttpContext? context)
-        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value;
+        => context is null ? null : EffectiveLimits.For(context.RequestServices);
 
     public static int ResolveMaxFeatures(LimitsOptions? limits)
         => limits?.Query.MaxRecordCount is > 0 ? limits.Query.MaxRecordCount : MaxFeaturesPerRequest;
