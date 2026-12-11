@@ -223,7 +223,7 @@ internal sealed partial class StreamingFileImportService
 
             await foreach (var feature in featureStream.WithCancellation(cancellationToken))
             {
-                if (feature is UnreadableSourceFeature)
+                if (feature is UnreadableSourceFeature or RejectedSourceRow)
                 {
                     continue;
                 }

@@ -1809,7 +1809,8 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                 Timestamp = DateTimeOffset.UtcNow,
                 EventType = AuditEventType.AdminAction,
                 Actor = string.IsNullOrWhiteSpace(actor) ? AuditEvent.AnonymousActor : actor,
-                ActorType = string.IsNullOrWhiteSpace(actor) ? AuditActorType.Anonymous : AuditActorType.UserId,
+                ActorType = string.IsNullOrWhiteSpace(actor) ? AuditActorType.Anonymous
+                    : OperationSystemActors.IsSystem(actor) ? AuditActorType.System : AuditActorType.UserId,
                 ActorAgent = action == "operation.proposed" ? proposal.RequestedByAgent : null,
                 ResourceType = "operation_proposal",
                 ResourceId = proposal.ProposalId,

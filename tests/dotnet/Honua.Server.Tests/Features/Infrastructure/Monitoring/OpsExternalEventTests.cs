@@ -322,6 +322,61 @@ public sealed class OpsExternalEventTests
         aged.Should().HaveCount(2).And.OnlyContain(f => f.Severity == OpsFindingSeverity.Info);
     }
 
+    private const string CostAnomalyDetail = """
+        {"anomalyId":"5e1c9f0a-anomaly","anomalyStartDate":"2026-12-08T00:00:00Z","anomalyEndDate":"2026-12-09T00:00:00Z",
+         "impact":{"totalActualSpend":412.5,"totalExpectedSpend":120,"totalImpact":292.5,"totalImpactPercentage":243.75},
+         "rootCauses":[{"service":"Amazon Elastic Container Service","region":"eu-north-1","usageType":"Fargate-vCPU-Hours"}]}
+        """;
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_SameCostAnomalyReportedTwice_IsOneFindingFirstSeen()
+    {
+        var first = OpsExternalEventMapper.Parse(Envelope("aws.ce", "Anomaly Detected", CostAnomalyDetail));
+        var repeat = Later(first, "8a92fa24", "00:00:29Z");
+
+        var findings = OpsExternalEventMapper.MapRecent([repeat, first], first.OccurredAt.AddMinutes(5));
+
+        findings.Should().ContainSingle(f => f.Rule == "cost-anomaly")
+            .Which.DetectedAt.Should().Be(first.OccurredAt);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CostAnomalyStillReportedWithinADay_StaysActionableAndKeepsFirstSeen()
+    {
+        var first = OpsExternalEventMapper.Parse(Envelope("aws.ce", "Anomaly Detected", CostAnomalyDetail));
+        var latest = Later(first, "8a92fa24", "23:00:00Z");
+
+        var findings = OpsExternalEventMapper.MapRecent([first, latest], first.OccurredAt.AddHours(25));
+
+        var finding = findings.Should().ContainSingle(f => f.Rule == "cost-anomaly").Which;
+        finding.Severity.Should().Be(OpsFindingSeverity.Warning);
+        finding.DetectedAt.Should().Be(first.OccurredAt);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_CostAnomaly_NamesServiceImpactAndWindow()
+    {
+        var finding = OpsExternalEventMapper.Map(Envelope("aws.ce", "Anomaly Detected", CostAnomalyDetail))!;
+
+        finding.Subject.TargetId.Should().Be("Amazon Elastic Container Service");
+        finding.Explanation.Should().Contain("Amazon Elastic Container Service").And.Contain("eu-north-1")
+            .And.Contain("412.50").And.Contain("120.00").And.Contain("292.50")
+            .And.Contain("2026-12-08").And.Contain("2026-12-09");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public void Map_CostAnomalyWithoutDetail_SaysWhatToCheck()
+    {
+        var finding = OpsExternalEventMapper.Map(Envelope("aws.ce", "Anomaly Detected", """{"anomalyId":"5e1c9f0a-anomaly"}"""))!;
+
+        finding.Explanation.Should().Contain("5e1c9f0a-anomaly").And.Contain("Cost Anomaly Detection")
+            .And.Contain("no service, amount or time window");
+    }
+
     private static OpsExternalEvent Later(OpsExternalEvent original, string idPrefix, string time)
         => OpsExternalEventMapper.Parse(original.Body.Replace(original.Id[..8], idPrefix, StringComparison.Ordinal)
             .Replace(original.OccurredAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "Z", time, StringComparison.Ordinal));

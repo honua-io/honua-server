@@ -40,7 +40,8 @@ internal sealed class PublishServiceTool : IMcpTool, IMcpInputRequiredTool
     {
         Name = ToolName,
         Title = "Publish service",
-        Description = "Publish a table as a layer via service.publish.",
+        Description = "Publish a table as a layer via service.publish. An agent's call files a proposal; read honua://proposals/{proposalId} "
+            + "until Succeeded. If it reports requiresReproposal, the target service or folder changed: call this tool again.",
         InputSchema = McpToolSchemas.PublishServiceArgumentSchema,
         OutputSchema = McpToolOutputSchemas.PublishServiceOutputSchema,
         // Write tool: it mutates the catalog by creating a new published layer.

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Operations.Domain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Features.Operations;
@@ -18,19 +19,19 @@ internal enum ServicePublishPinState
     Stale = 2,
 }
 
-// Says whether a service.publish proposal can still succeed against the catalog it pinned.
+// Says whether a service.publish proposal can still succeed against the service and folder it pinned.
 internal static class ServicePublishProposalFreshness
 {
-    // A replay that failed on its stale pin needs a fresh proposal, the same as one found stale before approval.
+    // A replay that failed on its stale pin, or a proposal settled as stale before approval, needs a fresh proposal.
     public static bool FailedOnStalePin(OperationProposal proposal, string? status, string? resolutionReason)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         return IsServicePublish(proposal)
-            && string.Equals(status, nameof(OperationProposalStatus.Failed), StringComparison.Ordinal)
+            && status is nameof(OperationProposalStatus.Failed) or nameof(OperationProposalStatus.Rejected)
             && string.Equals(resolutionReason, LayerPublicationBaseChanged.ProposalReason, StringComparison.Ordinal);
     }
 
-    // Before approval: compares the pinned write base with the current one, the same check the approved replay makes.
+    // Before approval: compares the pinned target with the current one, the same check the approved replay makes.
     public static async Task<ServicePublishPinState> ReadPinStateAsync(
         OperationProposal proposal, IServiceProvider services, CancellationToken cancellationToken)
     {
@@ -38,14 +39,21 @@ internal static class ServicePublishProposalFreshness
         ArgumentNullException.ThrowIfNull(services);
         if (!IsServicePublish(proposal)
             || proposal.Status is not OperationProposalStatus.AwaitingApproval
-            || ReadPin(proposal.Plan.ExecutionPayload) is not { } pin
-            || services.GetService<ILayerPublishingService>() is not ILayerPublicationBaseReader baseReader)
+            || services.GetService<ILayerPublishingService>() is not ILayerPublicationScopeReader scopeReader
+            || ReadRequest(proposal.Plan.ExecutionPayload) is not { } request)
         {
             return ServicePublishPinState.NotChecked;
         }
 
-        var current = await baseReader.ReadPublicationBaseAsync(cancellationToken).ConfigureAwait(false);
-        return current.Revision == pin.Revision && string.Equals(current.Etag, pin.Etag, StringComparison.Ordinal)
+        if (ServicePublishMetadataPin.TryRead(request) is not { } pin)
+        {
+            // Approval would fail without a pin, so the proposal can only be re-proposed.
+            return ServicePublishPinState.Stale;
+        }
+
+        var current = await scopeReader.ReadPublicationScopeAsync(ServicePublishMetadataPin.TargetOf(request), cancellationToken)
+            .ConfigureAwait(false);
+        return string.Equals(current, pin, StringComparison.Ordinal)
             ? ServicePublishPinState.Current
             : ServicePublishPinState.Stale;
     }
@@ -53,7 +61,7 @@ internal static class ServicePublishProposalFreshness
     private static bool IsServicePublish(OperationProposal proposal)
         => string.Equals(proposal.OperationId, ServicePublishOperation.OperationId, StringComparison.Ordinal);
 
-    private static LayerPublicationBase? ReadPin(string? executionPayload)
+    private static OperationRequest? ReadRequest(string? executionPayload)
     {
         if (string.IsNullOrWhiteSpace(executionPayload))
         {
@@ -62,9 +70,8 @@ internal static class ServicePublishProposalFreshness
 
         try
         {
-            var payload = JsonSerializer.Deserialize(
-                executionPayload, ServicePublishApprovalJsonContext.Default.ServicePublishApprovalPayload);
-            return payload is null ? null : ServicePublishMetadataPin.TryRead(payload.ToOperationRequest());
+            return JsonSerializer.Deserialize(
+                executionPayload, ServicePublishApprovalJsonContext.Default.ServicePublishApprovalPayload)?.ToOperationRequest();
         }
         catch (JsonException)
         {

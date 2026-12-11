@@ -132,22 +132,8 @@ internal static class OpsObservabilityEndpoints
         [FromServices] IOpsFindingsEvidenceSource service,
         HttpContext context)
     {
-        var evaluation = await service.EvaluateWithEvidenceAsync(context.RequestAborted).ConfigureAwait(false);
-        var episodes = context.RequestServices.GetService<PostgresOpsNotificationStore>() is { } schedules
-            ? await schedules.ReadOpenFindingEpisodesAsync(
-                evaluation.Findings.Select(finding => finding.Id).ToArray(), context.RequestAborted).ConfigureAwait(false)
-            : new Dictionary<string, OpsFindingEpisode>();
-        var response = new OpsFindingsListResponse
-        {
-            // generatedAt remains response/evaluation time; source observation times live in the posture.
-            GeneratedAt = evaluation.EvaluatedAt,
-            EvidencePosture = evaluation.Posture,
-            Findings = evaluation.Findings
-                .Select(finding => OpsFindingResponseMapper.Map(finding, evaluation.Posture,
-                    episodes.GetValueOrDefault(finding.Id)))
-                .ToList(),
-        };
-
+        var response = await service.ListOpenAsync(
+            context.RequestServices.GetService<IOpsFindingEpisodeReader>(), context.RequestAborted).ConfigureAwait(false);
         return Results.Json(response, OpsObservabilityJsonContext.Default.OpsFindingsListResponse);
     }
 
