@@ -7,6 +7,7 @@ Exercises real QGIS providers against Honua's seeded services and records
 certification evidence into per-protocol ``.cert.json`` envelopes:
 - WMS (``wms`` provider) load, extent, and ``QgsMapRendererCustomPainterJob`` render
 - WMTS (``wms`` provider with GetCapabilities-derived tileMatrixSet/layer) load and render
+- GSR MapServer (``arcgismapserver`` provider) load and render
 - Vector tiles (``QgsVectorTileLayer`` for VectorTileServer and MVT XYZ) metadata and zoom bounds.
 """
 
@@ -235,6 +236,37 @@ def test_wmts_raster_layer_loads_and_renders(
         "pass",
         duration_ms=int((time.monotonic() - started) * 1000),
         notes=f"WMTS layer {params['layer']!r} ({params['tile_matrix_set']}) rendered cleanly.",
+    )
+
+
+@pytest.mark.cert("CERT-RNDR-01")
+@pytest.mark.cert_protocol("mapserver")
+def test_map_service_layer_loads_and_renders_through_gsr_map_provider(
+    qgis_app,
+    pyqgis_runtime: PyQgisCompatibilityRuntime,
+    mapserver_evidence: CertificationEvidenceCollector,
+) -> None:
+    """QGIS's stock GSR map-service provider loads a Honua MapServer layer and draws it."""
+    from qgis.core import QgsRasterLayer
+
+    started = time.monotonic()
+    map_url = f"{pyqgis_runtime.base_url}/rest/services/{pyqgis_runtime.service_id}/MapServer"
+    uri = f"crs='EPSG:3857' format='PNG32' layer='{pyqgis_runtime.collection_id}' url='{map_url}'"
+
+    layer = QgsRasterLayer(uri, "honua_map_service_day1", "arcgismapserver")
+    assert layer.isValid(), f"MapServer layer failed to load ({uri}): {layer.error().message()}"
+    assert not layer.extent().isEmpty(), "MapServer layer extent is empty."
+
+    image = _render_with_custom_painter(layer, "EPSG:3857")
+    drawn = _count_non_transparent_pixels(image)
+    assert drawn > 0, "MapServer export through the GSR map provider produced a blank image."
+
+    mapserver_evidence.record(
+        "CERT-RNDR-01",
+        "pass",
+        duration_ms=int((time.monotonic() - started) * 1000),
+        measured_count=drawn,
+        notes=f"MapServer layer {pyqgis_runtime.collection_id} drew {drawn} non-transparent pixels.",
     )
 
 
