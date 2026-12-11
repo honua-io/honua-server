@@ -30,22 +30,34 @@ internal static class ArrowParquetFileReader
             var rows = checked((int)rowGroupReader.RowCount);
             var arrays = new IArrowArray[schema.FieldsList.Count];
             var leafIndex = 0;
-            for (var i = 0; i < arrays.Length; i++)
+            try
             {
-                var field = schema.FieldsList[i];
-                if (field.DataType is StructType structType)
+                for (var i = 0; i < arrays.Length; i++)
                 {
-                    arrays[i] = await ReadStructAsync(rowGroupReader, dataFields, leafIndex, field, structType, rows, cancellationToken)
-                        .ConfigureAwait(false);
-                    leafIndex += structType.Fields.Count;
+                    var field = schema.FieldsList[i];
+                    if (field.DataType is StructType structType)
+                    {
+                        arrays[i] = await ReadStructAsync(rowGroupReader, dataFields, leafIndex, field, structType, rows, cancellationToken)
+                            .ConfigureAwait(false);
+                        leafIndex += structType.Fields.Count;
+                    }
+                    else
+                    {
+                        var leaf = ArrowParquetTypes.LeafFor(field);
+                        var column = await rowGroupReader.ReadColumnAsync(dataFields[leafIndex++], cancellationToken).ConfigureAwait(false);
+                        leaf.AppendParquet(column.Data);
+                        arrays[i] = leaf.BuildArrow();
+                    }
                 }
-                else
+            }
+            catch
+            {
+                foreach (var built in arrays)
                 {
-                    var leaf = ArrowParquetTypes.LeafFor(field);
-                    var column = await rowGroupReader.ReadColumnAsync(dataFields[leafIndex++], cancellationToken).ConfigureAwait(false);
-                    leaf.AppendParquet(column.Data);
-                    arrays[i] = leaf.BuildArrow();
+                    built?.Dispose();
                 }
+
+                throw;
             }
 
             using var batch = new RecordBatch(schema, arrays, rows);

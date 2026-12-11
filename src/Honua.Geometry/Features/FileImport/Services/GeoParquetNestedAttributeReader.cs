@@ -27,7 +27,7 @@ internal static class GeoParquetNestedAttributeReader
         await using var physicalStream = ParquetNetCompatibleFooter.WithPhysicalValues(stream);
         using var annotated = await OpenAsync(annotatedStream, cancellationToken);
         using var physical = await OpenAsync(physicalStream, cancellationToken);
-        var rows = physical.OpenRowGroupReader(rowGroup);
+        using var rows = physical.OpenRowGroupReader(rowGroup);
         var budget = new MemoryBudget(limits.MaxMemoryBytes);
         foreach (var name in names)
         {

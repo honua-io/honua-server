@@ -42,7 +42,10 @@ internal sealed class GeoParquetNestedScalarWriter
         _timestampUnitsPerSecond = logical?.TIMESTAMP is { } timestamp
             ? UnitsPerSecond(timestamp.Unit)
             : ConvertedUnitsPerSecond(annotated.ConvertedType, ConvertedType.TIMESTAMP_MILLIS, ConvertedType.TIMESTAMP_MICROS);
-        _timestampSuffix = logical?.TIMESTAMP?.IsAdjustedToUTC == true ? "Z" : string.Empty;
+        _timestampSuffix = logical?.TIMESTAMP?.IsAdjustedToUTC == true
+            || (logical?.TIMESTAMP is null && annotated.ConvertedType is ConvertedType.TIMESTAMP_MILLIS or ConvertedType.TIMESTAMP_MICROS)
+            ? "Z"
+            : string.Empty;
         _timeUnitsPerSecond = logical?.TIME is { } time
             ? UnitsPerSecond(time.Unit)
             : ConvertedUnitsPerSecond(annotated.ConvertedType, ConvertedType.TIME_MILLIS, ConvertedType.TIME_MICROS);

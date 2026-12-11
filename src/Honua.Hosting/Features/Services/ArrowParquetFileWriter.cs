@@ -17,6 +17,9 @@ internal sealed record ArrowParquetWriteOptions
 {
     public int? RowsPerRowGroup { get; init; }
 
+    // A buffered row group closes early once its string and binary values reach this size.
+    public long MaxBufferedValueBytes { get; init; } = 64L * 1024 * 1024;
+
     public bool CompressWithZstd { get; init; }
 }
 
@@ -35,13 +38,16 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
     private readonly ColumnBuffer[] _columns;
     private readonly int _maxRowGroupLength;
     private int _bufferedRows;
+    private long _bufferedValueBytes;
+    private readonly long _maxBufferedValueBytes;
     private bool _closed;
 
-    private ArrowParquetFileWriter(ParquetWriter writer, ColumnBuffer[] columns, int maxRowGroupLength)
+    private ArrowParquetFileWriter(ParquetWriter writer, ColumnBuffer[] columns, ArrowParquetWriteOptions options)
     {
         _writer = writer;
         _columns = columns;
-        _maxRowGroupLength = maxRowGroupLength;
+        _maxRowGroupLength = options.RowsPerRowGroup ?? DefaultMaxRowGroupLength;
+        _maxBufferedValueBytes = options.MaxBufferedValueBytes;
     }
 
     public static async Task<ArrowParquetFileWriter> CreateAsync(
@@ -57,7 +63,7 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
         writer.CompressionMethod = options.CompressWithZstd ? CompressionMethod.Zstd : CompressionMethod.None;
         writer.CustomMetadata = FileMetadata(schema);
-        return new ArrowParquetFileWriter(writer, columns, options.RowsPerRowGroup ?? DefaultMaxRowGroupLength);
+        return new ArrowParquetFileWriter(writer, columns, options);
     }
 
     // Writes the batch as complete row groups of at most maxRows rows each.
@@ -74,7 +80,9 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
         }
     }
 
-    // Adds the batch to the open row group, closing each group once it holds the configured row count.
+    // Adds the batch to the open row group, closing each group once it holds the configured row count or
+    // its buffered string and binary values reach the configured MaxBufferedValueBytes, so large geometries cannot hold a
+    // whole row group of decoded values in memory.
     public async Task WriteBufferedRecordBatchAsync(RecordBatch batch, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
@@ -83,8 +91,9 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
         {
             var count = Math.Min(_maxRowGroupLength - _bufferedRows, batch.Length - start);
             Append(batch, start, count);
+            _bufferedValueBytes += VariableLengthBytes(batch, start, count);
             start += count;
-            if (_bufferedRows == _maxRowGroupLength)
+            if (_bufferedRows == _maxRowGroupLength || _bufferedValueBytes >= _maxBufferedValueBytes)
             {
                 await WriteRowGroupAsync(_bufferedRows, cancellationToken).ConfigureAwait(false);
             }
@@ -150,6 +159,22 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
         }
 
         _bufferedRows -= rows;
+        _bufferedValueBytes = 0;
+    }
+
+    private static long VariableLengthBytes(RecordBatch batch, int start, int count)
+    {
+        long bytes = 0;
+        for (var i = 0; i < batch.ColumnCount; i++)
+        {
+            if (batch.Column(i) is BinaryArray values)
+            {
+                var offsets = values.ValueOffsets;
+                bytes += offsets[start + count] - offsets[start];
+            }
+        }
+
+        return bytes;
     }
 
     private static Dictionary<string, string> FileMetadata(ArrowSchema schema)

@@ -246,7 +246,7 @@ public sealed partial class GeoParquetQueryFormatterTests
         public required int AfterLength { get; init; }
     }
 
-    private async Task ReportParcelLookup(
+    private void ReportParcelLookup(
         ParquetSharp.Arrow.FileReader beforeReader,
         ParquetSharp.Arrow.FileReader afterReader,
         LookupProbe probe)
