@@ -1416,11 +1416,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
         {
             Name = field.Name,
             Type = MapMetadataV2FieldType(field.Type),
-            Title = field.SourceColumn ?? field.Name,
+            Title = field.SourceTitle ?? field.SourceColumn ?? field.Name,
             Description = field.Description,
             Nullable = field.Nullable,
             SemanticRoles = semanticRoles.ToArray(),
-            Alias = field.SourceColumn ?? field.Name,
+            Alias = field.SourceTitle ?? field.SourceColumn ?? field.Name,
             SourceColumn = field.SourceColumn,
             Editable = field.Type != MetadataV2FieldType.Geometry,
             Length = field.MaxLength,

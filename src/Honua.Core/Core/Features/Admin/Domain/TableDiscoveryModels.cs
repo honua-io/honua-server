@@ -34,6 +34,12 @@ public sealed class ColumnInfo
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsInternalImportColumn { get; init; }
+
+    /// <summary>
+    /// The imported source property's original spelling when import stored it under a column-safe name.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SourceName { get; init; }
 }
 
 public sealed class TableDiscoveryResponse
