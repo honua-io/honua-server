@@ -521,7 +521,9 @@ with HonuaAdminClient(base, api_key=key) as admin:
         primary_key="id", fields_list=["id", "name"]))
 
 with HonuaClient(base, api_key=key) as client:
-    result = client.query_features("quickstart", layer.storage_layer_id,
+    service = client.feature_server("quickstart").metadata()
+    layer_id = next(entry["id"] for entry in service["layers"] if entry["name"] == "places")
+    result = client.query_features("quickstart", layer_id,
                                    out_fields=["id", "name"], return_geometry=True)
 
 print(f"published service quickstart layer {layer.storage_layer_id}")
@@ -533,9 +535,10 @@ print(json.dumps(result["features"], indent=2))
 python publish-quickstart.py
 ```
 
-The first line is the service name and the layer's storage id, which the SDK
-and the admin API use. Two features follow, with their
-geometry, in EPSG:4326.
+The first line is the service name and the layer's storage id, which the admin API
+uses. The query reads the layer's FeatureServer id from the service document, because
+that id can differ from the storage id. Two features follow, with their geometry, in
+EPSG:4326.
 
 `admin.discover_tables(connection.connection_id)` lists what else is in that
 database, with the schema, geometry column and SRID `publish_layer` wants — which
