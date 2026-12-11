@@ -16,6 +16,7 @@
     "scripts/certification/build-client-checklist.py": 3,
     "src/Honua.Hosting/Features/Rendering/MvtTileComposer.cs": 1,
     "src/Honua.Server/Features/Infrastructure/Security/ContentSecurityPolicyBuilder.cs": 2,
+    "src/Honua.Server/Migrations/042_CreateStyleCatalog.sql": 1,
     "src/Honua.Server/appsettings.Production.json": 3,
     "src/Honua.Server/appsettings.Security.json": 3,
     "tests/dotnet/Honua.Server.Tests/Infrastructure/Security/ContentSecurityPolicyBuilderTests.cs": 7

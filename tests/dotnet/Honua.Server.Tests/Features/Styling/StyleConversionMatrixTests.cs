@@ -150,7 +150,7 @@ public class StyleConversionMatrixTests
         AssertMatchExpression(expression, "status");
     }
 
-    [Fact]
+    [UnitTest]
     public void MapLibreToGeoServices_LineDash_MapsGsrLineStyle()
     {
         var layer = new StyleLayerDescriptor(1, "lines", MetadataV2GeometryType.LineString);
@@ -214,7 +214,7 @@ public class StyleConversionMatrixTests
         Assert.Equal(102, outlineColor[3].GetInt32());
     }
 
-    [Fact]
+    [UnitTest]
     public void MapLibreToGeoServices_NullFill_MapsGsrNullStyle()
     {
         var layer = new StyleLayerDescriptor(1, "polygons", MetadataV2GeometryType.Polygon);
