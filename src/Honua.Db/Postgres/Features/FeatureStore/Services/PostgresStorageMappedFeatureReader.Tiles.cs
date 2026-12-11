@@ -83,6 +83,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
     // threshold, so a sparse tile reads only its own points and a dense one at most that many.
     private async Task<PointTileDensity> ProbePointTileAsync(TileBuildSpec spec, CancellationToken cancellationToken)
     {
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        if (await IsDenseByPlannerStatisticsAsync(spec, connection, cancellationToken).ConfigureAwait(false))
+        {
+            return PointTileDensity.Dense;
+        }
+
         var sql = new SqlBuilder();
         var tableName = sql.AddParameter(_qualifiedTableName);
         var columnName = sql.AddParameter(_mapping.GeometryColumn!);
@@ -102,7 +108,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
         sql.Append(CultureInfo.InvariantCulture,
             $" LIMIT {sql.AddParameter(MvtTileBudgetStep.DensePointThreshold + 1)}) AS _probe) END");
 
-        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_point_density");
         var result = await ExecuteScalarWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
         return result switch
@@ -111,6 +116,65 @@ internal sealed partial class PostgresStorageMappedFeatureReader : ITileProvider
             long => PointTileDensity.Sparse,
             _ => PointTileDensity.NotPointColumn
         };
+    }
+
+    // Counting a dense tile's first rows reads thousands of heap pages at random, which takes seconds on a cold
+    // cache. PostGIS column statistics estimate the tile's rows without reading any. Only an estimate far past the
+    // threshold decides; a filtered read, a shared table, a branch version or a column without statistics is counted.
+    private async Task<bool> IsDenseByPlannerStatisticsAsync(
+        TileBuildSpec spec,
+        NpgsqlConnectionLease connection,
+        CancellationToken cancellationToken)
+    {
+        // A refused estimate inside a borrowed transaction would abort it before the exact count runs.
+        if (connection.Transaction is not null
+            || _layerDiscriminatorColumn is not null
+            || spec.EffectiveQuery.VersionContext is { IsDefault: false }
+            || HasRowFilter(spec.EffectiveQuery))
+        {
+            return false;
+        }
+
+        var sql = new SqlBuilder();
+        var tableName = sql.AddParameter(_qualifiedTableName);
+        var columnName = sql.AddParameter(_mapping.GeometryColumn!);
+        var expressions = BuildTileGeometryExpressions(sql, spec, MvtTileBudgetStep.Full);
+        if (!string.Equals(expressions.FilterGeometry, expressions.Geometry, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT _postgis_selectivity(c.oid, {columnName}, (SELECT {expressions.EnvelopeForFilter})) * c.reltuples
+            FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attname = {columnName} AND NOT a.attisdropped
+            WHERE c.oid = pg_catalog.to_regclass({tableName}) AND c.relkind IN ('r', 'p') AND c.reltuples > 0
+              AND a.atttypid = 'geometry'::regtype
+              AND pg_catalog.format_type(a.atttypid, a.atttypmod) ~ '^geometry[(](Multi)?Point(,[0-9]+)?[)]$'
+              AND EXISTS (SELECT 1 FROM pg_catalog.pg_stats s
+                          WHERE s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = a.attname)
+            """);
+
+        var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_point_density_estimate");
+        try
+        {
+            var estimate = await ExecuteScalarWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
+            return estimate is double rows && rows >= MvtTileBudgetStep.EstimatedDensePointRows;
+        }
+        catch (PostgresException)
+        {
+            // PostGIS refuses an estimate when the column's statistics hold no spatial histogram; the exact count
+            // then decides and reports any error that is not about statistics.
+            return false;
+        }
+    }
+
+    private bool HasRowFilter(FeatureQuery query)
+    {
+        var filter = new SqlBuilder();
+        AppendFilter(filter, query);
+        return filter.HasOuterFilter;
     }
 
     private readonly record struct TileBuildSpec
