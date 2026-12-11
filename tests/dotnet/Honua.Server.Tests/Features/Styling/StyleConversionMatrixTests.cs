@@ -516,41 +516,7 @@ public class StyleConversionMatrixTests
         // not fall through to the esriSLS (line) default branch.
         var layer = new StyleLayerDescriptor(1, "mixed", MetadataV2GeometryType.GeometryCollection);
 
-        var suggestion = new Core.Features.Styling.Domain.StyleSuggestion
-        {
-            LayerId = 1,
-            GeometryType = MetadataV2GeometryType.GeometryCollection,
-            SuggestedField = new Core.Features.Styling.Domain.FieldSuggestion
-            {
-                Name = "category",
-                Type = "String",
-                Reason = "test",
-                Profile = new Core.Features.Styling.Domain.FieldProfile
-                {
-                    FieldName = "category",
-                    FieldType = "String",
-                    TotalCount = 100,
-                    NullCount = 0,
-                    DistinctCount = 3
-                }
-            },
-            Classification = new Core.Features.Styling.Domain.ClassificationResult
-            {
-                Method = Core.Features.Styling.Domain.ClassificationMethod.UniqueValue,
-                FieldName = "category",
-                Categories = ["A", "B"],
-                ClassCount = 2
-            },
-            PaletteName = "Bold",
-            PaletteColors = ["#E58606", "#5D69B1"],
-            Legend = new Core.Features.Styling.Domain.LegendInfo
-            {
-                Title = "category",
-                Entries = []
-            },
-            Observations = [],
-            Edition = Core.Features.Licensing.Domain.HonuaEdition.Pro
-        };
+        var suggestion = TwoCategorySuggestion(MetadataV2GeometryType.GeometryCollection);
 
         var drawingInfo = StyleSuggestionGenerator.GenerateDrawingInfo(layer, suggestion);
         var json = StyleJsonUtilities.Serialize(drawingInfo);
@@ -576,41 +542,7 @@ public class StyleConversionMatrixTests
         // defaults when applied through the PUT style → converter pipeline.
         var layer = new StyleLayerDescriptor(1, "mixed", MetadataV2GeometryType.GeometryCollection);
 
-        var suggestion = new Core.Features.Styling.Domain.StyleSuggestion
-        {
-            LayerId = 1,
-            GeometryType = MetadataV2GeometryType.GeometryCollection,
-            SuggestedField = new Core.Features.Styling.Domain.FieldSuggestion
-            {
-                Name = "category",
-                Type = "String",
-                Reason = "test",
-                Profile = new Core.Features.Styling.Domain.FieldProfile
-                {
-                    FieldName = "category",
-                    FieldType = "String",
-                    TotalCount = 100,
-                    NullCount = 0,
-                    DistinctCount = 3
-                }
-            },
-            Classification = new Core.Features.Styling.Domain.ClassificationResult
-            {
-                Method = Core.Features.Styling.Domain.ClassificationMethod.UniqueValue,
-                FieldName = "category",
-                Categories = ["A", "B"],
-                ClassCount = 2
-            },
-            PaletteName = "Bold",
-            PaletteColors = ["#E58606", "#5D69B1"],
-            Legend = new Core.Features.Styling.Domain.LegendInfo
-            {
-                Title = "category",
-                Entries = []
-            },
-            Observations = [],
-            Edition = Core.Features.Licensing.Domain.HonuaEdition.Pro
-        };
+        var suggestion = TwoCategorySuggestion(MetadataV2GeometryType.GeometryCollection);
 
         // Step 1: Generate MapLibre style from suggestion
         var mapLibreStyle = StyleSuggestionGenerator.GenerateMapLibreStyle(layer, suggestion);
@@ -1319,41 +1251,7 @@ public class StyleConversionMatrixTests
         // the GeoServices defaultSymbol color so unmatched features render identically.
         var layer = new StyleLayerDescriptor(1, "test", geometryType);
 
-        var suggestion = new Core.Features.Styling.Domain.StyleSuggestion
-        {
-            LayerId = 1,
-            GeometryType = ToMetadataV2GeometryType(geometryType),
-            SuggestedField = new Core.Features.Styling.Domain.FieldSuggestion
-            {
-                Name = "category",
-                Type = "String",
-                Reason = "test",
-                Profile = new Core.Features.Styling.Domain.FieldProfile
-                {
-                    FieldName = "category",
-                    FieldType = "String",
-                    TotalCount = 100,
-                    NullCount = 0,
-                    DistinctCount = 3
-                }
-            },
-            Classification = new Core.Features.Styling.Domain.ClassificationResult
-            {
-                Method = Core.Features.Styling.Domain.ClassificationMethod.UniqueValue,
-                FieldName = "category",
-                Categories = ["A", "B"],
-                ClassCount = 2
-            },
-            PaletteName = "Bold",
-            PaletteColors = ["#E58606", "#5D69B1"],
-            Legend = new Core.Features.Styling.Domain.LegendInfo
-            {
-                Title = "category",
-                Entries = []
-            },
-            Observations = [],
-            Edition = Core.Features.Licensing.Domain.HonuaEdition.Pro
-        };
+        var suggestion = TwoCategorySuggestion(ToMetadataV2GeometryType(geometryType));
 
         // Generate both formats
         var mapLibreStyle = StyleSuggestionGenerator.GenerateMapLibreStyle(layer, suggestion);
@@ -1734,6 +1632,42 @@ public class StyleConversionMatrixTests
         Assert.Equal(204, color[1].GetInt32());
         Assert.Equal(204, color[2].GetInt32());
     }
+
+    private static Core.Features.Styling.Domain.StyleSuggestion TwoCategorySuggestion(MetadataV2GeometryType geometryType) => new()
+    {
+        LayerId = 1,
+        GeometryType = geometryType,
+        SuggestedField = new Core.Features.Styling.Domain.FieldSuggestion
+        {
+            Name = "category",
+            Type = "String",
+            Reason = "test",
+            Profile = new Core.Features.Styling.Domain.FieldProfile
+            {
+                FieldName = "category",
+                FieldType = "String",
+                TotalCount = 100,
+                NullCount = 0,
+                DistinctCount = 3
+            }
+        },
+        Classification = new Core.Features.Styling.Domain.ClassificationResult
+        {
+            Method = Core.Features.Styling.Domain.ClassificationMethod.UniqueValue,
+            FieldName = "category",
+            Categories = ["A", "B"],
+            ClassCount = 2
+        },
+        PaletteName = "Bold",
+        PaletteColors = ["#E58606", "#5D69B1"],
+        Legend = new Core.Features.Styling.Domain.LegendInfo
+        {
+            Title = "category",
+            Entries = []
+        },
+        Observations = [],
+        Edition = Core.Features.Licensing.Domain.HonuaEdition.Pro
+    };
 
     private static JsonElement FindLayer(JsonElement style, string type)
     {

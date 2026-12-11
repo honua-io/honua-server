@@ -7,9 +7,17 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 
 POLICY_PATH = Path(__file__).with_name("competitor-terms.v1.json")
 BASELINE_PATH = Path(__file__).with_name("competitor-terms-baseline.v1.json")
+
+
+class Policy(NamedTuple):
+    terms: list
+    allowed: re.Pattern
+    excluded: set
+    prescreen: tuple
 
 
 def load_policy(path):
@@ -19,7 +27,7 @@ def load_policy(path):
     terms = [(term["id"], re.compile(term["pattern"], re.IGNORECASE)) for term in policy["terms"]]
     prescreen = tuple(fragment.lower() for fragment in policy["prescreen"])
     allowed = re.compile("|".join(f"(?:{entry['pattern']})" for entry in policy["allowed"]), re.IGNORECASE)
-    return terms, allowed, set(policy.get("excludedPaths", [])), prescreen
+    return Policy(terms, allowed, set(policy.get("excludedPaths", [])), prescreen)
 
 
 def load_baseline(path):
@@ -45,10 +53,10 @@ def find_hits(text, terms, allowed):
     return hits
 
 
-def scan(root, terms, allowed, excluded, prescreen):
+def scan(root, policy):
     results = {}
     for name in tracked_files(root):
-        if name in excluded:
+        if name in policy.excluded:
             continue
         path = root / name
         if not path.is_file() or path.is_symlink():
@@ -58,9 +66,9 @@ def scan(root, terms, allowed, excluded, prescreen):
             continue
         text = data.decode("utf-8", errors="replace")
         lowered = text.lower()
-        if not any(fragment in lowered for fragment in prescreen):
+        if not any(fragment in lowered for fragment in policy.prescreen):
             continue
-        hits = find_hits(text, terms, allowed)
+        hits = find_hits(text, policy.terms, policy.allowed)
         if hits:
             results[name] = hits
     return results
@@ -79,8 +87,7 @@ def main(argv=None):
                         help="record current counts; only ever to lower them after a cleanup")
     arguments = parser.parse_args(argv)
 
-    terms, allowed, excluded, prescreen = load_policy(arguments.policy)
-    results = scan(arguments.root.resolve(), terms, allowed, excluded, prescreen)
+    results = scan(arguments.root.resolve(), load_policy(arguments.policy))
     if arguments.write_baseline:
         files = {name: len(hits) for name, hits in sorted(results.items())}
         arguments.baseline.write_text(json.dumps({"version": 1, "files": files}, indent=2) + "\n", encoding="utf-8")
