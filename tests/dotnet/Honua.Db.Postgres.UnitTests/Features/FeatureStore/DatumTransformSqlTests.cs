@@ -35,6 +35,29 @@ public sealed class DatumTransformSqlTests
         => DatumTransformSql.CachedTransformExpressionForRuntimeSrid(operand, toSrid)
             .Should().Be(DatumTransformSql.BuildTransformExpressionForRuntimeSrid(operand, toSrid));
 
+    [UnitTheory]
+    [InlineData(4326, 2264)]
+    [InlineData(4269, 4326)]
+    [InlineData(3857, 4326)]
+    [InlineData(2264, 2264)]
+    public void BuildFilterTransformExpression_GeographicMercatorOrSameTarget_IsThePlainTransform(int toSrid, int fromSrid)
+        => DatumTransformSql.BuildFilterTransformExpression("g", toSrid, selection: null, fromSrid)
+            .Should().Be(DatumTransformSql.BuildTransformExpression("g", toSrid, selection: null, fromSrid));
+
+    [UnitTheory]
+    [InlineData(4326, 2264)]
+    [InlineData(4269, 26904)]
+    [InlineData(3857, 2264)]
+    public void BuildFilterTransformExpression_ProjectedTarget_ClipsToTheAreaOfUseAndDensifies(int fromSrid, int toSrid)
+    {
+        var sql = DatumTransformSql.BuildFilterTransformExpression("g", toSrid, selection: null, fromSrid);
+
+        sql.Should().StartWith("ST_Transform((SELECT CASE WHEN a.box IS NULL THEN f.g ELSE ");
+        sql.Should().EndWith($", {toSrid})");
+        sql.Should().Contain("ST_ClipByBox2D(").And.Contain("ST_Segmentize(").And.Contain("postgis_srs(");
+        sql.Should().Contain($"WHERE r.srid = {toSrid} ");
+    }
+
     [UnitTest]
     public void BuildTransformExpression_NoSelection_EmitsTwoArgumentForm()
     {

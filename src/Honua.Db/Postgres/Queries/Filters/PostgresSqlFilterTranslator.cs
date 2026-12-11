@@ -355,9 +355,9 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                     var geometryExpression = $"ST_GeomFromWKB({wkbParam}, {sridParam})";
                     if (geometry.Srid != context.Wkid)
                     {
-                        // A geographic literal at latitude ±90 aborts ST_Transform into Web Mercator.
-                        // The shared helper clamps that band; other CRS pairs stay a bare transform.
-                        geometryExpression = DatumTransformSql.BuildTransformExpression(
+                        // The shared helper keeps the literal inside the storage CRS domain: it clamps
+                        // the Web Mercator polar band and clips to a projected CRS area of use.
+                        geometryExpression = DatumTransformSql.BuildFilterTransformExpression(
                             geometryExpression,
                             context.Wkid,
                             selection: null,

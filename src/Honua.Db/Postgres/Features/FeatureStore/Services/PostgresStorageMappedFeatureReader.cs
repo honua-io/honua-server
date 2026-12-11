@@ -1493,7 +1493,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var targetSrid = _storageSrid;
         return sourceSrid == targetSrid
             ? geometryExpression
-            : DatumTransformSql.BuildTransformExpression(geometryExpression, targetSrid, selection, sourceSrid);
+            : DatumTransformSql.BuildFilterTransformExpression(geometryExpression, targetSrid, selection, sourceSrid);
     }
 
     private string BuildDistancePredicate(
