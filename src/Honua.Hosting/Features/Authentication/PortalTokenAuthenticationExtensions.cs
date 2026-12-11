@@ -301,7 +301,6 @@ internal sealed class PortalTokenAuthenticationMiddleware(
             else if (!result.Succeeded && result.Failure is not null && IsGeoServicesPortalRequest(context))
             {
                 context.Items[PortalTokenAuthenticationExtensions.AuthenticationFailureKey] = true;
-                ApiKeyAuthenticationFailure.Clear(context);
             }
         }
 
