@@ -18,6 +18,7 @@ import urllib.request
 
 from compose_quickstart import ALL_SECRET_KEYS
 from package_quickstart import CONSOLE_WEB_IMAGE, CONSOLE_MAX_FILES, CONSOLE_MAX_BYTES, ROOT
+import quickstart_dev_vault
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs-validation"))
 from validate_public_install import public_blocks, publication_filename, publish_sample, wait_ready
@@ -305,6 +306,7 @@ def check_console_version(installation: Installation) -> list[str]:
 
 def exercise(installation: Installation, blocks: dict[str, str]) -> dict:
     original = (installation.directory / "quickstart.py").read_bytes()
+    quickstart_dev_vault.prepare(installation.directory)
     installation.run(["python3", "quickstart.py"])
     default_count = installation.health()
     wait_ready("http://localhost:18080")
