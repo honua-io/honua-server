@@ -730,7 +730,7 @@
         "status": "gap",
         "gapId": "licensed-entitlement-unrealized-locally",
         "mechanism": "external",
-        "notes": "Entitlement-bound access is realized only by the licensed release overlay (ArcGIS Pro, BI clients); the unlicensed local profile has no entitlement to present."
+        "notes": "Entitlement-bound access is realized only by the licensed release overlay (BI clients); the unlicensed local profile has no entitlement to present."
       }
     ]
   },
@@ -771,7 +771,7 @@
         "release"
       ],
       "licensed": true,
-      "description": "The licensed overlay for entitlement-bound clients (ArcGIS Pro/arcpy, Excel, Power BI, Tableau) running against the exact candidate.",
+      "description": "The licensed overlay for entitlement-bound clients (Excel, Power BI, Tableau) running against the exact candidate.",
       "overlayRules": [
         "Additive only: licensed lanes bind the same seeded identities and the same auth policy, plus an entitlement the unlicensed profile cannot present.",
         "Licensed evidence must be fresh for the release run and content-addressed to the same candidate image digest.",
