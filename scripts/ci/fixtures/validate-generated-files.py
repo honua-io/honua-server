@@ -195,7 +195,11 @@ class GeneratedFilesContracts(unittest.TestCase):
         publication = workflow.index('- name: Open or refresh')
         self.assertNotIn('secrets.', workflow[:publication])
         self.assertIn('GH_TOKEN: ${{ secrets.MERGE_TRAIN_TOKEN }}', workflow[publication:])
-        self.assertNotIn('GH_TOKEN: ${{ github.token }}', workflow)
+        self.assertNotIn('GH_TOKEN: ${{ github.token }}', workflow[publication:])
+        refresh = workflow.index('- name: Refresh the client compatibility matrix')
+        self.assertEqual(workflow.count('${{ github.token }}'), 1)
+        self.assertLess(refresh, workflow.index('${{ github.token }}'))
+        self.assertLess(workflow.index('${{ github.token }}'), workflow.index('- name: Regenerate repository projections'))
 
         script = (ROOT / 'scripts/ci/publish-generated-files.sh').read_text()
         executable_lines = [line for line in script.splitlines() if not line.strip().startswith('#')]
