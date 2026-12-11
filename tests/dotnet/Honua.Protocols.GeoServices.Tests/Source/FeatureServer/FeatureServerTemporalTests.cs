@@ -208,7 +208,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         {
             feature.TryGetProperty("attributes", out var attributes).Should().BeTrue();
 
-            // Esri f=json serializes esriFieldTypeDate attributes as epoch-millisecond
+            // GSR f=json serializes esriFieldTypeDate attributes as epoch-millisecond
             // integers (UTC), so date fields arrive as JSON numbers, not strings. Check
             // whether any numeric field, interpreted as epoch-ms, falls within our range.
             var startMs = startTimestamp;
@@ -397,7 +397,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task GeoServicesQuery_TimeRelation_OverlapsStartWithinEnd_IsAccepted()
     {
-        // esriTimeRelationOverlapsStartWithinEnd is one of the six standard Esri
+        // esriTimeRelationOverlapsStartWithinEnd is one of the six standard GSR
         // start/end-relative spellings; confirm it is accepted (not rejected with 400).
         var serviceId = WebAppFixture.TestServiceId;
         var layerId = WebAppFixture.TestLayerId;
@@ -418,7 +418,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task GeoServicesQuery_TimeFilterAlias_IsAcceptedAndEquivalentToTime()
     {
-        // The ArcGIS API for Python (arcgis 2.4.x) serializes query(time_filter=) to the
+        // The GSR API for Python (arcgis 2.4.x) serializes query(time_filter=) to the
         // "timeFilter" query parameter. It must be accepted as an alias of "time" rather
         // than rejected with HTTP 400 "Unknown query parameter: timeFilter".
         var serviceId = WebAppFixture.TestServiceId;
@@ -559,7 +559,7 @@ public sealed class FeatureServerTemporalTests : IClassFixture<WebAppFixture>
         expectedClosed.Should().NotBeEmpty();
         expectedClosed.Count.Should().BeLessThan(features.Count, "the extent must exclude at least one feature");
 
-        // The exact parameter set the ArcGIS API for Python sent, including its '+'-encoded space.
+        // The exact parameter set the GSR API for Python sent, including its '+'-encoded space.
         const string clientParameters =
             "where=1%3D1&outFields=%2A&returnGeometry=true&returnCountOnly=false&returnIdsOnly=false" +
             "&returnDistinctValues=false&returnExtentOnly=false&returnZ=false&returnM=false" +

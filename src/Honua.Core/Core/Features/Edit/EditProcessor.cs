@@ -435,7 +435,7 @@ public sealed class EditProcessor : IEditProcessor
 
             // A spatial layer does not universally require geometry: a nullable geometry
             // column legitimately accepts attribute-only ("null geometry") creates, which
-            // ArcGIS FeatureServer and the OGC/OData edit paths all support (see
+            // GSR FeatureServer and the OGC/OData edit paths all support (see
             // GeometryValidationTests.ApplyEdits_WithNullGeometry_SucceedsWhenAllowed).
             // A blanket "geometry required on a spatial layer" gate would reject those
             // valid attribute-only creates; NOT NULL geometry columns are enforced by the
@@ -736,7 +736,7 @@ public sealed class EditProcessor : IEditProcessor
             return true;
         }
 
-        // Conventional server-assigned integer object-id (Esri-style OID): auto-assigned on insert
+        // Conventional server-assigned integer object-id (GSR-style OID): auto-assigned on insert
         // even when a distinct public primary-id field carries the id.primary role.
         return field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
             && string.Equals(field.Name, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase);

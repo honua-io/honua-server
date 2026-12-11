@@ -3,7 +3,7 @@
 //
 // VectorTileServer resources surface for styles, sprites, and glyphs.
 // The GeoServices REST default-style document (root.json) is composed from the
-// canonical MapLibre style stored for each of the service's layers into a Mapbox GL v8 document
+// canonical MapLibre style stored for each of the service's layers into a GL style v8 document
 // whose vector source references this service's descriptor (url) and its
 // tile/{z}/{y}/{x}.pbf route (tiles) (VectorTileStyleComposer). The composed style references sprite/glyphs (pointed at the
 // scoped-minimal resources/sprites and resources/fonts routes below) ONLY when it has symbol
@@ -33,7 +33,7 @@ namespace Honua.Protocols.GeoServices.VectorTileServer;
 
 internal static partial class VectorTileServerEndpoints
 {
-    // The single vector source id emitted in the composed style. Esri vector tile styles
+    // The single vector source id emitted in the composed style. GSR vector tile styles
     // conventionally use "esri"; clients bind layers to this source.
     private const string StyleSourceId = "esri";
 
@@ -44,7 +44,7 @@ internal static partial class VectorTileServerEndpoints
             .WithDisplayName("Get Vector Tile Default Styles")
             .WithName("GetVectorTileDefaultStyles")
             .WithSummary("Get the default vector tile style document (root.json)")
-            .WithDescription("Returns the Mapbox GL v8 style JSON for the service, with the vector source referencing this service and its tile template.")
+            .WithDescription("Returns the GL style specification v8 JSON for the service, with the vector source referencing this service and its tile template.")
             .WithTags("VectorTileServer")
             .AllowAnonymous()
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument)
@@ -357,7 +357,7 @@ internal static partial class VectorTileServerEndpoints
         }
 
         var stylesheet = await projection
-            .GetStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
+            .GetStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
             .ConfigureAwait(false);
 
         return stylesheet?.Content;

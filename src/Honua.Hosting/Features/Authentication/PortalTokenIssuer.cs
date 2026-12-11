@@ -120,7 +120,7 @@ internal sealed partial class PortalTokenIssuer(
             return null;
         }
 
-        // ArcGIS federated-server exchanges may send only token and serverUrl.
+        // GSR federated-server exchanges may send only token and serverUrl.
         // In that case the new server token keeps the validated portal token's
         // binding; never infer a new binding from an unauthenticated request.
         var clientType = request.ClientType ?? presented.ClientType;
@@ -278,7 +278,7 @@ internal sealed partial class PortalTokenIssuer(
     {
         // 256 bits of entropy matches AdminAuthSessionStore. Hex output keeps the
         // value URL-safe so it can flow through the ?token= query parameter that
-        // ArcGIS clients use.
+        // GSR clients use.
         return Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
     }
 
@@ -302,7 +302,7 @@ internal sealed partial class PortalTokenIssuer(
         var trimmed = value.Trim();
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
-            // ArcGIS binds at the host level: keep scheme + host + port so a token
+            // GSR binds at the host level: keep scheme + host + port so a token
             // issued for https://app.example.com/foo continues to work for
             // https://app.example.com/bar without leaking through other origins.
             var builder = new UriBuilder(uri.Scheme, uri.Host)

@@ -189,7 +189,7 @@ public static class FeatureCatalog
         new("routing.solve", "Network Routing", Categories.Routing,
             HonuaEdition.Pro, "Solve multi-stop routes with the configured routing engine (MCP honua_solve_route and future gated surfaces)."),
 
-        // Identity — Community (ArcGIS Portal interop)
+        // Identity — Community (GSR Portal interop)
         new("identity.portal-token", "ArcGIS Portal Token Issuance", Categories.Identity,
             HonuaEdition.Community, "Expose POST/GET /sharing/rest/generateToken so Esri clients can authenticate against Honua-secured /rest/services."),
         new("identity.portal-sharing", "ArcGIS Portal Sharing Read Surface", Categories.Identity,
@@ -303,7 +303,7 @@ public static class FeatureCatalog
         new("printing.layout-templates", "Print Layout Templates", Categories.Printing,
             HonuaEdition.Pro, "Use full print layout templates beyond MAP_ONLY."),
 
-        // Editing — Pro (Esri GeoServices FeatureServer write surface only; open-protocol
+        // Editing — Pro (GSR GeoServices FeatureServer write surface only; open-protocol
         // editing via OGC API Features, WFS-T, OData, and gRPC is Community and ungated)
         new(FeatureServerEditsKey, "FeatureServer Editing", Categories.Editing,
             HonuaEdition.Pro, "Create, update, and delete features through the Esri GeoServices FeatureServer write surface — applyEdits, addFeatures, updateFeatures, deleteFeatures, and calculate."),

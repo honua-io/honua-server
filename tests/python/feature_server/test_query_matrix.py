@@ -104,7 +104,7 @@ class TestSpatialRelMatrix:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "geometry": json.dumps(point.to_esri_json()),
+                "geometry": json.dumps(point.to_gsr_json()),
                 "geometryType": "esriGeometryPoint",
                 "spatialRel": spatial_rel,
                 "distance": 1000,
@@ -129,7 +129,7 @@ class TestSpatialRelMatrix:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "geometry": json.dumps(point.to_esri_json()),
+                "geometry": json.dumps(point.to_gsr_json()),
                 "geometryType": "esriGeometryPoint",
                 "spatialRel": "withinDistance",
                 "f": "json",
@@ -160,7 +160,7 @@ class TestGeometryTypeMatrix:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "geometry": json.dumps(geom.to_esri_json()),
+                "geometry": json.dumps(geom.to_gsr_json()),
                 "geometryType": geometry_type,
                 "spatialRel": "esriSpatialRelIntersects",
                 "f": "json",
@@ -194,7 +194,7 @@ class TestNearestCount:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/query",
             params={
                 "where": "1=1",
-                "geometry": json.dumps(point.to_esri_json()),
+                "geometry": json.dumps(point.to_gsr_json()),
                 "geometryType": "esriGeometryPoint",
                 "nearestCount": 3,
                 "returnDistance": "true",

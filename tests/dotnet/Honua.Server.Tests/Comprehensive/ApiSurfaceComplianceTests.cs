@@ -191,7 +191,7 @@ public class ApiSurfaceComplianceTests : IAsyncLifetime
         {
             var response = await client.GetAsync(endpoint);
 
-            // GeoServices (/rest/services) error responses use the Esri contract:
+            // GeoServices (/rest/services) error responses use the GSR contract:
             // HTTP 200 + {"error":{"code":N}}. OGC API endpoints
             // keep RFC 7807 HTTP status semantics.
             if (endpoint.StartsWith("/rest/services", StringComparison.Ordinal) && (int)expectedStatus >= 400)

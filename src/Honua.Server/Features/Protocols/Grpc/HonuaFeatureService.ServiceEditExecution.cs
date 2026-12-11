@@ -145,7 +145,7 @@ internal sealed partial class HonuaFeatureService
 
     private Task<FeatureMutationOutboxScopeData?> ResolveServiceOutboxAsync(PreparedGrpcEdit edit)
         => _mutationEventService.ResolveOutboxScopeAsync(edit.Call.Context.GetHttpContext(),
-            edit.Call.Request.LayerId, HonuaTelemetry.Protocols.Grpc,
+            edit.Call.Layer.StorageLayerId, HonuaTelemetry.Protocols.Grpc,
             serviceId: edit.Call.Request.ServiceId, serviceProtocol: GrpcProtocolName,
             layerSrid: edit.Call.Layer.SpatialReference.ToSrid(),
             perOperationGeometryChanged: BuildPerOperationGeometryChanged(edit.Gate!.Without(edit.RequestBatch)),

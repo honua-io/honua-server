@@ -1,5 +1,5 @@
 /**
- * Test constants for Esri Feature Server tests.
+ * Test constants for GSR Feature Server tests.
  *
  * Defines spatial relationships, geometry types, distance units,
  * and other constants used in matrix testing.
@@ -11,7 +11,7 @@ import gsrFieldTypes from './gsr-field-types.json';
 // Spatial Relationships
 // =============================================================================
 
-/** Non-distance spatial relationships supported by Esri */
+/** Non-distance spatial relationships supported by GSR */
 export const NON_DISTANCE_SPATIAL_RELS = [
   'esriSpatialRelIntersects',
   'esriSpatialRelContains',
@@ -52,7 +52,7 @@ export const DISTANCE_UNITS = [
 // Geometry Types
 // =============================================================================
 
-/** Mapping of geometry method to Esri geometry type */
+/** Mapping of geometry method to GSR geometry type */
 export const GEOMETRY_TYPE_CASES = [
   { method: 'point', esriType: 'esriGeometryPoint' },
   { method: 'multipoint', esriType: 'esriGeometryMultipoint' },
@@ -92,10 +92,10 @@ export const ALL_GEOMETRY_METHODS = [
 export const VALID_GSR_FIELD_TYPES: readonly string[] = gsrFieldTypes.fieldTypes;
 
 // =============================================================================
-// Esri Geometry Types
+// GSR Geometry Types
 // =============================================================================
 
-/** Valid Esri geometry types for layer metadata */
+/** Valid GSR geometry types for layer metadata */
 export const VALID_ESRI_GEOMETRY_TYPES = [
   'esriGeometryPoint',
   'esriGeometryMultipoint',

@@ -9,7 +9,7 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Core.Tests.Features.Import;
 
-// Esri JSON feature sets must parse into features with their geometry and attributes rather than
+// GSR JSON feature sets must parse into features with their geometry and attributes rather than
 // being mis-read as GeoJSON.
 public sealed class GeoServicesJsonFormatReaderTests
 {
@@ -51,7 +51,7 @@ public sealed class GeoServicesJsonFormatReaderTests
 
     [Trait("Tier", "Fast")]
     [Theory]
-    // ArcGIS commonly emits a legacy Esri-only wkid with no latestWkid; these must map to the
+    // GSR commonly emits a legacy GSR-only wkid with no latestWkid; these must map to the
     // EPSG code (3857) rather than pass through verbatim and fail import SRID validation.
     [InlineData("{\"spatialReference\":{\"wkid\":102100},\"features\":[]}", 3857)]
     [InlineData("{\"spatialReference\":{\"wkid\":102113},\"features\":[]}", 3857)]
@@ -62,7 +62,7 @@ public sealed class GeoServicesJsonFormatReaderTests
     [InlineData("{\"spatialReference\":{\"wkid\":102100,\"latestWkid\":3857},\"features\":[]}", 3857)]
     // No spatial reference at all → undetected.
     [InlineData("{\"features\":[]}", null)]
-    public async Task TryDetectSridAsync_ResolvesEsriWkid(string json, int? expected)
+    public async Task TryDetectSridAsync_ResolvesGsrWkid(string json, int? expected)
     {
         await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
         var srid = await GeoServicesJsonFormatReader.TryDetectSridAsync(stream, CancellationToken.None);

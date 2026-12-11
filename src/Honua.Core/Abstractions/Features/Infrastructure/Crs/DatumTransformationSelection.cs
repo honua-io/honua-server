@@ -5,7 +5,7 @@ using System.Globalization;
 
 namespace Honua.Core.Features.Infrastructure.Crs;
 
-// The pipeline is chosen explicitly because PROJ's default ST_Transform does not match Esri's published geotransformation.
+// The pipeline is chosen explicitly because PROJ's default ST_Transform does not match the GSR published geotransformation.
 public sealed record DatumTransformationSelection
 {
     public int? Wkid { get; init; }

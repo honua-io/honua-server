@@ -21,7 +21,7 @@ internal static class GPServerTaskNames
     }
 
     internal static string Encode(string processId, string prefix)
-        // Both Esri Python clients generate function names from advertised names.
+        // Both GSR Python clients generate function names from advertised names.
         // Hex preserves punctuation and case distinctions without keyword or
         // snake-case collisions; human-readable labels come from process titles.
         => prefix + Convert.ToHexString(Encoding.UTF8.GetBytes(processId));

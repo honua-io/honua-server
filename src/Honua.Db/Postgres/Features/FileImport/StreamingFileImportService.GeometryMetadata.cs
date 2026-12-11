@@ -105,7 +105,7 @@ internal sealed partial class StreamingFileImportService
             }
         }
 
-        // Preserve Point's Esri representation for all-single-point inputs. Its
+        // Preserve Point's GSR representation for all-single-point inputs. Its
         // family constraint accepts MultiPoint edits without rejecting valid writes.
         // Existing typed tables retain their original catalog/storage contract.
         var type = preserveType ?? geometryType switch

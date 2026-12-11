@@ -175,7 +175,7 @@ internal static partial class GPServerEndpoints
             .WithDescription("Returns the value of a named output parameter from a completed job")
             .WithTags("GPServer");
 
-        // Cancel job (GET per Esri convention + POST for modern clients)
+        // Cancel job (GET per GSR convention + POST for modern clients)
         endpoints.MapGet($"{RouteBase}/{{taskName}}/jobs/{{jobId}}/cancel",
                 static (HttpContext context, CancellationToken ct) => HandleCancelJob(context, ct))
             .WithDisplayName("GPServer Cancel Job")
@@ -244,8 +244,8 @@ internal static partial class GPServerEndpoints
             ResultMapServerName = string.Empty,
             // ADDITIVE (#gpserver-esri-task-name-aliases): every task is still published
             // under its existing internal process ID (ESTABLISHED contract), and tasks
-            // with a documented Esri GP tool equivalent are ALSO published under that
-            // Esri-conventional name, so an unmodified ArcGIS client browsing the task
+            // with a documented GSR GP tool equivalent are ALSO published under that
+            // GSR-conventional name, so an unmodified GSR client browsing the task
             // list can find the tool it's looking for either way.
             // The NetworkAnalysisUtilities tasks (GetTravelModes, GetToolInfo) resolve on
             // every GP service by name but are deliberately NOT listed here: the
@@ -329,7 +329,7 @@ internal static partial class GPServerEndpoints
         {
             if (readSoapParameters is null && NAServerMetadata.IsUtilityTask(taskName))
             {
-                // The utility tasks are synchronous by contract (Esri publishes them as
+                // The utility tasks are synchronous by contract (GSR publishes them as
                 // esriExecutionTypeSynchronous); there is no job to enqueue.
                 return SetSpanErrorAndReturn(
                     StandardErrorHelpers.CreateBadRequest(
@@ -738,7 +738,7 @@ internal static partial class GPServerEndpoints
         return artifact.Label;
     }
 
-    // Esri clients treat a response with no error object as success, so a failed or cancelled synchronous job returns an error envelope rather than an empty result that only carries a failed jobStatus.
+    // GSR clients treat a response with no error object as success, so a failed or cancelled synchronous job returns an error envelope rather than an empty result that only carries a failed jobStatus.
     private static IResult BuildExecuteFailureResponse(HttpContext context, ExecutionJobRecord job, string esriStatus)
     {
         var cancelled = string.Equals(esriStatus, "esriJobCancelled", StringComparison.Ordinal);
@@ -857,7 +857,7 @@ internal static partial class GPServerEndpoints
         var logger = ResolveLogger(context);
 
         // A request to ".../jobs/" (trailing slash, empty {jobId}) is collapsed by
-        // ASP.NET routing onto this listing route. An Esri client addressing a
+        // ASP.NET routing onto this listing route. A GSR client addressing a
         // specific job with an empty/missing id must receive an error, not the full
         // job listing, so treat the trailing-slash form as a missing job id rather
         // than a listing request.
@@ -955,7 +955,7 @@ internal static partial class GPServerEndpoints
 
         var query = context.Request.Query;
 
-        // Esri clients use `num` for page size; accept `limit` as an alias.
+        // GSR clients use `num` for page size; accept `limit` as an alias.
         var rawLimit = query["num"].FirstOrDefault() ?? query["limit"].FirstOrDefault();
         if (!string.IsNullOrWhiteSpace(rawLimit))
         {
@@ -1939,9 +1939,9 @@ internal static partial class GPServerEndpoints
         return new GPTaskInfoResponse
         {
             // Echo back whichever name the caller addressed the task by (internal
-            // process ID or Esri alias) so a client that fetched the tasks list and is
+            // process ID or GSR alias) so a client that fetched the tasks list and is
             // now round-tripping task-info sees a consistent "name" for the entry it
-            // picked, matching how a real Esri GPServer task-info response's "name"
+            // picked, matching how a real GSR GPServer task-info response's "name"
             // mirrors the address used.
             Name = taskName,
             DisplayName = definition.Title,
@@ -1987,7 +1987,7 @@ internal static partial class GPServerEndpoints
             inputs[canonicalName] = value;
         }
 
-        // Additive ArcGIS-compatible input translation: rewrite esriGeometry JSON
+        // Additive GSR-compatible input translation: rewrite esriGeometry JSON
         // and FeatureSets into the process-declared WKB or FeatureCollection shape.
         // Collection parameters retain every feature and its attribute row.
         var collectionParameters = definition.Parameters

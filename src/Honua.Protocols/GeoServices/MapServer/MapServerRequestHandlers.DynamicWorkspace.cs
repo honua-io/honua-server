@@ -254,7 +254,7 @@ internal static partial class MapServerEndpoints
             var raw = ReadOptionalString(dataSource, "joinType");
             if (string.IsNullOrWhiteSpace(raw))
             {
-                // Esri defaults an unspecified joinType to a left outer join.
+                // GSR defaults an unspecified joinType to a left outer join.
                 return true;
             }
 
@@ -279,7 +279,7 @@ internal static partial class MapServerEndpoints
 
         private string ResolveJoinRightQualifier(JsonElement dataSource, int rightLayerId)
         {
-            // Esri qualifies joined attributes as "<rightTableName>.<field>". Prefer an explicit
+            // GSR qualifies joined attributes as "<rightTableName>.<field>". Prefer an explicit
             // dataSourceName on the right source's dataSource; otherwise fall back to the right
             // layer's published name so qualified attribute names remain stable and collision-free.
             if (dataSource.TryGetProperty("rightTableSource", out var rightSource) &&

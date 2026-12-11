@@ -56,7 +56,7 @@ public sealed class FeatureServerQueryGapsTests : IClassFixture<WebAppFixture>
         extent.Ymax.Should().BeApproximately(37.8, 0.01);
     }
 
-    // returnExceededLimitFeatures is accept-and-ignore: the ArcGIS Maps SDK for .NET
+    // returnExceededLimitFeatures is accept-and-ignore: the GSR client SDKs
     // always sends it (often serialized as false from a default DTO), and Honua already returns
     // the truncated page plus exceededTransferLimit=true. Both the default and an explicit false
     // must therefore return the same page; altering this re-breaks every .NET FeatureServer client.
@@ -230,7 +230,7 @@ public sealed class FeatureServerQueryGapsTests : IClassFixture<WebAppFixture>
             .Should().BeTrue("advancedQueryCapabilities should expose supportsReturningQueryExtent");
         supportsExtent.GetBoolean().Should().BeTrue();
 
-        // The ArcGIS Maps SDK for JavaScript reads supportsReturningQueryExtent from the
+        // The GSR client SDKs reads supportsReturningQueryExtent from the
         // layer object ROOT (p(layer, "supportsReturningQueryExtent", false)) when deciding
         // whether FeatureLayer.queryExtent() is permitted. It must be present at the top level
         // in addition to advancedQueryCapabilities, and stay consistent with it.
@@ -325,9 +325,9 @@ public sealed class FeatureServerQueryGapsTests : IClassFixture<WebAppFixture>
         content.Should().Contain("sqlFormat");
     }
 
-    // Gap 4: the Esri GeoServices query contract always returns exceededTransferLimit,
+    // Gap 4: the GSR GeoServices query contract always returns exceededTransferLimit,
     // including the false case. It was [JsonIgnore(WhenWritingDefault)], so a single-page
-    // (false) result omitted the field and the ArcGIS API for Python query paginator
+    // (false) result omitted the field and the GSR API for Python query paginator
     // dereferenced a missing value (fetched >= None -> TypeError). It must be present in
     // the raw JSON even when false.
     [IntegrationTest]
@@ -345,7 +345,7 @@ public sealed class FeatureServerQueryGapsTests : IClassFixture<WebAppFixture>
         var root = document.RootElement;
 
         // The seeded result fits in a single page, so exceededTransferLimit is false —
-        // but the field MUST still be present in the wire payload (Esri always returns it).
+        // but the field MUST still be present in the wire payload (GSR always returns it).
         root.TryGetProperty("exceededTransferLimit", out var exceeded)
             .Should().BeTrue("Esri's query contract always emits exceededTransferLimit, including the false case");
         exceeded.ValueKind.Should().Be(JsonValueKind.False);

@@ -15,7 +15,7 @@ public sealed class CapabilityCrosswalkDriftTests
     private static readonly string[] GeoServicesAssessHardLockInKeys = ["utility-network", "parcel-fabric", "lrs"];
 
     [ArchitectureTest]
-    public void EveryEsriAssessCrosswalkRow_ResolvesToACanonicalCapability()
+    public void EveryGsrAssessCrosswalkRow_ResolvesToACanonicalCapability()
     {
         var document = LoadCapabilityKeys();
         var canonicalKeys = CapabilityKeyCatalog.All.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
@@ -91,7 +91,7 @@ public sealed class CapabilityCrosswalkDriftTests
     }
 
     [ArchitectureTest]
-    public void EveryEsriAssessHardLockInKey_IsInTheNoGoAllowlist_NotTheMappedCrosswalk()
+    public void EveryGsrAssessHardLockInKey_IsInTheNoGoAllowlist_NotTheMappedCrosswalk()
     {
         var document = LoadCapabilityKeys();
         var noGoAllowlist = LoadNoGoAllowlist();

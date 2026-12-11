@@ -13,14 +13,14 @@ resources:
 ---
 # Terrain and elevation
 
-Honua serves registered raster/DEM datasets as Terrain-RGB PNG tiles for MapLibre/Mapbox `raster-dem` rendering, quantized-mesh terrain tiles for Cesium clients, and JSON elevation endpoints for numeric point, profile, and surface-analysis queries. These surfaces share the same raster catalog and mosaic pipeline.
+Honua serves registered raster/DEM datasets as Terrain-RGB PNG tiles for MapLibre `raster-dem` rendering, quantized-mesh terrain tiles for Cesium clients, and JSON elevation endpoints for numeric point, profile, and surface-analysis queries. These surfaces share the same raster catalog and mosaic pipeline.
 
 ## Base endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/terrain/{datasetId}/tile.json` | TileJSON 3.0 metadata with Honua terrain extensions. |
-| GET | `/terrain/{datasetId}/{z}/{x}/{y}.png` | 256x256 Terrain-RGB elevation tile (Mapbox encoding). |
+| GET | `/terrain/{datasetId}/{z}/{x}/{y}.png` | 256x256 Terrain-RGB elevation tile (standard Terrain-RGB encoding). |
 | GET | `/terrain/{datasetId}/layer.json` | Quantized-mesh metadata with geographic TMS availability and cross-format links. |
 | GET | `/terrain/{datasetId}/{z}/{x}/{y}.terrain` | Gzipped quantized-mesh-1.0 elevation tile. |
 | GET | `/elevation/{datasetId}/value` | Numeric elevation at one coordinate. |

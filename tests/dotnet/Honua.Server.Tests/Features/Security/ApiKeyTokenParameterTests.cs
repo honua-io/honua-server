@@ -333,7 +333,7 @@ public sealed class ApiKeyTokenParameterTests : IClassFixture<ApiKeyTokenParamet
         viaHeader.Headers.Add("X-API-Key", key);
         using var headerResponse = await client.SendAsync(viaHeader);
         var headerBody = await headerResponse.Content.ReadAsStringAsync();
-        // GeoServices answers a scope refusal with the Esri error envelope, code 403.
+        // GeoServices answers a scope refusal with the GSR error envelope, code 403.
         ReadErrorCode(headerBody).Should().Be(403, headerBody);
 
         using var response = await SendAsync(client, HttpMethod.Get, ProtectedQueryPath, CountParameters, key, transport);
@@ -624,7 +624,7 @@ public sealed class ApiKeyTokenParameterPrincipalTests
 
     [Fact]
     [Trait("Tier", "Fast")]
-    public async Task TokenPresentedBootstrapKey_ViaEsriAuthorizationHeader_YieldsTheXApiKeyPrincipal()
+    public async Task TokenPresentedBootstrapKey_ViaGsrAuthorizationHeader_YieldsTheXApiKeyPrincipal()
     {
         var dependencies = CreateDependencies(new InMemoryAdminApiKeyStore());
 

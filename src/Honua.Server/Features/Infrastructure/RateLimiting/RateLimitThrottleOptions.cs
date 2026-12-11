@@ -26,7 +26,7 @@ internal sealed class RateLimitThrottleOptions
 
     public int InvalidCredentialPerMinute { get; set; } = 1000;
 
-    // ArcGIS clients exchange a username and password (or an identity-provider token) for a portal token.
+    // GSR clients exchange a username and password (or an identity-provider token) for a portal token.
     public int PortalTokenPerMinute { get; set; } = 300;
 
     public int AiChatPerMinute { get; set; } = 30;

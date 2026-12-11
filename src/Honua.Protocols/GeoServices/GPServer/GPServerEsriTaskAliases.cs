@@ -5,7 +5,7 @@ using System.Collections.Frozen;
 
 namespace Honua.Protocols.GeoServices.GPServer;
 
-// An alias only renames a published Job process for discovery and does not adapt its parameter contract to the same-named Esri tool, and a real catalog process id always wins over an alias.
+// An alias only renames a published Job process for discovery and does not adapt its parameter contract to the same-named GSR tool, and a real catalog process id always wins over an alias.
 internal static class GPServerEsriTaskAliases
 {
     private static readonly FrozenDictionary<string, string> AliasByProcessId = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -14,7 +14,7 @@ internal static class GPServerEsriTaskAliases
         ["geometry.buffer"] = "Buffer",
         ["geometry.snap"] = "Snap",
 
-        // Layer-aware overlay (Esri Analysis toolbox parity ops)
+        // Layer-aware overlay (GSR Analysis toolbox parity ops)
         ["overlay.clip"] = "Clip",
         ["overlay.intersect"] = "Intersect",
         ["overlay.union"] = "Union",
@@ -75,7 +75,7 @@ internal static class GPServerEsriTaskAliases
         ["analytics.hotspot-managed"] = "HotSpots",
 
         // Data enrichment: the async batch enrichment job maps onto the
-        // Esri "Enrich Layer" analysis tool convention.
+        // GSR "Enrich Layer" analysis tool convention.
         ["enrichment.enrich"] = "EnrichLayer",
         ["routing.closest-facilities"] = "FindClosestFacilities",
         ["routing.od-cost-matrix"] = "GenerateOriginDestinationCostMatrix",

@@ -21,7 +21,7 @@ internal sealed record WktNode(string Keyword, IReadOnlyList<object> Arguments)
         double.TryParse(Text(index), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : null;
 }
 
-// Bounded recursive-descent reader for WKT1 (OGC and ESRI dialects). Returns null for anything it cannot read.
+// Bounded recursive-descent reader for WKT1 (OGC and GSR dialects). Returns null for anything it cannot read.
 internal static class WktTree
 {
     private const int MaxLength = 65_536;

@@ -489,7 +489,7 @@ public sealed class MigrationManifestTranslatorTests
         var manifest = MigrationManifestTranslator.Translate(inventory);
 
         var resource = manifest.TargetResources.Should().ContainSingle().Subject;
-        // Non-ArcGIS sources do not advertise stable layer identifiers, so identity is synthesized.
+        // Non-GSR sources do not advertise stable layer identifiers, so identity is synthesized.
         resource.Identity.Should().NotBeNull();
         resource.Identity!.SourceLayerId.Should().BeNull();
         resource.Identity.SourceServiceId.Should().BeNull();
@@ -740,7 +740,7 @@ public sealed class MigrationManifestTranslatorTests
     [Fact]
     public void Translate_WithGeoServicesRelationshipKeyFields_PropagatesOriginAndDestinationFields()
     {
-        // Simple ArcGIS relationships use the same keyField on both sides; the
+        // Simple GSR relationships use the same keyField on both sides; the
         // fidelity scanner records originKeyField and destinationKeyField metadata.
         // The translator surfaces them on the emitted
         // MigrationManifestRelationshipRecord so the apply pass can build

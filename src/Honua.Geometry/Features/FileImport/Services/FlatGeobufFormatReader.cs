@@ -150,7 +150,7 @@ internal static class FlatGeobufFormatReader
 
         // Per the FlatGeobuf spec, an omitted org implies EPSG.
         // Only trust the numeric code when the authority is absent or explicitly EPSG;
-        // non-EPSG authorities (e.g. ESRI:102100) use a different code space.
+        // non-EPSG authorities (e.g. GSR:102100) use a different code space.
         if (code > 0
             && (string.IsNullOrEmpty(org) || org.Equals("EPSG", StringComparison.OrdinalIgnoreCase)))
             return code;

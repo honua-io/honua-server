@@ -259,7 +259,7 @@ public sealed partial class GeometryServiceProjectTests : IClassFixture<WebAppFi
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/project")]
     public async Task Project_WithDatumTransformationWkid_AppliesSelectedPipeline()
     {
-        // WKID 108001 (NAD_1983_To_WGS_1984_1) is the Esri default for NAD83 (4269) ->
+        // WKID 108001 (NAD_1983_To_WGS_1984_1) is the GSR default for NAD83 (4269) ->
         // WGS84 (4326); its catalog pipeline is the exact-identity +proj=noop. Supplying
         // the WKID must be honored (200) and yield coordinates within datum tolerance.
         var body = """
@@ -453,7 +453,7 @@ public sealed partial class GeometryServiceProjectTests : IClassFixture<WebAppFi
     public async Task Project_ReverseTransformationDirection_MatchesPyprojIdentity()
     {
         // pyproj 3.7.2 Transformer.from_crs(4326, 4269, always_xy=True) returns
-        // (-100, 40). WKID 108001 is the corresponding Esri null transformation.
+        // (-100, 40). WKID 108001 is the corresponding GSR null transformation.
         var body = """
         {
             "geometries": {

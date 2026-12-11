@@ -644,7 +644,7 @@ internal static partial class PrintingToolsRequestHandlers
         return PrintFrameGeometry.GroundScaleDenominator(mapScale, renderExtent, srid);
     }
 
-    // The latest EPSG code is preferred over an Esri well-known id.
+    // The latest EPSG code is preferred over a GSR well-known id.
     internal static int ResolveExtentSrid(WebMapSpatialReference? spatialReference, WebMapSpatialReference? mapLevelSr = null)
     {
         var srid = spatialReference?.LatestWkid ?? spatialReference?.Wkid;

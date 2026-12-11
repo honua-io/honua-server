@@ -3624,7 +3624,7 @@ jobs:
         # while eng/gp-operation-matrix.v1.json still calls those rows
         # proven. Assert on the TRX outcomes, not the exit code.
         #
-        # Counts alone are too weak here: the Esri cases are in-process HTTP
+        # Counts alone are too weak here: the GSR cases are in-process HTTP
         # fixtures that would hold `passed` above zero on their own even if both
         # PostGIS-backed classes vanished. Require a passing receipt for every
         # test the matrix cites as proven evidence for these rows.

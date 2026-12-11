@@ -51,7 +51,7 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
         attributes.GetProperty("Total_Length").GetDouble().Should().BeGreaterThan(0);
         attributes.GetProperty("Total_TravelTime").GetDouble().Should().BeGreaterThan(0);
 
-        // Esri clients attach a direction set to the route whose Name equals its
+        // GSR clients attach a direction set to the route whose Name equals its
         // routeName; an unnamed set becomes a phantom second route result.
         var direction = root.GetProperty("directions").EnumerateArray().Should().ContainSingle().Subject;
         direction.GetProperty("routeId").GetInt32().Should().Be(1);
@@ -238,7 +238,7 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
                 "/rest/services/Routing/NAServer/ServiceArea/solveServiceArea",
                 payload);
 
-            // Capability gate fires before solving: standard Esri error, not a solved result.
+            // Capability gate fires before solving: standard GSR error, not a solved result.
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -271,7 +271,7 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
 
             var response = await fixture.Client.PostAsync("/rest/services/Routing/NAServer/Route/solve", payload);
 
-            // Capability gate fires before solving: standard Esri error, not a solved route.
+            // Capability gate fires before solving: standard GSR error, not a solved route.
             // GeoServices always returns HTTP 200; error code is in the JSON body.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -329,7 +329,7 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
     [Endpoint("POST /rest/services/{serviceId}/NAServer/Route/solve")]
     public async Task RouteSolve_StopsFeatureSetSpatialReference_ReachesProviderAsInputSrid()
     {
-        // An Esri client declares Web Mercator stops on the FeatureSet and sends no inSR. The
+        // A GSR client declares Web Mercator stops on the FeatureSet and sends no inSR. The
         // canonical request must carry EPSG:3857 with the ordinates untouched, not the WGS84 fallback.
         RouteSolveRequest? captured = null;
         var provider = new TestRoutingProvider(
@@ -646,7 +646,7 @@ public sealed class NAServerEndpointTests : IClassFixture<NAServerEndpointTestsF
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var feature = document.RootElement.GetProperty("routes").GetProperty("features")[0];
         feature.GetProperty("attributes").GetProperty("FacilityRank").GetInt32().Should().Be(1);
-        // Esri 1-based ids; the closer facility is index 0 -> FacilityID 1.
+        // GSR 1-based ids; the closer facility is index 0 -> FacilityID 1.
         feature.GetProperty("attributes").GetProperty("FacilityID").GetInt32().Should().Be(1);
         feature.GetProperty("attributes").GetProperty("Total_TravelTime").GetDouble().Should().BeGreaterThan(0);
         document.RootElement.GetProperty("directions").GetArrayLength().Should().BeGreaterThan(0);

@@ -166,7 +166,7 @@ internal static class NAServerResultMapping
         foreach (var route in result.Routes)
         {
             var paths = GeoJsonToEsri.ToPaths(route.RouteGeometryGeoJson);
-            // Esri identifiers are 1-based; canonical ids are 0-based.
+            // GSR identifiers are 1-based; canonical ids are 0-based.
             var routeName = $"Incident {route.IncidentId + 1} - Facility {route.FacilityId + 1}";
             features.Add(new NAServerCfRouteFeature
             {
@@ -260,7 +260,7 @@ internal static class NAServerResultMapping
                 Geometry = geometry,
                 Attributes = new NAServerOdLineAttributes
                 {
-                    // Esri identifiers are 1-based; canonical ids are 0-based.
+                    // GSR identifiers are 1-based; canonical ids are 0-based.
                     OriginId = line.OriginId + 1,
                     DestinationId = line.DestinationId + 1,
                     DestinationRank = line.DestinationRank,
@@ -590,7 +590,7 @@ internal static class NAServerResultMapping
             return [.. rings];
         }
 
-        // GeoJSON rings are reversed when their signed area disagrees with the Esri winding, which is clockwise for outer rings and the opposite of RFC 7946.
+        // GeoJSON rings are reversed when their signed area disagrees with the GSR winding, which is clockwise for outer rings and the opposite of RFC 7946.
         private static double[][][] ReadPolygonRings(JsonElement polygon)
         {
             if (polygon.ValueKind != JsonValueKind.Array)
@@ -602,8 +602,8 @@ internal static class NAServerResultMapping
             var ringIndex = 0;
             foreach (var ring in polygon.EnumerateArray())
             {
-                // First ring is the exterior (clockwise for Esri); the rest are
-                // holes (counter-clockwise for Esri).
+                // First ring is the exterior (clockwise for GSR); the rest are
+                // holes (counter-clockwise for GSR).
                 var wantClockwise = ringIndex == 0;
                 rings.Add(NormalizeRingWinding(ReadLine(ring), wantClockwise));
                 ringIndex++;

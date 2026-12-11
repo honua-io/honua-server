@@ -251,8 +251,8 @@ internal sealed partial class FeatureServerQueryExecutor
 
         writer.WriteEndArray();
 
-        // Always emit exceededTransferLimit (including false). Esri's GeoServices query
-        // contract always returns this field; omitting the false case made the ArcGIS API
+        // Always emit exceededTransferLimit (including false). the GSR GeoServices query
+        // contract always returns this field; omitting the false case made the GSR API
         // for Python paginator dereference a missing value (fetched >= None -> TypeError).
         writer.WriteBoolean("exceededTransferLimit", result.HasMoreResults);
 

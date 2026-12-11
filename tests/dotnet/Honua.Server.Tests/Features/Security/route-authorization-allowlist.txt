@@ -454,6 +454,7 @@ none ANY /geospatial.v1.ProcessService/{unimplementedMethod:grpcunimplemented}
 none ANY /geospatial.v1.SceneService/{unimplementedMethod:grpcunimplemented}
 none ANY /geospatial.v1.TileService/{unimplementedMethod:grpcunimplemented}
 none ANY /grpc.health.v1.Health/{unimplementedMethod:grpcunimplemented}
+none ANY /odata/{**path}
 none ANY /{unimplementedService}/{unimplementedMethod:grpcunimplemented}
 none DELETE /healthz/live
 none DELETE /healthz/metrics

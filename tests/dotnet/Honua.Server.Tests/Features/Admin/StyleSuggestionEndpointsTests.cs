@@ -124,7 +124,7 @@ public sealed class StyleSuggestionEndpointsTests : IAsyncLifetime
     public async Task SuggestStyle_SuggestedDocuments_HonorDualFormatContract()
     {
         // The suggestion must emit BOTH projections of the same style: a MapLibre
-        // version-8 document with at least one layer, and an Esri drawingInfo
+        // version-8 document with at least one layer, and a GSR drawingInfo
         // document with a renderer — the dual-format contract the console relies on.
         var client = _fixture.CreateAdminClient();
 
