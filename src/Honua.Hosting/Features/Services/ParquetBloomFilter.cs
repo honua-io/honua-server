@@ -97,7 +97,8 @@ internal static class ParquetBloomFilter
 
     private static async Task<List<byte[]>> BuildRowGroupFiltersAsync(Stream parquet, string columnName, CancellationToken cancellationToken)
     {
-        using var reader = await ParquetReader.CreateAsync(parquet, ArrowParquetTypes.Options, leaveStreamOpen: true, cancellationToken)
+        await using var readable = ParquetNetCompatibleFooter.WithoutGeospatialAnnotations(parquet);
+        using var reader = await ParquetReader.CreateAsync(readable, ArrowParquetTypes.Options, leaveStreamOpen: true, cancellationToken)
             .ConfigureAwait(false);
         var column = reader.Schema.Fields.OfType<Parquet.Schema.DataField>().FirstOrDefault(field => field.Name == columnName)
             ?? throw new InvalidDataException($"Parquet file has no flat column '{columnName}'.");
