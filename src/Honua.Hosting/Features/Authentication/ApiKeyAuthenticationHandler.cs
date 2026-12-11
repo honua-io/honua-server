@@ -30,7 +30,6 @@ internal sealed class ApiKeyAuthenticationHandler(
     private const string AdminAuthenticationNotConfigured = "Admin authentication not configured";
     private const string RequestNotPermittedMessage = "This API key is not permitted from this origin or network.";
     private const string SourceRefusedMessage = "Too many failed authentication attempts from this source";
-    private static readonly AuthenticateResult RepeatedApiKeyFailure = AuthenticateResult.Fail("Multiple API key values were supplied.");
     private static readonly object SourceRefusedRetryAfterKey = new();
     private static readonly Guid DevelopmentBypassActorId = new("00000000-0000-0000-0000-000000000001");
     internal static readonly Guid BootstrapAdminActorId = new("00000000-0000-0000-0000-000000000002");
@@ -52,17 +51,6 @@ internal sealed class ApiKeyAuthenticationHandler(
             return CreateSuccessfulAuthenticationResult(Scheme.Name, "dev-bypass", DevelopmentBypassActorId);
         }
 
-        var result = await AuthenticatePresentedKeyAsync().ConfigureAwait(false);
-        if (result.Failure is not null)
-        {
-            ApiKeyAuthenticationFailure.Mark(Context);
-        }
-
-        return result;
-    }
-
-    private async Task<AuthenticateResult> AuthenticatePresentedKeyAsync()
-    {
         var (providedApiKey, extractionFailure) = ReadPresentedApiKey();
         if (extractionFailure is not null)
         {
@@ -80,19 +68,13 @@ internal sealed class ApiKeyAuthenticationHandler(
             new ApiKeyPresentation(providedApiKey, Scheme.Name, ApiKeyRequestContext.From(Context)),
             _dependencies,
             Logger,
-            Context.RequestAborted).ConfigureAwait(false);
+            Context.RequestAborted);
         return ToAuthenticateResult(validation);
     }
 
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.
     private (string? ApiKey, AuthenticateResult? Failure) ReadPresentedApiKey()
     {
-        // Two key values leave no single credential to judge, and reading only one would let the other be ignored.
-        if (Request.Headers[ApiKeyHeader].Count > 1 || CountAuthorizationApiKeyValues() > 1)
-        {
-            return (null, RepeatedApiKeyFailure);
-        }
-
         var providedApiKey = GetApiKeyFromHeader() ?? GetApiKeyFromAuthorizationScheme();
         if (!string.IsNullOrEmpty(providedApiKey))
         {
@@ -120,18 +102,22 @@ internal sealed class ApiKeyAuthenticationHandler(
             case ApiKeyRejection.None:
                 return validation.Success!;
             case ApiKeyRejection.AdminPasswordNotConfigured:
-                // The challenge stays generic: naming the setup gap or a key's network restriction would tell an anonymous caller about the install or confirm a key exists.
                 AuthenticationLog.NoAdminPasswordConfigured(Logger, AdminPasswordEnvVar);
+                // Store the failure message for the challenge handler
+                Context.Items[AuthFailureMessageKey] = AdminAuthenticationNotConfigured;
                 return AuthenticateResult.Fail(AdminAuthenticationNotConfigured);
             case ApiKeyRejection.AdminPasswordUnavailable:
+                Context.Items[AuthFailureMessageKey] = AdminAuthenticationNotConfigured;
                 return AuthenticateResult.Fail(AdminAuthenticationNotConfigured);
             case ApiKeyRejection.CredentialStoreUnavailable:
+                Context.Items[AuthFailureMessageKey] = "credential store unavailable";
                 return AuthenticateResult.Fail("credential store unavailable");
             case ApiKeyRejection.SourceRefused:
                 Context.Items[SourceRefusedRetryAfterKey] = validation.RetryAfter;
                 return AuthenticateResult.Fail(SourceRefusedMessage);
             case ApiKeyRejection.RequestNotPermitted:
                 // Refusal already logged by ResolveStoredKey with the key id and restriction.
+                Context.Items[AuthFailureMessageKey] = RequestNotPermittedMessage;
                 return AuthenticateResult.Fail(RequestNotPermittedMessage);
             default:
                 AuthenticationLog.InvalidApiKeyProvided(Logger);
@@ -306,29 +292,14 @@ internal sealed class ApiKeyAuthenticationHandler(
         return providedApiKey;
     }
 
-    private int CountAuthorizationApiKeyValues()
-    {
-        var count = 0;
-        foreach (var value in Request.Headers[AuthorizationHeader])
-        {
-            if (value is not null && value.TrimStart().StartsWith(ApiKeySchemePrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                count++;
-            }
-        }
-
-        return count;
-    }
-
     // Clients that can set only the Authorization header (a Prometheus Operator ServiceMonitor)
     // send the key under the ApiKey scheme named in the challenge. It follows the same transport
     // rules as X-API-Key. A Bearer value is never read as a key.
     private string? GetApiKeyFromAuthorizationScheme()
     {
-        var authorization = Request.Headers[AuthorizationHeader]
-            .Select(static value => value?.TrimStart())
-            .FirstOrDefault(static value => value is not null && value.StartsWith(ApiKeySchemePrefix, StringComparison.OrdinalIgnoreCase));
-        if (authorization is null)
+        var authorization = Request.Headers[AuthorizationHeader].FirstOrDefault();
+        if (authorization is null ||
+            !authorization.StartsWith(ApiKeySchemePrefix, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
