@@ -274,40 +274,35 @@ jobs:
           } >> "${GITHUB_STEP_SUMMARY}"
 
   # Tells the dev stack updater a new dev image exists, so the stack follows within minutes instead of
-  # waiting for the updater's own schedule. The receiving repository and event type are repository
-  # variables (DEV_IMAGE_DISPATCH_REPOSITORY, DEV_IMAGE_DISPATCH_EVENT); with either unset this job is
-  # skipped. The repository name is masked before any step can print it.
+  # waiting for the updater's own schedule. The event type is the repository variable
+  # DEV_IMAGE_DISPATCH_EVENT; the receiving repository is the secret DEV_IMAGE_DISPATCH_REPOSITORY, so
+  # every log line masks it. With either unset nothing is sent.
   notify:
     name: Notify the dev stack updater
     needs: [resolve, manifest]
-    if: >-
-      needs.resolve.outputs.published == 'false'
-      && vars.DEV_IMAGE_DISPATCH_REPOSITORY != ''
-      && vars.DEV_IMAGE_DISPATCH_EVENT != ''
+    if: needs.resolve.outputs.published == 'false' && vars.DEV_IMAGE_DISPATCH_EVENT != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
+    env:
+      TARGET: ${{ secrets.DEV_IMAGE_DISPATCH_REPOSITORY }}
     steps:
-      - name: Mask the receiving repository
-        env:
-          TARGET: ${{ vars.DEV_IMAGE_DISPATCH_REPOSITORY }}
-        run: echo "::add-mask::${TARGET}"
-
       - name: Mint the bot GitHub App token for the receiving repository
         id: token
+        if: env.TARGET != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.BOT_APP_ID }}
           private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ vars.DEV_IMAGE_DISPATCH_REPOSITORY }}
+          repositories: ${{ env.TARGET }}
           # contents: POST /repos/{owner}/{repo}/dispatches.
           permission-contents: write
 
       - name: Send the dev image dispatch
+        if: env.TARGET != ''
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          TARGET: ${{ vars.DEV_IMAGE_DISPATCH_REPOSITORY }}
           EVENT: ${{ vars.DEV_IMAGE_DISPATCH_EVENT }}
           SHA: ${{ needs.resolve.outputs.sha }}
           TAG: ${{ needs.resolve.outputs.tag_key }}
