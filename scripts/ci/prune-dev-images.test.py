@@ -113,6 +113,22 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('startswith("CI affected ")', find["run"])
         self.assertIn("status=success", find["run"])
 
+    def test_a_published_dev_image_notifies_the_updater_named_only_by_variables(self):
+        notify = self.jobs["notify"]
+        self.assertEqual(notify["needs"], ["resolve", "manifest"])
+        for clause in ("needs.resolve.outputs.published == 'false'",
+                       "vars.DEV_IMAGE_DISPATCH_REPOSITORY != ''",
+                       "vars.DEV_IMAGE_DISPATCH_EVENT != ''"):
+            self.assertIn(clause, notify["if"])
+        self.assertEqual(notify["permissions"], {})
+        mask, token, send = notify["steps"]
+        self.assertIn("::add-mask::", mask["run"])
+        self.assertTrue(token["uses"].startswith("actions/create-github-app-token@"))
+        self.assertEqual(token["with"]["repositories"], "${{ vars.DEV_IMAGE_DISPATCH_REPOSITORY }}")
+        self.assertEqual(token["with"]["permission-contents"], "write")
+        self.assertEqual(send["env"]["GH_TOKEN"], "${{ steps.token.outputs.token }}")
+        self.assertIn("/dispatches", send["run"])
+
     def test_prune_keeps_seven_days(self):
         self.assertEqual(MODULE.RETENTION, dt.timedelta(days=7))
         prune = self.jobs["prune"]
