@@ -10,7 +10,6 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Tiles.PMTiles;
 using Microsoft.Extensions.Logging;
 using NetTopologySuite.Geometries;
-using ParquetSharp.Arrow;
 
 namespace Honua.Infrastructure.Services;
 
@@ -26,26 +25,21 @@ public static partial class GeoParquetFeatureWriter
     private sealed class ArrowEncode
     {
         public required Schema Schema { get; init; }
-        public required Action<FileWriter>? WriteBatches { get; init; }
+        public required Func<ArrowParquetFileWriter, Task>? WriteBatches { get; init; }
         public required BoundedParquetStream Stream { get; init; }
         public GeoParquetLimits? Limits { get; init; }
         public NativeGeometryStatistics? Statistics { get; init; }
     }
 
     // A response batch is its own row group; artifact batches share groups sized by RowsPerRowGroup.
-    private sealed class ParquetBatchWriter(FileWriter writer, GeoParquetLimits limits, NativeGeometryStatistics? statistics)
+    private sealed class ParquetBatchWriter(ArrowParquetFileWriter writer, GeoParquetLimits limits, NativeGeometryStatistics? statistics)
     {
-        public void Write(RecordBatch batch)
+        public Task WriteAsync(RecordBatch batch, CancellationToken cancellationToken)
         {
             statistics?.Add(batch);
-            if (limits.RowsPerRowGroup is null)
-            {
-                writer.WriteRecordBatch(batch, limits.MaxRowsPerBatch);
-            }
-            else
-            {
-                writer.WriteBufferedRecordBatch(batch);
-            }
+            return limits.RowsPerRowGroup is null
+                ? writer.WriteRecordBatchAsync(batch, limits.MaxRowsPerBatch, cancellationToken)
+                : writer.WriteBufferedRecordBatchAsync(batch, cancellationToken);
         }
     }
 
@@ -67,20 +61,19 @@ public static partial class GeoParquetFeatureWriter
 
     private readonly record struct Axis(double Min, double Max, int Cells);
 
-    private static BoundedParquetStream WriteEncoded(ArrowEncode encode)
+    private static async Task<BoundedParquetStream> WriteEncodedAsync(ArrowEncode encode, CancellationToken cancellationToken)
     {
         var stream = encode.Stream;
         try
         {
-            EncodeArrowParquet(encode);
+            await EncodeArrowParquetAsync(encode, cancellationToken).ConfigureAwait(false);
             WriteNativeGeometryColumn(stream, encode.Schema, encode.Statistics);
             stream.Position = 0;
             return stream;
         }
         catch (Exception) when (stream.LimitExceeded)
         {
-            // The native callback can wrap a managed Stream exception. Keep the shared
-            // budget contract even when the refusal occurs while writing the footer.
+            // Keep the shared budget contract even when the refusal occurs while writing the footer.
             stream.Dispose();
             throw encode.Limits is { } limits
                 ? new GeoParquetLimitExceededException(OutputLimitBreach(limits))
@@ -91,11 +84,6 @@ public static partial class GeoParquetFeatureWriter
             stream.Dispose();
             throw new ServiceUnavailableException(ScratchFullClientMessage, ScratchFullRetryAfterSeconds);
         }
-        catch (Exception ex) when (ParquetRuntimeUnavailableException.IsNativeLoadFailure(ex))
-        {
-            stream.Dispose();
-            throw new ParquetRuntimeUnavailableException(ex);
-        }
         catch
         {
             stream.Dispose();
@@ -103,33 +91,23 @@ public static partial class GeoParquetFeatureWriter
         }
     }
 
-    private static void EncodeArrowParquet(ArrowEncode encode)
+    private static async Task EncodeArrowParquetAsync(ArrowEncode encode, CancellationToken cancellationToken)
     {
-        // Construct and dispose the builder itself explicitly (rather than chaining off
-        // the fluent StoreSchema() return value) so the builder instance is always
-        // disposed even if StoreSchema() were ever changed to return a different object.
-        using var arrowWriterPropertiesBuilder = new ArrowWriterPropertiesBuilder();
-        arrowWriterPropertiesBuilder.StoreSchema();
-        using var arrowWriterProperties = arrowWriterPropertiesBuilder.Build();
-        using var writerPropertiesBuilder = new ParquetSharp.WriterPropertiesBuilder();
-        var limits = encode.Limits;
-        if (limits?.RowsPerRowGroup is int rowsPerRowGroup)
+        await using var writer = await ArrowParquetFileWriter.CreateAsync(encode.Stream, encode.Schema, WriteOptions(encode.Limits),
+            cancellationToken).ConfigureAwait(false);
+        if (encode.WriteBatches is { } writeBatches)
         {
-            writerPropertiesBuilder.MaxRowGroupLength(rowsPerRowGroup);
+            await writeBatches(writer).ConfigureAwait(false);
         }
 
-        if (limits?.CompressWithZstd == true)
-        {
-            writerPropertiesBuilder.Compression(ParquetSharp.Compression.Zstd);
-        }
-
-        using var writerProperties = limits is null || (limits.RowsPerRowGroup is null && !limits.CompressWithZstd)
-            ? null
-            : writerPropertiesBuilder.Build();
-        using var writer = new FileWriter(encode.Stream, encode.Schema, writerProperties, arrowWriterProperties, true);
-        encode.WriteBatches?.Invoke(writer);
-        writer.Close();
+        await writer.CloseAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private static ArrowParquetWriteOptions WriteOptions(GeoParquetLimits? limits) => new()
+    {
+        RowsPerRowGroup = limits?.RowsPerRowGroup,
+        CompressWithZstd = limits?.CompressWithZstd == true,
+    };
 
     private static Schema DocumentedSchema(Schema schema, ArtifactNotes notes)
     {

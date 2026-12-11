@@ -20,7 +20,6 @@ using NetTopologySuite;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Geometries.Implementation;
 using NetTopologySuite.IO;
-using ParquetSharp.Arrow;
 
 namespace Honua.Infrastructure.Services;
 
@@ -59,7 +58,7 @@ public static partial class GeoParquetFeatureWriter
     [ThreadStatic]
     private static WKBWriter? _wkbWriter3D;
 
-    public static (ReadOnlyMemory<byte> response, string contentType) FormatAsGeoParquet(
+    public static async Task<(ReadOnlyMemory<byte> response, string contentType)> FormatAsGeoParquetAsync(
         QueryResult<Feature> result,
         MetadataV2Object resource,
         string objectIdFieldName,
@@ -71,9 +70,10 @@ public static partial class GeoParquetFeatureWriter
         string[]? outFields = null,
         ILogger? logger = null,
         GeoParquetLimits? encodingLimits = null,
-        IReadOnlyDictionary<string, string>? fileMetadata = null)
+        IReadOnlyDictionary<string, string>? fileMetadata = null,
+        CancellationToken cancellationToken = default)
     {
-        var (payload, contentType) = FormatAsGeoParquetStream(result, resource, new GeoParquetStreamEncodingOptions
+        var (payload, contentType) = await FormatAsGeoParquetStreamAsync(result, resource, new GeoParquetStreamEncodingOptions
         {
             ObjectIdFieldName = objectIdFieldName,
             ReturnGeometry = returnGeometry,
@@ -85,19 +85,20 @@ public static partial class GeoParquetFeatureWriter
             Logger = logger,
             EncodingLimits = encodingLimits,
             FileMetadata = fileMetadata
-        });
-        using (payload)
+        }, cancellationToken).ConfigureAwait(false);
+        await using (payload.ConfigureAwait(false))
         using (var copy = new MemoryStream())
         {
-            payload.CopyTo(copy);
+            await payload.CopyToAsync(copy, cancellationToken).ConfigureAwait(false);
             return (copy.ToArray(), contentType);
         }
     }
 
-    public static (Stream response, string contentType) FormatAsGeoParquetStream(
+    public static async Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
         QueryResult<Feature> result,
         MetadataV2Object resource,
-        GeoParquetStreamEncodingOptions options)
+        GeoParquetStreamEncodingOptions options,
+        CancellationToken cancellationToken = default)
     {
         var objectIdFieldName = options.ObjectIdFieldName;
         var returnGeometry = options.ReturnGeometry;
@@ -139,7 +140,7 @@ public static partial class GeoParquetFeatureWriter
         }
         if (features.Length == 0)
         {
-            return CreateEmptyGeoParquet(resource, options, encodingLimits);
+            return await CreateEmptyGeoParquetAsync(resource, options, encodingLimits, cancellationToken).ConfigureAwait(false);
         }
 
         var runtimeFields = DetectRuntimeFields(features, resource);
@@ -185,7 +186,7 @@ public static partial class GeoParquetFeatureWriter
             RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
         });
 
-        return (WriteArrowParquet(schema, writer =>
+        return (await WriteArrowParquetAsync(schema, async writer =>
         {
             foreach (var (offset, count) in batches)
             {
@@ -206,19 +207,13 @@ public static partial class GeoParquetFeatureWriter
                 var arrays = BuildArrays(batchFeatures, schema, returnGeometry, geometryArray,
                     bboxArray, resolvedObjectIdFieldName, fieldsToInclude, geometryColumnName, bboxColumnName, logger);
                 using var recordBatch = new RecordBatch(schema, arrays, count);
-                writer.Write(recordBatch);
+                await writer.WriteAsync(recordBatch, cancellationToken).ConfigureAwait(false);
             }
-        }, encodingLimits), ContentType);
+        }, encodingLimits, cancellationToken).ConfigureAwait(false), ContentType);
     }
 
-    // Single chokepoint for the native ParquetSharp Arrow encoder. The ParquetSharp NuGet
-    // package ships a glibc native binary (ParquetSharpNative) that also requires native
-    // dependencies such as libatomic.so.1. If those are unavailable, the first construction
-    // of ArrowWriterPropertiesBuilder / FileWriter raises DllNotFoundException (possibly
-    // wrapped in TypeInitializationException).
-    // Translate that into a typed ParquetRuntimeUnavailableException so protocol adapters can
-    // return a clean 501 capability response instead of an unhandled 500.
-    private static BoundedParquetStream WriteArrowParquet(Schema schema, Action<ParquetBatchWriter>? writeBatches, GeoParquetLimits limits)
+    private static Task<BoundedParquetStream> WriteArrowParquetAsync(
+        Schema schema, Func<ParquetBatchWriter, Task>? writeBatches, GeoParquetLimits limits, CancellationToken cancellationToken)
     {
         var statistics = NativeGeometryStatistics.For(schema, limits);
         BoundedParquetStream stream;
@@ -231,20 +226,21 @@ public static partial class GeoParquetFeatureWriter
             throw new ServiceUnavailableException(ScratchFullClientMessage, ScratchFullRetryAfterSeconds);
         }
 
-        return WriteEncoded(new ArrowEncode
+        return WriteEncodedAsync(new ArrowEncode
         {
             Schema = schema,
             WriteBatches = writeBatches is null ? null : writer => writeBatches(new ParquetBatchWriter(writer, limits, statistics)),
             Stream = stream,
             Limits = limits,
             Statistics = statistics,
-        });
+        }, cancellationToken);
     }
 
     // Encodes into a caller-supplied spool. A refused budget becomes 413, a full scratch
     // volume becomes a retryable 503, and the spool is disposed on every failure.
-    internal static BoundedParquetStream WriteArrowParquet(Schema schema, Action<FileWriter>? writeBatches, BoundedParquetStream stream)
-        => WriteEncoded(new ArrowEncode { Schema = schema, WriteBatches = writeBatches, Stream = stream });
+    internal static Task<BoundedParquetStream> WriteArrowParquetAsync(
+        Schema schema, Func<ArrowParquetFileWriter, Task>? writeBatches, BoundedParquetStream stream, CancellationToken cancellationToken)
+        => WriteEncodedAsync(new ArrowEncode { Schema = schema, WriteBatches = writeBatches, Stream = stream }, cancellationToken);
 
     public static List<MetadataV2Field> ResolveSelectedFields(
         MetadataV2Object resource,
@@ -283,24 +279,25 @@ public static partial class GeoParquetFeatureWriter
         return selectedFields;
     }
 
-    private static (Stream response, string contentType) CreateEmptyGeoParquet(
+    private static async Task<(Stream response, string contentType)> CreateEmptyGeoParquetAsync(
         MetadataV2Object resource,
         GeoParquetStreamEncodingOptions options,
-        GeoParquetLimits encodingLimits)
+        GeoParquetLimits encodingLimits,
+        CancellationToken cancellationToken)
     {
         var (schema, _, _, _, _) = BuildSchema(
             resource, options.ObjectIdFieldName, options.ReturnGeometry, options.OutFields, options.OutputSrid, options.Version,
             isEmpty: true);
 
         var includeGeometry = options.ReturnGeometry && resource.HasGeometry();
-        return (WriteArrowParquet(
+        return (await WriteArrowParquetAsync(
             DocumentedSchema(schema, new ArtifactNotes
             {
                 FileMetadata = options.FileMetadata,
                 Limits = encodingLimits,
                 RowOrder = encodingLimits.OrderByBboxHilbert && includeGeometry ? HilbertBboxCenterOrder : SourceOrder,
             }),
-            writeBatches: null, encodingLimits), ContentType);
+            writeBatches: null, encodingLimits, cancellationToken).ConfigureAwait(false), ContentType);
     }
 
     private static Schema WithTextObjectId(Schema schema, string objectIdFieldName)

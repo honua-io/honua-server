@@ -54,7 +54,7 @@ public sealed class ODataGeoParquetExportTests
             wkb,
             new Dictionary<string, object?> { [FieldNames.ObjectId] = 1L }.ToImmutableDictionary());
 
-        var (payload, _) = ODataGeoParquetExport.FormatPage(
+        var (payload, _) = await ODataGeoParquetExport.FormatPageAsync(
             QueryResult<Feature>.Create(1, [feature]),
             resource,
             new GeometryLimits());

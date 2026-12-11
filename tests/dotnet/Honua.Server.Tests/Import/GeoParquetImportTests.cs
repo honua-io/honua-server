@@ -432,7 +432,7 @@ public sealed partial class GeoParquetImportTests : IAsyncLifetime
         var features = Enumerable.Range(1, rowCount).Select(id => Feature.Create(id,
             writer.Write(new Point(-120 + id * 0.001, 35 + id * 0.0001)),
             ImmutableDictionary<string, object?>.Empty.Add("name", $"export-{id}"))).ToImmutableArray();
-        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquet(
+        var (payload, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetAsync(
             QueryResult<Feature>.Create(rowCount, features), resource, "objectid", true, 4326,
             false, false, new GeometryLimits());
         using var content = CreateUploadContent(payload.ToArray(), "query-export.parquet", "geoparquet_query_roundtrip");

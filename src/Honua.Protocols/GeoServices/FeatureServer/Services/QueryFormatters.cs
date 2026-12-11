@@ -86,8 +86,8 @@ internal sealed class QueryFormatter
                 FormatAsGeoJson(result, resource, returnGeometry, returnZ, returnM, effectiveLimits, outFields)),
             "json" => ValueTask.FromResult<(object response, string contentType)>(
                 FormatAsGeoServicesJson(result, resource, returnGeometry, outputSrid, returnZ, returnM, effectiveLimits, outFields, suppressObjectId, returnCentroid, requestedOutputSrid)),
-            "parquet" => ValueTask.FromResult<(object response, string contentType)>(
-                FormatParquet(result, resource, returnGeometry, outputSrid, returnZ, returnM, effectiveLimits, outFields)),
+            "parquet" => new ValueTask<(object response, string contentType)>(
+                FormatParquetAsync(result, resource, returnGeometry, outputSrid, returnZ, returnM, effectiveLimits, outFields)),
             "arrow" => new ValueTask<(object response, string contentType)>(
                 FormatArrowAsync(
                     result,
@@ -109,7 +109,7 @@ internal sealed class QueryFormatter
         };
     }
 
-    private (object response, string contentType) FormatParquet(
+    private async Task<(object response, string contentType)> FormatParquetAsync(
         QueryResult<Feature> result,
         MetadataV2Object resource,
         bool returnGeometry,
@@ -119,7 +119,7 @@ internal sealed class QueryFormatter
         GeometryLimits effectiveLimits,
         string[]? outFields)
     {
-        var (response, contentType) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(result, resource, new GeoParquetStreamEncodingOptions
+        var (response, contentType) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(result, resource, new GeoParquetStreamEncodingOptions
         {
             ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
             ReturnGeometry = returnGeometry,
@@ -130,7 +130,7 @@ internal sealed class QueryFormatter
             OutFields = outFields,
             Logger = _logger,
             EncodingLimits = _geoParquetLimits
-        });
+        }).ConfigureAwait(false);
 
         return (Results.Stream(response, contentType), contentType);
     }

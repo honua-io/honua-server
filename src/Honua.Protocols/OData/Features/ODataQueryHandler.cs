@@ -611,7 +611,7 @@ internal sealed partial class ODataQueryHandler(
             if (ODataUtilityService.IsParquetFormat(format))
             {
                 HonuaTelemetry.SetSuccess(featureActivity, queryResult.Items.Length);
-                return WriteGeoParquetResult(context, resource, queryResult, select);
+                return await WriteGeoParquetResultAsync(context, resource, queryResult, select).ConfigureAwait(false);
             }
 
             // Process $expand for related entities
@@ -890,7 +890,7 @@ internal sealed partial class ODataQueryHandler(
             contentType: ODataUtilityService.GetODataContentType(context.Request, format));
     }
 
-    private IResult WriteGeoParquetResult(
+    private async Task<IResult> WriteGeoParquetResultAsync(
         HttpContext context,
         MetadataV2Object resource,
         QueryResult<Feature> queryResult,
@@ -903,13 +903,13 @@ internal sealed partial class ODataQueryHandler(
 
         try
         {
-            var (payload, contentType) = ODataGeoParquetExport.FormatPageStream(queryResult, resource, new ODataGeoParquetStreamOptions
+            var (payload, contentType) = await ODataGeoParquetExport.FormatPageStreamAsync(queryResult, resource, new ODataGeoParquetStreamOptions
             {
                 GeometryLimits = geometryLimits,
                 OutFields = outFields,
                 Logger = _logger,
                 EncodingLimits = (limitsOptions?.Value?.GeoParquet ?? new GeoParquetLimits()).ForQuery()
-            });
+            }, context.RequestAborted).ConfigureAwait(false);
 
             ODataUtilityService.SetODataHeaders(context);
             return Results.Stream(payload, contentType);
@@ -917,17 +917,6 @@ internal sealed partial class ODataQueryHandler(
         catch (GeoParquetLimitExceededException)
         {
             return StandardErrorHelpers.CreatePayloadTooLarge(context, GeoParquetLimitExceededException.ClientMessage);
-        }
-        catch (ParquetRuntimeUnavailableException)
-        {
-            // $format=parquet requested on a runtime image that cannot load the native
-            // ParquetSharp Arrow encoder (glibc-only; absent on Alpine/musl). Return a
-            // clean 501 capability response instead of an unhandled 500.
-            return ODataUtilityService.CreateODataError(
-                context,
-                "NotImplemented",
-                ParquetRuntimeUnavailableException.CapabilityMessage,
-                StatusCodes.Status501NotImplemented);
         }
         catch (ServiceUnavailableException ex)
         {

@@ -127,7 +127,7 @@ public sealed partial class FeatureServerQueryExecutorTests
             },
             CancellationToken.None);
 
-        var (expectedBytes, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
+        var (expectedBytes, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
             QueryResult<Feature>.Create(items.Length, items),
             metadata.Resource,
             returnGeometry: false,

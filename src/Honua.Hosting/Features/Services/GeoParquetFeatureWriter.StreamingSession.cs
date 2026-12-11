@@ -8,7 +8,6 @@ using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using ParquetSharp.Arrow;
 
 namespace Honua.Infrastructure.Services;
 
@@ -32,11 +31,9 @@ public static partial class GeoParquetFeatureWriter
         private string _bboxColumnName = BboxColumnName;
         private bool _schemaIncludesBbox;
         private BoundedParquetStream? _stream;
-        private FileWriter? _writer;
+        private ArrowParquetFileWriter? _writer;
         private ParquetBatchWriter? _batchWriter;
         private NativeGeometryStatistics? _statistics;
-        private ArrowWriterProperties? _arrowProperties;
-        private ParquetSharp.WriterProperties? _writerProperties;
 
         public async Task WriteAllAsync(IAsyncEnumerable<Feature> features, CancellationToken cancellationToken)
         {
@@ -79,20 +76,21 @@ public static partial class GeoParquetFeatureWriter
             }
         }
 
-        public Stream Complete()
+        public async Task<Stream> CompleteAsync(CancellationToken cancellationToken)
         {
             if (!_hasWrittenRows && encoding.Scratch is null)
             {
-                DisposeWriterOnly();
-                var (emptyStream, _) = CreateEmptyGeoParquet(encoding.Resource, encoding.Options, encoding.Limits);
+                await DisposeWriterOnlyAsync().ConfigureAwait(false);
+                var (emptyStream, _) = await CreateEmptyGeoParquetAsync(encoding.Resource, encoding.Options, encoding.Limits, cancellationToken)
+                    .ConfigureAwait(false);
                 return emptyStream;
             }
 
             if (!_hasWrittenRows)
             {
-                OpenWriterForCurrentSchema();
+                await OpenWriterForCurrentSchemaAsync(cancellationToken).ConfigureAwait(false);
             }
-            CloseWriter();
+            await CloseWriterAsync(cancellationToken).ConfigureAwait(false);
             WriteNativeGeometryColumn(_stream!, _schema!, _statistics);
             _stream!.Position = 0;
             var finished = _stream;
@@ -100,7 +98,7 @@ public static partial class GeoParquetFeatureWriter
             return finished;
         }
 
-        public Exception AbortAndTranslate(Exception ex)
+        public async Task<Exception> AbortAndTranslateAsync(Exception ex)
         {
             // A refusal can surface after the spool that raised it was swapped out; an unattributed
             // refusal that the scratch budget did not raise came from the output cap.
@@ -110,7 +108,7 @@ public static partial class GeoParquetFeatureWriter
             var storageFull = _stream?.StorageFull == true || IsStorageFull(ex);
             try
             {
-                DisposeAll();
+                await DisposeAllAsync().ConfigureAwait(false);
             }
             catch (Exception cleanupError) when (limitExceeded || storageFull || IsStorageFull(cleanupError))
             {
@@ -129,11 +127,6 @@ public static partial class GeoParquetFeatureWriter
                 return new ServiceUnavailableException(ScratchFullClientMessage, ScratchFullRetryAfterSeconds);
             }
 
-            if (ParquetRuntimeUnavailableException.IsNativeLoadFailure(ex))
-            {
-                return new ParquetRuntimeUnavailableException(ex);
-            }
-
             return ex;
         }
 
@@ -148,14 +141,14 @@ public static partial class GeoParquetFeatureWriter
 
             if (!_hasWrittenRows)
             {
-                OpenWriterForCurrentSchema();
+                await OpenWriterForCurrentSchemaAsync(cancellationToken).ConfigureAwait(false);
             }
             else if (schemaChanged)
             {
                 await RewriteExistingSpoolWithUpgradedSchemaAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            WriteRecordBatch(batchFeatures);
+            await WriteRecordBatchAsync(batchFeatures, cancellationToken).ConfigureAwait(false);
             _hasWrittenRows = true;
         }
 
@@ -238,7 +231,7 @@ public static partial class GeoParquetFeatureWriter
             return changed;
         }
 
-        private void OpenWriterForCurrentSchema()
+        private async Task OpenWriterForCurrentSchemaAsync(CancellationToken cancellationToken)
         {
             var built = BuildSchema(
                 encoding.Resource, encoding.Options.ObjectIdFieldName, encoding.Options.ReturnGeometry,
@@ -260,7 +253,8 @@ public static partial class GeoParquetFeatureWriter
             _schemaIncludesBbox = encoding.IncludeGeometry && _includeCovering;
 
             _stream = CreateBoundedSpool();
-            (_writer, _arrowProperties, _writerProperties) = OpenFileWriter(_stream, _schema, encoding.Limits);
+            _writer = await ArrowParquetFileWriter.CreateAsync(_stream, _schema, WriteOptions(encoding.Limits), cancellationToken)
+                .ConfigureAwait(false);
             _statistics = NativeGeometryStatistics.For(_schema, encoding.Limits);
             _batchWriter = new ParquetBatchWriter(_writer, encoding.Limits, _statistics);
         }
@@ -268,32 +262,25 @@ public static partial class GeoParquetFeatureWriter
         private async Task RewriteExistingSpoolWithUpgradedSchemaAsync(CancellationToken cancellationToken)
         {
             var previousColumns = GetGeneratedColumns();
-            CloseWriter();
+            await CloseWriterAsync(cancellationToken).ConfigureAwait(false);
             var previousStream = _stream!;
             _stream = null;
             previousStream.Position = 0;
 
             try
             {
-                OpenWriterForCurrentSchema();
-                using var readerProps = ArrowReaderProperties.GetDefault();
-                readerProps.PreBuffer = false;
-                readerProps.UseThreads = false;
-                using var reader = new FileReader(previousStream, arrowProperties: readerProps, leaveOpen: true);
-                using var batches = reader.GetRecordBatchReader();
-                var sourceColumns = MapUpgradeColumns(batches.Schema, previousColumns, GetGeneratedColumns());
-                while (await batches.ReadNextRecordBatchAsync(cancellationToken).ConfigureAwait(false) is { } batch)
+                await OpenWriterForCurrentSchemaAsync(cancellationToken).ConfigureAwait(false);
+                Dictionary<string, int>? sourceColumns = null;
+                await ArrowParquetFileReader.ForEachRowGroupAsync(previousStream, async batch =>
                 {
-                    using (batch)
-                    using (var adapted = CopyToUpgradedSchema(batch, _schema!, sourceColumns))
-                    {
-                        WritePreparedRecordBatch(adapted);
-                    }
-                }
+                    sourceColumns ??= MapUpgradeColumns(batch.Schema, previousColumns, GetGeneratedColumns());
+                    using var adapted = CopyToUpgradedSchema(batch, _schema!, sourceColumns);
+                    await WritePreparedRecordBatchAsync(adapted, cancellationToken).ConfigureAwait(false);
+                }, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
-                previousStream.Dispose();
+                await previousStream.DisposeAsync().ConfigureAwait(false);
             }
         }
 
@@ -301,7 +288,7 @@ public static partial class GeoParquetFeatureWriter
             encoding.IncludeGeometry ? _geometryColumnName : null,
             _schemaIncludesBbox ? _bboxColumnName : null);
 
-        private void WriteRecordBatch(ImmutableArray<Feature> batchFeatures)
+        private async Task WriteRecordBatchAsync(ImmutableArray<Feature> batchFeatures, CancellationToken cancellationToken)
         {
             BinaryArray? geometryArray = null;
             StructArray? bboxArray = null;
@@ -320,10 +307,11 @@ public static partial class GeoParquetFeatureWriter
                 batchFeatures, _schema!, encoding.Options.ReturnGeometry, geometryArray, bboxArray,
                 _resolvedObjectIdFieldName, _fieldsToInclude!, _geometryColumnName, _bboxColumnName, encoding.Options.Logger);
             using var recordBatch = new RecordBatch(_schema!, arrays, batchFeatures.Length);
-            WritePreparedRecordBatch(recordBatch);
+            await WritePreparedRecordBatchAsync(recordBatch, cancellationToken).ConfigureAwait(false);
         }
 
-        private void WritePreparedRecordBatch(RecordBatch recordBatch) => _batchWriter!.Write(recordBatch);
+        private Task WritePreparedRecordBatchAsync(RecordBatch recordBatch, CancellationToken cancellationToken)
+            => _batchWriter!.WriteAsync(recordBatch, cancellationToken);
 
         private BoundedParquetStream CreateBoundedSpool()
         {
@@ -339,74 +327,45 @@ public static partial class GeoParquetFeatureWriter
             }
         }
 
-        private static (FileWriter Writer, ArrowWriterProperties ArrowProps, ParquetSharp.WriterProperties? WriterProps)
-            OpenFileWriter(BoundedParquetStream stream, Schema schema, GeoParquetLimits limits)
+        private async Task CloseWriterAsync(CancellationToken cancellationToken)
         {
-            using var arrowBuilder = new ArrowWriterPropertiesBuilder();
-            arrowBuilder.StoreSchema();
-            var arrowProps = arrowBuilder.Build();
-            ParquetSharp.WriterProperties? writerProps = null;
+            if (_writer is { } writer)
+            {
+                await writer.CloseAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            await DisposeWriterOnlyAsync().ConfigureAwait(false);
+        }
+
+        private async Task DisposeWriterOnlyAsync()
+        {
             try
             {
-                if (limits.RowsPerRowGroup is not null || limits.CompressWithZstd)
+                if (_writer is { } writer)
                 {
-                    using var propsBuilder = new ParquetSharp.WriterPropertiesBuilder();
-                    if (limits.RowsPerRowGroup is int rowsPerRowGroup)
-                    {
-                        propsBuilder.MaxRowGroupLength(rowsPerRowGroup);
-                    }
-
-                    if (limits.CompressWithZstd)
-                    {
-                        propsBuilder.Compression(ParquetSharp.Compression.Zstd);
-                    }
-
-                    writerProps = propsBuilder.Build();
+                    await writer.DisposeAsync().ConfigureAwait(false);
                 }
-
-                var writer = new FileWriter(stream, schema, writerProps, arrowProps, true);
-                return (writer, arrowProps, writerProps);
-            }
-            catch
-            {
-                writerProps?.Dispose();
-                arrowProps.Dispose();
-                throw;
-            }
-        }
-
-        private void CloseWriter()
-        {
-            _writer?.Close();
-            DisposeWriterOnly();
-        }
-
-        private void DisposeWriterOnly()
-        {
-            try
-            {
-                _writer?.Dispose();
             }
             finally
             {
                 _writer = null;
                 _batchWriter = null;
-                _writerProperties?.Dispose();
-                _writerProperties = null;
-                _arrowProperties?.Dispose();
-                _arrowProperties = null;
             }
         }
 
-        private void DisposeAll()
+        private async Task DisposeAllAsync()
         {
             try
             {
-                DisposeWriterOnly();
+                await DisposeWriterOnlyAsync().ConfigureAwait(false);
             }
             finally
             {
-                _stream?.Dispose();
+                if (_stream is { } stream)
+                {
+                    await stream.DisposeAsync().ConfigureAwait(false);
+                }
+
                 _stream = null;
             }
         }

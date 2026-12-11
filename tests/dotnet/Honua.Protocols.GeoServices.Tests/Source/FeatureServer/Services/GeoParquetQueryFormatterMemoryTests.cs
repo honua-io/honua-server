@@ -28,7 +28,7 @@ public sealed class GeoParquetQueryFormatterMemoryTests
             GeoParquetQueryFormatterTests.Field("objectid", MetadataV2FieldType.BigInteger, nullable: false),
             GeoParquetQueryFormatterTests.Field("name", MetadataV2FieldType.String));
         var baseline = GC.GetTotalMemory(true);
-        var (payload, contentType) = GeoParquetQueryFormatter.FormatAsGeoParquetStream(query, resource, new GeoParquetStreamEncodingOptions
+        var (payload, contentType) = await GeoParquetQueryFormatter.FormatAsGeoParquetStreamAsync(query, resource, new GeoParquetStreamEncodingOptions
         {
             ReturnGeometry = false,
             OutputSrid = null,

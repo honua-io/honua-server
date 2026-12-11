@@ -14,6 +14,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Independent Arrow C++ reader that checks the managed Parquet encoder's output. -->
+    <PackageReference Include="ParquetSharp" />
     <PackageReference Include="FlatGeobuf" />
     <PackageReference Include="FluentAssertions" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

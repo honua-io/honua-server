@@ -57,11 +57,11 @@ public static partial class GeoParquetFeatureWriter
 
             await session.WriteAllAsync(features, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return (session.Complete(), ContentType);
+            return (await session.CompleteAsync(cancellationToken).ConfigureAwait(false), ContentType);
         }
         catch (Exception ex)
         {
-            throw session.AbortAndTranslate(ex);
+            throw await session.AbortAndTranslateAsync(ex).ConfigureAwait(false);
         }
     }
 

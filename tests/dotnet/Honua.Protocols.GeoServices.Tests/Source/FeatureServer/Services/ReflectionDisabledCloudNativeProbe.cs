@@ -63,9 +63,9 @@ internal static class ReflectionDisabledCloudNativeProbe
         var result = QueryResult<Feature>.Create(Rows.Length, [.. Rows.Select(CreateFeature)]);
         var payload = format switch
         {
-            GeoParquetFormat => GeoParquetQueryFormatter.FormatAsGeoParquet(
+            GeoParquetFormat => (await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
                 result, CreateResource(), returnGeometry: true, outputSrid: 4326,
-                returnZ: true, returnM: false, new GeometryLimits()).response,
+                returnZ: true, returnM: false, new GeometryLimits())).response,
             GeoArrowFormat => (await GeoArrowQueryFormatter.FormatAsGeoArrowAsync(
                 result, CreateResource(), returnGeometry: true, outputSrid: 4326,
                 returnZ: true, returnM: false, new GeometryLimits())).response,

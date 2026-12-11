@@ -141,8 +141,8 @@ public static partial class GeoParquetFeatureWriter
         // The scratch file behind the payload, for tests that assert it is deleted on dispose.
         internal string? ScratchPath => (spool as FileStream)?.Name;
 
-        // Set when the scratch volume refused a write. The native encoder can wrap the managed
-        // IOException, so the writer reads this flag rather than the exception it receives.
+        // Set when the scratch volume refused a write. The encoder can wrap the managed IOException,
+        // so the writer reads this flag rather than the exception it receives.
         public bool StorageFull { get; private set; }
 
         public override bool CanRead => spool.CanRead;
@@ -214,6 +214,29 @@ public static partial class GeoParquetFeatureWriter
                 throw;
             }
         }
+
+        // The spool is a memory buffer or a local scratch file, so writes complete inline and every
+        // refusal surfaces through the same budget and storage-full checks as a synchronous write.
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return ValueTask.FromCanceled(cancellationToken);
+            }
+
+            try
+            {
+                Write(buffer.Span);
+                return ValueTask.CompletedTask;
+            }
+            catch (Exception ex)
+            {
+                return ValueTask.FromException(ex);
+            }
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
         public override void WriteByte(byte value)
         {
