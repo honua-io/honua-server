@@ -7,17 +7,24 @@ namespace Honua.Server.Tests.Features.ProtocolParity;
 // values as invariant text and vertices in EPSG:4326, or a refusal.
 public sealed record CanonicalFeature(long Id, IReadOnlyDictionary<string, string?> Attributes, IReadOnlyList<ParityVertex> Vertices);
 
-public sealed record ParityRefusal(int Status, string Body, string? CorrelationId, bool IsStructured);
-
-public sealed record ParityOutcome(string Request, string Excerpt, IReadOnlyList<CanonicalFeature>? Features, ParityRefusal? Refusal)
+public sealed record ParityRefusal(int Status, string Body, string? CorrelationId)
 {
+    public required bool IsStructured { get; init; }
+}
+
+public sealed record ParityOutcome(string Request, string Excerpt)
+{
+    public IReadOnlyList<CanonicalFeature>? Features { get; private init; }
+
+    public ParityRefusal? Refusal { get; private init; }
+
     private const int MaxExcerptLength = 1500;
 
     public static ParityOutcome Answered(string request, string body, IReadOnlyList<CanonicalFeature> features)
-        => new(request, Shorten(body), features, null);
+        => new(request, Shorten(body)) { Features = features };
 
     public static ParityOutcome Refused(string request, ParityRefusal refusal)
-        => new(request, Shorten(refusal.Body), null, refusal);
+        => new(request, Shorten(refusal.Body)) { Refusal = refusal };
 
     private static string Shorten(string body) => body.Length <= MaxExcerptLength ? body : body[..MaxExcerptLength] + "…";
 }

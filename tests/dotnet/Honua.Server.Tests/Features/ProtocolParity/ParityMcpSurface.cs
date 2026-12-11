@@ -29,7 +29,7 @@ public sealed class McpQuerySurface : IParitySurface
         var body = await response.Content.ReadAsStringAsync();
         var correlationId = response.Headers.TryGetValues(ParityHttp.CorrelationHeader, out var values) ? values.FirstOrDefault() : null;
         var description = $"POST /mcp {QueryFeaturesTool.ToolName} {JsonSerializer.Serialize(arguments)}";
-        var http = new ParityHttpResponse(description, (int)response.StatusCode, body, correlationId);
+        var http = new ParityHttpResponse(description, (int)response.StatusCode, body) { CorrelationId = correlationId };
         if (http.Status >= 400)
         {
             return ParityHttp.Refused(http, http.Status);
@@ -49,7 +49,7 @@ public sealed class McpQuerySurface : IParitySurface
         }
 
         var features = result.GetProperty("structuredContent").GetProperty("features").EnumerateArray()
-            .Select(feature => ParityGeoJson.Feature(layer.Layer, feature, ParityNormalizer.Wgs84, propertiesName: "attributes"))
+            .Select(feature => ParityGeoJson.Feature(layer.Layer, feature, ParityNormalizer.Wgs84))
             .ToArray();
         return ParityOutcome.Answered(description, body, features);
     }
@@ -88,5 +88,5 @@ public sealed class McpQuerySurface : IParitySurface
         return arguments;
     }
 
-    private static double[] Corners(ParityBbox bbox) => [bbox.MinX, bbox.MinY, bbox.MaxX, bbox.MaxY];
+    private static double[] Corners(ParityBbox bbox) => [bbox.Min.X, bbox.Min.Y, bbox.Max.X, bbox.Max.Y];
 }

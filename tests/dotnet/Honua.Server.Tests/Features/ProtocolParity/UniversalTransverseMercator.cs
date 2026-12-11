@@ -14,8 +14,9 @@ public static class UniversalTransverseMercator
     private const double FalseEasting = 500000.0;
     private const double ZoneWidthDegrees = 6.0;
 
-    public static ParityVertex ToGeographic(double easting, double northing, double? z, int zone)
+    public static ParityVertex ToGeographic(ParityVertex projected, int zone)
     {
+        var (easting, northing) = (projected.X, projected.Y);
         var eccentricitySquared = Flattening * (2.0 - Flattening);
         var secondEccentricitySquared = eccentricitySquared / (1.0 - eccentricitySquared);
         var centralMeridian = DegreesToRadians((zone * ZoneWidthDegrees) - 183.0);
@@ -47,7 +48,7 @@ public static class UniversalTransverseMercator
             + ((5.0 - (2.0 * c1) + (28.0 * t1) - (3.0 * c1 * c1) + (8.0 * secondEccentricitySquared) + (24.0 * t1 * t1)) * Math.Pow(d, 5) / 120.0))
             / cosine);
 
-        return new(RadiansToDegrees(longitude), RadiansToDegrees(latitude), z);
+        return projected with { X = RadiansToDegrees(longitude), Y = RadiansToDegrees(latitude) };
     }
 
     private static double DegreesToRadians(double degrees) => degrees * Math.PI / 180.0;

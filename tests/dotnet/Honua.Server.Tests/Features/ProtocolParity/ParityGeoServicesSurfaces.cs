@@ -86,16 +86,16 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
         if (geometry.TryGetProperty("x", out var x))
         {
             double? z = geometry.TryGetProperty("z", out var elevation) && elevation.ValueKind == JsonValueKind.Number ? elevation.GetDouble() : null;
-            return [ParityNormalizer.ToWgs84(x.GetDouble(), geometry.GetProperty("y").GetDouble(), z, srid)];
+            return [ParityNormalizer.ToWgs84(new(x.GetDouble(), geometry.GetProperty("y").GetDouble(), z), srid)];
         }
 
         var parts = geometry.TryGetProperty("paths", out var paths) ? paths : geometry.GetProperty("rings");
         return parts.EnumerateArray()
             .SelectMany(static part => part.EnumerateArray())
             .Select(position => ParityNormalizer.ToWgs84(
-                position[0].GetDouble(),
-                position[1].GetDouble(),
-                position.GetArrayLength() > 2 && position[2].ValueKind == JsonValueKind.Number ? position[2].GetDouble() : null,
+                new(position[0].GetDouble(),
+                    position[1].GetDouble(),
+                    position.GetArrayLength() > 2 && position[2].ValueKind == JsonValueKind.Number ? position[2].GetDouble() : null),
                 srid))
             .ToArray();
     }

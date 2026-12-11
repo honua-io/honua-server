@@ -44,11 +44,10 @@ public sealed class GrpcQuerySurface : IParitySurface
         catch (RpcException exception)
         {
             var correlationId = exception.Trailers.GetValue(CorrelationTrailer);
-            return ParityOutcome.Refused(description, new(
-                HttpStatus(exception.StatusCode),
-                exception.Status.Detail,
-                correlationId,
-                IsStructured: exception.StatusCode != StatusCode.Unknown && !string.IsNullOrWhiteSpace(exception.Status.Detail)));
+            return ParityOutcome.Refused(description, new(HttpStatus(exception.StatusCode), exception.Status.Detail, correlationId)
+            {
+                IsStructured = exception.StatusCode != StatusCode.Unknown && !string.IsNullOrWhiteSpace(exception.Status.Detail),
+            });
         }
     }
 
@@ -102,10 +101,7 @@ public sealed class GrpcQuerySurface : IParitySurface
     private static Proto.SpatialFilter Envelope(ParityBbox bbox)
     {
         var ring = new Proto.CoordinateSequence();
-        ring.Coords.Add(new[]
-        {
-            (bbox.MinX, bbox.MinY), (bbox.MaxX, bbox.MinY), (bbox.MaxX, bbox.MaxY), (bbox.MinX, bbox.MaxY), (bbox.MinX, bbox.MinY),
-        }.Select(static corner => new Proto.Coordinate { X = corner.Item1, Y = corner.Item2 }));
+        ring.Coords.Add(bbox.Ring().Select(static corner => new Proto.Coordinate { X = corner.X, Y = corner.Y }));
         var polygon = new Proto.PolygonGeometry();
         polygon.Rings.Add(ring);
         return new Proto.SpatialFilter
@@ -140,7 +136,7 @@ public sealed class GrpcQuerySurface : IParitySurface
         if (geometry.ShapeCase == Proto.Geometry.ShapeOneofCase.Point)
         {
             var point = geometry.Point;
-            return [ParityNormalizer.ToWgs84(point.X, point.Y, point.HasZ ? point.Z : null, srid)];
+            return [ParityNormalizer.ToWgs84(new(point.X, point.Y, point.HasZ ? point.Z : null), srid)];
         }
 
         IEnumerable<Proto.CoordinateSequence> sequences = geometry.ShapeCase switch
@@ -157,14 +153,14 @@ public sealed class GrpcQuerySurface : IParitySurface
     {
         foreach (var coordinate in sequence.Coords)
         {
-            yield return ParityNormalizer.ToWgs84(coordinate.X, coordinate.Y, coordinate.HasZ ? coordinate.Z : null, srid);
+            yield return ParityNormalizer.ToWgs84(new(coordinate.X, coordinate.Y, coordinate.HasZ ? coordinate.Z : null), srid);
         }
 
         var stride = (int)Math.Max(sequence.Stride, 2);
         for (var index = 0; index + stride <= sequence.Ordinates.Count; index += stride)
         {
             double? z = sequence.HasZ ? sequence.Ordinates[index + 2] : null;
-            yield return ParityNormalizer.ToWgs84(sequence.Ordinates[index], sequence.Ordinates[index + 1], z, srid);
+            yield return ParityNormalizer.ToWgs84(new(sequence.Ordinates[index], sequence.Ordinates[index + 1], z), srid);
         }
     }
 

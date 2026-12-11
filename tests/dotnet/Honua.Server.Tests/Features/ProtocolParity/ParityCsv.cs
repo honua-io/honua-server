@@ -65,56 +65,65 @@ public static class ParityCsv
         var rows = new List<List<string>>();
         var row = new List<string>();
         var cell = new StringBuilder();
-        var quoted = false;
         for (var index = 0; index < body.Length; index++)
         {
-            var character = body[index];
-            if (quoted)
-            {
-                if (character == '"' && index + 1 < body.Length && body[index + 1] == '"')
-                {
-                    cell.Append('"');
-                    index++;
-                }
-                else if (character == '"')
-                {
-                    quoted = false;
-                }
-                else
-                {
-                    cell.Append(character);
-                }
-
-                continue;
-            }
-
-            switch (character)
+            switch (body[index])
             {
                 case '"':
-                    quoted = true;
+                    index = ReadQuoted(body, index + 1, cell);
                     break;
                 case ',':
-                    row.Add(cell.ToString());
-                    cell.Clear();
+                    row.Add(Take(cell));
                     break;
                 case '\n':
-                    row.Add(cell.ToString().TrimEnd('\r'));
-                    cell.Clear();
+                    row.Add(Take(cell));
                     rows.Add(row);
                     row = [];
                     break;
+                case '\r':
+                    break;
                 default:
-                    cell.Append(character);
+                    cell.Append(body[index]);
                     break;
             }
         }
 
         if (cell.Length > 0 || row.Count > 0)
         {
-            row.Add(cell.ToString().TrimEnd('\r'));
+            row.Add(Take(cell));
             rows.Add(row);
         }
 
         return rows;
+    }
+
+    // Appends a quoted cell's text and returns the index of its closing quote; "" is an escaped quote.
+    private static int ReadQuoted(string body, int start, StringBuilder cell)
+    {
+        for (var index = start; index < body.Length; index++)
+        {
+            if (body[index] != '"')
+            {
+                cell.Append(body[index]);
+            }
+            else if (index + 1 < body.Length && body[index + 1] == '"')
+            {
+                cell.Append('"');
+                index++;
+            }
+            else
+            {
+                return index;
+            }
+        }
+
+        return body.Length;
+    }
+
+    private static string Take(StringBuilder cell)
+    {
+        var text = cell.ToString();
+        cell.Clear();
+        return text;
     }
 }

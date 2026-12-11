@@ -14,7 +14,16 @@ using Npgsql;
 
 namespace Honua.Server.Tests.Features.ProtocolParity;
 
-public sealed record PublishedParityLayer(ParityLayer Layer, int StorageLayerId, string ServiceName, int ServiceLayerIndex, string WfsTypeName, string? StacCollectionId);
+public sealed record PublishedParityLayer(ParityLayer Layer, int StorageLayerId)
+{
+    public required string ServiceName { get; init; }
+
+    public required int ServiceLayerIndex { get; init; }
+
+    public required string WfsTypeName { get; init; }
+
+    public string? StacCollectionId { get; init; }
+}
 
 // Seeds every parity layer into real PostGIS tables once and publishes each through the admin API, so
 // every protocol reads the same rows through its production path.
@@ -76,7 +85,7 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
                 VALUES (@id, {parameters}, ST_Transform(ST_GeomFromText(@wkt, {ParityNormalizer.Wgs84}), {layer.StorageSrid}));
                 """;
             command.Parameters.AddWithValue("id", (int)feature.Id);
-            command.Parameters.AddWithValue("wkt", feature.Wkt);
+            command.Parameters.AddWithValue("wkt", layer.ToWkt(feature));
             for (var index = 0; index < layer.Fields.Count; index++)
             {
                 command.Parameters.AddWithValue($"p{index}", ToDatabaseValue(feature.Attributes[layer.Fields[index].Name]));
@@ -120,13 +129,13 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         var summary = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(payload, _jsonOptions)!.Data!;
         var serviceLayerIndex = summary.ServiceLayerIndex
             ?? throw new InvalidOperationException($"Parity layer {layer.Key} has no service layer index: {payload}");
-        return new(
-            layer,
-            summary.StorageLayerId,
-            serviceName,
-            serviceLayerIndex,
-            await FindWfsTypeNameAsync(summary.StorageLayerId),
-            await FindStacCollectionIdAsync(request.LayerName));
+        return new(layer, summary.StorageLayerId)
+        {
+            ServiceName = serviceName,
+            ServiceLayerIndex = serviceLayerIndex,
+            WfsTypeName = await FindWfsTypeNameAsync(summary.StorageLayerId),
+            StacCollectionId = await FindStacCollectionIdAsync(request.LayerName),
+        };
     }
 
     private async Task<string> FindWfsTypeNameAsync(int storageLayerId)

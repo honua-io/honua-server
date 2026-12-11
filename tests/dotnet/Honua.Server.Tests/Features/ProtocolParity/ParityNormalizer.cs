@@ -92,7 +92,7 @@ public static class ParityNormalizer
     {
         var geometry = new WKTReader().Read(wkt);
         return geometry.Coordinates
-            .Select(coordinate => ToWgs84(coordinate.X, coordinate.Y, double.IsNaN(coordinate.Z) ? null : coordinate.Z, srid))
+            .Select(coordinate => ToWgs84(new(coordinate.X, coordinate.Y, double.IsNaN(coordinate.Z) ? null : coordinate.Z), srid))
             .ToArray();
     }
 
@@ -119,16 +119,16 @@ public static class ParityNormalizer
         return int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code) ? code : Wgs84;
     }
 
-    public static ParityVertex ToWgs84(double x, double y, double? z, int srid)
+    public static ParityVertex ToWgs84(ParityVertex projected, int srid)
     {
         if (WebMercatorCodes.Contains(srid))
         {
-            var longitude = x / EarthRadius * 180.0 / Math.PI;
-            var latitude = ((2.0 * Math.Atan(Math.Exp(y / EarthRadius))) - (Math.PI / 2.0)) * 180.0 / Math.PI;
-            return new(longitude, latitude, z);
+            var longitude = projected.X / EarthRadius * 180.0 / Math.PI;
+            var latitude = ((2.0 * Math.Atan(Math.Exp(projected.Y / EarthRadius))) - (Math.PI / 2.0)) * 180.0 / Math.PI;
+            return projected with { X = longitude, Y = latitude };
         }
 
-        return UtmNorthZone(srid) is { } zone ? UniversalTransverseMercator.ToGeographic(x, y, z, zone) : new(x, y, z);
+        return UtmNorthZone(srid) is { } zone ? UniversalTransverseMercator.ToGeographic(projected, zone) : projected;
     }
 
     // NAD83 (269xx) and WGS 84 (326xx) UTM north zones; both datums are within a metre of EPSG:4326.
@@ -163,7 +163,7 @@ public static class ParityNormalizer
         if (coordinates[0].ValueKind == JsonValueKind.Number)
         {
             double? z = coordinates.GetArrayLength() > 2 ? coordinates[2].GetDouble() : null;
-            vertices.Add(ToWgs84(coordinates[0].GetDouble(), coordinates[1].GetDouble(), z, srid));
+            vertices.Add(ToWgs84(new(coordinates[0].GetDouble(), coordinates[1].GetDouble(), z), srid));
             return;
         }
 
