@@ -19,29 +19,19 @@ public sealed class AotNativeLibraryRuntimeTests
     }
 
     [ArchitectureTest]
-    public void PublishedServerAotDockerfiles_ShouldTargetGlibcAndInstallParquetNativeDependencies()
+    public void PublishedServerAotDockerfiles_ShouldTargetGlibc()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        File.ReadAllText(Path.Join(repositoryRoot, "src/Honua.Server/Honua.Server.csproj"))
-            .Should().Contain("<ProjectReference Include=\"..\\Honua.Hosting\\Honua.Hosting.csproj\" />");
-        File.ReadAllText(Path.Join(repositoryRoot, "src/Honua.Hosting/Honua.Hosting.csproj"))
-            .Should().Contain("<PackageReference Include=\"ParquetSharp\" />",
-                "this guard exists because the server graph ships the glibc-only ParquetSharpNative");
-
         foreach (var relativePath in _publishedServerAotDockerfiles)
         {
             var contents = File.ReadAllText(Path.Join(repositoryRoot, relativePath));
 
             contents.Should().NotContain("linux-musl-",
-                $"{relativePath}: ParquetSharp and DuckDB have no musl native asset, so a musl publish "
-                + "ships glibc libraries that cannot load (f=parquet answered 501 on pin 548b7a5)");
-            contents.Should().NotContain("-alpine@sha256:",
-                $"{relativePath}: gcompat on Alpine loads ParquetSharpNative but segfaults the server");
+                $"{relativePath}: DuckDB has no musl native asset, so a musl publish ships glibc libraries that cannot load");
+            contents.Should().NotContain("-alpine@sha256:", relativePath);
             contents.Should().NotContain("apk add", relativePath);
             contents.Should().Contain("amd64) RUNTIME_ID=\"linux-x64\"", relativePath);
             contents.Should().Contain("arm64) RUNTIME_ID=\"linux-arm64\"", relativePath);
-            contents.Should().Contain("libatomic1",
-                $"{relativePath}: ParquetSharpNative.so links libatomic.so.1, which runtime-deps does not ship");
         }
     }
 
@@ -57,7 +47,6 @@ public sealed class AotNativeLibraryRuntimeTests
 
             AssertNativeLinkGate(runtimeStage, relativePath);
             var verification = File.ReadAllText(Path.Join(repositoryRoot, "docker/runtime/verify-native.sh"));
-            verification.Should().Contain("ParquetSharpNative.so");
             verification.Should().Contain("libSkiaSharp.so");
             verification.Should().Contain("chroot \"$runtime_root\" \"$loader\" --list");
         }
@@ -170,17 +159,17 @@ public sealed class AotNativeLibraryRuntimeTests
     }
 
     [ArchitectureTest]
-    public void ServerSource_NeverUsesParquetSharpLogicalColumnReadersOrWriters()
+    public void ServerSource_ShouldNotReferenceTheNativeParquetLibrary()
     {
         var repositoryRoot = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var offenders = Directory.EnumerateFiles(Path.Join(repositoryRoot, "src"), "*.cs", SearchOption.AllDirectories)
+        var offenders = Directory.EnumerateFiles(Path.Join(repositoryRoot, "src"), "*.*", SearchOption.AllDirectories)
+            .Where(file => file.EndsWith(".cs", StringComparison.Ordinal) || file.EndsWith(".csproj", StringComparison.Ordinal))
             .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
-            .Where(file => File.ReadAllText(file) is var source
-                && (source.Contains("LogicalReader<", StringComparison.Ordinal) || source.Contains("LogicalWriter<", StringComparison.Ordinal)))
+            .Where(file => File.ReadAllText(file).Contains("ParquetSharp", StringComparison.Ordinal))
             .Select(file => Path.GetRelativePath(repositoryRoot, file))
             .ToArray();
 
         offenders.Should().BeEmpty(
-            "ParquetSharp's generic logical column readers and writers report AOT warnings that fail the Native AOT publish");
+            "GeoParquet is encoded and read with the managed Parquet.Net library; the native Arrow Parquet library is test-only");
     }
 }

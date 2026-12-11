@@ -24,7 +24,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
@@ -156,7 +155,7 @@ internal static partial class MapServerEndpoints
                 documentName = "Map";
             }
 
-            var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limits = EffectiveLimits.For(context.RequestServices);
             var maxFeaturesPerLayer = Math.Clamp(
                 service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer,
                 1,

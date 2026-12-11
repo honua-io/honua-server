@@ -14,45 +14,22 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
 internal static class GeoParquetQueryFormatter
 {
-    public static (byte[] response, string contentType) FormatAsGeoParquet(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        bool returnGeometry,
-        int? outputSrid,
-        bool returnZ,
-        bool returnM,
-        GeometryLimits geometryLimits,
-        string[]? outFields = null,
-        ILogger? logger = null,
-        GeoParquetLimits? encodingLimits = null)
+    public static async Task<(byte[] response, string contentType)> FormatAsGeoParquetAsync(
+        GeoParquetPage page, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
-        var (response, contentType) = GeoParquetFeatureWriter.FormatAsGeoParquet(
-            result,
-            resource,
-            objectIdFieldName,
-            returnGeometry,
-            outputSrid,
-            returnZ,
-            returnM,
-            geometryLimits,
-            outFields,
-            logger,
-            encodingLimits);
+        var (response, contentType) = await GeoParquetFeatureWriter.FormatAsGeoParquetAsync(
+            page, WithResolvedObjectId(page, options), cancellationToken).ConfigureAwait(false);
         return (response.ToArray(), contentType);
     }
 
-    public static (Stream response, string contentType) FormatAsGeoParquetStream(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        GeoParquetStreamEncodingOptions options)
+    public static Task<(Stream response, string contentType)> FormatAsGeoParquetStreamAsync(
+        GeoParquetPage page, GeoParquetStreamEncodingOptions options, CancellationToken cancellationToken = default)
+        => GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(page, WithResolvedObjectId(page, options), cancellationToken);
+
+    private static GeoParquetStreamEncodingOptions WithResolvedObjectId(GeoParquetPage page, GeoParquetStreamEncodingOptions options)
     {
-        ArgumentNullException.ThrowIfNull(resource);
-        return GeoParquetFeatureWriter.FormatAsGeoParquetStream(result, resource, options with
-        {
-            ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource)
-        });
+        ArgumentNullException.ThrowIfNull(page.Resource);
+        return options with { ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(page.Resource) };
     }
 
     internal static List<MetadataV2Field> ResolveSelectedFields(MetadataV2Object resource, string[]? outFields)

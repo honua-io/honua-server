@@ -86,8 +86,16 @@ internal sealed class QueryFormatter
                 FormatAsGeoJson(result, resource, returnGeometry, returnZ, returnM, effectiveLimits, outFields)),
             "json" => ValueTask.FromResult<(object response, string contentType)>(
                 FormatAsGeoServicesJson(result, resource, returnGeometry, outputSrid, returnZ, returnM, effectiveLimits, outFields, suppressObjectId, returnCentroid, requestedOutputSrid)),
-            "parquet" => ValueTask.FromResult<(object response, string contentType)>(
-                FormatParquet(result, resource, returnGeometry, outputSrid, returnZ, returnM, effectiveLimits, outFields)),
+            "parquet" => new ValueTask<(object response, string contentType)>(
+                FormatParquetAsync(new GeoParquetPage(result, resource), new GeoParquetStreamEncodingOptions
+                {
+                    ReturnGeometry = returnGeometry,
+                    OutputSrid = outputSrid,
+                    ReturnZ = returnZ,
+                    ReturnM = returnM,
+                    GeometryLimits = effectiveLimits,
+                    OutFields = outFields,
+                })),
             "arrow" => new ValueTask<(object response, string contentType)>(
                 FormatArrowAsync(
                     result,
@@ -109,28 +117,15 @@ internal sealed class QueryFormatter
         };
     }
 
-    private (object response, string contentType) FormatParquet(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        bool returnGeometry,
-        int? outputSrid,
-        bool returnZ,
-        bool returnM,
-        GeometryLimits effectiveLimits,
-        string[]? outFields)
+    private async Task<(object response, string contentType)> FormatParquetAsync(
+        GeoParquetPage page, GeoParquetStreamEncodingOptions options)
     {
-        var (response, contentType) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(result, resource, new GeoParquetStreamEncodingOptions
+        var (response, contentType) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(page, options with
         {
-            ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
-            ReturnGeometry = returnGeometry,
-            OutputSrid = outputSrid,
-            ReturnZ = returnZ,
-            ReturnM = returnM,
-            GeometryLimits = effectiveLimits,
-            OutFields = outFields,
+            ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(page.Resource),
             Logger = _logger,
             EncodingLimits = _geoParquetLimits
-        });
+        }).ConfigureAwait(false);
 
         return (Results.Stream(response, contentType), contentType);
     }

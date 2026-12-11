@@ -4,7 +4,6 @@
 using Honua.Core.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.Stac.Models;
 
@@ -21,7 +20,7 @@ internal static class StacConstants
     public const int MaxOmitCountSearchOffset = 10_000;
 
     public static int ResolveMaxSearchLimit(HttpContext? context)
-        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value.Query.MaxRecordCount is > 0 and var configured
+        => EffectiveLimits.For(context?.RequestServices).Query.MaxRecordCount is > 0 and var configured
             ? configured
             : MaxSearchLimit;
 

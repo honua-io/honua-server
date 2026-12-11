@@ -61,14 +61,19 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
     private readonly IRelationshipStore _relationshipStore;
     private readonly GeometryLimits _geometryLimits;
     private readonly int _maxRecordCount;
+    private readonly EffectiveLimits? _effectiveLimits;
 
-    public RelatedRecordsService(IRelationshipStore relationshipStore, IOptions<LimitsOptions> limitsOptions)
+    public RelatedRecordsService(
+        IRelationshipStore relationshipStore, IOptions<LimitsOptions> limitsOptions, EffectiveLimits? effectiveLimits = null)
     {
+        _effectiveLimits = effectiveLimits;
         _relationshipStore = relationshipStore ?? throw new ArgumentNullException(nameof(relationshipStore));
         _geometryLimits = limitsOptions?.Value?.Geometry ?? new GeometryLimits();
         var maxRecordCount = limitsOptions?.Value?.Query?.MaxRecordCount ?? 0;
         _maxRecordCount = maxRecordCount > 0 ? maxRecordCount : new QueryLimits().MaxRecordCount;
     }
+
+    private int MaxRecordCount => _effectiveLimits?.Current.Query.MaxRecordCount ?? _maxRecordCount;
 
     public RelatedQuery BuildRelatedQuery(
         QueryRelatedRecordsParameters queryParams,
@@ -90,7 +95,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
             SqlFilter = sqlFilter,
             // One global window across every origin. An omitted resultRecordCount uses
             // maxRecordCount; the stores probe one extra row and set HasMoreResults.
-            Limit = queryParams.ReturnCountOnly ? null : queryParams.ResultRecordCount ?? _maxRecordCount,
+            Limit = queryParams.ReturnCountOnly ? null : queryParams.ResultRecordCount ?? MaxRecordCount,
             Offset = queryParams.ReturnCountOnly ? null : queryParams.ResultOffset
         };
 

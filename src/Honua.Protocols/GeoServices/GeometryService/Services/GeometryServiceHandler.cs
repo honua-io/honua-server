@@ -3923,15 +3923,15 @@ internal sealed class GeometryServiceHandler(
 
     private static (int MaxGeometriesPerRequest, int MaxGeometryJsonLength) ResolveRequestLimits(HttpContext context)
     {
-        var limitsOptions = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<LimitsOptions>>();
+        var limits = EffectiveLimits.For(context.RequestServices);
 
         return (
             MaxGeometriesPerRequest: Math.Clamp(
-                limitsOptions?.Value.Query.MaxRecordCount ?? MaxGeometriesPerRequestUpperBound,
+                limits.Query.MaxRecordCount,
                 1,
                 MaxGeometriesPerRequestUpperBound),
             MaxGeometryJsonLength: (int)Math.Clamp(
-                limitsOptions?.Value.Geometry.MaxGeometrySize ?? MaxGeometryJsonLengthUpperBound,
+                limits.Geometry.MaxGeometrySize,
                 1024L,
                 MaxGeometryJsonLengthUpperBound));
     }

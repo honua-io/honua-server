@@ -23,7 +23,6 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
 using static Honua.Infrastructure.Helpers.DelimitedParameterHelpers;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
@@ -288,7 +287,7 @@ internal static partial class MapServerEndpoints
 
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var maxIdentifyResults = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query.MaxRecordCount;
+            var maxIdentifyResults = EffectiveLimits.For(context.RequestServices).Query.MaxRecordCount;
 
             var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
                 context.RequestServices.GetService<ICrsRegistry>(),

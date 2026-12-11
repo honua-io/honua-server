@@ -27,7 +27,6 @@ using Honua.Protocols.GeoServices.Models;
 using Honua.Protocols.GeoServices.VectorTileServer.Models;
 using Honua.Protocols.GeoServices.VectorTileServer.Services;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -100,7 +99,7 @@ internal static partial class MapServerEndpoints
             }
 
             var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limitsOptions = EffectiveLimits.For(context.RequestServices);
             // A layer's time extent over a hidden or masked field is left out of the service extent.
             var timeInfos = await RequestFanOut.SelectAsync(visibleLayers, async (layer, layerCancellation) =>
                 GeoServicesWithheldFields.WithoutWithheldTimeFields(
@@ -198,7 +197,7 @@ internal static partial class MapServerEndpoints
                 return accessError;
             }
 
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limitsOptions = EffectiveLimits.For(context.RequestServices);
 
             var graphProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
             var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);

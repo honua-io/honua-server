@@ -439,7 +439,7 @@ internal static partial class FeatureServerEndpoints
             : result;
 
     private static QueryLimits ResolveQueryLimits(HttpContext context)
-        => context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        => EffectiveLimits.For(context.RequestServices).Query;
 
     internal static QueryResponse BuildTopFeaturesJsonResponse(
         QueryResult<Feature> result,
