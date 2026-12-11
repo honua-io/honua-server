@@ -83,10 +83,6 @@ class TestGenerateRenderer:
 
     @pytest.mark.integration
     @pytest.mark.featureserver
-    @pytest.mark.xfail(
-        strict=True,
-        reason="generateRenderer rejects where",
-    )
     def test_generate_renderer_with_where(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):

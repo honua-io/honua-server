@@ -7,7 +7,10 @@ using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Core.Features.Validation.Abstractions;
+using Honua.Core.Queries.Filters;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -49,6 +52,7 @@ internal sealed partial class FeatureServerQueryHandler
         string serviceId,
         int layerId,
         JsonElement classificationDef,
+        string? where,
         MetadataV2GeometryType geometryType,
         HttpContext context,
         CancellationToken cancellationToken)
@@ -66,6 +70,12 @@ internal sealed partial class FeatureServerQueryHandler
 
         var queryLayer = layerContext!;
 
+        var (sqlFilter, whereError) = TranslateRendererWhere(where, queryLayer.Resource, context);
+        if (whereError != null)
+        {
+            return whereError;
+        }
+
         if (classificationDef.ValueKind != JsonValueKind.Object
             || !classificationDef.TryGetProperty("type", out var typeElement)
             || typeElement.ValueKind != JsonValueKind.String)
@@ -79,14 +89,14 @@ internal sealed partial class FeatureServerQueryHandler
         if (string.Equals(classificationType, "classBreaksDef", StringComparison.OrdinalIgnoreCase))
         {
             return await BuildClassBreaksRendererAsync(
-                queryLayer, classificationDef, geometryType, context, serviceId, layerId, cancellationToken)
+                queryLayer, classificationDef, sqlFilter, geometryType, context, serviceId, layerId, cancellationToken)
                 .ConfigureAwait(false);
         }
 
         if (string.Equals(classificationType, "uniqueValueDef", StringComparison.OrdinalIgnoreCase))
         {
             return await BuildUniqueValueRendererAsync(
-                queryLayer, classificationDef, geometryType, context, serviceId, layerId, cancellationToken)
+                queryLayer, classificationDef, sqlFilter, geometryType, context, serviceId, layerId, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -98,6 +108,7 @@ internal sealed partial class FeatureServerQueryHandler
     private async Task<IResult> BuildClassBreaksRendererAsync(
         QueryLayerContext queryLayer,
         JsonElement classificationDef,
+        SqlFragment? sqlFilter,
         MetadataV2GeometryType geometryType,
         HttpContext context,
         string serviceId,
@@ -171,7 +182,7 @@ internal sealed partial class FeatureServerQueryHandler
         try
         {
             (minValue, breaks) = await ComputeClassBreaksAsync(
-                queryLayer, classificationField, fieldType, method, breakCount, cancellationToken)
+                queryLayer, sqlFilter, classificationField, fieldType, method, breakCount, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (IsClientSafeInvalidOperation(ex))
@@ -224,6 +235,7 @@ internal sealed partial class FeatureServerQueryHandler
     private async Task<IResult> BuildUniqueValueRendererAsync(
         QueryLayerContext queryLayer,
         JsonElement classificationDef,
+        SqlFragment? sqlFilter,
         MetadataV2GeometryType geometryType,
         HttpContext context,
         string serviceId,
@@ -276,7 +288,7 @@ internal sealed partial class FeatureServerQueryHandler
         ImmutableArray<ImmutableArray<string?>> distinctRows;
         try
         {
-            distinctRows = await ComputeDistinctValuesAsync(queryLayer, fields, cancellationToken).ConfigureAwait(false);
+            distinctRows = await ComputeDistinctValuesAsync(queryLayer, sqlFilter, fields, cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (IsClientSafeInvalidOperation(ex))
         {
@@ -313,6 +325,7 @@ internal sealed partial class FeatureServerQueryHandler
 
     private async Task<(double MinValue, double[] Breaks)> ComputeClassBreaksAsync(
         QueryLayerContext queryLayer,
+        SqlFragment? sqlFilter,
         string classificationField,
         MetadataV2FieldType fieldType,
         ClassificationMethod method,
@@ -321,6 +334,7 @@ internal sealed partial class FeatureServerQueryHandler
     {
         var statisticsQuery = new FeatureQuery
         {
+            SqlFilter = sqlFilter,
             OutStatistics =
             [
                 new StatisticDefinition { StatisticType = StatisticType.Min, OnStatisticField = classificationField, OutStatisticFieldName = "min_value", FieldType = fieldType },
@@ -394,7 +408,7 @@ internal sealed partial class FeatureServerQueryHandler
                             $"Quantile and natural-breaks classification does not support layers with more than {MaxClassificationValueCount} features; use esriClassifyEqualInterval or esriClassifyStandardDeviation instead.");
                     }
 
-                    var values = await MaterializeOrderedValuesAsync(queryLayer, classificationField, cancellationToken)
+                    var values = await MaterializeOrderedValuesAsync(queryLayer, sqlFilter, classificationField, cancellationToken)
                         .ConfigureAwait(false);
                     if (values.Length == 0)
                     {
@@ -414,11 +428,13 @@ internal sealed partial class FeatureServerQueryHandler
 
     private async Task<double[]> MaterializeOrderedValuesAsync(
         QueryLayerContext queryLayer,
+        SqlFragment? sqlFilter,
         string classificationField,
         CancellationToken cancellationToken)
     {
         var query = new FeatureQuery
         {
+            SqlFilter = sqlFilter,
             OutFields = [classificationField],
             ExcludeAttributes = false,
             OrderBy = [new OrderByClause(classificationField, ascending: true)],
@@ -452,11 +468,13 @@ internal sealed partial class FeatureServerQueryHandler
 
     private async Task<ImmutableArray<ImmutableArray<string?>>> ComputeDistinctValuesAsync(
         QueryLayerContext queryLayer,
+        SqlFragment? sqlFilter,
         List<string> fields,
         CancellationToken cancellationToken)
     {
         var query = new FeatureQuery
         {
+            SqlFilter = sqlFilter,
             OutFields = [.. fields],
             Distinct = true,
             OrderBy = [.. fields.Select(static f => new OrderByClause(f, ascending: true))],
@@ -719,6 +737,53 @@ internal sealed partial class FeatureServerQueryHandler
             }
         };
     }
+
+    // The where parameter limits the classification to matching features, with the
+    // same parsing and hidden-field rules as the layer query.
+    private (SqlFragment? SqlFilter, IResult? Error) TranslateRendererWhere(
+        string? where,
+        MetadataV2Object resource,
+        HttpContext context)
+    {
+        if (string.IsNullOrWhiteSpace(where))
+        {
+            return (null, null);
+        }
+
+        var queryValidator = context.RequestServices.GetRequiredService<ICommonQueryValidator>();
+        var validation = queryValidator.ValidateWhereClause(where);
+        if (!validation.IsValid)
+        {
+            return (null, InvalidWhere(context, validation.ErrorMessage));
+        }
+
+        var parseResult = _filterExpressionService.Parse(FilterLanguage.GeoServicesSql, where);
+        if (!parseResult.IsSuccess)
+        {
+            return (null, InvalidWhere(context, parseResult.ErrorMessage));
+        }
+
+        var expression = parseResult.Expression;
+        if (expression is null || IsNoOpFilterExpression(expression))
+        {
+            return (null, null);
+        }
+
+        if (!FilterExpressionHelpers.IsBooleanFilterExpression(expression))
+        {
+            return (null, InvalidWhere(context, "Invalid where clause."));
+        }
+
+        var translation = _filterExpressionService.Translate(expression, resource.WithoutHiddenSchemaFields());
+        return translation.IsSuccess
+            ? (translation.SqlFilter, null)
+            : (null, InvalidWhere(context, translation.ErrorMessage));
+    }
+
+    private static IResult InvalidWhere(HttpContext context, string? message)
+        => StandardErrorHelpers.CreateBadRequest(context,
+            ErrorMessages.Validation.InvalidParameter,
+            [message ?? "Invalid filter syntax."]);
 
     private static int[] RampColor(int index, int total)
     {

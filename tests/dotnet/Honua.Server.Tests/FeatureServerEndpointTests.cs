@@ -1405,6 +1405,51 @@ public sealed partial class FeatureServerEndpointTests
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/generateRenderer")]
+    public async Task GenerateRenderer_WithWhere_ClassifiesOnlyMatchingFeatures()
+    {
+        var classificationDef = Uri.EscapeDataString(
+            """{"type":"classBreaksDef","classificationField":"objectid","classificationMethod":"esriClassifyEqualInterval","breakCount":3}""");
+        var rendererPath = $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/generateRenderer?classificationDef={classificationDef}&f=json";
+
+        var allMax = LastClassMaxValue(await ReadRendererAsync(rendererPath));
+        var where = Uri.EscapeDataString($"objectid < {allMax.ToString(CultureInfo.InvariantCulture)}");
+        var filteredMax = LastClassMaxValue(await ReadRendererAsync($"{rendererPath}&where={where}"));
+
+        filteredMax.Should().BeLessThan(allMax);
+
+        async Task<JsonElement> ReadRendererAsync(string path)
+        {
+            var response = await _fixture.Client.GetAsync(path);
+            var content = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+            using var document = JsonDocument.Parse(content);
+            document.RootElement.TryGetProperty("error", out _).Should().BeFalse(content);
+            return document.RootElement.Clone();
+        }
+
+        static double LastClassMaxValue(JsonElement renderer)
+        {
+            var infos = renderer.GetProperty("classBreakInfos");
+            return infos[infos.GetArrayLength() - 1].GetProperty("classMaxValue").GetDouble();
+        }
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/generateRenderer")]
+    public async Task GenerateRenderer_WithUnknownWhereField_ReturnsBadRequest()
+    {
+        var classificationDef = Uri.EscapeDataString("""{"type":"uniqueValueDef","uniqueValueFields":["objectid"]}""");
+        var where = Uri.EscapeDataString("no_such_field = 1");
+        var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/generateRenderer?classificationDef={classificationDef}&where={where}&f=json");
+
+        await response.AssertGeoServicesErrorAsync(400);
+    }
+
     // ArcGIS API for Python POSTs generateRenderer (form body).
     // The POST companion must accept the body payload instead of returning 405.
     [IntegrationTest]

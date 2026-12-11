@@ -89,7 +89,8 @@ internal static partial class FeatureServerEndpoints
             {
                 "classificationDef",
                 "f",
-                "token"
+                "token",
+                "where"
             }
             .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 

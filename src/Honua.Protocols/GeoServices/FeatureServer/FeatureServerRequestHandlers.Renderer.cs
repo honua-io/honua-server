@@ -140,6 +140,7 @@ internal static partial class FeatureServerEndpoints
                 serviceId,
                 layerId,
                 classificationDocument.RootElement,
+                GetValueString(values, "where"),
                 geometryType,
                 context,
                 cancellationToken);
