@@ -150,6 +150,8 @@ MAX_SERVICE_STATES = 32
 STATE_OPERATIONS = ("initialize", "service-health")
 
 
+# The last Python exception class a documented block raised: a fixed identifier, never its message.
+PYTHON_EXCEPTION = re.compile(r"^([A-Za-z_][A-Za-z0-9_.]{0,127}(?:Error|Exception))(?::|$)", re.M)
 COMPOSE_VERSION = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]{0,32}")
 
 
@@ -199,6 +201,8 @@ class CommandFailure(RuntimeError):
         output = result.stdout + result.stderr
         self.diagnostic = {"operation": operation, "exitCode": result.returncode,
                            "signals": failure_signals(output), "localBuildStarted": local_build_started(output)}
+        if exceptions := PYTHON_EXCEPTION.findall(output):
+            self.diagnostic["exceptionType"] = exceptions[-1]
 
 
 class Installation:
@@ -256,7 +260,15 @@ class Installation:
         return {row.get("Service") for row in compose_rows(self.compose("ps", "--format", "json"))}
 
     def publish(self, blocks: dict[str, str]) -> None:
-        publish_sample(self.directory, blocks, self.run)
+        def run_block(command: list[str], timeout: int) -> str:
+            try:
+                return self.run(command, timeout)
+            except CommandFailure as failure:
+                failure.diagnostic["documentedBlock"] = next(
+                    (name for name, body in blocks.items() if command[-1].endswith(body)), "unknown")
+                raise
+
+        publish_sample(self.directory, blocks, run_block)
 
     def browser(self) -> None:
         # No credentials in argv, reports, screenshots, traces or inherited environment.
