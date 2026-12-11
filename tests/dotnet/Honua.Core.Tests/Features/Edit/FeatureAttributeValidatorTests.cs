@@ -53,6 +53,21 @@ public sealed class FeatureAttributeValidatorTests
     }
 
     [UnitTheory]
+    [InlineData(AttributeMutationOperation.Insert)]
+    [InlineData(AttributeMutationOperation.Update)]
+    public void UndeclaredObjectIdKey_IsAcceptedAndNotStored(AttributeMutationOperation operation)
+    {
+        var resource = Resource(MetadataV2FieldType.Boolean);
+        var objectIdName = MetadataV2ObjectIdField.ResolveName(resource);
+        var result = FeatureAttributeValidator.Validate(resource, new Dictionary<string, object?>
+        {
+            [objectIdName] = 7L,
+        }, new(AttributeValidationProfile.GeoServices, operation));
+        result.IsValid.Should().BeTrue();
+        result.Value!.Should().NotContainKey(objectIdName);
+    }
+
+    [UnitTheory]
     [InlineData(AttributeValidationProfile.Strict)]
     [InlineData(AttributeValidationProfile.GeoServices)]
     public void Update_RejectsEditableBoundGlobalId(AttributeValidationProfile profile)
