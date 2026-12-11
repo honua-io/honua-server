@@ -28,6 +28,7 @@ public static partial class GeoParquetTestFactory
         public double X { get; init; } = -122.4194;
         public double Y { get; init; } = 37.7749;
         public bool IncludeSecondaryNativeColumn { get; init; }
+        public string? GeometryParentStruct { get; init; }
     }
 
     public static async Task<MemoryStream> CreateGeoParquet2StreamAsync(GeoParquet2Options? options = null)
@@ -52,9 +53,10 @@ public static partial class GeoParquetTestFactory
         var nameField = new DataField<string>("name", true);
         var geometryField = new DataField<byte[]>("geometry", true);
         var secondaryField = new DataField<byte[]>("geometry2", true);
+        Field geometrySchemaField = options.GeometryParentStruct is { } parent ? new StructField(parent, geometryField) : geometryField;
         var schema = options.IncludeSecondaryNativeColumn
-            ? new ParquetSchema(objectIdField, nameField, geometryField, secondaryField)
-            : new ParquetSchema(objectIdField, nameField, geometryField);
+            ? new ParquetSchema(objectIdField, nameField, geometrySchemaField, secondaryField)
+            : new ParquetSchema(objectIdField, nameField, geometrySchemaField);
         var metadata = BuildGeoParquet2Metadata(options);
         var geometryBytes = new WKBWriter().Write(new Point(options.X, options.Y));
 
