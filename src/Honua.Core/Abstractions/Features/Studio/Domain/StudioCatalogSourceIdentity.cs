@@ -39,13 +39,22 @@ public static class StudioCatalogSourceIdentity
         return true;
     }
 
-    public static bool IsCatalogId(string candidate)
+    public static bool IsCatalogId(string candidate) => Parse(candidate) is not null;
+
+    // The service id and layer index a catalog id names; null when the candidate is not a catalog id.
+    public static (string ServiceId, int LayerIndex)? Parse(string candidate)
     {
         var separator = candidate.LastIndexOf('/');
-        return separator > 0
-            && int.TryParse(candidate.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var layerId)
-            && TryCreate(Uri.UnescapeDataString(candidate[..separator]), layerId, out var catalogId)
-            && string.Equals(catalogId, candidate, StringComparison.Ordinal);
+        if (separator <= 0
+            || !int.TryParse(candidate.AsSpan(separator + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var layerIndex))
+        {
+            return null;
+        }
+
+        var serviceId = Uri.UnescapeDataString(candidate[..separator]);
+        return TryCreate(serviceId, layerIndex, out var catalogId) && string.Equals(catalogId, candidate, StringComparison.Ordinal)
+            ? (serviceId, layerIndex)
+            : null;
     }
 
     private static string EncodeService(string serviceId)

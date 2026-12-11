@@ -84,14 +84,15 @@ internal static class OpsExternalEventMapper
         var mapped = events.DistinctBy(e => e.Id).Where(e => e.OccurredAt <= now)
             .Select(e => Map(e.Body)).OfType<OpsFinding>().ToArray();
         var findings = mapped.Where(f => StateFamily(f) is null)
-            .GroupBy(f => f.Id, StringComparer.Ordinal).Select(FirstSeenWithLatestDetail).ToList();
+            .GroupBy(f => f.Id, StringComparer.Ordinal).Select(reports => FirstSeenWithLatestDetail(reports, now)).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
             .GroupBy(f => (Family: StateFamily(f), f.Subject.TargetId,
                 IncidentId: StateFamily(f) is "watchdog-incident" or HealthFamily ? f.Subject.OperationId : null))
             .Select(g => g.OrderByDescending(f => f.DetectedAt)
                 .ThenByDescending(OpsWatchdogEventMapper.StageOrder)
                 .ThenByDescending(f => f.Severity).ThenBy(f => f.Id, StringComparer.Ordinal).First())
-            .Where(latest => !ResolvedStateRules.Contains(latest.Rule)));
+            .Where(latest => !ResolvedStateRules.Contains(latest.Rule))
+            .Select(latest => AgeOneTimeEvent(latest, now)));
         var crashes = findings.Where(f => f.Rule is "ecs-task-stopped" or "ecs-task-oom")
             .Where(f => f.DetectedAt >= now - TimeSpan.FromMinutes(15) && f.DetectedAt <= now)
             .Where(f => !string.IsNullOrWhiteSpace(f.Subject.OperationId))
@@ -112,14 +113,15 @@ internal static class OpsExternalEventMapper
             });
         }
 
-        return findings.Select(f => AgeOneTimeEvent(f, now)).ToList();
+        return findings;
     }
 
-    // Repeated reports of one source event are one finding: the latest detail, dated from the first report.
-    private static OpsFinding FirstSeenWithLatestDetail(IEnumerable<OpsFinding> reports)
+    // Repeated reports of one source event are one finding: the latest detail, dated from the first report
+    // and aged from the latest, so an anomaly still being reported stays actionable.
+    private static OpsFinding FirstSeenWithLatestDetail(IEnumerable<OpsFinding> reports, DateTimeOffset now)
     {
         var ordered = reports.OrderBy(f => f.DetectedAt).ToArray();
-        return ordered[^1] with
+        return AgeOneTimeEvent(ordered[^1], now) with
         {
             DetectedAt = ordered[0].DetectedAt,
             EvidenceRefs = ordered.SelectMany(f => f.EvidenceRefs).Distinct(StringComparer.Ordinal).ToArray(),

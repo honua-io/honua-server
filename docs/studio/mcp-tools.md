@@ -21,7 +21,7 @@ repeat it with `params.cursor` set to each `nextCursor` until none is returned.
 
 | Tool | Semantics |
 |---|---|
-| `honua_studio_create_draft` | Create a map, app, or dashboard draft. `schemaVersion` defaults to `1.0`, the only accepted value; a map created without a body starts as a valid empty map. `honua_create_map` also creates a Studio map draft and returns its `draftId`. |
+| `honua_studio_create_draft` | Create a map, app, or dashboard draft. `schemaVersion` defaults to `1.0`, the only accepted value; a map created without a body starts as a valid empty map. When Studio is enabled, `honua_create_map` also creates a Studio map draft, after saving the Map, and returns its `draftId`. |
 | `honua_studio_get_draft` | Read the current draft and generation. |
 | `honua_studio_update_draft` | Replace a draft envelope at an expected generation. Omitted fields, including `packageKey` and `schemaVersion`, keep their values. |
 | `honua_studio_validate_draft` | Check envelope structure without mutating the draft, querying sources or rendering. |

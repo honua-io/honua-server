@@ -28,7 +28,9 @@ public sealed partial class McpStyleToolTests
             .Returns(new OgcStyleMetadata(LayerStyleId, "Parcels", null, [], null, null));
         projection.GetPublishedStylesheetAsync(OgcListedStyleId, OgcStyleEncoding.MapboxStyle, Arg.Any<CancellationToken>())
             .Returns(new OgcStylesheet(OgcListedStyleJson, "application/vnd.mapbox.style+json", OgcStyleEncoding.MapboxStyle));
-        projection.UpdateStyleAsync(LayerStyleId, Arg.Any<string>(), Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>())
+        projection.GetLayerStyleRevisionAsync(StorageLayerId, Arg.Any<CancellationToken>())
+            .Returns(new OgcLayerStyleRevision(CurrentLayerStyleVersion, PreviousLayerStyleJson));
+        projection.UpdateLayerStyleAsync(StorageLayerId, Arg.Any<string>(), Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>())
             .Returns(new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null) { StorageLayerId = StorageLayerId });
         return projection;
     }
@@ -104,7 +106,7 @@ public sealed partial class McpStyleToolTests
         var structured = result.GetProperty("structuredContent");
         structured.GetProperty("styleId").GetString().Should().Be(OgcListedStyleId, result.ToString());
         structured.GetProperty("applied").GetBoolean().Should().BeFalse();
-        await projection.DidNotReceiveWithAnyArgs().UpdateStyleAsync(default!, default!, default!, default);
+        await projection.DidNotReceiveWithAnyArgs().UpdateLayerStyleAsync(default, default!, default!, default);
     }
 
     [UnitTest]
@@ -124,7 +126,7 @@ public sealed partial class McpStyleToolTests
         var structured = response.Result!.Value.GetProperty("structuredContent");
         structured.GetProperty("styleId").GetString().Should().Be(OgcListedStyleId, response.Result.Value.ToString());
         structured.GetProperty("applied").GetBoolean().Should().BeTrue();
-        await projection.Received(1).UpdateStyleAsync(
-            LayerStyleId, OgcListedStyleJson, Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>());
+        await projection.Received(1).UpdateLayerStyleAsync(
+            StorageLayerId, OgcListedStyleJson, Arg.Any<OgcStyleWriteOptions>(), Arg.Any<CancellationToken>());
     }
 }

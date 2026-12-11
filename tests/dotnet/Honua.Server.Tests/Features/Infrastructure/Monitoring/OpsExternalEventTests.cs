@@ -343,6 +343,20 @@ public sealed class OpsExternalEventTests
 
     [UnitTest]
     [Operation(Operations.TestInfrastructure)]
+    public void MapRecent_CostAnomalyStillReportedWithinADay_StaysActionableAndKeepsFirstSeen()
+    {
+        var first = OpsExternalEventMapper.Parse(Envelope("aws.ce", "Anomaly Detected", CostAnomalyDetail));
+        var latest = Later(first, "8a92fa24", "23:00:00Z");
+
+        var findings = OpsExternalEventMapper.MapRecent([first, latest], first.OccurredAt.AddHours(25));
+
+        var finding = findings.Should().ContainSingle(f => f.Rule == "cost-anomaly").Which;
+        finding.Severity.Should().Be(OpsFindingSeverity.Warning);
+        finding.DetectedAt.Should().Be(first.OccurredAt);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
     public void Map_CostAnomaly_NamesServiceImpactAndWindow()
     {
         var finding = OpsExternalEventMapper.Map(Envelope("aws.ce", "Anomaly Detected", CostAnomalyDetail))!;

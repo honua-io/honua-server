@@ -17,6 +17,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Rendering;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
 
@@ -27,14 +28,12 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
     public const string ToolName = "honua_apply_style_preset";
 
     private const string ToolDescription =
-        "Apply a named style preset (a reusable catalog styleId) as a published layer's primary/default style, addressed by serviceId/serviceLayerIndex. "
-        + "The preset must already exist in the style catalog — discover the valid presets with honua_get_style (omit styleId to list them); an unknown preset is rejected and the valid presets are named. "
-        + "The applied style persists through the canonical OGC API - Styles pipeline (styleId-keyed catalog + Metadata v2 graph), so a subsequent honua_render_map for the layer resolves the new style. "
-        + "Requires admin write authorization and passes through operator approval and operation policy; approval-required calls do not change the layer. "
-        + "Set dryRun=true to validate a preset application without changing metadata; a successful preview returns applied=false. "
-        + "The result carries the canonical style.apply-preset operation handle (operationId, operationInstanceId, correlationId, auditId), in the same shape as honua_publish_service. "
-        + "It authors presentation metadata only and never edits feature records. Re-applying the same preset is a no-op (idempotent). "
-        + "Styled-map arc: query/analyze -> honua_publish_result (analysis result -> serviceId/serviceLayerIndex) -> honua_apply_style_preset -> honua_render_map.";
+        "Apply a style preset (a styleId listed by honua_get_style) as a published layer's primary style, addressed by serviceId/serviceLayerIndex; "
+        + "an unknown preset is rejected and the valid presets are named. "
+        + "The style persists through OGC API - Styles, so honua_render_map for the layer draws it. "
+        + "Requires admin write authorization and passes operator approval and operation policy; approval-required calls do not change the layer. "
+        + "dryRun=true validates without changing metadata (applied=false). Returns the style.apply-preset operation handle. "
+        + "Presentation metadata only; never edits features. Re-applying the same preset is a no-op.";
 
     private readonly IGeoprocessingJobService _jobService;
     private readonly ILogger<ApplyStylePresetTool> _logger;
@@ -125,10 +124,15 @@ internal sealed partial class ApplyStylePresetTool : IMcpTool, IMcpInputRequired
             .ConfigureAwait(false);
 
         var styleId = argument.StyleId!.Trim();
-        var style = await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false);
+        // Another layer's own style is a preset only for a caller who may read that layer.
+        var style = await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
+            ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
+            : null;
         if (style is null)
         {
-            var available = await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false);
+            var available = await StyledLayerAccess.ReadableAsync(
+                httpContext, await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false);
             var presetIds = available.Count == 0
                 ? "(none available)"
                 : string.Join(", ", available.Select(s => s.StyleId));

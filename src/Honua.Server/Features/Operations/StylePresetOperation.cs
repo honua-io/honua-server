@@ -109,8 +109,10 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             var catalog = services.GetRequiredService<IStyleCatalog>();
             var graphSync = services.GetRequiredService<IMetadataV2StyleGraphSync>();
             var styleId = Required(request, "styleId");
-            var preset = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false)
-                ?? await WriteLayerStyleAsync(request, styleId, cancellationToken).ConfigureAwait(false);
+            var associated = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false);
+            var applied = associated is not null
+                ? new AppliedStyle(associated, Previous: null)
+                : await WriteLayerStyleAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false);
 
             string? warning = null;
             try
@@ -148,7 +150,7 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
                 Result = new OperationResultSummary
                 {
                     Summary = "Applied layer style preset.",
-                    Details = RecordedDetails(request, preset, warning),
+                    Details = RecordedDetails(request, applied, warning),
                 },
             };
         }
@@ -159,39 +161,41 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
         }
     }
 
+    private sealed record AppliedStyle(StyleCatalogRecord Preset, OgcLayerStyleRevision? Previous);
+
     // A style OGC API - Styles serves outside the catalog, such as another layer's own style, is
-    // applied by writing its document as the target layer's style through the same projection.
-    private async Task<StyleCatalogRecord> WriteLayerStyleAsync(
-        OperationRequest request, string styleId, CancellationToken cancellationToken)
+    // written as the target layer's own style, addressed by its storage layer id and only over the
+    // revision it read, which the receipt records so the change can be reviewed and undone.
+    private async Task<AppliedStyle> WriteLayerStyleAsync(int storageLayerId, string styleId, CancellationToken cancellationToken)
     {
         var projection = services.GetRequiredService<IOgcStyleProjection>();
         var source = await projection.GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
-        var snapshot = await services.GetRequiredService<IMetadataV2GraphProvider>()
-            .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var targetStyleId = snapshot.Index.ResourcesById[Required(request, "expectedResourceId")].Metadata.Name;
+        var previous = await projection.GetLayerStyleRevisionAsync(storageLayerId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The target layer no longer exists; no style was applied.");
         var document = source.CanonicalMapLibreJson ?? source.Content;
-        var written = await projection.UpdateStyleAsync(targetStyleId, document, new OgcStyleWriteOptions(), cancellationToken)
+        var written = await projection.UpdateLayerStyleAsync(
+                storageLayerId, document, new OgcStyleWriteOptions { ExpectedVersion = previous.Version }, cancellationToken)
             .ConfigureAwait(false);
         if (written.Status != OgcStyleUpdateStatus.Updated)
         {
-            throw new ArgumentException(
-                written.ErrorMessage ?? $"Style '{styleId}' could not be applied to this layer.", nameof(request));
+            throw new ArgumentException(written.ErrorMessage ?? $"Style '{styleId}' could not be applied to this layer.");
         }
 
         var applied = await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false);
-        return new StyleCatalogRecord
+        return new AppliedStyle(new StyleCatalogRecord
         {
             StyleId = styleId,
             Title = applied?.Title,
             StyleVersion = applied?.VersionNumber() ?? 0,
             MapLibreStyleJson = document,
-        };
+        }, previous);
     }
 
-    private static Dictionary<string, string> RecordedDetails(OperationRequest request, StyleCatalogRecord preset, string? warning)
+    private static Dictionary<string, string> RecordedDetails(OperationRequest request, AppliedStyle applied, string? warning)
     {
+        var preset = applied.Preset;
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["serviceId"] = Required(request, "serviceId"),
@@ -206,6 +210,14 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
         if (preset.Title is { } title)
         {
             details["styleTitle"] = title;
+        }
+        if (applied.Previous is { } previous)
+        {
+            details["previousStyleVersion"] = previous.Version.ToString(CultureInfo.InvariantCulture);
+            if (previous.MapLibreStyleJson is { } previousDocument)
+            {
+                details["previousMapLibreStyleJson"] = previousDocument;
+            }
         }
         if (warning is not null)
         {

@@ -434,37 +434,11 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             (resource, storageLayerId) = (bound.Value.Resource, bound.Value.StorageLayerId);
         }
 
-        if (!TryValidateStandaloneMapLibre(mapLibreStyleJson, options.Strict, out var validationError))
-        {
-            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, validationError);
-        }
-
-        JsonElement parsed;
-        try
-        {
-            using var document = JsonDocument.Parse(mapLibreStyleJson);
-            parsed = document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, "MapLibre style is not valid JSON.");
-        }
-
-        var result = await StoreLayerStyleAsync(
-            resource,
-            new LayerStyleDocument { LayerId = storageLayerId.Value, MapLibreStyle = parsed, ExpectedVersion = options.ExpectedVersion },
-            cancellationToken).ConfigureAwait(false);
-
-        return result.Status switch
-        {
-            LayerStyleUpdateStatus.Updated => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null)
-            {
-                StorageLayerId = storageLayerId.Value,
-            },
-            LayerStyleUpdateStatus.NotFound => new OgcStyleUpdateResult(OgcStyleUpdateStatus.NotFound, $"Style '{styleId}' not found."),
-            LayerStyleUpdateStatus.PreconditionFailed => StaleWrite(),
-            _ => new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, result.ErrorMessage ?? "MapLibre style is invalid.")
-        };
+        var result = await WriteLayerMapLibreAsync(resource, storageLayerId.Value, mapLibreStyleJson, options, cancellationToken)
+            .ConfigureAwait(false);
+        return result.Status == OgcStyleUpdateStatus.NotFound
+            ? result with { ErrorMessage = $"Style '{styleId}' not found." }
+            : result;
     }
 
     public async Task<OgcStyleUpdateResult> UpdateStyleFromDrawingInfoAsync(

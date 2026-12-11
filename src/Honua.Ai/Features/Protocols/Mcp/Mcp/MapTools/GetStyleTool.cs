@@ -77,7 +77,9 @@ internal sealed class GetStyleTool : IMcpTool
         var hasLayer = !string.IsNullOrWhiteSpace(argument.ServiceId) || argument.ServiceLayerIndex is not null;
         if (!hasStyleId && !hasLayer)
         {
-            var styles = await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false);
+            var styles = await StyledLayerAccess.ReadableAsync(
+                httpContext, await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false);
             return McpToolHelpers.SuccessUntrustedResult(
                 BuildListOutput(styles),
                 MapToolJsonContext.Default.McpGetStyleOutput,
@@ -88,8 +90,13 @@ internal sealed class GetStyleTool : IMcpTool
             ? argument.StyleId!.Trim()
             : await ResolveLayerStyleIdAsync(httpContext, argument, cancellationToken).ConfigureAwait(false);
 
-        var style = await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
-            ?? throw new GeoprocessingNotFoundException($"Style '{styleId}' was not found in the style catalog.");
+        var style = await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
+            ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (style is null)
+        {
+            throw new GeoprocessingNotFoundException($"Style '{styleId}' was not found in the style catalog.");
+        }
 
         var encoding = ParseEncoding(argument.Encoding);
         var inlineBody = argument.IncludeStylesheet ?? false

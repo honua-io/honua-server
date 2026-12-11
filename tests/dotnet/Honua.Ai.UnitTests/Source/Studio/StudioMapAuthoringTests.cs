@@ -5,14 +5,21 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Geoprocessing.Domain;
+using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
+using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Studio;
 using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Studio.Domain;
 using Honua.Core.Features.Studio.Drafts;
 using Honua.Core.Features.Studio.Services;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -51,6 +58,63 @@ public sealed class StudioMapAuthoringTests
         body.GetProperty("layers").EnumerateArray().Single().GetProperty("sourceId").GetString().Should().Be("svc-parks/0");
         body.GetRawText().Should().NotContain(MapDraftFactory.UnresolvedLocatorScheme);
         ShouldBeValid(draft.Envelope);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_create_map")]
+    public async Task CreateMap_MapSaveFails_CreatesNoStudioDraft()
+    {
+        var store = Substitute.For<IPackageDraftStore>();
+        store.SaveMapDraftAsync(Arg.Any<Map>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new InvalidOperationException("draft store offline")));
+        var mutations = Substitute.For<IStudioDraftMutationRuntime>();
+
+        var act = () => CreateMapTool(store).InvokeAsync(
+            StudioContext(services => services.AddSingleton(mutations)),
+            McpTestFactory.ParseJson("""{"sourceBindings":[{"sourceId":"svc-parks/0"}]}"""),
+            CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        await mutations.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!, default);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_create_map")]
+    public async Task CreateMap_ServerWithoutStudio_SavesTheMapWithoutAStudioDraft()
+    {
+        var store = new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System);
+        var context = McpTestFactory.AuthenticatedHttpContextWithServices(AddParksCatalog);
+
+        var result = await CreateMapTool(store).InvokeAsync(
+            context, McpTestFactory.ParseJson("""{"sourceBindings":[{"sourceId":"svc-parks/0"}]}"""), CancellationToken.None);
+
+        result.IsError.Should().BeFalse(result.Content[0].Text);
+        var content = result.StructuredContent!.Value;
+        (content.TryGetProperty("draftId", out var draftId) && draftId.ValueKind != JsonValueKind.Null)
+            .Should().BeFalse(draftId.ToString());
+        (await store.GetMapDraftAsync(content.GetProperty("mapId").GetString()!, "test-user")).Should().NotBeNull();
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /mcp tools/call honua_create_map")]
+    [InlineData("svc-missing/0")]
+    [InlineData("svc-parks/7")]
+    [InlineData("svc-restricted/0")]
+    public async Task CreateMap_SourceIdThatIsNotALayerTheCallerCanRead_IsRefusedAndNothingIsSaved(string sourceId)
+    {
+        var store = Substitute.For<IPackageDraftStore>();
+
+        var act = () => CreateMapTool(store).InvokeAsync(
+            StudioContext(),
+            McpTestFactory.ParseJson($$"""{"sourceBindings":[{"sourceId":"{{sourceId}}"}]}"""),
+            CancellationToken.None);
+
+        (await act.Should().ThrowAsync<GeoprocessingValidationException>())
+            .WithMessage($"*'{sourceId}'*honua_list_layers*");
+        await store.DidNotReceiveWithAnyArgs().SaveMapDraftAsync(default!, default!, default);
     }
 
     [UnitTest]
@@ -124,18 +188,37 @@ public sealed class StudioMapAuthoringTests
 
     private IStudioPackageLifecycleService Lifecycle => _studio.GetRequiredService<IStudioPackageLifecycleService>();
 
-    private CreateMapTool CreateMapTool() => new(
+    private CreateMapTool CreateMapTool(IPackageDraftStore? store = null) => new(
         _jobService,
         new MapDraftFactory(new GuidDraftIdentifierGenerator(), TimeProvider.System),
-        new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System),
+        store ?? new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System),
         NullLogger<CreateMapTool>.Instance);
 
-    private DefaultHttpContext StudioContext() => McpTestFactory.AuthenticatedHttpContextWithServices(services =>
+    private DefaultHttpContext StudioContext(Action<IServiceCollection>? configure = null)
+        => McpTestFactory.AuthenticatedHttpContextWithServices(services =>
+        {
+            services.AddSingleton(Lifecycle);
+            services.AddSingleton(_studio.GetRequiredService<IStudioPackageValidator>());
+            McpTestFactory.AddAllowingStudioAuthorization(services);
+            AddParksCatalog(services);
+            configure?.Invoke(services);
+        });
+
+    // svc-parks/0 is a layer anyone signed in can read; svc-restricted/0 needs a role the test caller lacks.
+    private static void AddParksCatalog(IServiceCollection services)
     {
-        services.AddSingleton(Lifecycle);
-        services.AddSingleton(_studio.GetRequiredService<IStudioPackageValidator>());
-        McpTestFactory.AddAllowingStudioAuthorization(services);
-    });
+        services.AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphBuilder()
+            .AddResource("res-parks", "parks")
+            .AddStorageBinding("bind-parks", "res-parks", "public.parks", storageLayerId: 11)
+            .AddService("svc-parks", "Parks")
+            .AddPublication("pub-parks", "svc-parks", "res-parks", layerIndex: 0, storageBindingId: "bind-parks")
+            .AddResource("res-restricted", "restricted", accessPolicy: new AccessPolicy { AllowedRoles = ["auditor"] })
+            .AddStorageBinding("bind-restricted", "res-restricted", "public.restricted", storageLayerId: 12)
+            .AddService("svc-restricted", "Restricted")
+            .AddPublication("pub-restricted", "svc-restricted", "res-restricted", layerIndex: 0, storageBindingId: "bind-restricted")
+            .BuildProvider());
+        services.AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>();
+    }
 
     private void ShouldBeValid(StudioPackageEnvelope envelope)
     {
