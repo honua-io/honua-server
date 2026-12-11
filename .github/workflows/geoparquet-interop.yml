@@ -159,7 +159,7 @@ jobs:
 
           counts = {}
           memory = None
-          for name, expected in {"odata": 3, "import": 9, "export": 9, "schema": 10, "writer": 7, "writer-unit": 1, "budget": 4}.items():
+          for name, expected in {"odata": 3, "import": 9, "export": 14, "schema": 10, "writer": 7, "writer-unit": 1, "budget": 4}.items():
               report = Path(f"artifacts/test-results/geoparquet-{name}.trx")
               rows = list(ET.parse(report).getroot().iter("{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}UnitTestResult"))
               counts[name] = dict(tests=len(rows), passed=sum(row.get("outcome") == "Passed" for row in rows), expected=expected)
