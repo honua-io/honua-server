@@ -16,7 +16,7 @@ spec.loader.exec_module(recovery)
 
 @dataclass
 class FakeDocker:
-    """Answers the drill's docker calls for the postgres and key-ring volumes and one bound output store."""
+    """Answers the drill's docker calls for the postgres volume and one bound output store."""
 
     test: unittest.TestCase
     project: str
@@ -42,7 +42,10 @@ class FakeDocker:
         if action[:2] == ("ps", "-q"):
             return action[2].encode()
         if action == ("config", "--format", "json"):
-            return json.dumps({"services": {"postgres": {"image": "postgres-helper"}}}).encode()
+            managed = {"environment": {recovery.KEY_RING_PROVIDER: "AwsKms"}}
+            peer = {"environment": {}} if self.failure == "process-local-keys" else managed
+            return json.dumps({"services": {"postgres": {"image": "postgres-helper"},
+                                            "server": managed, "server-peer": peer}}).encode()
         if action == ("create", "postgres", "server") and self.failure == "archive-corrupt":
             (self.backup / "postgres.tar").write_bytes(b"corrupted archive")
         return b""
@@ -52,10 +55,6 @@ class FakeDocker:
             return json.dumps([{"Mounts": [{"Destination": "/var/lib/postgresql/data", "Type": "volume",
                                             "Name": "database"}]}]).encode()
         mounts = [{"Destination": "/var/lib/honua/gp-outputs", "Type": "bind", "Source": str(self.root)}]
-        if service != "worker":
-            split = self.failure == "split-key-ring" and service == "server-peer"
-            mounts.append({"Destination": recovery.KEY_RING, "Type": "volume",
-                           "Name": "peer-keys" if split else "keys"})
         return json.dumps([{"Mounts": mounts}]).encode()
 
     def helper(self, args, kwargs):
@@ -63,8 +62,6 @@ class FakeDocker:
         store = "gp-output"
         if "src=database," in mount:
             store = "postgres"
-        elif "src=keys," in mount:
-            store = "data-protection-keys"
         if args[args.index("--entrypoint") + 1] == "tar":
             self.test.assertEqual(kwargs["input"], (store + " archive").encode())
             self.restored.add(store)
@@ -73,8 +70,6 @@ class FakeDocker:
 
     def helper_command(self, store, command):
         if command.startswith("cd /volume"):
-            if self.failure == "empty-key-ring" and store == "data-protection-keys":
-                return b""
             if self.failure == "inventory-corrupt" and store in self.restored:
                 return b"different restored inventory"
             return (store + " checksum file\n").encode()
@@ -87,9 +82,9 @@ class FakeDocker:
 
     def inspect_destroyed(self, args, **_):
         self.calls.append(tuple(args))
-        self.test.assertIn(args[-1], ("database", "keys"))
+        self.test.assertEqual(args[-1], "database")
         self.test.assertEqual(args[:-1], ["docker", "volume", "inspect"])
-        survived = (self.failure, args[-1]) in (("surviving-volume", "database"), ("surviving-key-ring", "keys"))
+        survived = self.failure == "surviving-volume"
         return subprocess.CompletedProcess(args, 0 if survived else 1)
 
 
@@ -106,12 +101,12 @@ class RecoveryTests(unittest.TestCase):
                     patch.object(recovery.subprocess, "run", side_effect=docker.inspect_destroyed):
                 result = recovery.recover(Path("compose.yaml"), project, root, backup)
             self.assertEqual({p.name for p in backup.iterdir()},
-                             {"postgres.tar", "data-protection-keys.tar", "gp-output.tar"})
+                             {"postgres.tar", "gp-output.tar"})
         return result, docker.calls
 
     def test_restores_every_physical_store_after_destroying_originals(self):
         result, calls = self.exercise()
-        self.assertEqual([s["store"] for s in result["substrates"]], ["postgres", "data-protection-keys", "gp-output"])
+        self.assertEqual([s["store"] for s in result["substrates"]], ["postgres", "gp-output"])
         for store in result["substrates"]:
             self.assertTrue(store["original_destroyed"])
             self.assertTrue(store["restored_into_empty_store"])
@@ -128,14 +123,12 @@ class RecoveryTests(unittest.TestCase):
         destroyed = next(i for i, c in enumerate(calls) if c[-3:] == ("down", "--volumes", "--remove-orphans"))
         emptied = next(i for i, c in enumerate(calls) if c[-1] == "find /volume -mindepth 1 -delete")
         self.assertLess(destroyed, emptied)
-        self.assertEqual(sum(c[-1] == "find /volume -mindepth 1 -print -quit" for c in calls), 3)
+        self.assertEqual(sum(c[-1] == "find /volume -mindepth 1 -print -quit" for c in calls), 2)
 
     def test_refuses_foreign_surviving_dirty_or_corrupt_stores(self):
         for failure, message in (("foreign-volume", "not owned"),
                                  ("surviving-volume", "postgres volume survived destruction"),
-                                 ("surviving-key-ring", "data-protection-keys volume survived destruction"),
-                                 ("split-key-ring", "share one volume"),
-                                 ("empty-key-ring", "holds no key"),
+                                 ("process-local-keys", "server-peer has no managed key ring"),
                                  ("nonempty-destination", "not empty"),
                                  ("archive-corrupt", "checksum changed"),
                                  ("inventory-corrupt", "inventory differs")):

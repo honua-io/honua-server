@@ -61,8 +61,8 @@ def verify(pin, summary):
             or artifact["sha256_before"] != artifact["sha256_after"]):
         raise ValueError("restored GP bytes do not match the server-read checksum")
     stores = recovery["recovery"]["substrates"]
-    # The servers' shared key ring seals the job records, so it is restored with the database.
-    durable = {"postgres", "data-protection-keys", "gp-output"}
+    # The key ring that seals the job records lives in PostgreSQL under managed wrapping keys.
+    durable = {"postgres", "gp-output"}
     if len(stores) != len(durable) or {s["store"] for s in stores} != durable:
         raise ValueError("recovery did not restore every GP durable store")
     for store in stores:
