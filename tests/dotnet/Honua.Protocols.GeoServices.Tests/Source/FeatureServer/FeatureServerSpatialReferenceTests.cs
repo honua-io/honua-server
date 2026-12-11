@@ -306,14 +306,23 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    public async Task Query_WithGeoJsonFormat_RejectsNonWgs84OutSr()
+    public async Task Query_WithGeoJsonFormat_NonWgs84OutSr_ReturnsWgs84Coordinates()
     {
+        // geometryPrecision is in outSR units; applied to the WGS84 output it would round to whole degrees.
         var requestUri = $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/query" +
-                         $"?where=objectid%20%3D%20{_pointObjectId}&f=geojson&outSR=3857";
+                         $"?where=objectid%20%3D%20{_pointObjectId}&f=geojson&outSR=3857&geometryPrecision=0&maxAllowableOffset=1000";
 
         var response = await _fixture.Client.GetAsync(requestUri);
 
-        await response.AssertGeoServicesErrorAsync(400);
+        response.Be200Ok();
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/geo+json");
+
+        var content = await response.Content.ReadAsStringAsync();
+        using var document = JsonDocument.Parse(content);
+        var coordinates = document.RootElement.GetProperty("features")[0].GetProperty("geometry").GetProperty("coordinates");
+
+        coordinates[0].GetDouble().Should().BeApproximately(-122.4194, CoordinateTolerance);
+        coordinates[1].GetDouble().Should().BeApproximately(37.7749, CoordinateTolerance);
     }
 
     [IntegrationTest]
