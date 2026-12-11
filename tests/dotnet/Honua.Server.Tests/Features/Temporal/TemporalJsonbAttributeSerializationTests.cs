@@ -14,8 +14,8 @@ namespace Honua.Server.Tests.Features.Temporal;
 [Operation(Operations.Configuration)]
 public sealed class TemporalJsonbAttributeSerializationTests
 {
-    private static readonly JsonElement JsonbName = JsonDocument.Parse("\"Main St\"").RootElement.Clone();
-    private static readonly JsonElement JsonbLanes = JsonDocument.Parse("4").RootElement.Clone();
+    private static readonly JsonElement JsonbName = JsonElement.Parse("\"Main St\"");
+    private static readonly JsonElement JsonbLanes = JsonElement.Parse("4");
 
     [UnitTest]
     public void AsOf_JsonbAttributes_Serialize()
