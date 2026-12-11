@@ -1935,7 +1935,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordToken_AllowedOrigin_IssuesUsableBearerWithoutCookies",
-        "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BGrpcBrowserSessions.GetSession_InvalidApiKeyWithSessionCookie_Returns401AndKeepsBrowserSession",
+        "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BGrpcBrowserSessions.GetSession_InvalidApiKeyWithSessionCookie_PreservesBrowserSession",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BGrpcBrowserSessions.GetSession_ValidApiKeyWithSessionCookie_IsAuthenticated",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests.AdminOidcSession_RefreshesWithIdpAfterIdTokenExpiry_AndEndsWhenAccountIsDisabled",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests.GetSession_AfterTokenExchange_ReturnsProjectedClaimsWithoutTokens",
@@ -8809,7 +8809,6 @@
         "Honua.Server.Tests.HealthEndpointsTests.LivenessProbe_Always_Returns200AndHealthy",
         "Honua.Server.Tests.HealthEndpointsTests.LivenessProbe_ResponseTime_IsUnder200Ms",
         "Honua.Server.Tests.Infrastructure.Authentication.ApiKeyAuthenticationTests.HealthEndpoint_NoAuth_AlwaysAccessible",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.HealthEndpoint_OidcEnabled_StillAccessible",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.InvalidCapability_IsRejectedBeforeDataAndNeverFallsBackToAdmin",
@@ -8830,7 +8829,6 @@
         "Honua.Server.Tests.Startup.SettingsDocumentCompositionTests.Program_WithUnreadableSettingsDocument_RefusesToStart"
       ],
       "security_tests": [
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
         "Honua.Server.Tests.Infrastructure.Authentication.ScopedJobCallbackAuthenticationTests.InvalidCapability_IsRejectedBeforeDataAndNeverFallsBackToAdmin"
       ],
       "proof_ledger_surface": "platform-http",
@@ -10062,6 +10060,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedRenamedProperties_AliasAndQueryableTitleKeepSourceNames",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesClientDiscoveryTests.FilterDiscovery_AdvertisesImplementedLanguages_AndFiltersSeededValues",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCollectionsExceptionFilterTests.GetQueryables_WhenMetadataGraphThrowsArgumentException_Returns500",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCollectionsExceptionMappingTests.GetQueryables_WhenMetadataGraphThrowsResourceNotFound_ReturnsNotFound",
@@ -10092,26 +10091,11 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCql2SpatialClassTests.GetConformance_DeclaresMeterDistanceVendorClass",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesEnhancementsTests.GetConformance_AdvertisesOnlyEvidenceBackedFeaturesClasses",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesEnhancementsTests.GetConformance_DoesNotAdvertiseGmlSf0",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoute_RejectedKeyInAuthorizationHeader_Returns401",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RepeatedApiKeyHeader_IsRefusedWhicheverValueComesFirst",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RestrictedKeyOrMissingSetup_AnswerLikeAnUnknownKey",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_KeyLikeOrConflictingValues_AreRefusedNotAnonymous",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetConformance_ReturnsCacheHeaders",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetConformance_ReturnsValidConformanceDeclarationWithRequiredClasses",
         "Honua.Server.Tests.OgcFeaturesEndpointTests.GetMetadata_WithCredentials_DoesNotPermitStorage"
       ],
-      "security_tests": [
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoute_RejectedKeyInAuthorizationHeader_Returns401",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RejectedKeyWithBearer_IsJudgedAsAKeyNotSkipped",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RepeatedApiKeyHeader_IsRefusedWhicheverValueComesFirst",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.RestrictedKeyOrMissingSetup_AnswerLikeAnUnknownKey",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_KeyLikeOrConflictingValues_AreRefusedNotAnonymous",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous"
-      ],
+      "security_tests": [],
       "proof_ledger_surface": "ogc-api-features",
       "maturity": "implemented",
       "capability": "serve.ogc-api-features"
@@ -11470,14 +11454,10 @@
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_UsesSameRbacFilteredEntriesAsRestDirectory",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous",
         "Honua.Server.Tests.Infrastructure.Middleware.HeadMethodEndpointTests.Head_GeoServicesCatalog_MatchesGetStatusWithEmptyBodyAndContentLength"
       ],
       "security_tests": [
-        "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.AnonymousRoutes_RevokedUnknownOrMalformedHeaderKey_Return401WithoutKeyDetail",
-        "Honua.Server.Tests.Infrastructure.Authentication.InvalidApiKeyRejectionTests.TokenQueryParameter_RejectedManagedKey_IsRefusedNotAnonymous"
+        "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.PostSoapCatalog_DeniedDirectory_UsesSoapFaultWithRestStatus"
       ],
       "proof_ledger_surface": "geoservices-catalog",
       "maturity": "implemented",
@@ -13689,6 +13669,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedBoolean_NumericFilterWorksInRestAndMcp",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeometry_DiscoveredType_MatchesAllCatalogsAndFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedRenamedProperties_AliasAndQueryableTitleKeepSourceNames",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_FeatureServerQuery_ReadsSourceBackedPostGisTable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_MaterializesFeaturesAndExtentForFeatureServer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_TwoDimensionalSourceWithHasZAndHasM_ManagedKeepsFlagsAndSourceBackedRefuses",
@@ -20846,6 +20827,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeoJson_TypedColumns_FilterAndSortAcrossFeatureSurfaces",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeometry_DiscoveredType_MatchesAllCatalogsAndFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedRenamedProperties_AliasAndQueryableTitleKeepSourceNames",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedSourceObjectId_RestAndMcpPreserveBusinessIdentity",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishIntoAlaskaService_AcceptsDataAcrossTheAntimeridianAndRefusesDataBeyondIt",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_BulkToggle_DisablesServiceLayers",
@@ -20885,6 +20867,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedEditableLayer_WithAttachments_SetsCanModifyTrueAndPassesFormValidation",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishMaterializedView_WithEditCapabilities_IsRefusedWithReadOnlyReason",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishMixedGeometry_ChosenFamily_ServesThatFamilyAndRowsWithoutGeometry",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishMixedGeometry_FlatPolygonBesideElevatedPoint_DecidesZPerFamily",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishMixedGeometry_HasZOnFlatFamily_RefusalNamesTheRequestedFlag",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishNamespace_ForeignConnectionMetadataRejectsAndRollsBackLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishNamespace_InvalidIdentifierRejectsBeforeLayerWrites",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishNamespace_OmittedOrNullPreservesUnscopedPublication",
@@ -22171,6 +22155,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeoJson_TypedColumns_FilterAndSortAcrossFeatureSurfaces",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedGeometry_DiscoveredType_MatchesAllCatalogsAndFeatures",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedRenamedProperties_AliasAndQueryableTitleKeepSourceNames",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedSourceObjectId_RestAndMcpPreserveBusinessIdentity",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_FromUploadedData_WritesAndReadsTheSameRows",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishUploadedGeoJson_ThroughBuiltInConnection_ServesQueryAndVectorTile",
@@ -25704,8 +25689,7 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_TenantlessOperatorBearerToolCall_MultiTenant_UsesDefaultTenantAndSucceeds",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_TenantlessOperatorBearerToolCall_UsesDefaultTenantAndSucceeds",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_TenantlessOperatorBearerToolCall_WithoutDefaultTenant_IsDeniedBeforeToolExecution",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_ToolCallAfterSessionApiKeyIsRevoked_Returns401EchoingRequestId",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_ToolsListWithRevokedOrUnknownApiKey_Returns401NotAnonymousDiscovery",
+        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_ToolCallAfterSessionApiKeyIsRevoked_EchoesRequestIdInAuthenticationError",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_WithExpiredBearer_Returns401",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_WithInvalidSignatureBearer_Returns401WithChallengeAndStructuredError",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.Post_WithTokenForDifferentAudience_Returns401",
