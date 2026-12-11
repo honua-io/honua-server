@@ -55,19 +55,26 @@ internal static class OpsExternalEventMapper
         }
 
         var resource = Resource(root, detail);
+        var costAnomaly = template.Rule == OpsCostAnomaly.Rule ? OpsCostAnomaly.Read(detail) : null;
         var healthEventArn = template.Rule.StartsWith(HealthFamily, StringComparison.Ordinal) ? Text(detail, "eventArn") : "";
+        var sourceEventId = healthEventArn.Length > 0 ? healthEventArn
+            : costAnomaly is { AnomalyId.Length: > 0 } ? costAnomaly.AnomalyId : externalEvent.Id;
         var operationId = Text(detail, "taskArn") is { Length: > 0 } taskArn ? taskArn
             : healthEventArn.Length > 0 ? healthEventArn : null;
         return new OpsFinding
         {
-            // Every update of one health event shares an id, so the open finding keeps its reminder episode.
-            Id = OpsFindingId.Create(template.Rule, healthEventArn.Length > 0 ? healthEventArn : externalEvent.Id),
+            // Every update of one health event or cost anomaly shares an id, so the open finding keeps its reminder episode.
+            Id = OpsFindingId.Create(template.Rule, sourceEventId),
             Rule = template.Rule,
             Severity = template.Severity,
             Title = template.Title,
-            Explanation = template.Explanation,
+            Explanation = costAnomaly?.Explanation ?? template.Explanation,
             DetectedAt = externalEvent.OccurredAt,
-            Subject = new OpsFindingSubject { TargetId = resource, OperationId = operationId },
+            Subject = new OpsFindingSubject
+            {
+                TargetId = costAnomaly is { Service.Length: > 0 } ? costAnomaly.Service : resource,
+                OperationId = operationId,
+            },
             EvidenceRefs = [$"aws-event:{externalEvent.Id}"],
         };
     }
@@ -76,7 +83,8 @@ internal static class OpsExternalEventMapper
     {
         var mapped = events.DistinctBy(e => e.Id).Where(e => e.OccurredAt <= now)
             .Select(e => Map(e.Body)).OfType<OpsFinding>().ToArray();
-        var findings = mapped.Where(f => StateFamily(f) is null).ToList();
+        var findings = mapped.Where(f => StateFamily(f) is null)
+            .GroupBy(f => f.Id, StringComparer.Ordinal).Select(FirstSeenWithLatestDetail).ToList();
         findings.AddRange(mapped.Where(f => StateFamily(f) is not null)
             .GroupBy(f => (Family: StateFamily(f), f.Subject.TargetId,
                 IncidentId: StateFamily(f) is "watchdog-incident" or HealthFamily ? f.Subject.OperationId : null))
@@ -107,6 +115,17 @@ internal static class OpsExternalEventMapper
         return findings.Select(f => AgeOneTimeEvent(f, now)).ToList();
     }
 
+    // Repeated reports of one source event are one finding: the latest detail, dated from the first report.
+    private static OpsFinding FirstSeenWithLatestDetail(IEnumerable<OpsFinding> reports)
+    {
+        var ordered = reports.OrderBy(f => f.DetectedAt).ToArray();
+        return ordered[^1] with
+        {
+            DetectedAt = ordered[0].DetectedAt,
+            EvidenceRefs = ordered.SelectMany(f => f.EvidenceRefs).Distinct(StringComparer.Ordinal).ToArray(),
+        };
+    }
+
     // An informational one-time event stays actionable for a day; after that it is history, not a reason to remind.
     private static OpsFinding AgeOneTimeEvent(OpsFinding finding, DateTimeOffset now)
         => OneTimeRules.Contains(finding.Rule) && finding.Severity > OpsFindingSeverity.Info
@@ -121,7 +140,7 @@ internal static class OpsExternalEventMapper
     private static readonly HashSet<string> OneTimeRules = new(StringComparer.Ordinal)
     {
         HealthFamily,
-        "cost-anomaly",
+        OpsCostAnomaly.Rule,
         "ecs-task-oom",
         "backup-job-failed",
         "backup-copy-failed",
@@ -172,7 +191,7 @@ internal static class OpsExternalEventMapper
                 ? new("aws-health-event-closed", "An AWS service health event closed", "AWS reports the health event is resolved.") { Severity = OpsFindingSeverity.Info }
                 : Warning(HealthFamily, "AWS reported a service health event", "Review the AWS Health event for affected resources, timing and any required operator action."),
             "aws.ce" when type.Contains("Anomaly", StringComparison.OrdinalIgnoreCase) =>
-                Warning("cost-anomaly", "AWS detected unusual spending", "Review the cost anomaly and affected services before approving any capacity or commitment changes."),
+                Warning(OpsCostAnomaly.Rule, "AWS detected unusual spending", "Review the cost anomaly and affected services before approving any capacity or commitment changes."),
             "aws.cloudwatch" when type == "CloudWatch Alarm State Change" => AlarmTemplate(detail),
             _ => null,
         };
@@ -284,7 +303,7 @@ internal static class OpsExternalEventMapper
 
     private static bool IsFailure(string state) => state is "FAILED" or "EXPIRED" or "ABORTED";
 
-    private static string Text(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object &&
+    internal static string Text(JsonElement element, string name) => element.ValueKind == JsonValueKind.Object &&
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
 
     private static Template Warning(string rule, string title, string explanation) => new(rule, title, explanation);
