@@ -35,8 +35,8 @@ public sealed partial class LayerSourcedExecutorTests
     private const string HonuaLayerSourceId = "source.honua-layer";
 
     [Theory]
-    [InlineData(100, true)]
-    [InlineData(99, false)]
+    [InlineData(40, true)]
+    [InlineData(39, false)]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
     public async Task Dissolve_TopologyWorkBoundary_ProducesExactUnionOrRejectsBeforeCompute(long budget, bool succeeds)
@@ -51,7 +51,7 @@ public sealed partial class LayerSourcedExecutorTests
         {
             status.Should().Be(ExecutionJobStatus.Succeeded);
             var result = ReadFeatures(uri!).Single();
-            // Two 2x2 squares overlap in one 1x1 square: union area = 4 + 4 - 1.
+            // Ten vertices cost 10 x ceil(log2 10) = 40. Two 2x2 squares overlap in one 1x1 square: union area = 4 + 4 - 1.
             result.Geometry.Area.Should().Be(7);
             Convert.ToInt64(result.Attributes["COUNT"], CultureInfo.InvariantCulture).Should().Be(2);
         }
@@ -59,7 +59,7 @@ public sealed partial class LayerSourcedExecutorTests
         {
             status.Should().Be(ExecutionJobStatus.Failed);
             uri.Should().BeNull();
-            _lastErrorForAssertions.Should().Contain("MaxTopologyWork=99").And.Contain("stopped before computation");
+            _lastErrorForAssertions.Should().Contain("MaxTopologyWork=39").And.Contain("stopped before computation");
             // A retry repeats the same admission refusal after backoff; the outcome is terminal.
             _lastRetryableForAssertions.Should().BeFalse();
         }
@@ -107,8 +107,8 @@ public sealed partial class LayerSourcedExecutorTests
     }
 
     [Theory]
-    [InlineData(10, true)]
-    [InlineData(9, false)]
+    [InlineData(21, true)]
+    [InlineData(20, false)]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
     public async Task SpatialJoin_TopologyBudgetChargesBothSides(long budget, bool succeeds)
@@ -131,7 +131,7 @@ public sealed partial class LayerSourcedExecutorTests
         else
         {
             uri.Should().BeNull();
-            _lastErrorForAssertions.Should().Contain("MaxTopologyWork=9").And.Contain("stopped before computation");
+            _lastErrorForAssertions.Should().Contain("MaxTopologyWork=20").And.Contain("stopped before computation");
         }
     }
 
@@ -165,12 +165,12 @@ public sealed partial class LayerSourcedExecutorTests
         using var provider = services.BuildServiceProvider();
         var (status, uri, _) = await RunAsync(
             new LayerBufferAggregateExecutor(provider.GetRequiredService<IServiceScopeFactory>(),
-                Options(maxTopologyWork: 24), NullLogger<LayerBufferAggregateExecutor>.Instance),
+                Options(maxTopologyWork: 14), NullLogger<LayerBufferAggregateExecutor>.Instance),
             LayerBufferAggregateExecutor.HandledProcessId, ("layerId", "7"), ("distance", "1"));
 
         status.Should().Be(ExecutionJobStatus.Failed);
         uri.Should().BeNull();
-        _lastErrorForAssertions.Should().Contain("MaxTopologyWork=24").And.Contain("stopped before computation");
+        _lastErrorForAssertions.Should().Contain("MaxTopologyWork=14").And.Contain("stopped before computation");
         geometryOps.ReceivedCalls().Should().BeEmpty();
     }
 
@@ -1396,14 +1396,15 @@ public sealed partial class LayerSourcedExecutorTests
             Attributes = new Dictionary<string, object?> { [groupField] = groupValue, [numericField] = numericValue },
         };
 
-    private static IOptionsMonitor<GeoprocessingExecutorOptions> Options(long? maxArtifactBytes = null, long maxTopologyWork = 4_000_000, int maxLayerVertices = 100_000, int maxExecutionSeconds = 300)
+    private static IOptionsMonitor<GeoprocessingExecutorOptions> Options(long? maxArtifactBytes = null, long? maxTopologyWork = null, int? maxLayerVertices = null, int maxExecutionSeconds = 300)
     {
+        var defaults = new GeoprocessingExecutorOptions();
         var options = new GeoprocessingExecutorOptions
         {
-            MaxArtifactBytes = maxArtifactBytes ?? 50L * 1024L * 1024L,
+            MaxArtifactBytes = maxArtifactBytes ?? defaults.MaxArtifactBytes,
             ResultRetention = TimeSpan.FromDays(7),
-            MaxTopologyWork = maxTopologyWork,
-            MaxLayerVertices = maxLayerVertices,
+            MaxTopologyWork = maxTopologyWork ?? defaults.MaxTopologyWork,
+            MaxLayerVertices = maxLayerVertices ?? defaults.MaxLayerVertices,
             MaxLayerExecutionSeconds = maxExecutionSeconds,
         };
         var monitor = Substitute.For<IOptionsMonitor<GeoprocessingExecutorOptions>>();

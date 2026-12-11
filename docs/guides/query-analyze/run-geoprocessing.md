@@ -159,8 +159,8 @@ The shared `Geoprocessing:Executors` configuration also limits computation:
 
 | Setting | Default | Enforced behavior |
 | --- | ---: | --- |
-| `MaxLayerVertices` | 100,000 | Cumulative vertices per input layer and buffered intermediate set; stops the read/buffer loop on overflow. |
-| `MaxTopologyWork` | 4,000,000 | Before managed topology, rejects squared vertex count for each buffer input, squared total vertex count for dissolve/simplify and buffered unions, or the product of both layers' vertex counts for joins/enrichment. This conservative estimate bounds admission even when a spatial index would later reduce the actual work. |
+| `MaxLayerVertices` | 500,000 | Cumulative vertices per input layer and buffered intermediate set; stops the read/buffer loop on overflow. |
+| `MaxTopologyWork` | 100,000,000 | Before managed topology, estimates work as `n x ceil(log2 n)` for the vertices involved: each buffer input, the total for dissolve/simplify and buffered unions, or both layers together for joins/enrichment. Cascaded union, simplification and indexed joins sort or index their vertices, so this matches their cost; the default admits a few million vertices. Overlap that defeats the spatial index is bounded by `MaxLayerExecutionSeconds`. |
 | `MaxLayerExecutionSeconds` | 300 | Cancels layer reading, computation between topology calls, and serialization; a smaller job deadline still applies. |
 | `MaxArtifactBytes` | 52,428,800 | Stops UTF-8 serialization as the byte ceiling is reached, including attribute expansion; publishes no partial artifact. |
 

@@ -142,14 +142,14 @@ def main():
                     "ConnectionStrings__DefaultConnection": "Host=postgres;Database=honua;Username=honua;Password=gp-bounds-local",
                     "Licensing__Mode": "Disabled", "Licensing__DevGrantEdition": "Pro",
                     "Kestrel__Endpoints__Http__Url": "http://+:8080", "Kestrel__Endpoints__Http__Protocols": "Http1",
-                    "Geoprocessing__Executors__MaxTopologyWork": "99", "Geoprocessing__Executors__MaxLayerVertices": "100",
+                    "Geoprocessing__Executors__MaxTopologyWork": "39", "Geoprocessing__Executors__MaxLayerVertices": "100",
                     "Geoprocessing__Executors__MaxArtifactBytes": "32768", "Geoprocessing__Executors__MaxLayerExecutionSeconds": "10",
                     "Limits__Analytics__MaxInputFeatures": "100", "Limits__Analytics__MaxInputBytes": "1048576",
                     "Limits__Geometry__MaxVerticesPerGeometry": "100"},
                 "depends_on": {"postgres": {"condition": "service_healthy"}}}}
         # The deadline profile admits a join whose unbounded managed work far exceeds the deadline:
         # 6,000 x 6,000 overlapping five-vertex diamonds is 36 million exact predicate calls, and
-        # 30,000 x 30,000 vertices stays inside MaxTopologyWork. Only the elapsed-time bound stops it.
+        # its 60,000 vertices stay inside MaxTopologyWork. Only the elapsed-time bound stops it.
         deadline_budgets = {
             "Geoprocessing__Executors__MaxTopologyWork": "1000000000", "Geoprocessing__Executors__MaxLayerVertices": "100000",
             "Geoprocessing__Executors__MaxArtifactBytes": "16777216",

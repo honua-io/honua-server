@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Numerics;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using NetTopologySuite.Features;
 
@@ -15,16 +16,32 @@ internal static class LayerComputationBudget
     internal static long CountVertices(IEnumerable<IFeature> features)
         => features.Sum(feature => (long)(feature.Geometry?.NumPoints ?? 0));
 
-    internal static void EnsureTopologyWork(long leftVertices, long rightVertices, long maxWork)
+    // Cascaded union, topology-preserving simplification, buffering and STR-tree indexed joins
+    // all sort or index their vertices, so their work grows as n * log2(n). Pathological overlap
+    // that defeats the index is bounded by MaxLayerExecutionSeconds, not by this admission check.
+    internal static long EstimateTopologyWork(long vertices)
     {
-        // Division avoids overflow even for independently constructed executor inputs.
-        if (leftVertices > 0 && rightVertices > maxWork / leftVertices)
+        if (vertices <= 1)
+        {
+            return Math.Max(vertices, 0);
+        }
+
+        var log2 = CeilingLog2(vertices);
+        return vertices > long.MaxValue / log2 ? long.MaxValue : vertices * log2;
+    }
+
+    internal static void EnsureTopologyWork(long vertices, long maxWork)
+    {
+        var work = EstimateTopologyWork(vertices);
+        if (work > maxWork)
         {
             throw new TransformInputException(
-                $"managed topology for {leftVertices} by {rightVertices} vertices exceeds " +
-                $"Geoprocessing:Executors:MaxTopologyWork={maxWork}; stopped before computation. " +
-                "Narrow the selection or simplify the input, then resubmit. " +
+                $"managed topology over {vertices} vertices needs an estimated {work} work units " +
+                $"(vertices x log2(vertices)), which exceeds Geoprocessing:Executors:MaxTopologyWork={maxWork}; " +
+                "stopped before computation. Narrow the selection or simplify the input, then resubmit. " +
                 "Raise this limit only after qualifying the worker's memory and execution time.");
         }
     }
+
+    private static long CeilingLog2(long value) => BitOperations.Log2((ulong)(value - 1)) + 1;
 }
