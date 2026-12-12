@@ -9,7 +9,7 @@ namespace Honua.Db.Postgres.Features.Raster;
 
 internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
 {
-    // The batch reads the source raster directly. Larger sources use the ordinary point lookup.
+    // A source fitting one native block can skip the per-point extent lookup.
     private const int MaxDirectSampleDimension = 256;
 
     public async Task<RasterPointSamples?> TrySampleSingleRasterAsync(
@@ -37,25 +37,40 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
             () => ReadPointSamplesAsync(command, points.X.Length, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
+    // A null key is outside coverage (the caller may try COG). An empty key is a gap inside
+    // the raster and must still return the source's band count, with null values.
     private string SingleRasterPointSamplesSql
         => $"""
             WITH layer_ids AS (
                 SELECT id FROM {_rasterDataTable} WHERE layer_id = @layerId LIMIT 2
             ), native_raster AS MATERIALIZED (
-                SELECT r.id, {_blocks.All("r")} AS raster, r.convex_hull AS footprint, abs(r.scale_x) AS resolution
+                SELECT r.id, r.convex_hull AS footprint, abs(r.scale_x) AS resolution, r.band_count,
+                       r.scale_x, r.scale_y, r.skew_x, r.skew_y,
+                       CASE WHEN r.width <= @maxDimension AND r.height <= @maxDimension
+                            THEN {_blocks.NativeBlockIds("r")} END AS direct_ids
                 FROM {_rasterDataTable} r
                 WHERE r.layer_id = @layerId AND r.id = (SELECT min(id) FROM layer_ids HAVING count(*) = 1)
                   AND r.srid = @srid
-                  AND r.width <= @maxDimension AND r.height <= @maxDimension
+                  AND r.width > 0 AND r.height > 0 AND r.band_count > 0
+                  AND r.convex_hull IS NOT NULL AND r.scale_x IS NOT NULL AND r.scale_y IS NOT NULL
+                  AND (cardinality(@xs) > 1 OR (r.width <= @maxDimension AND r.height <= @maxDimension))
             )
             SELECT p.ordinal, r.id, r.resolution,
-                   CASE WHEN ST_Intersects(r.footprint, point.geom) THEN ARRAY(
-                       SELECT ST_Value(r.raster, band, point.geom)
-                       FROM generate_series(1, ST_NumBands(r.raster)) band ORDER BY band
+                   CASE WHEN g.block_ids IS NOT NULL THEN ARRAY(
+                       SELECT ST_Value(src.pixels, band, p.geom)
+                       FROM generate_series(1, COALESCE(ST_NumBands(src.pixels), r.band_count)) band ORDER BY band
                    ) END AS band_values
             FROM native_raster r
-            CROSS JOIN unnest(@xs, @ys) WITH ORDINALITY AS p(x, y, ordinal)
-            CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint(p.x, p.y), @srid) AS geom) point
+            CROSS JOIN LATERAL (
+                SELECT CASE WHEN ST_Intersects(r.footprint, point.geom)
+                            THEN COALESCE(r.direct_ids, {_blocks.NativeBlockIds("r", "point.geom")}) END AS block_ids,
+                       array_agg(a.ordinal ORDER BY a.ordinal) AS ordinals, array_agg(point.geom ORDER BY a.ordinal) AS geoms
+                FROM unnest(@xs, @ys) WITH ORDINALITY AS a(x, y, ordinal)
+                CROSS JOIN LATERAL (SELECT ST_SetSRID(ST_MakePoint(a.x, a.y), @srid) AS geom) point
+                GROUP BY block_ids
+            ) g
+            CROSS JOIN LATERAL ({_blocks.SampleBlocks("g.block_ids")}) src
+            CROSS JOIN LATERAL unnest(g.ordinals, g.geoms) AS p(ordinal, geom)
             """;
 
     private static async Task<RasterPointSamples?> ReadPointSamplesAsync(

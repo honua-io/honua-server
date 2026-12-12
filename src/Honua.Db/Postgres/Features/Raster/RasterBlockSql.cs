@@ -34,9 +34,11 @@ internal sealed class RasterBlockSql
 
     public string InsertRasterFunction => _insertRasterFunction;
 
+    private string NativePixels => $"{_restoreNoDataFunction}(ST_Union(b.rast), max(b.band_nodata))";
+
     public string All(string row)
         => $"""
-            (SELECT {_restoreNoDataFunction}(ST_Union(b.rast), max(b.band_nodata))
+            (SELECT {NativePixels}
              FROM {_blocksTable} b
              WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
             """;
@@ -53,6 +55,25 @@ internal sealed class RasterBlockSql
 
     public string NativeWindow(string row, string geometry)
         => Window(row, geometry, OverviewLevel("1"));
+
+    // Native points need the same two-cell margin as a scalar window, including at block seams.
+    // Sorted keys let a batch share one union for points that touch exactly the same blocks.
+    public string NativeBlockIds(string row, string? point = null)
+    {
+        var filter = point is null ? "" : $"AND b.extent && ST_SetSRID(ST_Expand({point}, {Margin} * {CellSize(row)}), 0)";
+        return $"""
+            ARRAY(SELECT b.id FROM {_blocksTable} b
+                  WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1 {filter}
+                  ORDER BY b.id)
+            """;
+    }
+
+    public string SampleBlocks(string blockIds)
+        => $"""
+            SELECT {NativePixels} AS pixels
+            FROM {_blocksTable} b
+            WHERE b.id = ANY({blockIds})
+            """;
 
     // A framed, nearest-neighbour native TIFF can discard surplus block pixels before union.
     public string NativeExportWindow(string row, string geometry)
@@ -81,6 +102,9 @@ internal sealed class RasterBlockSql
     private sealed record WindowLevel(string Cte, string Pixels, string Halo);
 
     private static string Margin => WindowMarginCells.ToString(CultureInfo.InvariantCulture);
+
+    private static string CellSize(string row)
+        => $"GREATEST(abs({row}.scale_x) + abs({row}.skew_x), abs({row}.scale_y) + abs({row}.skew_y))";
 
     private static WindowLevel OverviewLevel(string factor)
         => new(
@@ -118,7 +142,6 @@ internal sealed class RasterBlockSql
     private string Window(string row, string geometry, WindowLevel level)
     {
         var rasterSrid = $"{row}.srid";
-        var margin = WindowMarginCells.ToString(CultureInfo.InvariantCulture);
         var segments = WindowEdgeSegments.ToString(CultureInfo.InvariantCulture);
         return $"""
             (WITH window_envelope AS (
@@ -133,8 +156,7 @@ internal sealed class RasterBlockSql
                  SELECT ST_Envelope(CASE WHEN ST_SRID(d.geom) IN (0, {rasterSrid}) OR {rasterSrid} = 0
                                          THEN ST_SetSRID(d.geom, {rasterSrid})
                                          ELSE ST_Transform(d.geom, {rasterSrid}) END) AS geom,
-                        GREATEST(abs({row}.scale_x) + abs({row}.skew_x),
-                                 abs({row}.scale_y) + abs({row}.skew_y)) AS cell
+                        {CellSize(row)} AS cell
                  FROM window_densified d
              ),
              {level.Cte}
