@@ -957,46 +957,66 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public async Task TryQueryNonStreamingObjectIdsAsync_FederatedGeoServicesLayer_ReturnsBoundedIdsWithoutFeatureReads()
+    public async Task QueryBufferedObjectIdsAsync_FederatedGeoServicesLayer_ReturnsBoundedIdsWithoutFeatureReads()
     {
-        // The materialised ids path (f=pbf, or a small resultRecordCount) shares the bound.
         var upstream = new RecordingGeoServicesRestClient(totalIds: 25);
         var (sut, service, resource, publication) = CreateFederatedGeoServicesSut(upstream);
+        var target = new V2LayerQueryTarget
+        {
+            Service = service,
+            Resource = resource,
+            Publication = publication,
+            StorageLayerId = 7
+        };
 
-        var bounded = await sut.TryQueryNonStreamingObjectIdsAsync(
-            service,
-            resource,
-            publication,
-            7,
+        var bounded = await sut.QueryBufferedObjectIdsAsync(
+            target,
             new FeatureQuery { Limit = 10 },
             CancellationToken.None);
 
-        bounded.Should().NotBeNull();
-        bounded!.Value.ObjectIds.Should().Equal(Enumerable.Range(0, 10).Select(id => (long)id));
-        bounded.Value.ExceededTransferLimit.Should().BeTrue();
+        bounded.ObjectIds.Should().Equal(Enumerable.Range(0, 10).Select(id => (long)id));
+        bounded.ExceededTransferLimit.Should().BeTrue();
         upstream.FeatureRequests.Should().BeEmpty();
     }
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public async Task TryQueryNonStreamingObjectIdsAsync_StreamingReader_ReturnsNull()
+    public async Task QueryBufferedObjectIdsAsync_UnroutedReader_ProbesPublicIdsAndForwardsCancellation()
     {
         var featureReader = Substitute.For<IFeatureReader>();
         var sut = CreateSut(featureReader);
-        var service = CreateService();
-        var resource = CreateResource();
-        var publication = CreatePublication(service, resource);
+        using var cancellation = new CancellationTokenSource();
+        featureReader.QueryObjectIdsAsync(7, Arg.Any<FeatureQuery>(), cancellation.Token)
+            .Returns(ImmutableArray.Create(4L, 9L));
 
-        var bounded = await sut.TryQueryNonStreamingObjectIdsAsync(
-            service,
-            resource,
-            publication,
+        var bounded = await sut.QueryBufferedObjectIdsAsync(
+            CreateQueryTarget(CreateResource()),
+            new FeatureQuery { Limit = 1 },
+            cancellation.Token);
+
+        bounded.ObjectIds.Should().Equal(4L);
+        bounded.ExceededTransferLimit.Should().BeTrue();
+        await featureReader.Received(1).QueryObjectIdsAsync(
             7,
+            Arg.Is<FeatureQuery>(query => query.Limit == 2 && query.ReturnPublicObjectIds),
+            cancellation.Token);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task QueryBufferedObjectIdsAsync_UnroutedReader_PreservesValidationErrors()
+    {
+        var featureReader = Substitute.For<IFeatureReader>();
+        featureReader.QueryObjectIdsAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ImmutableArray<long>>(new FormatException("Invalid where clause")));
+        var sut = CreateSut(featureReader);
+
+        Func<Task> act = () => sut.QueryBufferedObjectIdsAsync(
+            CreateQueryTarget(CreateResource()),
             new FeatureQuery(),
             CancellationToken.None);
 
-        bounded.Should().BeNull();
-        await featureReader.DidNotReceive().QueryObjectIdsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Invalid query format.");
     }
 
     private static (FeatureServerQueryExecutor Sut, MetadataV2Service Service, MetadataV2Object Resource, MetadataV2Layer Publication)

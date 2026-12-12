@@ -602,27 +602,29 @@ internal sealed partial class FeatureServerQueryExecutor
             snapshot, service, resource, publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<BoundedObjectIds?> TryQueryNonStreamingObjectIdsAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
+    public async Task<BoundedObjectIds> QueryBufferedObjectIdsAsync(
+        V2LayerQueryTarget target,
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
         var reader = await ResolveRoutedReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
+            target.Service,
+            target.Resource,
+            target.Publication,
+            target.StorageLayerId,
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
-        if (reader is null or IStreamingFeatureStore)
+
+        // Keep the routed reader for the probe so streaming providers resolve the connection only once.
+        if (reader is not null and not IStreamingFeatureStore)
         {
-            return null;
+            return await QueryBoundedObjectIdsAsync(reader, target.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
         }
 
-        return await QueryBoundedObjectIdsAsync(reader, storageLayerId, query, cancellationToken).ConfigureAwait(false);
+        return await QueryObjectIdsWithLimitProbeAsync(
+            reader ?? _featureReader,
+            new ObjectIdProbeQuery(target.StorageLayerId, query),
+            cancellationToken).ConfigureAwait(false);
     }
 
     // One extra object id is probed so a truncated returnIdsOnly result reports exceededTransferLimit instead of looking complete.
