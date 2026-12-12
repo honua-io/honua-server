@@ -27,8 +27,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         command.Parameters.AddWithValue(101);
         using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
         var guard = ColumnTypeGuards(plan.RootElement[0].GetProperty("Plan")).Should().ContainSingle().Subject;
-        guard.GetProperty("Actual Loops").GetInt32().Should().Be(1, "column types are constant for the entire page");
-        guard.GetProperty("Actual Rows").GetInt32().Should().Be(1);
+        guard.GetProperty("Actual Loops").GetDouble().Should().Be(1, "column types are constant for the entire page");
+        guard.GetProperty("Actual Rows").GetDouble().Should().Be(1);
     }
 
     private static IEnumerable<JsonElement> ColumnTypeGuards(JsonElement node)
