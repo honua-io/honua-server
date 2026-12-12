@@ -1,15 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
-// Chooses which stored JSON attributes a raw GeoServices point query writes. JsonProperty.Name decodes a
-// new string on every access, so unescaped names are compared as characters decoded from the raw UTF-8.
+// Compare unescaped names from the reader without allocating a string for each attribute.
 internal sealed class RawAttributeSelection
 {
     internal const int MaxDecodedNameLength = 256;
@@ -47,9 +45,9 @@ internal sealed class RawAttributeSelection
             : [];
     }
 
-    internal RawAttributeChoice? Choose(JsonProperty property, int ordinal)
+    internal RawAttributeChoice? Choose(ref Utf8JsonReader reader, int ordinal)
     {
-        var rawName = JsonMarshal.GetRawUtf8PropertyName(property);
+        var rawName = reader.ValueSpan;
         // Stored rows can omit, reorder or add keys. An ordinal alone never determines visibility.
         var canCache = (uint)ordinal < (uint)_ordinals.Length;
         if (canCache && _ordinals[ordinal].RawName is { } nameAtOrdinal && rawName.SequenceEqual(nameAtOrdinal))
@@ -57,10 +55,10 @@ internal sealed class RawAttributeSelection
             return _ordinals[ordinal].Choice;
         }
 
-        if (rawName.Length > _nameBuffer.Length || rawName.Contains((byte)'\\'))
+        if (rawName.Length > _nameBuffer.Length || reader.ValueIsEscaped)
         {
             // Escaped or unusually long names are decoded; the written name is the same.
-            var name = property.Name;
+            var name = reader.GetString()!;
             if (IsReserved(name) || !_allowedAttributeNames.Contains(name))
             {
                 return null;
@@ -89,7 +87,7 @@ internal sealed class RawAttributeSelection
         return new RawAttributeChoice(_temporalLookup.TryGetValue(chars, out var spanType) ? spanType : null, null);
     }
 
-    internal static void WriteName(Utf8JsonWriter writer, JsonProperty property, RawAttributeChoice choice)
+    internal static void WriteName(Utf8JsonWriter writer, ReadOnlySpan<byte> rawName, RawAttributeChoice choice)
     {
         if (choice.DecodedName is { } name)
         {
@@ -97,7 +95,7 @@ internal sealed class RawAttributeSelection
             return;
         }
 
-        writer.WritePropertyName(JsonMarshal.GetRawUtf8PropertyName(property));
+        writer.WritePropertyName(rawName);
     }
 
     private bool IsReserved(ReadOnlySpan<char> name)

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -40,7 +41,7 @@ public sealed class RawAttributeSelectionTests
         var (expectedBytes, expectedTypes) = Write(json, WriteWithPropertyName);
 
         actualTypes.Should().Equal(expectedTypes);
-        System.Text.Encoding.UTF8.GetString(actualBytes).Should().Be(System.Text.Encoding.UTF8.GetString(expectedBytes));
+        Encoding.UTF8.GetString(actualBytes).Should().Be(Encoding.UTF8.GetString(expectedBytes));
         actualTypes.Should().HaveCount(9);
     }
 
@@ -50,15 +51,13 @@ public sealed class RawAttributeSelectionTests
         var comparer = new CountingComparer();
         var allowed = new HashSet<string>(AllowedNames, comparer);
         var selection = new RawAttributeSelection(allowed, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
-        using var first = JsonDocument.Parse("""{"Event_Date":1}""");
-        using var other = JsonDocument.Parse("""{"extra":2}""");
-        var timestamp = first.RootElement.EnumerateObject().Single();
-        var unknown = other.RootElement.EnumerateObject().Single();
+        var timestamp = ReadName("""{"Event_Date":1}"""u8);
+        var unknown = ReadName("""{"extra":2}"""u8);
 
-        (selection.Choose(timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
-        (selection.Choose(timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
-        selection.Choose(unknown, 0).Should().BeNull();
-        (selection.Choose(timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
+        (selection.Choose(ref timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
+        (selection.Choose(ref timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
+        selection.Choose(ref unknown, 0).Should().BeNull();
+        (selection.Choose(ref timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
         comparer.SpanHashCount.Should().Be(2);
     }
 
@@ -69,12 +68,11 @@ public sealed class RawAttributeSelectionTests
         var restricted = new HashSet<string>(["other"], StringComparer.OrdinalIgnoreCase);
         var first = new RawAttributeSelection(visible, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
         var second = new RawAttributeSelection(restricted, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
-        using var row = JsonDocument.Parse("""{"name":"sample"}""");
-        var name = row.RootElement.EnumerateObject().Single();
-        first.Choose(name, 0).Should().NotBeNull();
-        second.Choose(name, 0).Should().BeNull();
-        first.Choose(name, 0).Should().NotBeNull();
-        second.Choose(name, 0).Should().BeNull();
+        var name = ReadName("""{"name":"sample"}"""u8);
+        first.Choose(ref name, 0).Should().NotBeNull();
+        second.Choose(ref name, 0).Should().BeNull();
+        first.Choose(ref name, 0).Should().NotBeNull();
+        second.Choose(ref name, 0).Should().BeNull();
     }
 
     [UnitTest]
@@ -87,18 +85,25 @@ public sealed class RawAttributeSelectionTests
         var shortPage = new RawAttributeSelection(narrow, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 8 };
         var narrowPage = new RawAttributeSelection(narrow, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
         var widePage = new RawAttributeSelection(wide, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
-        using var row = JsonDocument.Parse("""{"name":"sample"}""");
-        var name = row.RootElement.EnumerateObject().Single();
+        var name = ReadName("""{"name":"sample"}"""u8);
 
         for (var i = 0; i < 2; i++)
         {
-            shortPage.Choose(name, 0).Should().NotBeNull();
-            narrowPage.Choose(name, 1).Should().NotBeNull();
-            widePage.Choose(name, 255).Should().NotBeNull();
-            widePage.Choose(name, 256).Should().NotBeNull();
+            shortPage.Choose(ref name, 0).Should().NotBeNull();
+            narrowPage.Choose(ref name, 1).Should().NotBeNull();
+            widePage.Choose(ref name, 255).Should().NotBeNull();
+            widePage.Choose(ref name, 256).Should().NotBeNull();
         }
 
         comparer.SpanHashCount.Should().Be(7, "only ordinal 255 on the wide page is eligible");
+    }
+
+    private static Utf8JsonReader ReadName(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json);
+        reader.Read();
+        reader.Read();
+        return reader;
     }
 
     private sealed class CountingComparer :
@@ -154,12 +159,13 @@ public sealed class RawAttributeSelectionTests
 
     private static bool WriteWithSelection(Utf8JsonWriter writer, JsonProperty property, MetadataV2FieldType?[] type)
     {
-        if (Selection.Choose(property, 0) is not { } choice)
+        var reader = ReadName(Encoding.UTF8.GetBytes($"{{{property}}}"));
+        if (Selection.Choose(ref reader, 0) is not { } choice)
         {
             return false;
         }
 
-        RawAttributeSelection.WriteName(writer, property, choice);
+        RawAttributeSelection.WriteName(writer, reader.ValueSpan, choice);
         type[0] = choice.TemporalType;
         return true;
     }

@@ -193,11 +193,12 @@ internal sealed partial class FeatureServerQueryExecutor
         writer.WriteString("objectIdFieldName", objectIdFieldName);
         writer.WriteStartArray("features");
 
+        using var attributes = new RawPointAttributeWriter(writer, selection);
         foreach (var feature in result.Items)
         {
             writer.WriteStartObject();
             writer.WritePropertyName("attributes");
-            WriteRawGeoServicesAttributes(writer, feature, selection);
+            attributes.Write(feature);
 
             if (returnGeometry)
             {
@@ -229,85 +230,6 @@ internal sealed partial class FeatureServerQueryExecutor
         writer.WriteEndObject();
         writer.Flush();
         return buffer.WrittenMemory;
-    }
-
-    private static void WriteRawGeoServicesAttributes(
-        Utf8JsonWriter writer,
-        RawGeoServicesFeature feature,
-        RawAttributeSelection selection)
-    {
-        writer.WriteStartObject();
-        if (!string.IsNullOrWhiteSpace(feature.AttributesJson))
-        {
-            WriteDeclaredRawAttributes(writer, feature.AttributesJson, selection);
-        }
-
-        writer.WritePropertyName(selection.ObjectIdFieldName);
-        WriteRawGeoServicesObjectIdValue(writer, feature);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteDeclaredRawAttributes(Utf8JsonWriter writer, string attributesJson, RawAttributeSelection selection)
-    {
-        using var document = JsonDocument.Parse(attributesJson);
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        var ordinal = 0;
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            if (selection.Choose(property, ordinal++) is { } choice)
-            {
-                RawAttributeSelection.WriteName(writer, property, choice);
-                WriteDeclaredRawAttributeValue(writer, property.Value, choice.TemporalType);
-            }
-        }
-    }
-
-    private static void WriteDeclaredRawAttributeValue(Utf8JsonWriter writer, JsonElement value, MetadataV2FieldType? temporalType)
-    {
-        // Match the materialized path: booleans are small integers, while JSON
-        // arrays and objects are strings as required by the advertised field type.
-        if (value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            or JsonValueKind.Array or JsonValueKind.Object)
-        {
-            JsonSerializer.Serialize(writer, GeoServicesAttributeProjection.ToEsriValue(value),
-                FeatureServerJsonContext.Default.Object);
-            return;
-        }
-
-        // Match the other JSON paths: timestamp epochs and ISO calendar dates.
-        // Null and unconvertible values retain their stored representation.
-        if (value.ValueKind is not JsonValueKind.Null
-            && temporalType is { } fieldType
-            && GeoServicesFieldConventions.TryConvertTemporalValue(value, fieldType, out var converted))
-        {
-            JsonSerializer.Serialize(writer, converted, FeatureServerJsonContext.Default.Object);
-            return;
-        }
-
-        value.WriteTo(writer);
-    }
-
-    private static void WriteRawGeoServicesObjectIdValue(Utf8JsonWriter writer, RawGeoServicesFeature feature)
-    {
-        if (string.IsNullOrWhiteSpace(feature.PublicIdJson))
-        {
-            writer.WriteNumberValue(feature.Id);
-            return;
-        }
-
-        using var document = JsonDocument.Parse(feature.PublicIdJson);
-        var root = document.RootElement;
-        if (root.ValueKind is JsonValueKind.Number or JsonValueKind.String)
-        {
-            root.WriteTo(writer);
-            return;
-        }
-
-        writer.WriteNumberValue(feature.Id);
     }
 
     private static int EstimateRawGeoServicesPointPayloadCapacity(
