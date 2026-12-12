@@ -985,6 +985,8 @@ def main() -> int:
     check_failure_injections(config)
     subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-shard-time-budget.py")],
                    check=True, cwd=REPO_ROOT)
+    subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-full-shard-paths.py")],
+                   check=True, cwd=REPO_ROOT)
     print(
         f"affected-shards=ok (namespace routing proven for {covered} and changed-test "
         f"ownership for {owned} of {len(config['shards'])} shard families; "

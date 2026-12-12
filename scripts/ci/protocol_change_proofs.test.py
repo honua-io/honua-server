@@ -40,6 +40,14 @@ def plan(changed: list[str]):
     return MODULE.plan(ROOT, MODULE.load_map(ROOT), changed)
 
 
+def select_shards(changed_files: str) -> dict:
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/compute-affected-shards.py"),
+         "--changed-files", changed_files, "--cap", "6", "--time-budget"],
+        cwd=ROOT, check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
 class ProofMapTests(unittest.TestCase):
     def test_map_names_only_existing_shards_tests_and_paths(self):
         shard_map = json.loads((ROOT / MODULE.SHARD_MAP).read_text(encoding="utf-8"))
@@ -74,11 +82,13 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(proofs.serving_smoke)
 
     def test_pr_10800_runs_both_admin_shards_on_top_of_the_capped_test_owners(self):
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/ci/compute-affected-shards.py"),
-             "--changed-files", str(REPLAY), "--cap", "6", "--time-budget"],
-            cwd=ROOT, check=True, capture_output=True, text=True)
-        selection = json.loads(result.stdout)
+        shard_map = json.loads((ROOT / MODULE.SHARD_MAP).read_text(encoding="utf-8"))
+        cross_cutting = tuple(shard_map["full_shard_paths"])
+        feature_owned = [path for path in replay_files() if not path.startswith(cross_cutting)]
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8") as changed:
+            changed.write("\n".join(feature_owned) + "\n")
+            changed.flush()
+            selection = select_shards(changed.name)
         self.assertEqual(selection["shards"][:2], ADMIN_SHARDS)
         capped = selection["shards"][2:]
         self.assertEqual(len(capped), 6)
@@ -86,6 +96,12 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(all(ranked[name]["test_class_hits"] for name in capped),
                         "protocol proofs must not displace shards that own changed tests")
         self.assertEqual(selection["protocol_proofs"], ADMIN_SHARDS)
+
+    def test_pr_10800_with_its_pipeline_and_host_changes_runs_every_shard(self):
+        selection = select_shards(str(REPLAY))
+        self.assertEqual(selection["reason"], "cross_cutting_full_shards")
+        self.assertTrue(set(ADMIN_SHARDS) <= set(selection["shards"]))
+        self.assertEqual(selection["dropped"], [])
 
 
 class PlanTests(unittest.TestCase):
