@@ -39,12 +39,15 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
 
     // A null key is outside coverage (the caller may try COG). An empty key is a gap inside
     // the raster and must still return the source's band count, with null values.
+    // Generate the band list once. A per-point generate_series can make PostgreSQL estimate
+    // 1,000 bands per sample and trigger JIT compilation even for small batches.
     private string SingleRasterPointSamplesSql
         => $"""
             WITH layer_ids AS (
                 SELECT id FROM {_rasterDataTable} WHERE layer_id = @layerId LIMIT 2
             ), native_raster AS MATERIALIZED (
-                SELECT r.id, r.convex_hull AS footprint, abs(r.scale_x) AS resolution, r.band_count,
+                SELECT r.id, r.convex_hull AS footprint, abs(r.scale_x) AS resolution,
+                       ARRAY(SELECT generate_series(1, r.band_count)) AS bands,
                        r.scale_x, r.scale_y, r.skew_x, r.skew_y,
                        CASE WHEN r.width <= @maxDimension AND r.height <= @maxDimension
                             THEN {_blocks.NativeBlockIds("r")} END AS direct_ids
@@ -58,7 +61,7 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
             SELECT p.ordinal, r.id, r.resolution,
                    CASE WHEN g.block_ids IS NOT NULL THEN ARRAY(
                        SELECT ST_Value(src.pixels, band, p.geom)
-                       FROM generate_series(1, COALESCE(ST_NumBands(src.pixels), r.band_count)) band ORDER BY band
+                       FROM unnest(r.bands) band ORDER BY band
                    ) END AS band_values
             FROM native_raster r
             CROSS JOIN LATERAL (

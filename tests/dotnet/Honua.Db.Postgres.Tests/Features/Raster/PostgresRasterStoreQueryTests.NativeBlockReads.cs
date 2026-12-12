@@ -55,8 +55,8 @@ public sealed partial class PostgresRasterStoreQueryTests
             var rasterId = await InsertSparseSampleRasterAsync(schemaName);
             var store = CreateStore(schemaName);
             var points = new RasterSampleCoordinates(3857,
-                [256, 519.5, 120, 0, 255.5, 256.5, 257, 256, 520, 30, -1],
-                [264, 0.5, 120, 520, 264.5, 263.5, 264, 264, 300, 0, 42]);
+                [256, 519.5, 120, 0, 255.5, 256.5, 257, 256, 520, 30, 255.5, 256.00001, 255.99999, -1],
+                [264, 0.5, 120, 520, 264.5, 263.5, 264, 264, 300, 0, 263.5, 263.5, 264.5, 42]);
 
             var batch = await store.TrySampleSingleRasterAsync(LayerId, points);
 

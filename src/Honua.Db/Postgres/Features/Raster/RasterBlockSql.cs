@@ -56,23 +56,44 @@ internal sealed class RasterBlockSql
     public string NativeWindow(string row, string geometry)
         => Window(row, geometry, OverviewLevel("1"));
 
-    // Native points need the same two-cell margin as a scalar window, including at block seams.
-    // Sorted keys let a batch share one union for points that touch exactly the same blocks.
+    // Keep the scalar window for seams, gaps and skewed grids. A quarter-cell buffer
+    // prevents coordinate rounding at a block edge from choosing the wrong tile.
     public string NativeBlockIds(string row, string? point = null)
     {
         var filter = point is null ? "" : $"AND b.extent && ST_SetSRID(ST_Expand({point}, {Margin} * {CellSize(row)}), 0)";
-        return $"""
+        var window = $"""
             ARRAY(SELECT b.id FROM {_blocksTable} b
                   WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1 {filter}
                   ORDER BY b.id)
             """;
+        if (point is null)
+        {
+            return window;
+        }
+
+        return $"""
+            COALESCE(
+                CASE WHEN {row}.scale_x > 0 AND {row}.scale_y < 0 AND {row}.skew_x = 0 AND {row}.skew_y = 0
+                     THEN (SELECT ARRAY[b.id] FROM {_blocksTable} b
+                           WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1
+                             AND ST_ContainsProperly(b.extent, ST_Expand(ST_SetSRID({point}, 0),
+                                 {row}.scale_x / 4, -{row}.scale_y / 4))
+                           LIMIT 1) END,
+                {window})
+            """;
     }
 
+    // Materialize once per set of blocks so ST_Value can reuse the pixels for every point and band.
     public string SampleBlocks(string blockIds)
         => $"""
-            SELECT {NativePixels} AS pixels
-            FROM {_blocksTable} b
-            WHERE b.id = ANY({blockIds})
+            WITH sampled AS MATERIALIZED (
+                SELECT CASE WHEN cardinality({blockIds}) = 1
+                            THEN (SELECT {_restoreNoDataFunction}(b.rast, b.band_nodata)
+                                  FROM {_blocksTable} b WHERE b.id = {blockIds}[1])
+                            ELSE (SELECT {NativePixels} FROM {_blocksTable} b WHERE b.id = ANY({blockIds}))
+                       END AS pixels
+            )
+            SELECT pixels FROM sampled
             """;
 
     // A framed, nearest-neighbour native TIFF can discard surplus block pixels before union.
