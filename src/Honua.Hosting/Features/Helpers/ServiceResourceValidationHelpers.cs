@@ -29,7 +29,10 @@ internal static class ServiceResourceValidationHelpers
         MetadataV2Service? Service,
         MetadataV2Layer? Publication,
         MetadataV2Object? Resource,
-        IResult? ErrorResult);
+        IResult? ErrorResult)
+    {
+        public int? StorageLayerId { get; init; }
+    }
 
     public static ResourceValidationResult<MetadataV2Service> ValidateResolvedServicePath(
         HttpContext context, ResourceValidationResult<MetadataV2Service> result)
@@ -201,7 +204,10 @@ internal static class ServiceResourceValidationHelpers
             triple.Service,
             triple.Publication,
             triple.Resource,
-            null);
+            null)
+        {
+            StorageLayerId = triple.StorageLayerId
+        };
     }
 
     internal static bool IsCatalogStorageUnavailable(Exception exception)

@@ -181,9 +181,15 @@ internal sealed partial class FeatureServerQueryHandler(
             return (null, accessError);
         }
 
-        var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-        var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
+        var storageLayerId = resourceValidationResult.StorageLayerId;
+        if (!storageLayerId.HasValue)
+        {
+            // Custom validators may omit the storage binding.
+            var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+            var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
+        }
+
         if (!storageLayerId.HasValue)
         {
             return (null, StandardErrorHelpers.CreateNotFound(
