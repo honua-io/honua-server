@@ -38,8 +38,18 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ =>
         {
             var builder = new NpgsqlDataSourceBuilder(_fixture.Postgres.ConnectionString);
-            builder.ConfigureTracing(tracing => tracing.ConfigureCommandEnrichmentCallback(
-                (_, command) => _commands.Enqueue(command.CommandText)));
+            builder.ConfigureTracing(tracing =>
+            {
+                tracing.ConfigureCommandEnrichmentCallback((_, command) => _commands.Enqueue(command.CommandText));
+                // Small spatial pages run as a batch with a transaction-local planner setting.
+                tracing.ConfigureBatchEnrichmentCallback((_, batch) =>
+                {
+                    foreach (var command in batch.BatchCommands)
+                    {
+                        _commands.Enqueue(command.CommandText);
+                    }
+                });
+            });
             return builder.Build();
         })));
         await _fixture.InitializeAsync();
@@ -95,7 +105,8 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
         var reads = _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal) &&
             sql.Contains("ST_AsBinary", StringComparison.OrdinalIgnoreCase));
-        reads.Should().ContainSingle().Which.Should().ContainEquivalentOf("ORDER BY")
+        reads.Should().ContainSingle("the renderer should read the source once. SQL was {0}", string.Join('\n', _commands))
+            .Which.Should().ContainEquivalentOf("ORDER BY")
             .And.ContainEquivalentOf("OFFSET", "an explicit zero offset retains the primary-key tie-breaker")
             .And.NotContainEquivalentOf("LIMIT");
     }
