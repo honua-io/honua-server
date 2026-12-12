@@ -38,8 +38,7 @@ THE TIME BUDGET
     from the shard map (scripts/ci/shard_time_budget.py): a shard over
     `max_shard_minutes`, or one that would push the selection past
     `max_total_minutes` runner-minutes, is named under `deferred_to_trunk`
-    with every shard past the cap, and trunk-affected.yml runs exactly that
-    list after the merge. When every candidate is deferred the
+    with every shard past the cap, for the trunk runs after the merge. When every candidate is deferred the
     selection skips with `affected_shards_deferred_to_trunk`, which the
     verdict reports as a green `deferred` result naming those shards.
 
@@ -894,7 +893,7 @@ def render_summary(result: dict[str, Any]) -> str:
             f"Dropped by the cap ({len(result['dropped'])}): "
             + ", ".join(f"`{name}`" for name in result["dropped"]),
             "",
-            "The trunk-affected run after merge runs these, with the rest of `deferred_to_trunk`. "
+            "They are named under `deferred_to_trunk` for the trunk runs after merge. "
             + "The cap is what keeps this lane a bounded detector instead of a second full fan-out.",
         ]
     if result["deferred_to_trunk"]:

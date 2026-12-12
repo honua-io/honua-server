@@ -928,7 +928,9 @@ jobs:
       - name: Select path-gated compatibility lanes
         id: pr-gate-lanes
         if: steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
-        run: python3 scripts/ci/affected-ci-lanes.py --range HEAD^1..HEAD --pr-gate | tee -a "${GITHUB_OUTPUT}"
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/affected-ci-lanes.py --range HEAD^1..HEAD --pr-gate | tee -a "${GITHUB_OUTPUT}"
 
       - name: Select protocol change proofs
         id: protocol-proofs

@@ -38,7 +38,10 @@ class AffectedLaneTests(unittest.TestCase):
         for path in ['src/Honua.Server/Honua.Server.csproj', 'src/Honua.Db/Postgres/Honua.Postgres.csproj',
                      'Directory.Packages.props', 'src/Honua.Server/Serialization/HonuaJsonContext.cs',
                      'src/Honua.Protocols/Stac/StacJsonContext.Generated.cs', 'src/Honua.Server/Program.cs',
-                     'scripts/ci/aot-publish-smoke.sh']:
+                     'scripts/ci/aot-publish-smoke.sh', 'docker/Dockerfile.aot',
+                     'eng/nuget-locks/honua-server.aot-postgis.linux-x64.lock.json',
+                     'src/Honua.Server/aot-package-trim-warning-allowlist.txt',
+                     'scripts/docker/server-lock-args.sh']:
             with self.subTest(path=path):
                 self.assertTrue(MODULE.select_pr_gate([path])['aot'])
 
@@ -48,7 +51,8 @@ class AffectedLaneTests(unittest.TestCase):
                       ['tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj'],
                       ['samples/Quickstart/Program.cs'], ['Directory.Build.props'],
                       ['src/Honua.Db/SqlServer/SqlServerProvider.cs'], ['docker/cite/shared/seed/seed.sql'],
-                      ['.github/workflows/pr-gate.yml']]:
+                      ['.github/workflows/pr-gate.yml'],
+                      ['eng/nuget-locks/honua-server.serving-postgis.linux-x64.lock.json']]:
             with self.subTest(paths=paths):
                 self.assertFalse(any(MODULE.select_pr_gate(paths).values()))
 

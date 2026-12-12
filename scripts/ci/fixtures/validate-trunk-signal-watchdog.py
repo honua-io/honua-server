@@ -494,6 +494,11 @@ class RedTrunkAlarmTests(unittest.TestCase):
         self.assertIn('The last 2 full ci.yml runs on trunk failed', created[0]['body'])
         self.assertIn('https://example.test/runs/1', created[0]['body'])
 
+    def test_timed_out_full_runs_count_as_red(self):
+        calls = self.run_alarm([full_run(3, 'timed_out', 600), full_run(2, 'failure', 300),
+                                full_run(1, 'success', 100)])
+        self.assertEqual(sum(kind == 'create' for kind, _ in calls), 1)
+
     def test_one_red_full_run_does_not_alarm(self):
         calls = self.run_alarm([full_run(2, 'failure', 300), full_run(1, 'success', 100)])
         self.assertFalse(any(kind in ('create', 'update', 'comment') for kind, _ in calls))

@@ -372,7 +372,7 @@ test('orchestrated CITE certification runs are swept whoever dispatched them; ot
   const github = fakeGithub({
     dispatchRuns: [withRun(run(1, 'cite-certification.yml', 'failure'), nightly),
       withRun(run(2, 'cite-certification.yml', 'failure'), { ...nightly, display_title: 'CITE Certification [manual]' }),
-      withRun(run(3, 'cite-certification.yml', 'failure'), { ...nightly, head_branch: 'trunk' })],
+      withRun(run(3, 'cite-certification.yml', 'failure'), { ...nightly, head_branch: 'feature' })],
     jobs: { 1: [job('Build CITE Evidence Bundle', 'failure', 1)] },
   });
   const report = await sweep({ github, core, config: citeConfig, owner: 'honua-io', now: NOW });

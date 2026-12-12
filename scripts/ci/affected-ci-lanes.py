@@ -63,10 +63,13 @@ PR_GATE_LANES = {
         r'|^scripts/ci/run-postgres-compat-tests[.]sh$)'
     ),
     # The native AOT publish of the server: project graph, package versions, source-generated
-    # JSON contexts and the host entry point.
+    # JSON contexts, the host entry point, and the image's SDK pin, lock file and warning allow-list.
     'aot': (
         r'(^src/.*[.]csproj$|(^|/)Directory[.]Packages[.]props$|^src/.*JsonContext[^/]*$'
-        r'|^src/Honua[.]Server/Program[.]cs$|^scripts/ci/aot-publish-smoke[.]sh$)'
+        r'|^src/Honua[.]Server/Program[.]cs$|^src/Honua[.]Server/aot-package-trim-warning-allowlist[.]txt$'
+        r'|^docker/Dockerfile[.]aot$|^eng/nuget-locks/honua-server[.]aot-postgis[.]'
+        r'|^scripts/docker/(server-lock-args|check-aot-package-trim-warnings)[.]sh$'
+        r'|^scripts/ci/aot-publish-smoke[.]sh$)'
     ),
 }
 

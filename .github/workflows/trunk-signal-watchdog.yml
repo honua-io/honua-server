@@ -206,17 +206,19 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           RED_RUNS_TO_ALARM: "2"
+          RED_CONCLUSIONS: "failure timed_out startup_failure"
           ISSUE_TITLE: "Trunk CI is red"
         with:
           script: |
             const repo = context.repo;
             const redRunsToAlarm = Number(process.env.RED_RUNS_TO_ALARM);
+            const verdicts = ['success', ...process.env.RED_CONCLUSIONS.split(' ')];
             const { data } = await github.rest.actions.listWorkflowRuns({
               ...repo, workflow_id: 'ci.yml', branch: 'trunk', per_page: 50,
             });
             const fullResults = data.workflow_runs
               .filter(run => (run.display_title || '').startsWith('CI full'))
-              .filter(run => run.status === 'completed' && ['success', 'failure'].includes(run.conclusion))
+              .filter(run => run.status === 'completed' && verdicts.includes(run.conclusion))
               .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
             const firstGreen = fullResults.findIndex(run => run.conclusion === 'success');
             const redStreak = firstGreen === -1 ? fullResults.length : firstGreen;

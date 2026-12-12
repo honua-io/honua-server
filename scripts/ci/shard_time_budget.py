@@ -2,7 +2,7 @@
 
 A shard slower than `max_shard_minutes` would set the gate's wall clock on its own, and a selection
 past `max_total_minutes` holds more runners than one pull request may. Both, like the shards past the
-cap, are named under `deferred_to_trunk`, and trunk-affected.yml runs exactly that list after merge.
+cap, are named under `deferred_to_trunk` for the trunk runs after merge.
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ def deferred_summary(result: dict[str, Any]) -> list[str]:
         if budget else f" (cap `{result.get('cap')}` shards)"
     )
     lines = [
-        f"Deferred to the trunk-affected run after merge{limits}:",
+        f"Deferred to the trunk runs after merge{limits}:",
         "",
         "| Shard | Measured minutes | Reason |",
         "|---|---:|---|",

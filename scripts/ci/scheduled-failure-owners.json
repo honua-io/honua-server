@@ -14,7 +14,7 @@
     "honua-server": {
       "ci.yml": { "ref": "default", "title": "^CI full" },
       "nightly-container-build.yml": { "ref": "^nightly-candidate-" },
-      "cite-certification.yml": { "ref": "^nightly-candidate/", "title": "^CITE Certification \\[nightly-certification-", "actor": "." }
+      "cite-certification.yml": { "ref": "^(nightly-candidate/[0-9a-f]{40}|trunk)$", "title": "^CITE Certification \\[nightly-certification-", "actor": "." }
     }
   },
   "successJobs": {
