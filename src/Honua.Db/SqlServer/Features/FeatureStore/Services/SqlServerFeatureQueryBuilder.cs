@@ -522,7 +522,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         {
             if (IsPaging(query))
             {
-                sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
+                sb.Append(" ORDER BY ").Append(mapping.OrderColumn(mapping.PrimaryKeyColumn));
             }
             return;
         }
@@ -536,13 +536,13 @@ internal static partial class SqlServerFeatureQueryBuilder
             if (seen.Add(field))
             {
                 var direction = orderBy.Ascending ? "ASC" : "DESC";
-                clauses.Add($"{mapping.QuoteColumn(field)} {direction}");
+                clauses.Add($"{mapping.OrderColumn(field)} {direction}");
             }
         }
 
         if (IsPaging(query) && !seen.Contains(mapping.PrimaryKeyColumn))
         {
-            clauses.Add($"{mapping.QuotedPrimaryKeyColumn} ASC");
+            clauses.Add($"{mapping.OrderColumn(mapping.PrimaryKeyColumn)} ASC");
         }
         sb.Append(" ORDER BY ").Append(string.Join(", ", clauses));
     }

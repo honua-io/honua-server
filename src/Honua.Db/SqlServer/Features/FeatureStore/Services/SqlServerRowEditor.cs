@@ -144,7 +144,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
     private async Task<Feature?> ReadLockedAsync(long id, CancellationToken ct)
     {
         await using var command = CreateCommand(id);
-        var columns = layer.Attributes.Select(layer.Mapping.QuoteColumn);
+        var columns = layer.Attributes.Select(layer.Mapping.ProjectAttribute);
         var geometry = layer.Mapping.QuotedGeometryColumn is { } name ? $"{name}.STAsBinary()" : "NULL";
         command.CommandText = $"SELECT {string.Join(", ", columns.Prepend(geometry))} FROM {layer.Mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
         await using var reader = await command.ExecuteReaderAsync(ct);

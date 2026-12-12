@@ -45,6 +45,10 @@ internal sealed record SqlServerLayerMapping
     public string QuoteColumn(string field)
         => SourceColumns?.TryGetValue(field, out var source) == true ? source : SqlServerIdentifier.QuoteAttribute(field);
 
+    // SQL Server resolves a bare ORDER BY name against SELECT aliases before source columns.
+    public string OrderColumn(string field)
+        => SourceColumns is null ? QuoteColumn(field) : $"{SqlServerIdentifier.Quote(TableName)}.{QuoteColumn(field)}";
+
     public string ProjectAttribute(string field)
     {
         var alias = SqlServerIdentifier.QuoteAttribute(field);
@@ -119,6 +123,13 @@ internal sealed record SqlServerLayerMapping
     public static SqlServerLayerMapping FromStorage(int layerId, FeatureStorageMapping storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
+
+        if (!string.IsNullOrWhiteSpace(storage.LayerDiscriminatorColumn) || storage.StoresAttributesAsDocument)
+        {
+            throw new NotSupportedException(
+                "SQL Server requires a dedicated table or view with individual attribute columns. " +
+                "Layer discriminators and document attributes are unsupported.");
+        }
 
         var errors = storage.Validate();
         if (errors.Count > 0)
