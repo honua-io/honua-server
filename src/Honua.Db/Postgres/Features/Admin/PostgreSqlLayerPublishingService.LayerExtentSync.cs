@@ -75,12 +75,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
         KeyValuePair<string, List<int>> editedService,
         CancellationToken cancellationToken)
     {
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        // The pass reads sources in the server's own database; a layer over another database keeps its extent until an
+        // operator refresh through its connection.
+        await using var databases = new PublicationDatabases(connection);
+        await using var transactions = await databases.BeginAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken)
+            .ConfigureAwait(false);
+        var transaction = transactions.Catalog;
         var storageScope = await ResolveLayerStorageScopeAsync(
                 connection, transaction, editedService.Value.ToHashSet(), connectionId: null, cancellationToken)
             .ConfigureAwait(false);
         var (result, snapshot) = await RefreshServiceLayerExtentsAsync(
-                transaction, new ServiceLayerExtentRefresh(editedService.Key, editedService.Value, storageScope), cancellationToken)
+                transactions, new ServiceLayerExtentRefresh(editedService.Key, editedService.Value, storageScope), cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
@@ -88,11 +93,12 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<(LayerExtentRefreshResult Result, MetadataV2GraphSnapshot? Snapshot)> RefreshServiceLayerExtentsAsync(
-        NpgsqlTransaction transaction,
+        PublicationTransactions transactions,
         ServiceLayerExtentRefresh refresh,
         CancellationToken cancellationToken)
     {
-        var refreshed = await RefreshLayersAsync(transaction, refresh.LayerIds, cancellationToken)
+        var transaction = transactions.Catalog;
+        var refreshed = await RefreshLayersAsync(transactions, refresh.LayerIds, cancellationToken)
             .ConfigureAwait(false);
         var (layers, refreshedExtents, refreshedLayers) = (refreshed.Layers, refreshed.Extents, refreshed.Sources);
         var anyLayerExtentChanged = refreshed.AnyExtentChanged;
@@ -105,7 +111,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 new ExtentRefreshChange(refreshedExtents, refresh.StorageScope)
                 {
                     VerifyAccess = refresh.VerifyAccess,
-                    TimeSource = new LayerTimeSource(transaction, refreshedLayers),
+                    TimeSource = new LayerTimeSource(transactions.Source.Transaction, refreshedLayers),
                 },
                 sharedMetadataTransaction,
                 cancellationToken)
@@ -133,7 +139,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<RefreshedLayers> RefreshLayersAsync(
-        NpgsqlTransaction transaction,
+        PublicationTransactions transactions,
         IReadOnlyCollection<int> layerIds,
         CancellationToken cancellationToken)
     {
@@ -144,7 +150,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         // Ascending order, so concurrent refreshes take the layer row locks in the same order.
         foreach (var layerId in layerIds.Order())
         {
-            if (await RefreshLayerExtentAsync(transaction.Connection!, transaction, layerId, cancellationToken).ConfigureAwait(false) is { } layerResult)
+            if (await RefreshLayerExtentAsync(transactions.Catalog, transactions.Source, layerId, cancellationToken).ConfigureAwait(false) is { } layerResult)
             {
                 layers.Add(layerResult.Public);
                 extents[layerId] = layerResult.Extent;

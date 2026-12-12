@@ -40,22 +40,27 @@ internal sealed partial class PostgreSqlLayerPublishingService
         _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // One source-backed layer per source table, where a table is named by its schema and name within its database.
+    private sealed record SourceTableKey(Guid? SourceConnectionId, string Schema, string Table);
+
     private async Task<int?> FindExistingLayerAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction? transaction,
-        string schema,
-        string table,
+        SourceTableKey key,
         CancellationToken cancellationToken)
     {
         var sql = $"""
             SELECT layer_id
             FROM {LayersTable}
-            WHERE table_schema = @schema AND table_name = @table;
+            WHERE table_schema = @schema AND table_name = @table
+              AND source_connection_id IS NOT DISTINCT FROM @sourceConnectionId
+            LIMIT 1;
             """;
 
         await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@schema", schema);
-        command.Parameters.AddWithValue("@table", table);
+        command.Parameters.AddWithValue("@schema", key.Schema);
+        command.Parameters.AddWithValue("@table", key.Table);
+        AddSourceConnectionParameter(command, key.SourceConnectionId);
 
         var result = await command.ExecuteScalarAsync(cancellationToken);
         return result is int id ? id : null;
@@ -79,7 +84,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 srid,
                 extent,
                 default_visibility,
-                enabled
+                enabled,
+                source_connection_id
             )
             VALUES (
                 @layerId,
@@ -98,7 +104,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     ELSE ST_MakeEnvelope(@extentMinX, @extentMinY, @extentMaxX, @extentMaxY, @extentSrid)
                 END,
                 TRUE,
-                @enabled
+                @enabled,
+                @sourceConnectionId
             );
             """;
 
@@ -120,13 +127,14 @@ internal sealed partial class PostgreSqlLayerPublishingService
         AddNullableDouble(command, "@extentMaxY", plan.Extent?.MaxY);
         command.Parameters.AddWithValue("@extentSrid", plan.Extent?.Srid ?? CatalogExtentSrid);
         command.Parameters.AddWithValue("@enabled", plan.Request.Enabled);
+        AddSourceConnectionParameter(command, plan.SourceConnectionId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // Taken from the layers sequence, so no other publish can be given it, before any catalog row names it.
     private async Task<int> ReserveLayerIdAsync(
         NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+        NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
         await EnsureLayerSequenceAsync(connection, transaction, cancellationToken).ConfigureAwait(false);
@@ -138,7 +146,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private async Task EnsureLayerSequenceAsync(
         NpgsqlConnection connection,
-        NpgsqlTransaction transaction,
+        NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
         var sql = $"""
@@ -180,14 +188,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         try
         {
-            await using var connection = new NpgsqlConnection(connectionString);
-            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            return await FindExistingLayerAsync(connection, null, schema, request.Table.Trim(), cancellationToken)
+            await using var databases = await OpenPublicationDatabasesAsync(connectionString, request.ConnectionId, cancellationToken)
+                .ConfigureAwait(false);
+            return await FindExistingLayerAsync(
+                    databases.Catalog, null, new SourceTableKey(databases.ForeignConnectionId, schema, request.Table.Trim()), cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (PostgresException exception) when (exception.SqlState is PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.InvalidSchemaName)
         {
-            // No layer catalog on this connection yet, so nothing has been published from it.
+            // No layer catalog in this database yet, so nothing has been published from it.
             return null;
         }
     }

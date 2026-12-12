@@ -118,7 +118,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 column.MaxLength,
                 isSourceKey || column.IsNullable,
                 null,
-                Domain: fieldDomains.TryGetValue(column.Name, out var domain) ? domain : null));
+                Domain: fieldDomains.TryGetValue(column.Name, out var domain) ? domain : null)
+            { SourceTitle = column.SourceName });
         }
 
         fields.Add(new LayerFieldInsert(

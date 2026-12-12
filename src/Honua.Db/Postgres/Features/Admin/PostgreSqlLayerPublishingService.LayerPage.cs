@@ -74,8 +74,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var normalizedService = NormalizeServiceName(query.ServiceName);
         await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, query.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var connection = databases.Catalog;
         var (layers, total) = await ReadPublishedLayerPageAsync(
             connection, normalizedService, query, cancellationToken).ConfigureAwait(false);
         var items = layers.Count == 0
