@@ -7,7 +7,6 @@ using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Server.Features.Admin.Models;
@@ -43,10 +42,6 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
         // attachment authority a real install has; the fixture's isolated schema must not be a second.
         Host.ConfigureServices(services =>
         {
-            // The test host defaults to the no-op outbox; a PostgreSQL install writes every edit's
-            // outbox row in the edit's transaction, which is the path these round trips must exercise.
-            services.RemoveAll<IOutboxCapabilityProvider>();
-            services.AddSingleton<IOutboxCapabilityProvider, TransactionalOutbox>();
             services.RemoveAll<PostgresAttachmentStore>();
             services.AddScoped(serviceProvider => new PostgresAttachmentStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
@@ -154,12 +149,5 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
             ? layer
             : throw new InvalidOperationException(
                 $"The published Layer's catalog id equals its service index ({layer.LayerIndex}); the round trip would not tell them apart.");
-    }
-
-    private sealed class TransactionalOutbox : IOutboxCapabilityProvider
-    {
-        public bool SupportsTransactionalOutbox => true;
-
-        public string? CapabilityLimitationDescription => null;
     }
 }

@@ -6,13 +6,11 @@ using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Licensing.Domain;
-using Honua.Infrastructure.Events;
 using Honua.Protocols.Ogc.Api.Features;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Honua.TestKit.Helpers;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
@@ -20,14 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 [Collection("Database")]
 public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
 {
-    private readonly IFeatureChangeEventPublisher _publisher = Substitute.For<IFeatureChangeEventPublisher>();
-    private readonly WebAppFixture _fixture;
-
-    public OgcFeaturesFieldClientConcurrencyTests()
-    {
-        _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
-            .ReplaceService(_publisher);
-    }
+    private readonly WebAppFixture _fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro);
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();
@@ -44,6 +35,7 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
     [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
     public async Task MutateFeature_OfflineClientUsesStaleVersion_PreservesOnlineEdit(string method)
     {
+        var since = DateTimeOffset.UtcNow;
         var id = await _fixture.InsertFeatureAsync(0, "Original field observation");
         var itemPath = $"/ogc/features/collections/0/items/{id}";
         using var original = await _fixture.Client.GetAsync(itemPath);
@@ -68,10 +60,8 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
         rejected.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
 
         await AssertCurrentVersionAsync(itemPath, winner.Headers.ETag!, winningBody);
-        var change = PublishedChanges().Should().ContainSingle().Subject;
-        change.ObjectId.Should().Be(id);
+        var change = (await _fixture.ReadCommittedFeatureChangesAsync(new EditedFeatureWindow(0, id, since))).Should().ContainSingle().Subject;
         change.Operation.Should().Be("update");
-        change.LayerId.Should().Be(0);
     }
 
     [IntegrationTest]
@@ -81,6 +71,7 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
     [Endpoint("DELETE /ogc/features/collections/{collectionId}/items/{featureId}")]
     public async Task MutateFeature_CreateUpdateDelete_PublishesCommittedChanges()
     {
+        var since = DateTimeOffset.UtcNow;
         using var content = new StringContent(
             """{"type":"Feature","geometry":null,"properties":{"name":"Field observation"}}""",
             Encoding.UTF8, "application/geo+json");
@@ -98,9 +89,9 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
         using var missing = await _fixture.Client.GetAsync(path);
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        var changes = PublishedChanges();
+        var changes = await _fixture.ReadCommittedFeatureChangesAsync(new EditedFeatureWindow(
+            0, Convert.ToInt64(feature.Id, System.Globalization.CultureInfo.InvariantCulture), since));
         changes.Select(change => change.Operation).Should().Equal("create", "update", "delete");
-        changes.Should().OnlyContain(change => change.ObjectId == Convert.ToInt64(feature.Id, System.Globalization.CultureInfo.InvariantCulture) && change.LayerId == 0);
         changes.Should().OnlyContain(change => !string.IsNullOrWhiteSpace(change.RequestId));
     }
 
@@ -114,10 +105,6 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
         feature!.Properties["name"]!.ToString().Should().Be("Online observation");
         currentBody.Should().Be(winningBody);
     }
-
-    private FeatureChangeEventRequest[] PublishedChanges() => _publisher.ReceivedCalls()
-        .Where(call => call.GetMethodInfo().Name == nameof(IFeatureChangeEventPublisher.PublishAsync))
-        .Select(call => (FeatureChangeEventRequest)call.GetArguments()[0]!).ToArray();
 
     private static HttpRequestMessage BuildMutation(string method, string itemPath, string name)
     {

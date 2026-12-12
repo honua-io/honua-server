@@ -31,7 +31,6 @@ public sealed partial class WfsFallbackGeometryTransactionTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _fixture.ReplaceService(_publisher);
         await _fixture.InitializeAsync();
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();
