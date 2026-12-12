@@ -16,29 +16,12 @@ public sealed record KnownParityMismatch(int Issue, Func<ParityCase, bool> Cover
 
 public static class ParityKnownMismatches
 {
-    public const int ProjectedWorldBboxMatchesNothing = 10942;
-    public const int WfsGeoJsonOmitsProjectedCrs = 10946;
     public const int StacMalformedLimitHasEmptyBody = 10972;
-    public const int HttpReadersDropZ = 10945;
-
-    private static readonly string[] SurfacesFilteringByBbox =
-        ["ogc-features-json", "ogc-features-csv", "wfs-geojson", "wfs-csv", "odata", "stac", "gsr-query-json", "gsr-query-geojson", "grpc", "mcp"];
-
-    private static readonly string[] SurfacesDroppingZ =
-        ["ogc-features-json", "ogc-features-csv", "wfs-geojson", "wfs-csv", "odata", "stac"];
 
     public static readonly IReadOnlyList<KnownParityMismatch> All =
     [
-        new(ProjectedWorldBboxMatchesNothing, static parityCase =>
-            SurfacesFilteringByBbox.Contains(parityCase.Surface) && parityCase.Layer == ParityLayers.UtmPoints.Key
-            && parityCase.Query == ParityQuery.WorldBbox),
-        new(WfsGeoJsonOmitsProjectedCrs, static parityCase =>
-            parityCase.Surface == "wfs-geojson" && ParityLayers.Get(parityCase.Layer).StorageSrid != ParityNormalizer.Wgs84
-            && parityCase.ReturnsFeatures),
         new(StacMalformedLimitHasEmptyBody, static parityCase =>
             parityCase.Surface == "stac" && parityCase.Query == ParityQuery.InvalidLimit),
-        new(HttpReadersDropZ, static parityCase =>
-            SurfacesDroppingZ.Contains(parityCase.Surface) && parityCase.OnElevatedLayer && parityCase.ReturnsFeatures),
     ];
 
     public static int? IssueFor(ParityCase parityCase)

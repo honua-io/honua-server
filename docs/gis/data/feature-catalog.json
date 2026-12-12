@@ -9518,6 +9518,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_WorldAndHemisphereBoxes_MatchTheFeatureOnEveryReader",
         "Honua.Server.Tests.Features.Protocols.OData.ODataEndpointTests.Features_PublicLayerDiffersFromStorage_FilterUsesPublicIdentity",
         "Honua.Server.Tests.Features.Protocols.OData.ODataEndpointTests.LayerFeaturesCount_ReturnsNumericCount"
       ],
@@ -9884,6 +9885,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.OgcGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PointZLayer_EveryReader_CarriesTheHeight",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_WorldAndHemisphereBoxes_MatchTheFeatureOnEveryReader",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishExistingJsonPropertiesTable_StillServesTheDocument",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishGenericGeometryColumn_OnlyPolygonsWithoutGeometryType_PublishesAsEsriPolygon",
@@ -10060,6 +10063,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreateFeature_OnEveryProtocol_IsAddressableByItsPublicId",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.CreateFeature_WithAClientValueForTheKey_GetsAFreshKeyAndLeavesOtherFeaturesAlone",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.EditableCopyWithStaleKeyAttributes_ServesEveryFeatureByItsStoreKey",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PointZLayer_EveryReader_CarriesTheHeight",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_WithASourceColumnNamedLikeAStoreColumn_KeepsItsValuesUnderAnotherName",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedPolygonFamily_SingleAndMultipartEdits_StoreMultiPolygon",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_FeatureServerQuery_ReadsSourceBackedPostGisTable",
@@ -13946,6 +13950,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.LayerValidation_AfterReadFindsDroppedColumn_ShowsTheRecordedSourceChangeOnce",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PointZLayer_EveryReader_CarriesTheHeight",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_WorldAndHemisphereBoxes_MatchTheFeatureOnEveryReader",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_ColumnNamesThatAreNotIdentifiers_AreReadFilteredAndSorted",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishEditableCopy_WithASourceColumnNamedLikeAStoreColumn_KeepsItsValuesUnderAnotherName",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishImportedBoolean_NumericFilterWorksInRestAndMcp",
@@ -15737,6 +15743,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_ZoomedOutRenders_DrawTheFeature",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WmtsGetTile_RowInsertedAfterPublish_IsDrawn",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDrawingModeTests.DrawingMode_AdvertisesAndEnforcesItsCacheContract_WhilePreservingSameSqlData",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms.OgcClassicFeatureInfoHiddenFieldTests.Wmts_GetFeatureInfo_OmitsHiddenFields",
@@ -15923,6 +15930,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.MapExport_GeometryColumnDroppedAfterPublish_ReportsTheChangedSource",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.MapExport_RowInsertedAfterPublish_IsDrawn",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_ZoomedOutRenders_DrawTheFeature",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDrawingModeTests.DrawingMode_AdvertisesAndEnforcesItsCacheContract_WhilePreservingSameSqlData",
         "Honua.Server.Tests.Features.Protocols.GeoServices.MapServer.MapServerDynamicLayerLimitTests.DynamicLayers_OverTheLayerLimit_AreRefused",
@@ -18505,6 +18513,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PointZLayer_EveryReader_CarriesTheHeight",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_CreatesDiscoverableStacCollection",
         "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItem_ById_ReturnsStacItem",
@@ -18600,6 +18609,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_WorldAndHemisphereBoxes_MatchTheFeatureOnEveryReader",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_CreatesDiscoverableStacCollection",
         "Honua.Server.Tests.Features.Protocols.Stac.StacPagingRegressionTests.CrossCollectionSortBy_OffsetBeyondWindowBudget_IsRejectedBeforeAnyRead",
         "Honua.Server.Tests.Features.Protocols.Stac.StacPagingRegressionTests.CrossCollectionSortBy_WithinWindowBudget_ReadsAtMostOneBoundedWindowPerCollection",
@@ -19043,6 +19053,10 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeactivatedConnection_PublicProtocolsAnswerServiceUnavailable",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_OutOfRangeDatesAndArrayColumns_ServesTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.Output_RowsWithEmptyOrNullGeometry_ServesTheLayer",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PointZLayer_EveryReader_CarriesTheHeight",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_WorldAndHemisphereBoxes_MatchTheFeatureOnEveryReader",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WfsCsv_AttributesNamedIdAndGeometry_KeepEveryHeaderUnique",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WfsGeoJson_ProjectedDefaultCrs_NamesTheCrs",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.WfsGml_TextWithControlCharacter_IsWellFormedWithTheCharacterReplaced",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMaskOnOneLayer_ARequestNamingThatLayerIsForbidden",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest",
@@ -25713,6 +25727,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.McpPublishService_AgentRequestDoesNotPublish_HumanPublicationIsReadableByFreshClient",
+        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ProjectedStorage_WorldBox_MatchesTheFeatureOverGrpcAndMcp",
         "Honua.Server.Tests.Admin.McpPublishedServicePostgresDurabilityTests.ApprovedPublish_AfterTheMetadataBaseChanged_IsRefusedWithoutALayer",
         "Honua.Server.Tests.Admin.McpPublishedServicePostgresDurabilityTests.PublishTwice_QueuedCompletionAndHostRestart_ReadPersistedGraphAtExactUri",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_IssuesBearerWithDurableMcpIdentity",

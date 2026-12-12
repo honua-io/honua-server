@@ -18,7 +18,7 @@ internal sealed class GeometryConverter : IGeometryConverter
     // instance is safe and avoids allocating a new WKBReader/GeoJsonWriter on
     // every conversion call (PA-101).
     private readonly WKBReader _wkbReader = new();
-    private readonly GeoJsonWriter _geoJsonWriter = new();
+    private readonly GeoJsonWriter _geoJsonWriter = GeoJsonWriters.Create();
     private readonly int _maxCurveVertices;
 
     public GeometryConverter(IOptions<LimitsOptions>? limitsOptions = null)

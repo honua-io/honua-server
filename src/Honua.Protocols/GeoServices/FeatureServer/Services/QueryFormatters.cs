@@ -82,8 +82,10 @@ internal sealed class QueryFormatter
                     OutFields = outFields,
                     QuantizationTransform = quantizationTransform
                 })),
+            // GeoJSON carries a declared Z as its optional third ordinate (RFC 7946 §3.1.1) whatever
+            // returnZ says, as every other GeoJSON output does; returnZ still governs the JSON formats.
             "geojson" => ValueTask.FromResult<(object response, string contentType)>(
-                FormatAsGeoJson(result, resource, returnGeometry, returnZ, returnM, effectiveLimits, outFields)),
+                FormatAsGeoJson(result, resource, returnGeometry, returnZ || resource.Display?.HasZ == true, returnM, effectiveLimits, outFields)),
             "json" => ValueTask.FromResult<(object response, string contentType)>(
                 FormatAsGeoServicesJson(result, resource, returnGeometry, outputSrid, returnZ, returnM, effectiveLimits, outFields, suppressObjectId, returnCentroid, requestedOutputSrid)),
             "parquet" => new ValueTask<(object response, string contentType)>(

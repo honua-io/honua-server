@@ -832,13 +832,13 @@ internal sealed partial class Wfs20Handler
             case Point point:
                 writer.WriteStartElement("gml", "Point", gmlNamespace);
                 WriteSrsName(writer, srsName, includeSrsName);
-                writer.WriteElementString("gml", "pos", gmlNamespace, FormatCoordinatePair(point.Coordinate, axisOrder, separator: " "));
+                WriteGml3Positions(writer, new GmlPositions("pos", [point.Coordinate], axisOrder), gmlNamespace);
                 writer.WriteEndElement();
                 break;
             case LineString line:
                 writer.WriteStartElement("gml", "LineString", gmlNamespace);
                 WriteSrsName(writer, srsName, includeSrsName);
-                writer.WriteElementString("gml", "posList", gmlNamespace, FormatPosList(line.Coordinates, axisOrder));
+                WriteGml3Positions(writer, new GmlPositions("posList", line.Coordinates, axisOrder), gmlNamespace);
                 writer.WriteEndElement();
                 break;
             case Polygon polygon:
@@ -846,14 +846,14 @@ internal sealed partial class Wfs20Handler
                 WriteSrsName(writer, srsName, includeSrsName);
                 writer.WriteStartElement("gml", "exterior", gmlNamespace);
                 writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
-                writer.WriteElementString("gml", "posList", gmlNamespace, FormatPosList(polygon.ExteriorRing.Coordinates, axisOrder));
+                WriteGml3Positions(writer, new GmlPositions("posList", polygon.ExteriorRing.Coordinates, axisOrder), gmlNamespace);
                 writer.WriteEndElement();
                 writer.WriteEndElement();
                 foreach (var interior in Enumerable.Range(0, polygon.NumInteriorRings).Select(polygon.GetInteriorRingN))
                 {
                     writer.WriteStartElement("gml", "interior", gmlNamespace);
                     writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
-                    writer.WriteElementString("gml", "posList", gmlNamespace, FormatPosList(interior.Coordinates, axisOrder));
+                    WriteGml3Positions(writer, new GmlPositions("posList", interior.Coordinates, axisOrder), gmlNamespace);
                     writer.WriteEndElement();
                     writer.WriteEndElement();
                 }
@@ -1476,17 +1476,34 @@ internal sealed partial class Wfs20Handler
     private static string FormatCoordinates(IEnumerable<Coordinate> coordinates, AxisOrder axisOrder)
         => string.Join(" ", coordinates.Select(coordinate => FormatCoordinatePair(coordinate, axisOrder, separator: ",")));
 
-    private static string FormatPosList(IEnumerable<Coordinate> coordinates, AxisOrder axisOrder)
-        => string.Join(" ", coordinates.Select(coordinate => FormatCoordinatePair(coordinate, axisOrder, separator: " ")));
+    // A geometry with heights writes them as the third ordinate of every position and says so with
+    // srsDimension, as GML 3 requires for positions longer than two ordinates.
+    private sealed record GmlPositions(string ElementName, Coordinate[] Coordinates, AxisOrder AxisOrder);
+
+    private static void WriteGml3Positions(XmlWriter writer, GmlPositions positions, string gmlNamespace)
+    {
+        var (elementName, coordinates, axisOrder) = positions;
+        var hasZ = Array.Exists(coordinates, static coordinate => !double.IsNaN(coordinate.Z));
+        writer.WriteStartElement("gml", elementName, gmlNamespace);
+        if (hasZ)
+        {
+            writer.WriteAttributeString("srsDimension", "3");
+        }
+
+        writer.WriteString(string.Join(" ", coordinates.Select(coordinate => hasZ
+            ? FormatCoordinatePair(coordinate, axisOrder, separator: " ") + " " + FormatOrdinate(double.IsNaN(coordinate.Z) ? 0 : coordinate.Z)
+            : FormatCoordinatePair(coordinate, axisOrder, separator: " "))));
+        writer.WriteEndElement();
+    }
 
     private static string FormatCoordinatePair(Coordinate coordinate, AxisOrder axisOrder, string separator)
     {
         var first = axisOrder == AxisOrder.NorthEast ? coordinate.Y : coordinate.X;
         var second = axisOrder == AxisOrder.NorthEast ? coordinate.X : coordinate.Y;
-        return first.ToString("0.###############", CultureInfo.InvariantCulture) +
-               separator +
-               second.ToString("0.###############", CultureInfo.InvariantCulture);
+        return FormatOrdinate(first) + separator + FormatOrdinate(second);
     }
+
+    private static string FormatOrdinate(double value) => value.ToString("0.###############", CultureInfo.InvariantCulture);
 
     private static bool TryParseCornerPair(string value, out double first, out double second)
     {

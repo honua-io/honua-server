@@ -190,6 +190,24 @@ public sealed partial class LayerPublishingIntegrationTests
             return Vertices(response.Features.Should().ContainSingle().Which.Geometry);
         }
 
+        public async Task<long> CountIntersectingWgs84Async(string service, int layer, Proto.Geometry filter)
+        {
+            var query = new Proto.QueryFeaturesRequest
+            {
+                ServiceId = service,
+                LayerId = layer,
+                ReturnCountOnly = true,
+                SpatialFilter = new Proto.SpatialFilter
+                {
+                    SpatialRelationship = Proto.SpatialRelationship.Intersects,
+                    SpatialReference = new Proto.SpatialReference { Wkid = 4326 },
+                    Geometry = filter,
+                },
+            };
+            var response = await _client.QueryFeaturesAsync(query, _headers);
+            return response.Count;
+        }
+
         public async Task<long> AddAsync(string service, int layer, Proto.Geometry geometry)
         {
             var request = NewEditsRequest(service, layer);
