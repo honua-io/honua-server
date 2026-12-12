@@ -563,27 +563,6 @@ internal static class McpToolOutputSchemas
         }
         """);
 
-    public static readonly JsonElement PackageReviewOutputSchema = Parse(
-        """
-        {
-          "type": "object",
-          "properties": {
-            "contractVersion": { "type": ["string", "null"] },
-            "packageFamily": { "type": ["string", "null"] },
-            "packageId": { "type": ["string", "null"] },
-            "decision": { "type": ["string", "null"] },
-            "status": {
-              "type": "string",
-              "enum": ["ready", "warning", "blocked"],
-              "description": "Review outcome. Distinct from the structured error envelope status \"error\"."
-            },
-            "findings": { "type": "array", "items": { "type": "object" } },
-            "previewPlan": { "type": ["object", "null"] },
-            "estimate": { "type": ["object", "null"] }
-          }
-        }
-        """);
-
     public static readonly JsonElement GeocodeOutputSchema = Parse(
         $$"""
         {
@@ -774,7 +753,6 @@ internal static class McpToolOutputSchemas
                   "serviceId": { "type": "string" },
                   "serviceName": { "type": "string" },
                   "serviceLayerIndex": { "type": "integer" },
-                  "studioSourceId": { "type": "string", "description": "Existing Studio catalog key for composition layer.sourceId; not a composition layer.id or a data permission." },
                   "name": { "type": "string" },
                   "type": { "type": "string" },
                   "geometryType": { "type": "string" },
@@ -906,67 +884,30 @@ internal static class McpToolOutputSchemas
         }
         """);
 
-    // The package sub-object stays open because the canonical Map shape is owned by the domain model, not by this schema.
-    public static readonly JsonElement CreateMapOutputSchema = Parse(
-        """
+    public static readonly JsonElement PublishMapOutputSchema = Parse(
+        $$"""
         {
           "type": "object",
-          "required": ["status", "mapId", "resourceUri"],
+          "oneOf": [
+            { "required": ["status", "publicationId", "versionId", "revision", "routeSlug", "routePath", "visibility"] },
+            { "required": ["status", "proposalId"] },
+            {{ToolErrorBranch}}
+          ],
           "properties": {
-            "status": {
-              "type": "string",
-              "enum": ["created"],
-              "description": "Creation status."
-            },
-            "mapId": { "type": "string", "description": "Draft map id." },
-            "resourceUri": { "type": "string", "description": "honua://maps/{mapId}." },
-            "draftId": { "type": "string", "format": "uuid" },
-            "generation": { "type": "integer" },
-            "map": { "type": ["object", "null"], "description": "The created Map draft." },
-            "warnings": {
-              "type": "array",
-              "description": "Non-blocking findings.",
-              "items": {
-                "type": "object",
-                "required": ["code", "path", "message"],
-                "properties": {
-                  "code": { "type": "string" },
-                  "path": { "type": "string" },
-                  "message": { "type": "string" }
-                }
-              }
-            }
-          }
-        }
-        """);
-
-    public static readonly JsonElement CreateAppOutputSchema = Parse(
-        """
-        {
-          "type": "object",
-          "required": ["status", "appId", "resourceUri"],
-          "properties": {
-            "status": {
-              "type": "string",
-              "enum": ["created"],
-              "description": "Creation status."
-            },
-            "appId": { "type": "string", "description": "Draft app id." },
-            "resourceUri": { "type": "string", "description": "honua://apps/{appId}." },
-            "app": { "type": ["object", "null"], "description": "The created App draft." },
-            "warnings": {
-              "type": "array",
-              "description": "Non-blocking findings.",
-              "items": {
-                "type": "object",
-                "required": ["code", "path", "message"],
-                "properties": {
-                  "code": { "type": "string" },
-                  "path": { "type": "string" },
-                  "message": { "type": "string" }
-                }
-              }
-            }
+            "status": { "type": "string" },
+            "publicationId": { "type": "string" },
+            "versionId": { "type": "string" },
+            "revision": { "type": "integer" },
+            "routeSlug": { "type": "string" },
+            "routePath": { "type": "string" },
+            "title": { "type": ["string", "null"] },
+            "visibility": { "type": "string" },
+            "contentHash": { "type": ["string", "null"] },
+            "publishedAt": { "type": "string", "format": "date-time" },
+            "proposalId": { "type": "string" },
+            "resourceUri": { "type": ["string", "null"] },
+            "nextStep": { "type": ["string", "null"] },
+            {{ToolErrorProperties}}
           }
         }
         """);

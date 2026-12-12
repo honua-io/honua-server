@@ -42,61 +42,18 @@ public sealed partial class McpWorkflowViewTests
     // ------------------------------------------------------------------
 
     [UnitTest]
-    public async Task SetupView_EligibleLifecycleOperationAddedAndRemoved_RefreshesMembership()
+    public async Task SetupView_EligibleOperationAddedAndRemoved_RefreshesMembership()
     {
         static McpDataAccessSurface Surface(params IMcpToolSource[] sources) => new(
-            McpTaxonomyAlignmentTests.BuildTools().Where(tool => tool.Name != "honua_studio_reopen_version"),
+            McpTaxonomyAlignmentTests.BuildTools().Where(tool => tool.Name != "honua_publish_map"),
             [], NullLogger<McpDataAccessSurface>.Instance, toolSources: sources);
         var before = await ListToolsAsync(Surface(), McpWorkflowViewCatalog.SetupViewName);
         var after = await ListToolsAsync(
-            Surface(new StubToolSource("honua_studio_reopen_version")), McpWorkflowViewCatalog.SetupViewName);
-        after.Names.Should().Contain("honua_studio_reopen_version");
+            Surface(new StubToolSource("honua_publish_map")), McpWorkflowViewCatalog.SetupViewName);
+        after.Names.Should().Contain("honua_publish_map");
         after.MembershipDigestOf().Should().NotBe(before.MembershipDigestOf());
         var removed = await ListToolsAsync(Surface(), McpWorkflowViewCatalog.SetupViewName);
         removed.MembershipDigestOf().Should().Be(before.MembershipDigestOf());
-    }
-
-    [UnitTest]
-    public async Task SetupView_LiveStudioOperationCatalog_IncludesEditingSaveAndReopenWithinBudget()
-    {
-        var catalog = new Honua.Core.Features.Operations.Services.OperationCatalog(
-            [new Honua.Server.Features.Operations.ServerOperationDescriptorProvider()], TimeProvider.System);
-        var descriptors = Honua.Server.Features.Operations.StudioDraftOperations.BuildDescriptors();
-        var source = new PublishedOperationToolSource(
-            catalog,
-            Options.Create(new McpPublishedOperationOptions { Enabled = true }),
-            NullLogger<PublishedOperationToolSource>.Instance,
-            requestMappers: descriptors.Select(descriptor =>
-                new Honua.Server.Features.Operations.StudioDraftApprovalRequestMapper(descriptor.OperationId)));
-        var surface = BuildFullSurface(source);
-        var view = await ListToolsAsync(surface, McpWorkflowViewCatalog.SetupViewName);
-        var full = await ListToolsAsync(surface, McpWorkflowViewNegotiation.FullCatalogViewName);
-
-        view.Names.Should().Contain([
-            "honua_studio_update_draft",
-            "honua_studio_save_version",
-            "honua_studio_reopen_version"]);
-        view.Names.Should().NotContain(name => name.StartsWith("honua_op_studio_", StringComparison.Ordinal),
-            "generic gated and destructive operations do not belong to the executable setup path");
-        foreach (var descriptor in view.Tools)
-        {
-            var canonical = full.Tools.Single(tool => tool.GetProperty("name").GetString() ==
-                descriptor.GetProperty("name").GetString());
-            descriptor.GetRawText().Should().Be(canonical.GetRawText());
-        }
-
-        var aggregate = Encoding.UTF8.GetBytes("[" + string.Join(",", view.Tools.Select(tool => tool.GetRawText())) + "]");
-        var bytes = aggregate.Length;
-        view.Meta.GetProperty("descriptorBytes").GetInt32().Should().Be(bytes);
-        view.Meta.GetProperty("descriptorDigest").GetString().Should().Be(
-            "sha256:" + Convert.ToHexStringLower(SHA256.HashData(aggregate)));
-        view.Meta.GetProperty("estimatedTokens").GetInt32().Should().Be(bytes / 4);
-        var largest = view.Tools.Max(tool => Encoding.UTF8.GetByteCount(tool.GetRawText()));
-        view.NextCursor.Should().BeNull();
-        view.Tools.Length.Should().BeLessThanOrEqualTo(48);
-        bytes.Should().BeLessThanOrEqualTo(128 * 1024);
-        largest.Should().BeLessThanOrEqualTo(16 * 1024);
-        _output.WriteLine($"Live setup catalog: {view.Tools.Length} descriptors, {bytes} bytes, ~{bytes / 4} tokens, largest {largest} bytes.");
     }
 
     [UnitTest]
@@ -120,47 +77,17 @@ public sealed partial class McpWorkflowViewTests
     }
 
     [UnitTest]
-    public async Task SetupView_AnonymousCatalogIsEmptyAndPackageCallsRequireAuthentication()
+    public async Task SetupView_AnonymousCatalogIsEmptyAndPublishCallsRequireAuthentication()
     {
         var surface = BuildFullSurface();
         var anonymous = await ListToolsAsync(surface, McpWorkflowViewCatalog.SetupViewName, McpTestFactory.AnonymousHttpContext());
         var authenticated = await ListToolsAsync(surface, McpWorkflowViewCatalog.SetupViewName);
 
         anonymous.Names.Should().BeEmpty();
-        authenticated.Names.Should().Contain(["honua_create_map", "honua_create_app"]);
-        authenticated.Names.Should().NotContain(["honua_validate_package", "honua_preview_package"]);
-        McpWorkflowViewCatalog.Setup.Revision.Should().Be("setup.v7");
+        authenticated.Names.Should().Contain(["honua_publish_service", "honua_publish_map"]);
+        McpWorkflowViewCatalog.Setup.Revision.Should().Be("setup.v8");
 
-        foreach (var name in new[] { "honua_create_map", "honua_create_app" })
-        {
-            var response = await DispatchAsync(
-                surface,
-                "{\"jsonrpc\":\"2.0\",\"id\":\"anon\",\"method\":\"tools/call\",\"params\":{\"name\":\"" + name + "\",\"arguments\":{}}}",
-                McpTestFactory.AnonymousHttpContext());
-
-            var refused = response!.Error is not null
-                ? response.Error.Data!.Code
-                : response.Result!.Value.GetProperty("structuredContent").GetProperty("code").GetString();
-            refused.Should().Be("unauthenticated", name);
-        }
-    }
-
-    [UnitTest]
-    public async Task ReviewView_AnonymousCatalogIsEmptyAndPackageCallsRequireAuthentication()
-    {
-        var surface = BuildFullSurface();
-        var anonymous = await ListToolsAsync(surface, McpWorkflowViewCatalog.ReviewViewName, McpTestFactory.AnonymousHttpContext());
-        var authenticated = await ListToolsAsync(surface, McpWorkflowViewCatalog.ReviewViewName);
-
-        anonymous.Names.Should().BeEmpty();
-        authenticated.Names.Should().Equal("honua_preview_package", "honua_validate_package");
-        McpWorkflowViewCatalog.Review.Revision.Should().Be("review.v1");
-
-        var projection = McpWorkflowViewProjector.Project(McpWorkflowViewCatalog.Review, BuildCatalogEntries());
-        projection.BudgetViolations.Should().BeEmpty();
-        projection.AggregateCanonicalBytes.Should().BeLessThanOrEqualTo(McpWorkflowViewBudget.MaxAggregateDescriptorBytes);
-
-        foreach (var name in new[] { "honua_validate_package", "honua_preview_package" })
+        foreach (var name in new[] { "honua_publish_service", "honua_publish_map" })
         {
             var response = await DispatchAsync(
                 surface,
@@ -181,8 +108,7 @@ public sealed partial class McpWorkflowViewTests
 
         var view = await ListToolsAsync(surface, McpWorkflowViewCatalog.SetupViewName);
 
-        // Readiness -> import -> publish -> verify -> style/render -> bounded GP ->
-        // compose/save -> submit publication + poll status.
+        // Readiness -> import -> publish -> verify -> style/render -> bounded GP.
         view.Names.Should().Contain(
         [
             "honua_list_capabilities",
@@ -191,6 +117,7 @@ public sealed partial class McpWorkflowViewTests
             "honua_ingest_job_artifact",
             "honua_publish_service",
             "honua_publish_result",
+            "honua_publish_map",
             "honua_list_layers",
             "honua_describe_layer",
             "honua_query_features",
@@ -203,34 +130,8 @@ public sealed partial class McpWorkflowViewTests
             "honua_execute_plan",
             "honua_list_jobs",
             "honua_get_job_results",
-            "honua_studio_create_draft",
-            "honua_studio_validate_draft",
-            "honua_studio_get_draft",
-            "honua_studio_update_draft",
-            "honua_studio_preview_draft",
-            "honua_studio_save_version",
-            "honua_studio_get_version",
-            "honua_studio_list_items",
-            "honua_studio_list_versions",
-            "honua_studio_reopen_version",
-            "honua_studio_add_layer",
-            "honua_studio_remove_layer",
-            "honua_studio_set_layer_style",
-            "honua_studio_set_layer_visibility",
-            "honua_studio_set_view",
-            "honua_studio_add_widget",
-            "honua_studio_remove_widget",
-            "honua_studio_bind_interaction",
-            "honua_studio_remove_interaction",
-            "honua_studio_add_control",
-            "honua_studio_remove_control",
-            "honua_create_map",
-            "honua_create_app",
-            "honua_studio_propose_publication",
-            "honua_supported_operation_kinds",
         ]);
-        view.Names.Should().NotContain(["honua_validate_package", "honua_preview_package"]);
-        view.Names.Should().HaveCount(43);
+        view.Names.Should().HaveCount(19);
 
         var stages = view.Meta.GetProperty("stages").EnumerateArray().ToArray();
         stages.Select(s => s.GetProperty("id").GetString()).Should().Equal(
@@ -239,9 +140,7 @@ public sealed partial class McpWorkflowViewTests
             "publish",
             "verify-access",
             "style-render",
-            "geoprocessing",
-            "compose",
-            "publication");
+            "geoprocessing");
 
         foreach (var stage in stages)
         {
@@ -275,59 +174,6 @@ public sealed partial class McpWorkflowViewTests
         // Every published schema survives whole.
         view.Tools.Select(t => t.TryGetProperty("inputSchema", out var schema) ? schema.ValueKind : JsonValueKind.Undefined)
             .Should().OnlyContain(kind => kind == JsonValueKind.Object);
-    }
-
-    [UnitTest]
-    public async Task ToolsList_ClassifiesStudioDescriptorsFromTheServerAuthoredView()
-    {
-        var surface = BuildFullSurface();
-
-        var full = await ListToolsAsync(surface, McpWorkflowViewNegotiation.FullCatalogViewName);
-        var view = await ListToolsAsync(surface, McpWorkflowViewCatalog.SetupViewName);
-
-        var fullStudio = full.Tools.Single(t =>
-            t.GetProperty("name").GetString() == "honua_studio_create_draft");
-        var viewStudio = view.Tools.Single(t =>
-            t.GetProperty("name").GetString() == "honua_studio_create_draft");
-
-        fullStudio.GetRawText().Should().Be(
-            viewStudio.GetRawText(),
-            "full and narrowed discovery must expose one canonical descriptor contract");
-
-        var classification = fullStudio.GetProperty("_meta").GetProperty("honua.studio");
-        classification.GetProperty("family").GetString().Should().Be("honua.studio.composition");
-        classification.GetProperty("view").GetString().Should().Be(McpWorkflowViewCatalog.SetupViewName);
-        classification.GetProperty("revision").GetString().Should().Be(McpWorkflowViewCatalog.Setup.Revision);
-
-        foreach (var name in new[]
-                 {
-                     "honua_studio_add_layer",
-                     "honua_studio_set_view",
-                     "honua_studio_add_widget",
-                     "honua_studio_bind_interaction",
-                     "honua_studio_add_control",
-                     "honua_studio_get_version",
-            "honua_studio_list_items",
-            "honua_studio_list_versions",
-                 })
-        {
-            var fullDescriptor = full.Tools.Single(t => t.GetProperty("name").GetString() == name);
-            var viewDescriptor = view.Tools.Single(t => t.GetProperty("name").GetString() == name);
-            fullDescriptor.GetRawText().Should().Be(viewDescriptor.GetRawText());
-            var studio = fullDescriptor.GetProperty("_meta").GetProperty("honua.studio");
-            studio.GetProperty("family").GetString().Should().Be("honua.studio.composition");
-            studio.GetProperty("view").GetString().Should().Be(McpWorkflowViewCatalog.SetupViewName);
-            studio.GetProperty("revision").GetString().Should().Be(McpWorkflowViewCatalog.Setup.Revision);
-            McpWorkflowViewCatalog.Setup.FindStageIndex(name).Should().Be(
-                McpWorkflowViewCatalog.Setup.Stages.ToList().FindIndex(stage => stage.Id == "compose"));
-        }
-
-        fullStudio.GetProperty("annotations").ValueKind.Should().Be(JsonValueKind.Object);
-        fullStudio.GetProperty("outputSchema").ValueKind.Should().Be(JsonValueKind.Object);
-
-        full.Tools.Single(t => t.GetProperty("name").GetString() == "honua_query_features")
-            .TryGetProperty("_meta", out _)
-            .Should().BeFalse("unrelated tools must not be routed into the Studio family");
     }
 
     // ------------------------------------------------------------------
@@ -522,9 +368,9 @@ public sealed partial class McpWorkflowViewTests
         var query = await ListToolsAsync(surface, view: null, context: context);
         query.Meta.GetProperty("view").GetString().Should().Be("setup");
 
-        context.Items[McpWorkflowViewNegotiation.HttpContextItemKey] = "review";
+        context.Items[McpWorkflowViewNegotiation.HttpContextItemKey] = "analyze";
         var session = await ListToolsAsync(surface, view: null, context: context);
-        session.Meta.GetProperty("view").GetString().Should().Be("review");
+        session.Meta.GetProperty("view").GetString().Should().Be("analyze");
 
         var request = await ListToolsAsync(surface, view: "operate", context: context);
         request.Meta.GetProperty("view").GetString().Should().Be("operate");
@@ -848,7 +694,7 @@ public sealed partial class McpWorkflowViewTests
 
         after.Names.Should().NotContain("honua_op_import_geojson")
             .And.NotContain("honua_op_service_promote");
-        after.Names.Should().HaveCount(43);
+        after.Names.Should().HaveCount(19);
 
         // Removing the operation drops it again, still with no edit.
         var removed = await ListToolsAsync(BuildFullSurface(), McpWorkflowViewCatalog.SetupViewName);
@@ -881,7 +727,7 @@ public sealed partial class McpWorkflowViewTests
 
         var baseline = McpWorkflowViewProjector.Project(McpWorkflowViewCatalog.Setup, BuildCatalogEntries());
         names.Should().Equal(baseline.Members.Select(m => m.ToolName));
-        names.Should().HaveCount(43);
+        names.Should().HaveCount(19);
     }
 
     [UnitTest]
@@ -919,7 +765,7 @@ public sealed partial class McpWorkflowViewTests
 
         response!.Error.Should().BeNull();
         var tools = response.Result!.Value.GetProperty("tools");
-        tools.GetArrayLength().Should().Be(43);
+        tools.GetArrayLength().Should().Be(19);
         tools.EnumerateArray().Select(t => t.GetProperty("name").GetString())
             .Should().NotContain(name => name!.StartsWith("honua_op_import_", StringComparison.Ordinal));
     }
@@ -1014,7 +860,7 @@ public sealed partial class McpWorkflowViewTests
             .ToArray();
 
         views.Select(v => v.GetProperty("name").GetString()).Should().Equal(
-            "access", "analyze", "configure", "default", "exports", "folders", "metadata", "operate", "review", "setup");
+            "access", "analyze", "configure", "default", "exports", "folders", "metadata", "operate", "setup");
         views.Should().OnlyContain(v => v.GetProperty("toolCount").GetInt32() <= McpWorkflowViewBudget.MaxDescriptors);
     }
 
@@ -1087,13 +933,8 @@ public sealed partial class McpWorkflowViewTests
     [UnitTest]
     public async Task ConfigureOperateAndAnalyze_SelectTheOperatorPath_WithinBudget()
     {
-        McpWorkflowViewCatalog.Configure.FindStageIndex("honua_studio_get_version").Should().Be(-1);
-        McpWorkflowViewCatalog.Setup.FindStageIndex("honua_studio_get_version").Should().BeGreaterThanOrEqualTo(0,
-            "the terminal setup view includes the saved-version read the map path calls");
-        McpWorkflowViewCatalog.Setup.FindStageIndex("honua_studio_add_layer").Should().BeGreaterThanOrEqualTo(0);
-        McpWorkflowViewCatalog.Setup.FindStageIndex("honua_studio_propose_publication").Should().BeGreaterThanOrEqualTo(0);
-        McpWorkflowViewCatalog.Setup.Stages.Single(stage => stage.Id == "compose").Exclusions
-            .Should().Contain(rule => rule.Value == "honua_studio_propose_publication");
+        McpWorkflowViewCatalog.Configure.FindStageIndex("honua_publish_map").Should().BeGreaterThanOrEqualTo(0);
+        McpWorkflowViewCatalog.Setup.FindStageIndex("honua_publish_map").Should().BeGreaterThanOrEqualTo(0);
 
         var catalog = await LiveCatalogAsync();
         foreach (var definition in new[]
@@ -1126,16 +967,14 @@ public sealed partial class McpWorkflowViewTests
             "honua_admin_connection_tables_list",
             "honua_admin_layer_publish",
             "honua_publish_service",
+            "honua_publish_map",
             "honua_ingest_dataset",
             "honua_ingest_job_artifact",
         ]);
-        configure.Members.Should().NotContain(member => member.ToolName.StartsWith("honua_studio_", StringComparison.Ordinal));
         var setup = McpWorkflowViewProjector.Project(McpWorkflowViewCatalog.Setup, catalog);
         setup.Members.Select(member => member.ToolName).Should().Contain(
         [
-            "honua_studio_add_layer",
-            "honua_studio_get_version",
-            "honua_studio_propose_publication",
+            "honua_publish_map",
             "honua_admin_connections_list",
             "honua_admin_connection_tables_list",
         ]);

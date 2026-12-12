@@ -3,8 +3,6 @@
 
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Studio.Abstractions;
-using Honua.Core.Features.Studio.Domain;
 
 namespace Honua.Db.Postgres.Features.Admin;
 
@@ -118,43 +116,6 @@ internal sealed partial class PostgreSqlLayerPublishingService
                     Name = $"{resource.Metadata.Name}/{relationship.Name}"
                 }))
             .ToArray();
-
-    // The Studio identities of every publication that goes. A service whose only layer goes is
-    // also reachable through its bare service id.
-    internal static StudioSourceReferenceQuery BuildStudioReferenceQuery(MetadataV2Graph graph, LayerDeletionGraphPlan plan)
-    {
-        var sourceIds = new HashSet<string>(StringComparer.Ordinal);
-        var locators = new List<StudioSourceLocator>();
-        foreach (var publication in plan.Publications)
-        {
-            if (publication.ServiceId is not { } serviceId || publication.LayerIndex is not { } layerIndex)
-            {
-                continue;
-            }
-
-            locators.Add(new StudioSourceLocator(serviceId, layerIndex));
-            if (StudioCatalogSourceIdentity.TryCreate(serviceId, layerIndex, out var sourceId))
-            {
-                sourceIds.Add(sourceId);
-            }
-        }
-
-        foreach (var serviceId in locators.Select(locator => locator.ServiceId).Distinct(StringComparer.Ordinal))
-        {
-            var serviceLayerIndexes = graph.Publications
-                .Where(publication => string.Equals(publication.ServiceId, serviceId, StringComparison.Ordinal))
-                .Select(publication => publication.LayerIndex)
-                .OfType<int>()
-                .Distinct()
-                .ToArray();
-            if (serviceLayerIndexes.All(index => locators.Contains(new StudioSourceLocator(serviceId, index))))
-            {
-                sourceIds.Add(serviceId);
-            }
-        }
-
-        return new StudioSourceReferenceQuery { SourceIds = sourceIds, Locators = locators.Distinct().ToArray() };
-    }
 
     private const string MirroredStyleObjectIdPrefix = "style-style-layer-";
 

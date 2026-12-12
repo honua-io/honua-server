@@ -12,7 +12,6 @@ namespace Honua.Core.Features.Guardrails;
 public sealed class DefaultGuardrailLadder : IGuardrailLadder
 {
     public const string DefaultPolicySource = "default-policy";
-    public const string LicensingDisabledStudioCompositionSource = "licensing-disabled-studio-composition";
 
     private readonly ILicenseEntitlementService _entitlements;
     private readonly GuardrailLadderOptions _options;
@@ -71,20 +70,12 @@ public sealed class DefaultGuardrailLadder : IGuardrailLadder
         GuardrailTier actionTier,
         string source)
     {
-        // A discriminated action is a governed step rather than draft composition, so its
-        // baseline never takes the Disabled-mode Studio composition tier.
-        var baseline = ResolveClass(operationClass, edition, disabledStudioComposition: false);
+        var baseline = Resolve(operationClass, edition);
         var effective = (GuardrailTier)Math.Max((int)actionTier, (int)baseline.Tier);
         return new GuardrailDecision(effective, operationClass, edition, source);
     }
 
     public GuardrailDecision Resolve(OperationClass operationClass, HonuaEdition edition)
-        => ResolveClass(operationClass, edition, disabledStudioComposition: true);
-
-    private GuardrailDecision ResolveClass(
-        OperationClass operationClass,
-        HonuaEdition edition,
-        bool disabledStudioComposition)
     {
         // Unknown/undeclared operation classes fail closed (or open in dev).
         if (!Enum.IsDefined(operationClass))
@@ -98,18 +89,6 @@ public sealed class DefaultGuardrailLadder : IGuardrailLadder
         if (TryResolveOverride(operationClass, edition, out var overridden))
         {
             return overridden;
-        }
-
-        // Licensing:Mode=Disabled grants every entitlement and reports Enterprise, but it
-        // is the unlicensed 2026.1 posture rather than an Enterprise governance deployment. Studio
-        // draft composition therefore executes directly, as on Community. Publication, rollback
-        // and agent proposals resolve with an action discriminator and keep the approval baseline.
-        if (disabledStudioComposition &&
-            operationClass == OperationClass.StudioDraftMutation &&
-            _entitlements.GetSnapshot().Mode == LicenseMode.Disabled)
-        {
-            return new GuardrailDecision(
-                GuardrailTier.DirectExecute, operationClass, edition, LicensingDisabledStudioCompositionSource);
         }
 
         return new GuardrailDecision(ResolveDefaultTier(edition), operationClass, edition, DefaultPolicySource);

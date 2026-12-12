@@ -523,15 +523,21 @@ public sealed partial class PublishedOperationToolTests
     [UnitTest]
     public async Task Invoke_NarrowedScope_DoesNotReceiveCachedAllow()
     {
-        var invoker = new CountingInvoker(_ => CompletedHandle("studio.draft.validate"));
+        var invoker = new CountingInvoker(_ => CompletedHandle("folder.list"));
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<object>(),
+                AuthenticationExtensions.AdminPolicy)
+            .Returns(AuthorizationResult.Success());
         var cache = new PublishedOperationCache();
         var tool = new PublishedOperationTool(
-            DeterministicReadOnlyDescriptor() with { OperationId = "studio.draft.validate" },
+            DeterministicReadOnlyDescriptor() with { OperationId = "folder.list" },
             "cat-v1",
             NullLogger.Instance);
 
         var first = await tool.InvokeAsync(
-            Context(invoker, cache, scopes: [OperatorScopeCatalog.Read], principalName: "agent-a"),
+            Context(invoker, cache, authorization: authorization, roles: ["admin"], scopes: [OperatorScopeCatalog.Read], principalName: "agent-a"),
             Args("""{"layerId":"7"}"""),
             CancellationToken.None);
         first.StructuredContent!.Value.GetProperty("status").GetString().Should().Be("Completed");
@@ -539,7 +545,7 @@ public sealed partial class PublishedOperationToolTests
         invoker.SubmitCount.Should().Be(1);
 
         var second = await tool.InvokeAsync(
-            Context(invoker, cache, scopes: [OperatorScopeCatalog.Discover], principalName: "agent-a"),
+            Context(invoker, cache, authorization: authorization, roles: ["admin"], scopes: [OperatorScopeCatalog.Discover], principalName: "agent-a"),
             Args("""{"layerId":"7"}"""),
             CancellationToken.None);
         var body = second.StructuredContent!.Value;
@@ -548,7 +554,7 @@ public sealed partial class PublishedOperationToolTests
         invoker.SubmitCount.Should().Be(1, "a narrowed token must not be served the cached allow");
 
         var third = await tool.InvokeAsync(
-            Context(invoker, cache, scopes: [OperatorScopeCatalog.Read], principalName: "agent-a"),
+            Context(invoker, cache, authorization: authorization, roles: ["admin"], scopes: [OperatorScopeCatalog.Read], principalName: "agent-a"),
             Args("""{"layerId":"7"}"""),
             CancellationToken.None);
         third.StructuredContent!.Value.GetProperty("cacheHit").GetBoolean().Should().BeTrue();

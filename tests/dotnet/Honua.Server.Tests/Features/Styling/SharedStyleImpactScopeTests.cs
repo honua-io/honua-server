@@ -2,38 +2,14 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using FluentAssertions;
-using Honua.Core.Features.MultiTenancy;
-using Honua.Core.Features.Studio.Abstractions;
-using Honua.Core.Features.Studio.Domain;
-using Honua.Core.Features.Studio.Services;
 using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.TestKit.Attributes;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Styling;
 
 public sealed class SharedStyleImpactScopeTests
 {
-    [UnitTest]
-    public async Task StoreConsumerIndex_ReadsOnlyTheCallersTenant()
-    {
-        var store = Substitute.For<IStudioPackageStore>();
-        store.ListContentItemsAsync(Arg.Any<StudioContentItemQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new StudioContentItemListResult());
-        store.ListDraftsAsync(Arg.Any<StudioPackageDraftQuery>(), Arg.Any<CancellationToken>())
-            .Returns(new StudioPackageDraftListResult());
-        var tenant = new TenantScopeFilter("tenant-a", IncludeUnassigned: false);
-
-        await new StoreSharedStyleConsumerIndex(store).ListConsumersAsync(
-            new SharedStyleConsumerQuery { StyleId = "roads", Limit = 10, Tenant = tenant });
-
-        await store.Received(1).ListContentItemsAsync(
-            Arg.Is<StudioContentItemQuery>(query => query.Tenant == tenant), Arg.Any<CancellationToken>());
-        await store.Received(1).ListDraftsAsync(
-            Arg.Is<StudioPackageDraftQuery>(query => query.Tenant == tenant), Arg.Any<CancellationToken>());
-    }
-
     [UnitTest]
     public void ImpactHash_IgnoresDraftContentButNotConsumerIdentity()
     {

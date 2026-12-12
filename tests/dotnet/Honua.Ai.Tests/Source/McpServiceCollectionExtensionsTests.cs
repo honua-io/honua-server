@@ -4,14 +4,12 @@
 using FluentAssertions;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
-using Honua.Core.Features.Studio;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Hosting;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
@@ -33,8 +31,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
             {
                 typeof(PublishedServiceResource),
                 typeof(DeploymentResource),
-                typeof(MapResource),
-                typeof(AppResource),
                 typeof(PromotionSurfaceIndexResource)
             }, "the default server composition cannot advertise promotion URIs backed only by empty state");
 
@@ -58,10 +54,8 @@ public sealed partial class McpServiceCollectionExtensionsTests
             {
                 typeof(PublishedServiceResource),
                 typeof(DeploymentResource),
-                typeof(MapResource),
-                typeof(AppResource),
                 typeof(PromotionSurfaceIndexResource)
-            }, "the default composition opts the promotion surface in once canonical publishing + deployment persistence is present (#1951)");
+            }, "the default composition opts the promotion surface in once canonical publishing + deployment persistence is present");
     }
 
 }

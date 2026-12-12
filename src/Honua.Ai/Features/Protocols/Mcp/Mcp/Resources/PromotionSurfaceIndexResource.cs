@@ -66,16 +66,6 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             return McpTelemetry.ResourceFamily.Deployments;
         }
 
-        if (string.Equals(uri, McpResourceUris.MapsRoot, StringComparison.Ordinal))
-        {
-            return McpTelemetry.ResourceFamily.Maps;
-        }
-
-        if (string.Equals(uri, McpResourceUris.AppsRoot, StringComparison.Ordinal))
-        {
-            return McpTelemetry.ResourceFamily.Apps;
-        }
-
         return Family;
     }
 
@@ -100,20 +90,6 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             Name = "Deployments index",
             Description = "Deployments whose publication state is Published (currently routable).",
             MimeType = McpResourceHelpers.JsonMimeType
-        },
-        new McpResourceDescriptor
-        {
-            Uri = McpResourceUris.MapsRoot,
-            Name = "Maps index",
-            Description = "Maps referenced by at least one currently-published deployment.",
-            MimeType = McpResourceHelpers.JsonMimeType
-        },
-        new McpResourceDescriptor
-        {
-            Uri = McpResourceUris.AppsRoot,
-            Name = "Apps index",
-            Description = "Apps referenced by at least one currently-published deployment.",
-            MimeType = McpResourceHelpers.JsonMimeType
         }
     };
 
@@ -121,10 +97,7 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
 
     public bool CanHandle(string uri) =>
         string.Equals(uri, McpResourceUris.PublishedServicesRoot, StringComparison.Ordinal) ||
-        (_deployments is not null &&
-            (string.Equals(uri, McpResourceUris.DeploymentsRoot, StringComparison.Ordinal) ||
-             string.Equals(uri, McpResourceUris.MapsRoot, StringComparison.Ordinal) ||
-             string.Equals(uri, McpResourceUris.AppsRoot, StringComparison.Ordinal)));
+        (_deployments is not null && string.Equals(uri, McpResourceUris.DeploymentsRoot, StringComparison.Ordinal));
 
     public async Task<McpResourcesReadResult> ReadAsync(
         HttpContext httpContext,
@@ -138,21 +111,7 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             return await ReadPublishedServiceIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
         }
 
-        if (string.Equals(uri, McpResourceUris.DeploymentsRoot, StringComparison.Ordinal))
-        {
-            return await ReadDeploymentIndexAsync(httpContext, principal, uri, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (string.Equals(uri, McpResourceUris.MapsRoot, StringComparison.Ordinal))
-        {
-            return await ReadPackageIndexAsync(
-                principal, uri, DeploymentSourceKind.Map,
-                "map", McpResourceUris.MapUri, cancellationToken).ConfigureAwait(false);
-        }
-
-        return await ReadPackageIndexAsync(
-            principal, uri, DeploymentSourceKind.App,
-            "app", McpResourceUris.AppUri, cancellationToken).ConfigureAwait(false);
+        return await ReadDeploymentIndexAsync(principal, uri, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<McpResourcesReadResult> ReadPublishedServiceIndexAsync(
@@ -250,7 +209,6 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
         ?? throw new GeoprocessingNotFoundException("Promotion deployment resources are not configured.");
 
     private async Task<McpResourcesReadResult> ReadDeploymentIndexAsync(
-        HttpContext httpContext,
         System.Security.Claims.ClaimsPrincipal principal,
         string uri,
         CancellationToken cancellationToken)
@@ -261,27 +219,9 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             .ConfigureAwait(false);
         McpLog.ResourceRead(_logger, McpTelemetry.ResourceFamily.Deployments, uri);
 
-        // ListActiveAsync excludes Retired and Superseded but still surfaces
-        // Failed, Cancelled, Draft, Scheduled, Provisioning, and RollingOut
-        // deployments. Narrow to PublicationState == Published so the list-root
-        // contract ("active deployments") matches the set of deployments that
-        // are currently routable, consistent with the package visibility filter
-        // in MapAppViewFactory.
         var records = await RequireDeploymentStore().ListActiveAsync(cancellationToken).ConfigureAwait(false);
-        var published = MapAppViewFactory.FilterPublished(records);
-        var visible = new List<Deployment>();
-        foreach (var deployment in published)
-        {
-            if (await StudioDeploymentReadAuthority.CanReadAsync(
-                    httpContext, deployment, cancellationToken).ConfigureAwait(false))
-            {
-                visible.Add(deployment);
-            }
-        }
-        // Impose a deterministic order before truncating so `truncated=true`
-        // responses return the same prefix across calls regardless of the
-        // backing store's iteration order.
-        var orderedPublished = visible
+        var published = DeploymentResource.FilterPublished(records);
+        var orderedPublished = published
             .OrderBy(deployment => deployment.DeploymentId, StringComparer.Ordinal)
             .ToList();
         var truncated = orderedPublished.Count > _pageSize;
@@ -310,64 +250,5 @@ internal sealed class PromotionSurfaceIndexResource : IMcpResource
             Items = items
         };
         return McpResourceHelpers.SingleJsonContent(uri, view, McpJsonContext.Default.McpDeploymentListView);
-    }
-
-    private async Task<McpResourcesReadResult> ReadPackageIndexAsync(
-        System.Security.Claims.ClaimsPrincipal principal,
-        string uri,
-        DeploymentSourceKind packageKind,
-        string packageKindTag,
-        Func<string, string> packageUriFactory,
-        CancellationToken cancellationToken)
-    {
-        McpTelemetry.EnrichActivity(packageKind == DeploymentSourceKind.Map
-            ? "ListMaps"
-            : "ListApps");
-        await _jobService.EnsureCallerAuthorizedAsync(
-                principal, OperatorResourceType.Package, OperatorOperation.Read, cancellationToken)
-            .ConfigureAwait(false);
-        var listFamily = packageKind == DeploymentSourceKind.Map
-            ? McpTelemetry.ResourceFamily.Maps
-            : McpTelemetry.ResourceFamily.Apps;
-        McpLog.ResourceRead(_logger, listFamily, uri);
-
-        // Packages are visible only through currently-published deployments so the
-        // list root agrees with the package detail 404 contract — a package that
-        // is referenced by no published deployment must not appear in the index.
-        var deployments = await RequireDeploymentStore().ListActiveAsync(cancellationToken).ConfigureAwait(false);
-        var grouped = deployments
-            .Where(deployment =>
-                deployment.Source.Kind == packageKind
-                && MapAppViewFactory.IsPublished(deployment))
-            .GroupBy(deployment => deployment.Source.SourceId, StringComparer.Ordinal)
-            // Impose a deterministic order before truncating so `truncated=true`
-            // responses return the same prefix across calls regardless of the
-            // backing store's iteration order.
-            .OrderBy(group => group.Key, StringComparer.Ordinal)
-            .ToList();
-
-        var truncated = grouped.Count > _pageSize;
-        var items = grouped
-            .Take(_pageSize)
-            .Select(group => new McpMapAppSummary
-            {
-                MapId = packageKind == DeploymentSourceKind.Map ? group.Key : null,
-                AppId = packageKind == DeploymentSourceKind.App ? group.Key : null,
-                ResourceUri = packageUriFactory(group.Key),
-                DeploymentCount = group.Count()
-            })
-            .ToList();
-
-        McpLog.PromotionListRead(_logger, listFamily, items.Count, truncated);
-
-        var view = new McpMapAppListView
-        {
-            ResourceUri = uri,
-            Kind = packageKindTag,
-            Count = items.Count,
-            Truncated = truncated,
-            Items = items
-        };
-        return McpResourceHelpers.SingleJsonContent(uri, view, McpJsonContext.Default.McpMapAppListView);
     }
 }

@@ -6,7 +6,6 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Deployment.Abstractions;
@@ -15,7 +14,6 @@ using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Reporting.Abstractions;
-using Honua.Core.Features.Studio.Drafts;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Services;
@@ -51,13 +49,10 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_start_process",
         "honua_search_stac",
         "honua_dry_run_plan",
-        "honua_validate_package",
-        "honua_preview_package",
         "honua_cancel_job",
         "honua_publish_service",
         "honua_publish_result",
-        "honua_create_map",
-        "honua_create_app",
+        "honua_publish_map",
         "honua_plan_analysis",
         "honua_ground_candidates",
         "honua_clarify_intent",
@@ -95,30 +90,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_list_capabilities",
         "honua_scene_list",
         "honua_scene_get",
-        "honua_scene_resolve",
-        "honua_studio_save_version",
-        "honua_studio_get_version",
-        "honua_studio_list_items",
-        "honua_studio_list_versions",
-        "honua_studio_reopen_version",
-        "honua_studio_create_draft",
-        "honua_studio_get_draft",
-        "honua_studio_update_draft",
-        "honua_studio_validate_draft",
-        "honua_studio_preview_draft",
-        "honua_studio_add_layer",
-        "honua_studio_remove_layer",
-        "honua_studio_set_layer_style",
-        "honua_studio_set_layer_visibility",
-        "honua_studio_set_map_style",
-        "honua_studio_set_view",
-        "honua_studio_add_widget",
-        "honua_studio_remove_widget",
-        "honua_studio_bind_interaction",
-        "honua_studio_remove_interaction",
-        "honua_studio_add_control",
-        "honua_studio_remove_control",
-        "honua_studio_propose_publication"
+        "honua_scene_resolve"
     };
 
     private static readonly string[] TaxonomyResourceUris =
@@ -136,11 +108,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua://published-services",
         "honua://published-services/{serviceId}",
         "honua://deployments",
-        "honua://deployments/{deploymentId}",
-        "honua://maps",
-        "honua://maps/{mapId}",
-        "honua://apps",
-        "honua://apps/{appId}"
+        "honua://deployments/{deploymentId}"
     };
 
     [UnitTest]
@@ -327,8 +295,6 @@ public sealed partial class McpTaxonomyAlignmentTests
             McpTelemetry.ResourceFamily.OpsFindings,
             McpTelemetry.ResourceFamily.PublishedServices,
             McpTelemetry.ResourceFamily.Deployments,
-            McpTelemetry.ResourceFamily.Maps,
-            McpTelemetry.ResourceFamily.Apps,
             McpTelemetry.ResourceFamily.PromotionIndex
         });
     }
@@ -382,8 +348,6 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_validate_plan",
         "honua_dry_run_plan",
         "honua_search_stac",
-        "honua_validate_package",
-        "honua_preview_package",
         "honua_plan_analysis",
         "honua_ground_candidates",
         "honua_clarify_intent",
@@ -411,12 +375,6 @@ public sealed partial class McpTaxonomyAlignmentTests
         "honua_scene_list",
         "honua_scene_get",
         "honua_scene_resolve",
-        "honua_studio_get_draft",
-        "honua_studio_get_version",
-        "honua_studio_list_items",
-        "honua_studio_list_versions",
-        "honua_studio_validate_draft",
-        "honua_studio_preview_draft",
     };
 
     private static readonly Dictionary<string, (bool Destructive, bool Idempotent)> WriteToolExpectations =
@@ -435,35 +393,8 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_ingest_job_artifact"] = (Destructive: false, Idempotent: true),
             ["honua_publish_service"] = (Destructive: false, Idempotent: false),
             ["honua_publish_result"] = (Destructive: false, Idempotent: false),
-            ["honua_create_map"] = (Destructive: false, Idempotent: false),
-            ["honua_create_app"] = (Destructive: false, Idempotent: false),
+            ["honua_publish_map"] = (Destructive: false, Idempotent: false),
             ["honua_apply_style_preset"] = (Destructive: false, Idempotent: true),
-            // Studio draft lifecycle + composition tools.
-            // No honua_studio_publish/honua_studio_rollback tool exists — only
-            // honua_studio_propose_publication, which records intent (REQ-003).
-            ["honua_studio_save_version"] = (Destructive: false, Idempotent: false),
-            ["honua_studio_reopen_version"] = (Destructive: false, Idempotent: false),
-            ["honua_studio_create_draft"] = (Destructive: false, Idempotent: false),
-            ["honua_studio_update_draft"] = (Destructive: false, Idempotent: false),
-            ["honua_studio_add_layer"] = (Destructive: false, Idempotent: false),
-            ["honua_studio_remove_layer"] = (Destructive: true, Idempotent: false),
-            ["honua_studio_set_layer_style"] = (Destructive: false, Idempotent: true),
-            ["honua_studio_set_layer_visibility"] = (Destructive: false, Idempotent: true),
-            ["honua_studio_set_map_style"] = (Destructive: true, Idempotent: true),
-            ["honua_studio_set_view"] = (Destructive: false, Idempotent: true),
-            ["honua_studio_add_widget"] = (Destructive: false, Idempotent: false),
-            ["honua_studio_remove_widget"] = (Destructive: true, Idempotent: false),
-            // Declarative interactions (geospatial-mcp ADR-0030): binding by id is
-            // add-or-replace, so re-sending the same binding is idempotent; removing a
-            // binding drops composed wiring, so it is destructive.
-            ["honua_studio_bind_interaction"] = (Destructive: false, Idempotent: true),
-            ["honua_studio_remove_interaction"] = (Destructive: true, Idempotent: false),
-            // Composition controls (geospatial-mcp ADR-0031): adding by id is
-            // add-or-replace, so re-sending the same control is idempotent; removing one
-            // drops composed chrome (and, when cascading, its bindings), so it is destructive.
-            ["honua_studio_add_control"] = (Destructive: false, Idempotent: true),
-            ["honua_studio_remove_control"] = (Destructive: true, Idempotent: false),
-            ["honua_studio_propose_publication"] = (Destructive: false, Idempotent: true),
         };
 
     internal static IReadOnlyList<IMcpTool> BuildAllRegisteredToolsForTest() => BuildTools();
@@ -561,32 +492,6 @@ public sealed partial class McpTaxonomyAlignmentTests
         annotations.DestructiveHint.Should().BeTrue("cancel tears down in-flight execution");
     }
 
-    [UnitTest]
-    public void PackageReviewTools_AreReadOnly_WithOutputSchemas()
-    {
-        // validate_package / preview_package only inspect a package (preview also
-        // computes a read-only preview plan); neither mutates server state.
-        var reviewService = Substitute.For<Honua.Core.Features.PackageReview.Abstractions.IPackageReviewService>();
-        var jobService = Substitute.For<IGeoprocessingJobService>();
-
-        IMcpTool[] packageTools =
-        [
-            new ValidatePackageTool(reviewService, jobService, NullLogger<ValidatePackageTool>.Instance),
-            new PreviewPackageTool(reviewService, jobService, NullLogger<PreviewPackageTool>.Instance),
-        ];
-
-        foreach (var tool in packageTools)
-        {
-            var descriptor = tool.Describe();
-            descriptor.Title.Should().NotBeNullOrWhiteSpace();
-            descriptor.Annotations.Should().NotBeNull();
-            descriptor.Annotations!.ReadOnlyHint.Should().BeTrue($"'{tool.Name}' is read-only");
-            descriptor.Annotations.DestructiveHint.Should().BeFalse();
-            descriptor.OutputSchema.Should().NotBeNull($"'{tool.Name}' must publish an output schema");
-            descriptor.OutputSchema!.Value.GetProperty("type").GetString().Should().Be("object");
-        }
-    }
-
     // -------------------------------------------------------------------
     // Output schemas: structuredContent schema per tool result
     // -------------------------------------------------------------------
@@ -656,7 +561,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         // appear in BuildLiveToolRoster(). A newly registered tool that is not
         // added to the roster fails here loudly rather than silently escaping
         // envelope certification.
-        var mcpAssembly = typeof(ValidatePackageTool).Assembly;
+        var mcpAssembly = typeof(PublishMapTool).Assembly;
         var registeredToolTypes = mcpAssembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false })
             .Where(t => typeof(IMcpTool).IsAssignableFrom(t))
@@ -849,48 +754,6 @@ public sealed partial class McpTaxonomyAlignmentTests
             .GetProperty("minItems").GetInt32().Should().Be(1);
     }
 
-    [UnitTest]
-    public void PackageReviewSchema_DoesNotRequireOrEnumLimitPackageFamily_SoServiceReportsRequestShapeFindings()
-    {
-        // The package-review service intentionally reviews missing and unknown
-        // families and returns canonical missing_package_family /
-        // unsupported_package_family findings. Marking packageFamily required or
-        // enum-limiting it in the published schema would let strict JSON-schema
-        // clients block the very inputs the tools are meant to inspect.
-        var schema = McpToolSchemas.PackageReviewArgumentSchema;
-
-        if (schema.TryGetProperty("required", out var required))
-        {
-            required.EnumerateArray()
-                .Select(e => e.GetString())
-                .Should().NotContain("packageFamily");
-        }
-
-        schema.GetProperty("properties").GetProperty("packageFamily")
-            .TryGetProperty("enum", out _).Should().BeFalse();
-    }
-
-    [UnitTest]
-    public void PackageReviewSchema_AllowsNullRequirementsAndResourceRefs_SoSchemaClientsMatchTheService()
-    {
-        // The request model normalizes an explicit null requirements/resourceRefs
-        // to an empty set, so the published schema must permit null. A stricter
-        // schema would let strict JSON-schema clients reject inputs the service
-        // accepts and normalizes.
-        var properties = McpToolSchemas.PackageReviewArgumentSchema.GetProperty("properties");
-
-        SchemaTypeTokens(properties.GetProperty("requirements")).Should().Contain("null");
-        SchemaTypeTokens(properties.GetProperty("resourceRefs")).Should().Contain("null");
-    }
-
-    private static string[] SchemaTypeTokens(JsonElement schema)
-    {
-        var type = schema.GetProperty("type");
-        return type.ValueKind == JsonValueKind.Array
-            ? type.EnumerateArray().Select(static e => e.GetString()!).ToArray()
-            : [type.GetString()!];
-    }
-
     private static string[] ExtractEnumValues(JsonElement root, params string[] path)
     {
         var current = root;
@@ -919,7 +782,6 @@ public sealed partial class McpTaxonomyAlignmentTests
         var reportService = Substitute.For<Honua.Core.Features.Reporting.Abstractions.IAnalysisReportService>();
         var services = Substitute.For<IPublishedServiceStore>();
         var deployments = Substitute.For<IDeploymentStore>();
-        var drafts = new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System);
         return
         [
             new TemporaryFileResource(Substitute.For<IGeoprocessingJobService>(), Options.Create(new TemporaryFileOptions()), NullLogger<TemporaryFileResource>.Instance),
@@ -938,8 +800,6 @@ public sealed partial class McpTaxonomyAlignmentTests
                 services, deployments, jobService,
                 NullLogger<PublishedServiceResource>.Instance),
             new DeploymentResource(deployments, jobService, NullLogger<DeploymentResource>.Instance),
-            new MapResource(deployments, drafts, jobService, NullLogger<MapResource>.Instance),
-            new AppResource(deployments, drafts, jobService, NullLogger<AppResource>.Instance),
             new PromotionSurfaceIndexResource(
                 services, deployments, jobService,
                 NullLogger<PromotionSurfaceIndexResource>.Instance)

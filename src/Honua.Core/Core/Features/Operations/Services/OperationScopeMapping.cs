@@ -34,22 +34,16 @@ public static class OperationScopeMapping
                 OperationClass.Seed => OperatorOperation.Create,
                 OperationClass.Geoprocess => OperatorOperation.ExecuteMutatingProcess,
                 OperationClass.ServicePublish => OperatorOperation.Publish,
-                OperationClass.StudioDraftMutation => ResolveStudioOperation(request.OperationId),
                 _ => default,
             };
 
-            return gateway.Kind != OperationClass.AdminConfigChange
-                && (gateway.Kind != OperationClass.StudioDraftMutation || IsStudioOperation(request.OperationId));
+            return gateway.Kind != OperationClass.AdminConfigChange;
         }
 
         operation = request.OperationId switch
         {
             "service.publish" or "style.apply-preset" => OperatorOperation.Publish,
             "control-plane.deploy.rollback" or "control-plane.coordinated-release.rollback" => OperatorOperation.Rollback,
-            "studio.draft.create" or "studio.draft.update" or "studio.draft.restore-revision" or "studio.draft.save-version" or
-                "studio.draft.delete" or "studio.draft.validate" or "studio.draft.preview-plan" or
-                "studio.content.reopen-version" or "studio.content.create-publication-request" or
-                "studio.content.rollback" => ResolveStudioOperation(request.OperationId),
             "admin.ai.admission.initialize" or "admin.ai.admission.policy-update" or
                 "admin.ai.admission.stop" or "admin.ai.admission.resume" => OperatorOperation.Update,
             "admin.layer.publish" => OperatorOperation.Publish,
@@ -152,25 +146,6 @@ public static class OperationScopeMapping
         "folder.create" or "folder.update" or "folder.delete" or "service.move" => OperatorOperation.Publish,
         _ => null
     };
-
-    private static bool IsStudioOperation(string operationId)
-        => ResolveStudioOperation(operationId) != default;
-
-    // Every Studio mutation routed through the canonical runtime needs a mapping: the dispatcher
-    // refuses any scope-governed submission it cannot map, so an unmapped identity made
-    // OAuth reopen, publication proposals, rollback and validation fail before an envelope existed.
-    // The operations mirror StudioAuthorizationService's scope ceiling.
-    private static OperatorOperation ResolveStudioOperation(string operationId)
-        => operationId switch
-        {
-            "studio.draft.create" or "studio.content.reopen-version" => OperatorOperation.Create,
-            "studio.draft.update" or "studio.draft.restore-revision" or "studio.draft.save-version" => OperatorOperation.Update,
-            "studio.draft.delete" => OperatorOperation.Delete,
-            "studio.draft.validate" or "studio.draft.preview-plan" => OperatorOperation.Read,
-            "studio.content.create-publication-request" => OperatorOperation.Publish,
-            "studio.content.rollback" => OperatorOperation.Rollback,
-            _ => default,
-        };
 
     private static bool TryResolveAdminAccessOperation(string operationId, out OperatorOperation operation)
     {

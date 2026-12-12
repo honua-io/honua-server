@@ -403,7 +403,13 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         await using var dataSource = Npgsql.NpgsqlDataSource.Create(_connectionString);
         var deploymentWriter = new PostgresDeploymentStore(dataSource, _schemaName);
         var deployment = Deployment.CreateDraft("canonical-roundtrip", DeploymentSource.FromPublishedService("canonical-service"),
-            DeploymentTarget.ForStudioPublishedRoute("/maps/physical-schema"));
+            new DeploymentTarget
+            {
+                TargetId = "published:/maps/physical-schema",
+                Kind = DeploymentKind.FeatureService,
+                HostingMode = HostingMode.ManagedService,
+                RoutePrefix = "/maps/physical-schema"
+            });
         (await deploymentWriter.TryCreateAsync(deployment)).Should().BeTrue();
         var deploymentReader = new PostgresDeploymentStore(dataSource, _schemaName);
         (await deploymentReader.GetAsync(deployment.DeploymentId)).Should().BeEquivalentTo(deployment);

@@ -141,25 +141,20 @@ internal static class McpPromptCatalog
             Template:
                 "You are scaffolding a {topic} dashboard for {audience}.\n"
                 + "Start from these layers if provided: {layers}.\n"
-                + "Select tools/list view \"setup\". You are an admin and finish the dashboard in this session.\n\n"
-                + "Drive the workflow with the honua MCP tools on that view:\n"
-                + "1. Call honua_list_layers to discover candidate layers and honua_query_features to validate their contents. "
-                + "Copy each returned studioSourceId into a composition layer.sourceId; choose a separate layer.id.\n"
-                + "2. Call honua_render_map to preview the basemap and operational layers together.\n"
-                + "3. Call honua_studio_create_draft with family dashboard. Set the view with honua_studio_set_view, "
-                + "add widgets with honua_studio_add_widget, and add controls with honua_studio_add_control.\n"
-                + "4. Call honua_studio_validate_draft, then honua_studio_save_version. Read the saved version with "
-                + "honua_studio_get_version (versionId and contentHash are top-level on that result; save nests them under version).\n"
-                + "5. Call honua_studio_propose_publication with a route that starts with '/'. Every MCP call returns an approval "
-                + "proposal; the route is served only after it is approved in Console.\n"
-                + "Hand back the dashboard layout, the included layers, the route, and the proposalId."),
+                + "Select tools/list view \"setup\" to discover and style layers, and build the application with Honua SDK skills.\n\n"
+                + "Drive the server workflow with the honua MCP tools on that view:\n"
+                + "1. Call honua_list_layers and honua_describe_layer to inspect candidate layers and honua_query_features to validate their contents.\n"
+                + "2. Call honua_get_style, honua_apply_style_preset, and honua_render_map to preview the styled layers.\n"
+                + "3. Call honua_publish_map when you need to register a hosted map route in the content publication registry.\n"
+                + "4. Author the dashboard application directly against the target Honua SDK using its bundled skills/*.md guides.\n"
+                + "Hand back the included layers, style bindings, published route (if created), and any proposalId."),
 
         new McpPromptDefinition(
             Name: "setup_and_publish",
             Title: "Set up and publish",
             Description:
-                "Take a cold server to a published service and a saved, reopenable map or dashboard "
-                + "with a submitted publication, through MCP tool calls and a person's approvals in Console.",
+                "Take a cold server to a published service, styled layer, and hosted map route "
+                + "through MCP tool calls and a person's approvals in Console.",
             Arguments:
             [
                 new McpPromptArgumentDefinition(
@@ -172,7 +167,7 @@ internal static class McpPromptCatalog
                     Required: false),
                 new McpPromptArgumentDefinition(
                     "deliverable",
-                    "What to compose from the published layers (e.g. \"map\", \"dashboard\").",
+                    "What to publish or build from the published layers (e.g. \"map\", \"sdk-app\").",
                     Required: false),
             ],
             Template:
@@ -195,22 +190,9 @@ internal static class McpPromptCatalog
                 + "and layerName, and set anonymous read with honua_admin_services_access_policy_set "
                 + "(serviceName, allowAnonymous, allowAnonymousWrite). Secret create and rotate are not MCP tools.\n"
                 + "2. Verify access with honua_list_layers, honua_describe_layer and honua_query_features.\n"
-                + "3. Call honua_get_style and honua_apply_style_preset, then honua_render_map to preview the published data. This image does not verify a Studio composition.\n"
-                + "4. Switch tools/list to view \"setup\" for Studio authoring. Call honua_studio_create_draft, "
-                + "edit it with honua_studio_update_draft, and compose it with "
-                + "honua_studio_add_layer, honua_studio_set_layer_style, honua_studio_set_layer_visibility, "
-                + "honua_studio_set_view, honua_studio_add_widget, honua_studio_add_control, and "
-                + "honua_studio_bind_interaction. Read it back with honua_studio_get_draft, and check it with "
-                + "honua_studio_validate_draft and honua_studio_preview_draft. "
-                + "For catalog-backed layers copy the discovered studioSourceId into layer.sourceId and choose a separate layer.id; "
-                + "do not invent source ids or require portable sourceBindings/mapSpec for ordinary catalog editing. "
-                + "Validation checks structure and preview produces a plan; neither proves source access or a rendered Studio map.\n"
-                + "5. Call honua_studio_save_version (versionId and contentHash are nested under version) and "
-                + "honua_studio_get_version (those two fields are top-level). Reopen with honua_studio_reopen_version "
-                + "when you need another draft.\n"
-                + "6. Call honua_studio_propose_publication with a route that starts with '/'. Every MCP call returns an approval "
-                + "proposal; the route is served only after it is approved in Console.\n"
-                + "Report the published service and layer identifiers, the saved version, the route, and every proposalId."),
+                + "3. Call honua_get_style and honua_apply_style_preset, then honua_render_map to preview the published data.\n"
+                + "4. Call honua_publish_map to publish a hosted map route in the content publication registry, or build a custom application using Honua SDK skills.\n"
+                + "Report the published service and layer identifiers, any published map route, and every proposalId."),
     ];
 
     private static readonly Dictionary<string, McpPromptDefinition> ByName =

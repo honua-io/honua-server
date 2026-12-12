@@ -8,7 +8,6 @@ using Honua.Core.Features.Attachments.Services;
 using Honua.Core.Features.Federation.Services;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Core.Features.Infrastructure.Monitoring;
-using Honua.Core.Features.Studio.Services;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -52,7 +51,6 @@ public static partial class Extensions
         "Honua.Wfs20.Transactions",
         "Honua.Core.Metadata",
         "Honua.MySql.FeatureDataAccess",
-        StudioPackageLifecycleService.ActivitySourceName,
         "Honua.PackageReview",
         "Honua.Routing",
         "Honua.Geocoding",

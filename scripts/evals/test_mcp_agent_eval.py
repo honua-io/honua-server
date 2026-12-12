@@ -26,8 +26,7 @@ import run_mcp_agent_eval as eval_mod
 
 TASKS_FILE = REPO_ROOT / "tests" / "evals" / "mcp-agent" / "tasks.v1.json"
 ROSTER_FILE = REPO_ROOT / "docs" / "gis" / "data" / "mcp-tool-roster.v1.json"
-STUDIO_SCHEMAS_CS = REPO_ROOT / "src" / "Honua.Ai" / "Features" / "Protocols" / "Mcp" / "Mcp" / "Studio" / "StudioMcpSchemas.cs"
-UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+MCP_SCHEMAS_CS = REPO_ROOT / "src" / "Honua.Ai" / "Features" / "Protocols" / "Mcp" / "Mcp" / "Tools" / "McpToolSchemas.cs"
 EXPECTED_CATEGORIES = {
     "discovery_and_inspection",
     "spatial_query_and_analytics",
@@ -104,34 +103,12 @@ def _start_mock_server() -> tuple[ThreadingHTTPServer, str]:
     return server, f"http://127.0.0.1:{server.server_port}/mcp"
 
 
-def _studio_tool_schemas() -> dict[str, dict[str, Any]]:
-    text = STUDIO_SCHEMAS_CS.read_text(encoding="utf-8")
-    specs = {
-        "honua_studio_create_draft": ("CreateDraftArgumentSchemaJson", ["packageKey", "family", "schemaVersion"]),
-        "honua_studio_get_draft": ("DraftIdArgumentSchemaJson", ["draftId"]),
-        "honua_studio_validate_draft": ("DraftIdArgumentSchemaJson", ["draftId"]),
-        "honua_studio_preview_draft": ("DraftIdArgumentSchemaJson", ["draftId"]),
-        "honua_studio_add_layer": ("AddLayerArgumentSchemaJson", ["draftId", "generation", "layer"]),
-        "honua_studio_set_layer_style": ("SetLayerStyleArgumentSchemaJson", ["draftId", "generation", "layerId"]),
-        "honua_studio_set_view": ("SetViewArgumentSchemaJson", ["draftId", "generation", "view"]),
-        "honua_studio_add_widget": ("AddWidgetArgumentSchemaJson", ["draftId", "generation", "widget"]),
-        "honua_studio_save_version": ("SaveVersionArgumentSchema", ["draftId", "generation"]),
-        "honua_studio_list_versions": ("ListVersionsArgumentSchema", ["itemId"]),
-    }
-    parsed: dict[str, dict[str, Any]] = {}
-    for tool_name, (symbol, expected_req) in specs.items():
-        match = re.search(rf"{symbol}\s*=\s*(?:Parse\()?\${{0,2}}\"\"\"(.*?)\"\"\"", text, re.DOTALL)
-        assert match is not None, f"Could not locate {symbol} in StudioMcpSchemas.cs"
-        block = match.group(1)
-        req_match = re.search(r'"required"\s*:\s*\[([^\]]*)\]', block)
-        assert req_match is not None
-        req = re.findall(r'"([^"]+)"', req_match.group(1))
-        assert req == expected_req, f"{tool_name} required drift: {req} != {expected_req}"
-        props_match = re.search(r'"properties"\s*:\s*\{(.*)', block, re.DOTALL)
-        assert props_match is not None
-        allowed = set(re.findall(r'"([A-Za-z][A-Za-z0-9_]*)"\s*:\s*(?:\{|\{\{)', props_match.group(1)))
-        parsed[tool_name] = {"required": req, "allowed": allowed, "uuid_fields": [k for k in ("draftId", "itemId") if k in allowed]}
-    return parsed
+def _publish_map_schema() -> dict[str, Any]:
+    text = MCP_SCHEMAS_CS.read_text(encoding="utf-8")
+    match = re.search(r'PublishMapArgumentSchemaJson\s*=\s*\${0,2}"""(.*?)"""', text, re.DOTALL)
+    assert match is not None, "Could not locate PublishMapArgumentSchemaJson in McpToolSchemas.cs"
+    schema = json.loads(match.group(1))
+    return {"required": schema.get("required", []), "allowed": set(schema["properties"])}
 
 
 class McpAgentEvalTests(unittest.TestCase):
@@ -156,24 +133,21 @@ class McpAgentEvalTests(unittest.TestCase):
         self.assertEqual(set(counts), EXPECTED_CATEGORIES)
         self.assertTrue(all(count == 5 for count in counts.values()))
 
-    def test_golden_tools_and_studio_arguments_match_roster_and_schemas(self) -> None:
+    def test_golden_tools_and_publish_map_arguments_match_roster_and_schemas(self) -> None:
         roster = json.loads(ROSTER_FILE.read_text(encoding="utf-8"))
         known_tools = set(roster["static"]) | set(roster["projectedAdmin"])
-        studio_schemas = _studio_tool_schemas()
+        publish_map_schema = _publish_map_schema()
         for task in eval_mod.load_tasks(TASKS_FILE):
             for tool_name in [*task.required_tools, *task.forbidden_tools, *(s.tool for s in task.golden_trace)]:
                 self.assertIn(tool_name, known_tools, f"{task.id} references unknown tool {tool_name}")
             for step in task.golden_trace:
-                if step.tool in studio_schemas:
-                    self._assert_step_matches_schema(task.id, step, studio_schemas[step.tool])
+                if step.tool == "honua_publish_map":
+                    self._assert_step_matches_schema(task.id, step, publish_map_schema)
 
     def _assert_step_matches_schema(self, task_id: str, step: eval_mod.ToolStep, schema: dict[str, Any]) -> None:
         for req in schema["required"]:
             self.assertIn(req, step.arguments, f"{task_id} {step.tool} missing {req}")
         self.assertTrue(set(step.arguments) <= schema["allowed"], f"{task_id} {step.tool} unknown args: {step.arguments}")
-        for uuid_field in schema["uuid_fields"]:
-            if uuid_field in step.arguments:
-                self.assertRegex(step.arguments[uuid_field], UUID_RE)
 
     def test_deterministic_golden_replay_passes_all_gates(self) -> None:
         scorecard = eval_mod.run_eval(eval_mod.EvalConfig(tasks_path=TASKS_FILE, mode="deterministic"))

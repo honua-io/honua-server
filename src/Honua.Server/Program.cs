@@ -38,8 +38,6 @@ using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.CloudDemo;
 using Honua.Server.Features.Collaboration;
 using Honua.Server.Features.Console;
-using Honua.Server.Features.Console.Collaboration;
-using Honua.Server.Features.Collaboration.Sessions;
 using Honua.Infrastructure.Logging;
 using Honua.Io.Export;
 #if !HONUA_EXCLUDE_GEOSERVICES
@@ -76,7 +74,6 @@ using Honua.Server.Features.Mobile.Auth;
 using Honua.Server.Features.Mobile.Diagnostics;
 using Honua.Server.Features.Mobile.FieldCollection;
 using Honua.Server.Features.Orchestration;
-using Honua.Server.Features.Studio;
 using Honua.PackageReview;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Operations.Status;
@@ -523,8 +520,6 @@ if (hostHasSystemDatabase)
     builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationGateway,
         Honua.ControlPlane.OperationGateway>();
     builder.Services.AddSingleton<Honua.ControlPlane.OperationProposerApiKeyAuthority>();
-    builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalEvidenceValidator,
-        Honua.ControlPlane.OperationProposalEvidenceValidator>();
     builder.Services.AddPreMigrationRestore(builder.Configuration);
     if (!isTestEnvironment && !Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
     {
@@ -821,7 +816,7 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<Honu
 builder.Services.AddScoped<Honua.Server.Features.Console.Services.ICatalogDiscoveryRegistryStore,
     Honua.Server.Features.Console.Services.ProjectedCatalogDiscoveryRegistryStore>();
 
-// Content publication registry for Studio-generated maps/dashboards/reports/apps.
+// Content publication registry for hosted maps, dashboards, reports, and apps.
 // In-memory store is the default; Postgres registration (AddPostgreSqlServices) overrides
 // it with durable storage when Postgres is active.
 Honua.Core.Features.Publishing.Content.ContentPublishingServiceCollectionExtensions.AddContentPublishingServices(builder.Services);
@@ -994,7 +989,6 @@ builder.Services.AddRealtimeFanout(
     builder.Configuration,
     Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration));
 // ---- End block
-builder.Services.AddCollaborationSessionTransport();
 
 // Tile-operation job service + warming/background hosted services are registered by
 // AddHonuaImportExportAndTileOperations above.
@@ -1503,10 +1497,6 @@ if (runtimeEnabledProtocols.Contains("geoservices"))
 }
 #endif
 
-// Keep retired two-segment /api/v1/studio/* POST routes returning 404 rather than
-// tripping HttpMethodMatcherPolicy's pre-constraint 405 node for DELETE /{kind}/{id:guid}.
-Honua.Server.Features.Studio.StudioPackageEndpoints.UseStudioArtifactDeleteRouteGuard(app);
-
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
 
@@ -1924,13 +1914,8 @@ app.MapConsoleSharePublicEndpoints();
 // Console open-data DCAT + STAC publication API
 app.MapConsoleOpenDataEndpoints();
 app.MapConsoleOpenDataPublicEndpoints();
-app.MapStudioPackageEndpoints();
-app.MapStudioPublishedRouteEndpoints();
-app.MapStudioSessionEndpoints();
 app.MapLocalProcessWorkspaces();
-app.MapStudioMapCollaborationEndpoints();
 app.MapWorkflowPackageEndpoints();
-Honua.Server.Features.Studio.Ai.StudioAiProxyEndpoints.MapStudioAiProxyEndpoints(app);
 app.MapOperationsEndpoints();
 Honua.Server.Features.Console.Publications.ContentPublicationEndpoints.MapContentPublicationEndpoints(app);
 Honua.Server.Features.Console.Publications.PublishedRouteEndpoints.MapPublishedRouteEndpoints(app);

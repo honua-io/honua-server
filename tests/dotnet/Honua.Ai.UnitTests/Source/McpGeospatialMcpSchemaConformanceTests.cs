@@ -9,11 +9,9 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Discovery;
 using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
-using Honua.Core.Features.Studio.Domain;
 using Honua.Geoprocessing;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,12 +33,8 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_clarify_intent"] = "clarify_intent",
             ["honua_validate_plan"] = "validate_plan",
             ["honua_dry_run_plan"] = "validate_plan",
-            ["honua_validate_package"] = "validate_content",
-            ["honua_preview_package"] = "preview_content",
             ["honua_execute_plan"] = "execute_plan",
             ["honua_cancel_job"] = "cancel_job",
-            ["honua_create_map"] = "create_map",
-            ["honua_create_app"] = "create_app",
             ["honua_geocode_address"] = "geocode_address",
             ["honua_geocode_addresses"] = "geocode_addresses",
             ["honua_ingest_dataset"] = "ingest_dataset",
@@ -51,6 +45,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             ["honua_get_style"] = "get_style",
             ["honua_apply_style_preset"] = "apply_style_preset",
             ["honua_publish_service"] = "publish_service",
+            ["honua_publish_map"] = "publish_map",
             // honua_publish_result promotes a completed analysis job's
             // materialized artifact into a Layer. The standard
             // publish_result requires only `sourceId`; the live schema mirrors that
@@ -79,31 +74,17 @@ public sealed partial class McpTaxonomyAlignmentTests
             // publish_service divergence recorded below).
             ["honua_resolve_entity"] = "resolve_entity",
             ["honua_list_capabilities"] = "list_capabilities",
-            // Declarative composition interactions (geospatial-mcp ADR-0030, opt-in
-            // 'composition' profile). Unlike the other honua_studio_* tools these DO map
-            // onto published standard schemas: Honua is the reference implementation of
-            // bind_interaction/remove_interaction. See ReferenceShapeTargetedTools for why
-            // their live required set is a superset of the standard's.
-            ["honua_studio_bind_interaction"] = "bind_interaction",
-            ["honua_studio_remove_interaction"] = "remove_interaction",
-            // Composition controls (geospatial-mcp ADR-0031, same opt-in 'composition'
-            // profile): Honua is the reference implementation of add_control/remove_control,
-            // so these map onto published standard schemas too.
-            ["honua_studio_add_control"] = "add_control",
-            ["honua_studio_remove_control"] = "remove_control",
         };
 
     private static readonly Dictionary<string, string[]> ReferenceShapeTargetedTools =
-        new(StringComparer.Ordinal)
-        {
-            ["honua_studio_bind_interaction"] = ["draftId", "generation"],
-            ["honua_studio_remove_interaction"] = ["draftId", "generation"],
-            ["honua_studio_add_control"] = ["draftId", "generation"],
-            ["honua_studio_remove_control"] = ["draftId", "generation"],
-        };
+        new(StringComparer.Ordinal);
 
     private static readonly string[] KnownGapStandardTools =
     {
+        "create_map",
+        "create_app",
+        "validate_content",
+        "preview_content",
         "refine_map",
         "compose_mixed_protocol_map",
         "preview_map",
@@ -158,32 +139,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             "honua_scene_list",
             "honua_scene_get",
             "honua_scene_resolve",
-            // Studio draft lifecycle + composition tools are
-            // Honua extensions with vendored index.json entries (family "Studio
-            // composition and lifecycle (Honua extension)") but no published
-            // geospatial-mcp standard schema yet — the standard's map/app
-            // composition and publish families are still known-gaps for Honua
-            // (see KnownGapStandardTools above). Recorded here so coverage stays
-            // honest until the standard formalizes a composition/lifecycle profile.
-            "honua_studio_save_version",
-            "honua_studio_get_version",
-            "honua_studio_list_items",
-            "honua_studio_list_versions",
-            "honua_studio_reopen_version",
-            "honua_studio_create_draft",
-            "honua_studio_get_draft",
-            "honua_studio_update_draft",
-            "honua_studio_validate_draft",
-            "honua_studio_preview_draft",
-            "honua_studio_add_layer",
-            "honua_studio_remove_layer",
-            "honua_studio_set_layer_style",
-            "honua_studio_set_layer_visibility",
-            "honua_studio_set_map_style",
-            "honua_studio_set_view",
-            "honua_studio_add_widget",
-            "honua_studio_remove_widget",
-            "honua_studio_propose_publication",
+            "honua_publish_map",
         };
 
     private static string SchemaRoot =>
@@ -385,145 +341,6 @@ public sealed partial class McpTaxonomyAlignmentTests
             "every live AnalysisPlanStepKind must be advertised by the standard");
         liveArtifactKinds.Should().BeSubsetOf(standardArtifactKinds,
             "every live ArtifactKind must be advertised by the standard");
-    }
-
-    [UnitTest]
-    public void CompositionInteractions_ClosedEventAndVerbSets_MatchTheStandard()
-    {
-        // ADR-0030 pins the interaction event and action-verb sets CLOSED: extending
-        // either requires a standard ADR. Honua's live bind_interaction schema renders
-        // both enums from the shared StudioInteractionVocabulary, so this asserts the
-        // domain vocabulary — the thing the editor and validator actually enforce — is
-        // exactly the standard's, not merely a subset of it.
-        using var doc = JsonDocument.Parse(
-            File.ReadAllText(Path.Join(SchemaRoot, "common", "interactions.schema.json")));
-        var defs = doc.RootElement.GetProperty("$defs");
-        var standardEvents = EnumStrings(defs.GetProperty("eventName"));
-        var standardVerbs = EnumStrings(defs.GetProperty("actionVerb"));
-
-        StudioInteractionVocabulary.EventNames.Should().BeEquivalentTo(standardEvents,
-            "the live interaction event set is closed and must equal the standard's");
-        StudioInteractionVocabulary.ActionVerbs.Should().BeEquivalentTo(standardVerbs,
-            "the live interaction verb set is closed and must equal the standard's");
-
-        // The advertised inputSchema must carry the same closed sets, so a schema-driven
-        // client never proposes a binding the server would reject.
-        var liveInteraction = StudioMcpSchemas.BindInteractionArgumentSchema
-            .GetProperty("properties").GetProperty("interaction").GetProperty("properties");
-        EnumStrings(liveInteraction.GetProperty("on").GetProperty("properties").GetProperty("event"))
-            .Should().BeEquivalentTo(standardEvents);
-        EnumStrings(liveInteraction.GetProperty("do").GetProperty("properties").GetProperty("verb"))
-            .Should().BeEquivalentTo(standardVerbs);
-    }
-
-    [UnitTest]
-    public void CompositionControls_ClosedKindVocabulary_MatchesTheStandard()
-    {
-        // ADR-0031 pins the control-kind set CLOSED — extending it requires a standard ADR,
-        // and the exclusion of a feature-editing draw kind is a deliberate ADR-0028 boundary,
-        // so a live set that merely SUBSETS the standard's would silently drop kinds while a
-        // superset would smuggle one in. Assert equality of the domain vocabulary (what the
-        // editor and validator enforce) and of the advertised schema enum.
-        using var doc = JsonDocument.Parse(
-            File.ReadAllText(Path.Join(SchemaRoot, "common", "controls.schema.json")));
-        var standardKinds = EnumStrings(doc.RootElement.GetProperty("$defs").GetProperty("controlKind"));
-
-        StudioInteractionVocabulary.ControlKinds.Should().BeEquivalentTo(standardKinds,
-            "the live control-kind set is closed and must equal the standard's");
-        standardKinds.Should().NotContain("draw",
-            "ADR-0031 deliberately admits no feature-editing draw control (ADR-0028)");
-
-        EnumStrings(StudioMcpSchemas.AddControlArgumentSchema
-                .GetProperty("properties").GetProperty("control").GetProperty("properties").GetProperty("kind"))
-            .Should().BeEquivalentTo(standardKinds);
-    }
-
-    [UnitTest]
-    public void CompositionControlIdSchemas_RejectWhitespaceLikeTheHandlers()
-    {
-        var addInput = JObject.Parse("""
-            {
-              "draftId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-              "generation": 1,
-              "control": { "id": " ", "kind": "filterSelect" }
-            }
-            """);
-        var removeInput = JObject.Parse("""
-            {
-              "draftId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-              "generation": 1,
-              "controlId": " "
-            }
-            """);
-
-        var liveAdd = LoadSchemaFromJson(SerializeLive(StudioMcpSchemas.AddControlArgumentSchema));
-        var liveRemove = LoadSchemaFromJson(SerializeLive(StudioMcpSchemas.RemoveControlArgumentSchema));
-        // The standard schemas are asserted alongside the live ones so a published
-        // conformance contract can never accept an id the handler rejects — the same
-        // pairing the interaction ids get below.
-        var standardAdd = LoadSchema(Path.Join(SchemaRoot, "tools", "add_control.schema.json"));
-        var standardRemove = LoadSchema(Path.Join(SchemaRoot, "tools", "remove_control.schema.json"));
-
-        addInput.IsValid(liveAdd).Should().BeFalse();
-        addInput.IsValid(standardAdd).Should().BeFalse();
-        removeInput.IsValid(liveRemove).Should().BeFalse();
-        removeInput.IsValid(standardRemove).Should().BeFalse();
-    }
-
-    [UnitTest]
-    public void CompositionControlSourceIdSchemas_MatchTheRuntimeLengthLimit()
-    {
-        var oversizedSourceId = new string('s', 201);
-        var input = JObject.Parse(
-            $$"""
-            {
-              "draftId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-              "generation": 1,
-              "control": {
-                "id": "filter",
-                "kind": "filterSelect",
-                "sourceId": "{{oversizedSourceId}}"
-              }
-            }
-            """);
-        var live = LoadSchemaFromJson(SerializeLive(StudioMcpSchemas.AddControlArgumentSchema));
-        var standard = LoadSchema(Path.Join(SchemaRoot, "tools", "add_control.schema.json"));
-
-        input.IsValid(live).Should().BeFalse();
-        input.IsValid(standard).Should().BeFalse();
-    }
-
-    [UnitTest]
-    public void CompositionInteractionIdSchemas_RejectWhitespaceLikeTheHandlers()
-    {
-        var bindInput = JObject.Parse("""
-            {
-              "draftId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-              "generation": 1,
-              "interaction": {
-                "id": " ",
-                "on": { "ref": "map", "event": "viewportChange" },
-                "do": { "ref": "map", "verb": "setViewport" }
-              }
-            }
-            """);
-        var removeInput = JObject.Parse("""
-            {
-              "draftId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-              "generation": 1,
-              "interactionId": " "
-            }
-            """);
-
-        var liveBind = LoadSchemaFromJson(SerializeLive(StudioMcpSchemas.BindInteractionArgumentSchema));
-        var liveRemove = LoadSchemaFromJson(SerializeLive(StudioMcpSchemas.RemoveInteractionArgumentSchema));
-        var standardBind = LoadSchema(Path.Join(SchemaRoot, "tools", "bind_interaction.schema.json"));
-        var standardRemove = LoadSchema(Path.Join(SchemaRoot, "tools", "remove_interaction.schema.json"));
-
-        bindInput.IsValid(liveBind).Should().BeFalse();
-        bindInput.IsValid(standardBind).Should().BeFalse();
-        removeInput.IsValid(liveRemove).Should().BeFalse();
-        removeInput.IsValid(standardRemove).Should().BeFalse();
     }
 
     [UnitTest]

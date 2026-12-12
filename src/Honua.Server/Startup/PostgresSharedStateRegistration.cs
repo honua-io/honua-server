@@ -14,7 +14,6 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Coordination;
-using Honua.Core.Features.Studio.Drafts;
 using Honua.Core.Features.Tiles;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.Infrastructure.Caching;
@@ -26,7 +25,6 @@ using Honua.Server.Features.Orchestration;
 using Honua.Server.Features.Infrastructure.SecurityState;
 using Honua.Server.Features.Infrastructure.McpSessions;
 using Honua.Server.Features.Realtime;
-using Honua.Server.Features.Studio.Drafts;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -89,7 +87,6 @@ internal static class PostgresSharedStateRegistration
         services.AddSharedOrLocal<IVersionJobStore, PostgresVersionJobStore>(static () => new InMemoryVersionJobStore());
         services.AddSharedOrLocal<ITileCacheGenerationCheckpointStore, PostgresTileCacheGenerationCheckpointStore>(
             static () => new InMemoryTileCacheGenerationCheckpointStore());
-        services.AddPackageDrafts();
         services.TryAddSingleton<PostgresMcpSessionStore>();
         // Without a system database there is no shared session store (deliberately null), and the
         // MCP session manager keeps sessions in process.
@@ -203,7 +200,6 @@ internal static class PostgresSharedStateRegistration
         services.AddRetentionSweep<PostgresAuthenticationFailureLedger>();
         services.AddRetentionSweep<PostgresTokenReplayStore>();
         services.AddRetentionSweep<PostgresIdempotencyReservationStore>();
-        services.AddRetentionSweep<PostgresPackageDraftBacking>();
         services.AddRetentionSweep<PostgresMcpSessionStore>();
         services.AddRetentionSweep<PostgresFeatureLockService>();
         services.TryAddSingleton<PostgresWorkflowRunStore>();
@@ -215,20 +211,6 @@ internal static class PostgresSharedStateRegistration
     // The lease store needs the system database; a host without one has no shared leases.
     public static ILeaseStore? SharedLeaseStore(this IServiceProvider provider)
         => provider.GetService<NpgsqlDataSource>() is null ? null : provider.GetService<ILeaseStore>();
-
-    private static void AddPackageDrafts(this IServiceCollection services)
-    {
-        services.TryAddSingleton<PostgresPackageDraftBacking>();
-        services.RemoveAll<IPackageDraftStore>();
-        services.AddSingleton<IPackageDraftStore>(provider =>
-        {
-            var retention = provider.GetService<PackageDraftRetentionOptions>() ?? new PackageDraftRetentionOptions();
-            var time = provider.GetService<TimeProvider>() ?? TimeProvider.System;
-            return provider.GetService<NpgsqlDataSource>() is not null
-                ? new PackageDraftLedger(provider.GetRequiredService<PostgresPackageDraftBacking>(), retention, time)
-                : new InMemoryPackageDraftStore(retention, time);
-        });
-    }
 
     // The shared store on a host with a system database, a process-local one otherwise.
     private static void AddSharedOrLocal<TService, [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TShared>(

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geospatial-mcp.honua.io/spec/schemas/tools/publish_map.schema.json",
+  "title": "publish_map inputSchema",
+  "description": "Argument shape for the lifecycle map-publish tool (advertised name honua_publish_map). Publishes a hosted map route through the canonical content publication registry.",
+  "x-honua-extension": true,
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "Human-readable title for the published map route."
+    },
+    "routeSlug": {
+      "type": "string",
+      "description": "Optional URL slug for the hosted route (/api/v1/published/{routeSlug}). Derived from title when omitted."
+    },
+    "sourceContentId": {
+      "type": "string",
+      "description": "Optional source content identifier linked to this publication."
+    },
+    "contentPayload": {
+      "type": ["object", "string"],
+      "description": "Map document or MapLibre style JSON payload to hash and publish."
+    },
+    "visibility": {
+      "type": "string",
+      "enum": ["private", "organization", "team", "public"],
+      "description": "Publication visibility policy. Defaults to private."
+    },
+    "defaultViewBbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Caller-supplied initial map viewport bounding box.",
+      "required": ["minX", "minY", "maxX", "maxY"],
+      "properties": {
+        "crs": { "type": "string", "description": "Caller-supplied coordinate reference system (defaults to EPSG:4326)." },
+        "minX": { "type": "number", "description": "Caller-supplied western bounding-box coordinate." },
+        "minY": { "type": "number", "description": "Caller-supplied southern bounding-box coordinate." },
+        "maxX": { "type": "number", "description": "Caller-supplied eastern bounding-box coordinate." },
+        "maxY": { "type": "number", "description": "Caller-supplied northern bounding-box coordinate." }
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "description": "Caller-supplied upstream service, layer, or dataset dependency references.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "refId"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["service", "dataset", "layer", "published-service", "deployment", "map"],
+            "description": "Caller-supplied dependency kind."
+          },
+          "refId": { "type": "string", "description": "Caller-supplied dependency identifier or serviceId from honua_list_layers." },
+          "label": { "type": "string", "description": "Optional caller-supplied display label for the dependency." }
+        }
+      }
+    }
+  }
+}

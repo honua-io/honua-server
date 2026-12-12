@@ -51,7 +51,6 @@ using Honua.Infrastructure.Monitoring;
 using Honua.Server.Features.Styling;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.NlQuery;
-using Honua.Ai.StudioAiProxy;
 using Honua.Plugins;
 using Honua.Server.Features.Plugins;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -94,7 +93,6 @@ using Honua.Server.Features.Protocols.Terrain;
 using Honua.Server.Features.Reporting;
 using Honua.Server.Features.Spec;
 using Honua.Server.Features.StaticMap;
-using Honua.Core.Features.Studio;
 using Honua.Core.Features.Capabilities;
 
 namespace Honua.Infrastructure.Hosting;
@@ -166,7 +164,6 @@ internal static class FeatureRegistrationExtensions
         services.AddAlerts(configuration);
         services.AddFieldCollectionAutomations(configuration);
         services.AddNlQuery(configuration);
-        services.AddStudioAiProxy(configuration);
 #if !HONUA_EXCLUDE_STAC
         services.AddStac();
 #endif
@@ -246,21 +243,6 @@ internal static class FeatureRegistrationExtensions
         // RBAC-aware GSR Portal item projector consumed by the Portal/Sharing
         // REST read surface.
         services.AddPortalItemProjection();
-        services.AddStudioPackageLifecycle(configuration);
-        services.TryAddScoped<Honua.Infrastructure.Security.StudioEndpointAuthorization>();
-        // Server-side deliverable export: render a Studio map/dashboard/report content version to a
-        // shareable PDF/PNG. Reuses the SkiaSharp raster/font surface (the headless Lambda
-        // fontconfig/freetype infra) and the canonical Studio lifecycle store; PDFs are
-        // composed via SkiaSharp's SKDocument (no new PDF dependency).
-        // Scoped (not Singleton): the exporter consumes the scoped IStudioPackageLifecycleService,
-        // so a singleton registration is a captive dependency that fails DI scope validation at
-        // host build. It is resolved per-request via [FromServices] on the export endpoint.
-        services.TryAddScoped<Honua.Server.Features.Studio.Export.IStudioDeliverableExporter,
-            Honua.Server.Features.Studio.Export.StudioDeliverableExporter>();
-        // Durable Studio map collaboration: comment threads + activity feed.
-        // In-memory store is the default; AddPostgreSqlServices overrides it with durable storage.
-        Honua.Core.Features.Console.Collaboration.StudioMapCollaborationServiceCollectionExtensions
-            .AddStudioMapCollaboration(services);
         services.AddCompliance(configuration);
         services.AddOrchestration();
         services.AddPMTilesProxy();

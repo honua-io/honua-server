@@ -70,6 +70,4 @@ internal static class McpResourceUris
     public static string DeploymentUri(string deploymentId) => $"{DeploymentsPrefix}{deploymentId}";
 
     public static string MapUri(string mapId) => $"{MapsPrefix}{mapId}";
-
-    public static string AppUri(string appId) => $"{AppsPrefix}{appId}";
 }

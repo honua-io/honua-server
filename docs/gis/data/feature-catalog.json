@@ -152,7 +152,6 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerAndService_WhenAdminNotExemptFromApproval_FiresDestructiveCatalogApprovalGate",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_PublishedWithoutAConnection_DeletesThroughTheImportedDataConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_RemovesServingAndCatalog_KeepsSourceTable_AndFreesTheConnection",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_ReferencedByAMap_IsRefusedWith409NamingTheMap_AndKept",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_Unknown_Returns404",
         "Honua.Server.Tests.Features.Eval.McpIngestCatalogConnectionIntegrationTests.FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration"
       ],
@@ -175,7 +174,6 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_RemovesServingAndCatalog_KeepsSourceTable_AndFreesTheConnection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteService_LargeManagedFeatureSet_ReturnsFastEnqueuesBackgroundCleanupAndIsIdempotentOnRetry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteService_WithItsLayer_RemovesBothAndReleasesTheName",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteStudioContentItem_SavedMapReferencingService_ClearsReferenceAndUnblocksServiceDelete",
         "Honua.Server.Tests.Features.Eval.McpIngestCatalogConnectionIntegrationTests.FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration"
       ],
       "security_tests": [],
@@ -839,7 +837,7 @@
       "method": "DELETE",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun",
@@ -944,39 +942,6 @@
       "proof_ledger_surface": "feature-event-streaming",
       "maturity": "experimental",
       "capability": "streaming.feature-subscriptions"
-    },
-    {
-      "id": "delete-api-v1-studio-package-drafts-draftid",
-      "route": "/api/v1/studio/package-drafts/{draftId}",
-      "method": "DELETE",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.MutateDraft_VerifiedHuman_OnlyStoredOwnerExecutesDirectly",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOn_OwnerCrudSucceeds_CrossUserDenied_ElevatedGatedOnGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioDraftMutations_AnotherTenantsDraft_AreRefusedAndLeaveTheDraftIntact"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "delete-api-v1-studio-kind-id",
-      "route": "/api/v1/studio/{kind}/{id}",
-      "method": "DELETE",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteStudioContentItem_SavedMapReferencingService_ClearsReferenceAndUnblocksServiceDelete"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
     },
     {
       "id": "delete-healthz-deep",
@@ -5273,9 +5238,7 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.GetProposal_WhenMissing_ReturnsNotFound",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Proposals_RequestedByApiKey_ShowTheKeyName",
         "Honua.Server.Tests.Features.Eval.McpIngestCatalogConnectionIntegrationTests.FreshInstall_IngestCreatesTheImportedDataConnection_WhichFeedsPublish_AndStaysTheAnswerBesideAnotherRegistration",
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.FullProposalEvidenceJourney_EmitsExactDenominator_WithZeroSkippedScenarios",
-        "Honua.Server.Tests.Features.OperationsToolset.AdminAccessProposalRestartTests.DestructiveAccessOperation_ProposalIdentitiesAndIdempotencySurviveHostRestart",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_IssuerBearingRequesterBearer_RequiresHumanSession"
+        "Honua.Server.Tests.Features.OperationsToolset.AdminAccessProposalRestartTests.DestructiveAccessOperation_ProposalIdentitiesAndIdempotencySurviveHostRestart"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -6248,7 +6211,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.BearerWithoutRecognizedScope_IsDeniedBeforeTheStore",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun",
@@ -6265,7 +6228,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6280,7 +6243,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6295,7 +6258,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_Owner_UsesStoredIdentityWithoutForwardingBearer",
@@ -6312,7 +6275,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6327,7 +6290,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6342,7 +6305,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6357,7 +6320,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6372,7 +6335,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6387,7 +6350,7 @@
       "method": "GET",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox"
       ],
@@ -6822,6 +6785,9 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
+        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously",
+        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_WithoutCredential_StaysProtected",
         "Honua.Server.Tests.Features.Console.ConsoleSessionEndpointTests.ListContent_WithItemTypeFilter_AppliesFilter",
         "Honua.Server.Tests.Features.Console.PublishedContentProjectionTests.GetContent_CollectionPublicationWithoutExplicitPath_OmitsUnresolvedLayerUrl",
         "Honua.Server.Tests.Features.Console.PublishedContentProjectionTests.GetContent_DatasetAcrossAccessTiers_UsesMostPublicAuthorizedExposure",
@@ -7016,37 +6982,6 @@
       "capability": "admin.control-plane"
     },
     {
-      "id": "get-api-v1-console-maps-mapid-collab-activity",
-      "route": "/api/v1/console/maps/{mapId}/collab/activity",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.CommentLifecycle_CreateListReplyResolve_AndActivityFeed"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "console-content-rbac",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-console-maps-mapid-collab-comments",
-      "route": "/api/v1/console/maps/{mapId}/collab/comments",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.CommentLifecycle_CreateListReplyResolve_AndActivityFeed",
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.Comments_WithoutAdmin_ReturnsUnauthorized"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "console-content-rbac",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
       "id": "get-api-v1-console-publications",
       "route": "/api/v1/console/publications",
       "method": "GET",
@@ -7054,6 +6989,9 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
+        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously",
+        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_WithoutCredential_StaysProtected",
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.List_EmptyThenAfterPublish_ReturnsOkPageNotMethodNotAllowed",
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.List_WithLifecycleFilter_RestrictsThePageAndRejectsUnknownState",
         "Honua.Server.Tests.Features.Console.Publications.ContentPublicationEndpointsTests.List_WithLimit_ReturnsPagedResults",
@@ -7487,49 +7425,6 @@
       "capability": "fieldops.forms"
     },
     {
-      "id": "get-api-v1-maps-mapid-collaboration-operations",
-      "route": "/api/v1/maps/{mapId}/collaboration/operations",
-      "method": "GET",
-      "family": "Portal Collaboration HTTP",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_AssignsMonotonicCursors_AndReplayReturnsThem",
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Replay_WithoutSavedMapCapability_ReturnsForbidden",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Replay_MultiReplicaWithProcessLocalLog_FailsClosedOnHttpAndStream"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "saved-map-collaboration",
-      "maturity": "experimental",
-      "capability": "collaboration.map-sessions"
-    },
-    {
-      "id": "get-api-v1-maps-mapid-collaboration-sessions-stream",
-      "route": "/api/v1/maps/{mapId}/collaboration/sessions/stream",
-      "method": "GET",
-      "family": "Portal Collaboration HTTP",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_ConcurrentOperations_FanOutFollowsAssignedCursorOrder",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.CoEdit_TwoClientsConverge_AndCheckpointProducesStudioVersion",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Replay_MultiReplicaWithProcessLocalLog_FailsClosedOnHttpAndStream",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Stream_LateJoinerAndStaleResume_GetSnapshotTailAndResyncRequired",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Stream_ResumeCursorOutsideWindow_SnapshotKeepsRetainedOperations",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Stream_WindowAdvancesAfterPreliminaryReplay_StillAnnouncesResync",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionStreamEndpointTests.Stream_CredentialRevokedAfterJoin_ClosesWithAuthorizationEnded",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionStreamEndpointTests.Stream_MapPermissionWithdrawnAfterJoin_ClosesWithAuthorizationEnded",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionStreamEndpointTests.Stream_WhenPeerJoins_ReceivesParticipantJoinedPresenceEvent",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionStreamEndpointTests.Stream_WhenPeerSendsCursorFrame_FanOutsCursorEvent",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionStreamEndpointTests.Stream_WithAuthorizedJoin_ReceivesLiveStatusAndSnapshotEnvelopes",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionStreamEndpointTests.Stream_WithoutAuthorization_RejectsUpgrade"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "saved-map-collaboration",
-      "maturity": "experimental",
-      "capability": "collaboration.map-sessions"
-    },
-    {
       "id": "get-api-v1-metrics-cache",
       "route": "/api/v1/metrics/cache",
       "method": "GET",
@@ -7785,11 +7680,7 @@
         "Honua.Server.Tests.Features.OperationsToolset.FolderOperationIntegrationTests.ApproveFolderProposal_CatalogChangesDuringMembershipCheck_ReportsConflict",
         "Honua.Server.Tests.Features.OperationsToolset.FolderOperationIntegrationTests.ApproveFolderProposal_ConcurrentFolderChange_ReportsConflictToRequester",
         "Honua.Server.Tests.Features.OperationsToolset.OperationsEndpointsTests.GetHandleStatus_AfterSubmit_ReturnsCompletedStatus",
-        "Honua.Server.Tests.Features.OperationsToolset.OperationsEndpointsTests.ReadOnlyPrincipal_CanReadStatusButCannotReadOperationSecret",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GetPublishRequest_AcceptedRequest_CarriesHandleActiveUrlAsPublicationUrl_PendingAndRejectedCarryNone",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_FollowActiveUrlAfterPublication_ServesActiveVersionThroughRepublishAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_PersonalVisibility_RequiresAuthorizedReader_AndRepublishedRouteRetiresOldUrl",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_SignedInNonAdmin_ReadsOrganizationAndTeamMaps_NotPersonal_WithEndUserAuthoringOff"
+        "Honua.Server.Tests.Features.OperationsToolset.OperationsEndpointsTests.ReadOnlyPrincipal_CanReadStatusButCannotReadOperationSecret"
       ],
       "security_tests": [],
       "proof_ledger_surface": "operations-toolset",
@@ -8080,262 +7971,6 @@
       "proof_ledger_surface": "feature-event-streaming",
       "maturity": "experimental",
       "capability": "streaming.feature-subscriptions"
-    },
-    {
-      "id": "get-api-v1-studio-ai-capabilities",
-      "route": "/api/v1/studio/ai/capabilities",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiManagedTranscriptSigningHostTests.ManagedKey_PublishesRequiredManifestAndSignsCertificationTranscript",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.GetCapabilities_Admin_ReturnsConfiguredProvider",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.GetCapabilities_Anonymous_Returns401",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOff_AuthenticatedNonAdminBearerReturns403",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_ClientCredentialsBearerReturns403",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_NonAdminScopedApiKeyReturns403",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_SameNonAdminBearerReachesProxyAndMcpDiscovery",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.UnapprovedDisclosure_ReportsUnconfiguredCapabilityAndReturns400WithDisclosureDeniedCode"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-content-items",
-      "route": "/api/v1/studio/content-items",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Admin.AdminApiKeyEndpointsTests.ApprovedOperationKey_AllowsExactOperation_ButRoleOnlySurfaceRefusesIt",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.AnalysisFamily_NativeContentRoundTripsWithJobAndArtifactLinks",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListContentItemsAndDrafts_FiltersByFamilyOwnerAndState_JoinsPublicationBadge",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListContentItemsAndDrafts_WithoutAdmin_ReturnsUnauthorized",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListContentItems_FlagOn_ResponseIncludesOwnerId",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListEndpoints_FlagOn_UnresolvableCallerId_DeniedInsteadOfListingEverything",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.BridgedAnalysisPackage_KeepsItsTenant_AndIsHiddenFromAnotherTenant",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioListings_AnotherTenantsContent_IsNotEnumerable"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-content-items-itemid-versions",
-      "route": "/api/v1/studio/content-items/{itemId}/versions",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.AnalysisFamily_NativeContentRoundTripsWithJobAndArtifactLinks",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GetVersion_ContentHashInput_RecomputesToContentHashOnVersionAndPublishedReads",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListAndGetVersions_FlagOn_NonOwnerSeesOnlyThePublishedVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListVersions_FlagOn_FiltersEachVersionByItsOwner",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioReads_AnotherTenantsDraftAndVersion_AreNotFound"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-content-items-itemid-versions-versionid",
-      "route": "/api/v1/studio/content-items/{itemId}/versions/{versionId}",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.LambdaContentVersionReadTests.GetContentVersion_LambdaHostManagedKey_ReturnsOk",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GetVersion_ContentHashInput_RecomputesToContentHashOnVersionAndPublishedReads",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListAndGetVersions_FlagOn_NonOwnerSeesOnlyThePublishedVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.BridgedAnalysisPackage_KeepsItsTenant_AndIsHiddenFromAnotherTenant",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioReads_AnotherTenantsDraftAndVersion_AreNotFound"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-content-items-itemid-versions-versionid-publish-requests-requestid",
-      "route": "/api/v1/studio/content-items/{itemId}/versions/{versionId}/publish-requests/{requestId}",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GetPublishRequest_AcceptedRequest_CarriesHandleActiveUrlAsPublicationUrl_PendingAndRejectedCarryNone",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-drafts-draftid-revisions",
-      "route": "/api/v1/studio/drafts/{draftId}/revisions",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_PageRevisionsAndReturnRetainedEnvelope",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_RefuseCrossOwnerReadsAndRestoreWithoutWrites"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-drafts-draftid-revisions-generation",
-      "route": "/api/v1/studio/drafts/{draftId}/revisions/{generation}",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_PageRevisionsAndReturnRetainedEnvelope",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_RefuseCrossOwnerReadsAndRestoreWithoutWrites"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-package-drafts",
-      "route": "/api/v1/studio/package-drafts",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListContentItemsAndDrafts_FiltersByFamilyOwnerAndState_JoinsPublicationBadge",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListContentItemsAndDrafts_WithoutAdmin_ReturnsUnauthorized",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ListEndpoints_FlagOn_UnresolvableCallerId_DeniedInsteadOfListingEverything",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioListings_AnotherTenantsContent_IsNotEnumerable"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-package-drafts-draftid",
-      "route": "/api/v1/studio/package-drafts/{draftId}",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioLayerVisibilityMcpToolTests.SetLayerVisibility_AfterToolCall_SurvivesADraftSyncReadBack",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioMapStyleMcpToolTests.SetMapStyle_AfterToolCall_SurvivesADraftSyncReadBack",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioMcpOwnershipParityIntegrationTests.RestAndMcp_ApplyTheSameOwnerAndCrossUserDenialRules",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.CreateDraft_VerifiedInteractiveHuman_CreatesReadableDraftDirectly",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOff_NonAdminScopedKeyDenied",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOn_OwnerCrudSucceeds_CrossUserDenied_ElevatedGatedOnGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioReads_AnotherTenantsDraftAndVersion_AreNotFound"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-package-families",
-      "route": "/api/v1/studio/package-families",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_CanAccessStudio",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_WithoutCredential_StaysProtected",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpBearerAuthenticationTests.ReplayProtectionEnabled_BearerReusedOnHttpApi_IsAdmittedWithinLifetimeAndReplaysAcrossSurfaces",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpModernBearerAuthenticationTests.Get_OrdinaryHttpWithModernHeaders_RefusesModernToken",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpModernBearerAuthenticationTests.ReplayProtectionEnabled_BearerReuse_IsAllowedOnlyWithinTheSameModernSurface",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpModernBearerAuthenticationTests.Request_TokenValidityExceedsRetentionMaximum_IsRefusedOnEverySurface",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.PackageFamilies_AdvertiseBridgedNativeFormats",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.AdminReadOnlyKey_CanReadButNotMutateStudio",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.AnonymousPolicyChallenge_IsAuditedExactlyOnceWithoutChangingTheResponse",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_WithoutAdmin_ReturnsUnauthorized"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-published-route",
-      "route": "/api/v1/studio/published/{*route}",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioAdminMcpPublicationTests.AdminKey_ProposePublication_RequiresHumanBeforePublishingActiveRoute",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GetVersion_ContentHashInput_RecomputesToContentHashOnVersionAndPublishedReads",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_FollowActiveUrlAfterPublication_ServesActiveVersionThroughRepublishAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_PersonalVisibility_RequiresAuthorizedReader_AndRepublishedRouteRetiresOldUrl",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_SignedInNonAdmin_ReadsOrganizationAndTeamMaps_NotPersonal_WithEndUserAuthoringOff",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.RestPublication_WithoutRedis_SurvivesRestartAndRequiresHumanApproval",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.ConflictingResource_IsRejectedBeforeTheReaderAccessFilter",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.DefaultRead_StaysUnchanged_AndProjectionDoesNotChangeTheSealedVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.LegacyAlias_CannotRetargetToTheOnlyLayerVisibleToTheReader",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.LocatorBinding_ResolvesPackageSourceIdToTheCanonicalLayer",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.MapBinding_SelectsMapServerWhenTheServiceExposesBothProtocols",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.MapServerOnlyService_ProjectsTheMapServerLocator",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.PrivatePublication_StillDeniesAnonymousProjection",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.Projection_FolderMove_KeepsLogicalSourceIdentityAndReachableCanonicalUrl",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.Projection_RechecksCurrentSourceAccess_AfterPublicAccessIsRevoked",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.Projection_RefusesConflictingResourcesForOneSource_WithoutExposingDetails",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.Projection_UsesCurrentReaderAndActualLocator_WithoutUnrelatedOrCrossTenantSources",
-        "Honua.Server.Tests.Features.Studio.StudioPublishedSourceProjectionTests.SharedServiceName_DoesNotAdvertiseAnAmbiguousRoute"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "get-api-v1-studio-session",
-      "route": "/api/v1/studio/session",
-      "method": "GET",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_PreflightFromForeignOrigin_IsNotAllowed",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.ConsoleRoute_WithoutCredential_StaysProtected",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.StudioSession_CookieAndCrossOriginBearer_ReturnServerOwnedBootstrap",
-        "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.StudioSession_ReissuedOperatorBearer_KeepsPrincipalId"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
     },
     {
       "id": "get-api-v1-tasks",
@@ -20563,7 +20198,6 @@
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithDifferentOrigin_IsRejected",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithInvalidCsrfToken_IsRejected",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutCsrf_IsRejected",
-        "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_CanAccessStudio",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_CreatesSecureSessionAndProtectsLogout",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_IssuesBearerWithDurableMcpIdentity",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BFailedAttempts.PasswordSignIn_RepeatedInvalidPasswords_RefusesSourceUntilTheBlockElapses",
@@ -20869,10 +20503,8 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_MixedGeometryPublishedAsPointThenServiceDeleted_DropsTableAndItsFamilyView",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteImportedTable_PublishedAsLayer_RefusedNamingTheLayer",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayerThenService_RemovesServingAndCatalog_KeepsSourceTable_AndFreesTheConnection",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteLayer_ReferencedByAMap_IsRefusedWith409NamingTheMap_AndKept",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteService_LargeManagedFeatureSet_ReturnsFastEnqueuesBackgroundCleanupAndIsIdempotentOnRetry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteService_WithItsLayer_RemovesBothAndReleasesTheName",
-        "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeleteStudioContentItem_SavedMapReferencingService_ClearsReferenceAndUnblocksServiceDelete",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.EditableCopyWithStaleKeyAttributes_ServesEveryFeatureByItsStoreKey",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.HonuaServer5407_ApplyEditsAttributeOnlyUpdateOnManagedLayerPreservesGeometry",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ListLayers_ReturnsStoredWgs84Extent",
@@ -22605,26 +22237,6 @@
       "capability": "admin.control-plane"
     },
     {
-      "id": "post-api-v1-admin-maps",
-      "route": "/api/v1/admin/maps",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PublishMap_WithCliBuiltMap_ProposesPublicationWithoutMovingPublishedPointer",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PublishMap_WithCliBuiltPackage_SavesAVersionThatPassesPublicationValidation",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PublishMap_WithInvalidMember_ReturnsProblemNamingTheMember",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PublishMap_WithReadOnlyAdminScope_ReturnsForbiddenWithoutDraft",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PublishMap_WithoutLifecycleMembers_DefaultsThemAndProposesPublication",
-        "Honua.Server.Tests.Features.PackageReview.PackageReviewEndpointTests.PublishMap_WithoutMap_ReturnsBadRequest"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "control-plane-admin",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
       "id": "post-api-v1-admin-metadata-coordinated-releases-operations",
       "route": "/api/v1/admin/metadata/coordinated-releases/operations",
       "method": "POST",
@@ -23420,8 +23032,6 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Gateway_IdempotentApprovalRetry_ReusesCanonicalInstance",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Gateway_RequiresApprovalTier_PersistsProposalAndNotifies",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ReadOnlyScopedKey_ApproveNamesMissingGrant",
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.ApproveProposal_InvalidEvidenceAndUnavailableAudit_Returns503BeforeExecution",
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.FullProposalEvidenceJourney_EmitsExactDenominator_WithZeroSkippedScenarios",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ProductionDefaultDenyPolicy_ApprovedAgentKeyImportSucceeds",
@@ -23458,14 +23068,7 @@
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.CurrentKeyLookupDenies_ApprovalCannotUseSealedOldAuthority",
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.CurrentKey_HumanApprovalExecutesOnceWithOriginalPrincipal",
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.ExistingRotationSemantics_ActiveSameIdCanStillBeApproved",
-        "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.SubmitThenRevoke_HumanApprovalRefusesBeforeTypedEffect",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_DenialAuditUnavailable_ReturnsSafe503WithoutResolving",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_IssuerBearingRequesterBearer_RequiresHumanSession",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_MissingOrPermissionDenied_DoesNotCreateProposalAuditJoin",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_PersonApprovesWhatTheirAgentProposedOverMcp_Succeeds",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.ApproveProposal_VerifiedHumanRequesterOrAnotherPerson_Succeeds",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.CreateDraft_AfterHumanApprovalAndRestart_ProposerRecoversIdentityAndCurrentGeneration",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.RestPublication_WithoutRedis_SurvivesRestartAndRequiresHumanApproval"
+        "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.SubmitThenRevoke_HumanApprovalRefusesBeforeTypedEffect"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
@@ -24072,7 +23675,7 @@
       "method": "POST",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.BearerWithoutRecognizedScope_IsDeniedBeforeTheStore",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.CreateWorkspace_Anonymous_IsUnauthorized",
@@ -24094,7 +23697,7 @@
       "method": "POST",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun"
@@ -24110,7 +23713,7 @@
       "method": "POST",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun",
@@ -24127,7 +23730,7 @@
       "method": "POST",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun"
@@ -24143,7 +23746,7 @@
       "method": "POST",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun"
@@ -24398,54 +24001,6 @@
         "Honua.Server.Tests.Features.Console.ConsoleShareEndpointsTests.MintPublicLink_RejectsExpiryPastInjectedClock",
         "Honua.Server.Tests.Features.Console.ConsoleShareEndpointsTests.PublicLinkLifecycle_ResolvesAndDeniesExpiredInvalidRevokedAndPrivateWithoutTitleLeak",
         "Honua.Server.Tests.Features.Console.ConsoleStateTwoTaskEndpointTests.PublicLinkMintedOnTaskA_ResolvesOnTaskB_UntilTaskARevokesIt"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "console-content-rbac",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-console-maps-mapid-collab-comments",
-      "route": "/api/v1/console/maps/{mapId}/collab/comments",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.CommentLifecycle_CreateListReplyResolve_AndActivityFeed",
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.CreateThread_MissingBody_ReturnsBadRequest"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "console-content-rbac",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-console-maps-mapid-collab-comments-threadid-replies",
-      "route": "/api/v1/console/maps/{mapId}/collab/comments/{threadId}/replies",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.CommentLifecycle_CreateListReplyResolve_AndActivityFeed",
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.Reply_ToUnknownThread_ReturnsNotFound"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "console-content-rbac",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-console-maps-mapid-collab-comments-threadid-resolve",
-      "route": "/api/v1/console/maps/{mapId}/collab/comments/{threadId}/resolve",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.CommentLifecycle_CreateListReplyResolve_AndActivityFeed",
-        "Honua.Server.Tests.Features.Console.Collaboration.StudioMapCollaborationEndpointsTests.Resolve_UnknownThread_ReturnsNotFound"
       ],
       "security_tests": [],
       "proof_ledger_surface": "console-content-rbac",
@@ -24761,36 +24316,6 @@
       "capability": "fieldops.forms"
     },
     {
-      "id": "post-api-v1-maps-mapid-collaboration-checkpoints",
-      "route": "/api/v1/maps/{mapId}/collaboration/checkpoints",
-      "method": "POST",
-      "family": "Portal Collaboration HTTP",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_MalformedPayloadForCheckpointableKind_IsRejectedAndMapStaysCheckpointable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_PatchStyleWithNonStringStyleRef_IsRejectedAndStyleSurvives",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_ViewportOutsideSharedBounds_IsRejectedAndMapStaysCheckpointable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_WhitespaceOnlyLayerId_IsRejectedAndMapStaysCheckpointable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_AfterPriorCheckpoint_ReplaysOnlyPendingOperations",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_CommittedCursorFallsBehindReplayWindow_RecoversBeforeReplayingSuffix",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_ConcurrentDraftUpdateAfterApply_FailsClosedAndKeepsOperationsReplayable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_CursorWriteFailsAfterVersionCommit_RetryRepairsCursorAndVersionsCurrentDraft",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_DraftDeletedDuringVersionSave_ReturnsNotFoundAndKeepsCursorUnadvanced",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_MixedMapIdFormsAndClientCursor_UsesCanonicalServerState",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_OperationLogNotRestartDurable_FailsClosedAndIsAdvertised",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_ReorderReferencingUnknownLayer_SurfacesStateConflict",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_ReplaceRemovesScalarTarget_ExplicitSupersessionUnwedgesMap",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_UnresolvableMapId_ReturnsNotFound",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.CoEdit_TwoClientsConverge_AndCheckpointProducesStudioVersion",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.EditAndCheckpoint_MultiReplicaWithProcessLocalLog_FailClosedAndAdvertised"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "saved-map-collaboration",
-      "maturity": "experimental",
-      "capability": "collaboration.map-sessions"
-    },
-    {
       "id": "post-api-v1-maps-mapid-collaboration-feature-locks-claim",
       "route": "/api/v1/maps/{mapId}/collaboration/feature-locks/claim",
       "method": "POST",
@@ -24831,78 +24356,6 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.Collaboration.FeatureLocks.FeatureLockEndpointsTests.RenewAndRelease_WithSameHolder_ReturnSuccess"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "saved-map-collaboration",
-      "maturity": "experimental",
-      "capability": "collaboration.map-sessions"
-    },
-    {
-      "id": "post-api-v1-maps-mapid-collaboration-operations",
-      "route": "/api/v1/maps/{mapId}/collaboration/operations",
-      "method": "POST",
-      "family": "Portal Collaboration HTTP",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_AssignsMonotonicCursors_AndReplayReturnsThem",
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_DuplicateOperationId_IsIdempotent",
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_ForgedActorId_StoresAndBroadcastsCallerIdentity",
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_SameOperationIdDifferentPayload_Returns409AndLeavesHeadUnchanged",
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_WithoutAuthentication_ReturnsUnauthorized",
-        "Honua.Server.Tests.Features.Collaboration.OperationLog.SavedMapOperationEndpointsTests.Append_WithoutSavedMapCapability_ReturnsForbidden",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_ConcurrentOperations_FanOutFollowsAssignedCursorOrder",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_KindTheCheckpointApplierCannotApply_IsRejected",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_MalformedPayloadForCheckpointableKind_IsRejectedAndMapStaysCheckpointable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_PatchStyleWithNonStringStyleRef_IsRejectedAndStyleSurvives",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_ViewportOutsideSharedBounds_IsRejectedAndMapStaysCheckpointable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Append_WhitespaceOnlyLayerId_IsRejectedAndMapStaysCheckpointable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_AfterPriorCheckpoint_ReplaysOnlyPendingOperations",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_ConcurrentDraftUpdateAfterApply_FailsClosedAndKeepsOperationsReplayable",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_MixedMapIdFormsAndClientCursor_UsesCanonicalServerState",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_OperationLogNotRestartDurable_FailsClosedAndIsAdvertised",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_ReorderReferencingUnknownLayer_SurfacesStateConflict",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_ReplaceRemovesScalarTarget_ExplicitSupersessionUnwedgesMap",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.CoEdit_TwoClientsConverge_AndCheckpointProducesStudioVersion",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.EditAndCheckpoint_MultiReplicaWithProcessLocalLog_FailClosedAndAdvertised",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Join_NonCompositionDraftFamily_IsRejectedBeforeOperationsEnterTheLog",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Stream_ResumeCursorOutsideWindow_SnapshotKeepsRetainedOperations",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Stream_WindowAdvancesAfterPreliminaryReplay_StillAnnouncesResync"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "saved-map-collaboration",
-      "maturity": "experimental",
-      "capability": "collaboration.map-sessions"
-    },
-    {
-      "id": "post-api-v1-maps-mapid-collaboration-sessions-join",
-      "route": "/api/v1/maps/{mapId}/collaboration/sessions/join",
-      "method": "POST",
-      "family": "Portal Collaboration HTTP",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Checkpoint_OperationLogNotRestartDurable_FailsClosedAndIsAdvertised",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.EditAndCheckpoint_MultiReplicaWithProcessLocalLog_FailClosedAndAdvertised",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Join_NonCompositionDraftFamily_IsRejectedBeforeOperationsEnterTheLog",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationLiveCoEditingTests.Join_StudioIdentityModel_OwnerAllowed_NonOwnerAndUnresolvableDenied",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionEndpointsTests.Join_WithAuthorizedSavedMapCapability_ReturnsSessionSnapshot",
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionEndpointsTests.Join_WithoutSavedMapCapability_ReturnsUnauthorized"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "saved-map-collaboration",
-      "maturity": "experimental",
-      "capability": "collaboration.map-sessions"
-    },
-    {
-      "id": "post-api-v1-maps-mapid-collaboration-sessions-leave",
-      "route": "/api/v1/maps/{mapId}/collaboration/sessions/leave",
-      "method": "POST",
-      "family": "Portal Collaboration HTTP",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Collaboration.Sessions.CollaborationSessionEndpointsTests.Leave_JoinedSession_RemovesPresence"
       ],
       "security_tests": [],
       "proof_ledger_surface": "saved-map-collaboration",
@@ -25075,286 +24528,6 @@
       "proof_ledger_surface": "feature-event-streaming",
       "maturity": "experimental",
       "capability": "streaming.feature-subscriptions"
-    },
-    {
-      "id": "post-api-v1-studio-ai-chat",
-      "route": "/api/v1/studio/ai/chat",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.FullProposalEvidenceJourney_EmitsExactDenominator_WithZeroSkippedScenarios",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiManagedTranscriptSigningHostTests.ManagedKey_PublishesRequiredManifestAndSignsCertificationTranscript",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.Chat_AmbiguousRawJson_Returns400BeforeProviderOrAudit",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.Chat_ChunkedOneByteOverLimit_Returns413BeforeAuditOrProviderPhase",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.Chat_ContentLengthOneByteOverLimit_Returns413BeforeAuditOrProviderPhase",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.Chat_NonJsonContentType_Returns415BeforeProviderOrAudit",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.Chat_OpaqueJsonAllowsCaseDistinctPropertyNames",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.DisallowedModelOverride_Returns400WithModelNotAllowedCode",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_AdmissionDenied_ReturnsProblemBeforeSseOrProviderSend",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_Anonymous_Returns401",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_CertificationWithoutSigningKey_FailsClosedWithTypedSseError",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_KnownButUnreachableProvider_StreamsErrorEventAndRecordsOneFailureAudit",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_OverDefaultPromptLimit_Returns400ProblemNamingTheLimit",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_RetainsThirtyRequestsPerMinuteRateLimit",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_SuppliedSession_BindsToVerifiedOwnerBeforeAdmissionOrSse",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_UnknownProvider_Returns400AndDoesNotAudit",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOff_AuthenticatedNonAdminBearerReturns403",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_ClientCredentialsBearerReturns403",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_NonAdminCannotRequestCertifiedTranscript",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_NonAdminScopedApiKeyReturns403",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_SameNonAdminBearerReachesProxyAndMcpDiscovery",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.UnapprovedDisclosure_ReportsUnconfiguredCapabilityAndReturns400WithDisclosureDeniedCode",
-        "Honua.Server.Tests.Features.StudioAiProxy.StudioAiCertificationEndpointTests.Anthropic_Certification_SignsTheActualEndpointResponse",
-        "Honua.Server.Tests.Features.StudioAiProxy.StudioAiCertificationEndpointTests.Bedrock_Certification_SignsTheActualEndpointResponse",
-        "Honua.Server.Tests.Features.StudioAiProxy.StudioAiCertificationEndpointTests.Chat_DisabledProxy_ReturnsActionable503BeforeProviderContact",
-        "Honua.Server.Tests.Features.StudioAiProxy.StudioAiCertificationEndpointTests.OpenAi_Certification_SignsTheActualEndpointResponse"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-apps-generate",
-      "route": "/api/v1/studio/apps/generate",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateAppPackageDraft_StructuredInput_ReturnsDraftWithStableIdentifier",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GeneratePackages_FlagOn_NonAdminScopedKeyDeniedBeforeHandler"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-content-items-itemid-rollback-requests",
-      "route": "/api/v1/studio/content-items/{itemId}/rollback-requests",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioAdminMcpPublicationTests.AgentBearer_RestRollback_RequiresHumanApproval",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_FollowActiveUrlAfterPublication_ServesActiveVersionThroughRepublishAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.Rollback_FlagOn_AuthorizesAgainstItemOwnerNotVersionOwner",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-content-items-itemid-version-comparisons",
-      "route": "/api/v1/studio/content-items/{itemId}/version-comparisons",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CompareVersions_FlagOn_BothSidesAuthorizedIndividually",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-content-items-itemid-versions-versionid-publish-requests",
-      "route": "/api/v1/studio/content-items/{itemId}/versions/{versionId}/publish-requests",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioAdminMcpPublicationTests.AgentBearer_RestPublication_RequiresHumanApproval",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.AnalysisFamily_NativeContentRoundTripsWithJobAndArtifactLinks",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreatePublishRequest_WithInvalidIntentOverride_ReturnsBadRequestProblem",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOn_OwnerCrudSucceeds_CrossUserDenied_ElevatedGatedOnGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GetPublishRequest_AcceptedRequest_CarriesHandleActiveUrlAsPublicationUrl_PendingAndRejectedCarryNone",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishRequest_FlagOn_AuthorizesAgainstItemOwnerNotVersionOwner",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_FollowActiveUrlAfterPublication_ServesActiveVersionThroughRepublishAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_PersonalVisibility_RequiresAuthorizedReader_AndRepublishedRouteRetiresOldUrl",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.PublishedRoute_SignedInNonAdmin_ReadsOrganizationAndTeamMaps_NotPersonal_WithEndUserAuthoringOff",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPublicationSelfApprovalTests.RestPublication_WithoutRedis_SurvivesRestartAndRequiresHumanApproval",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioLifecycle_WithinOneTenant_IsUnchanged",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioPublishRequest_AnotherTenantsVersion_IsRefusedAndDoesNotPublish"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-content-items-itemid-versions-versionid-reopen",
-      "route": "/api/v1/studio/content-items/{itemId}/versions/{versionId}/reopen",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.AnalysisFamily_NativeContentRoundTripsWithJobAndArtifactLinks",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.ReopenVersion_UntrustedBrowserOrigin_DoesNotCreateDraftDirectly",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-drafts-draftid-revisions-generation-restore",
-      "route": "/api/v1/studio/drafts/{draftId}/revisions/{generation}/restore",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_RefuseCrossOwnerReadsAndRestoreWithoutWrites",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_RefuseIdempotencyKeyReusedForDifferentRevision",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_RejectStaleOrMissingRestore",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioDraftRevisionsEndpoints_RestoreAsNewGenerationAndReplayIdempotently"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-maps-generate",
-      "route": "/api/v1/studio/maps/generate",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateMapPackageDraft_InvalidStructuralInput_ReturnsBadRequestWithFindingCode",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateMapPackageDraft_StructuredInput_ReturnsDraftWithStableIdentifier",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GenerateMapPackage_FlagOn_NonAdminRequiresExecuteGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.GeneratePackages_FlagOn_NonAdminScopedKeyDeniedBeforeHandler"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-package-drafts",
-      "route": "/api/v1/studio/package-drafts",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_LifecycleCreatedPackageIsVisibleThroughNativeApi",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.CreateDraft_BootstrapWithAssertedHumanOrigin_RefusesWithoutProposal",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.CreateDraft_InteractiveSessionWithExplicitBootstrap_RefusesWithoutProposal",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.CreateDraft_PersistedScopedApiKey_RecordsCanonicalProposer",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.CreateDraft_VerifiedHumanWithBlockedOverride_RemainsBlocked",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.CreateDraft_VerifiedInteractiveHuman_CreatesReadableDraftDirectly",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.AdminReadOnlyKey_CanReadButNotMutateStudio",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateDraft_IdempotencyKey_ReturnsOriginalDurableInvocationAndDraft",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateDraft_WithNullCollections_Returns201WithEmptyCollections",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOn_OwnerCrudSucceeds_CrossUserDenied_ElevatedGatedOnGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.BridgedAnalysisPackage_KeepsItsTenant_AndIsHiddenFromAnotherTenant",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioLifecycle_WithinOneTenant_IsUnchanged"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-package-drafts-draftid-content-versions",
-      "route": "/api/v1/studio/package-drafts/{draftId}/content-versions",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.AnalysisFamily_NativeContentRoundTripsWithJobAndArtifactLinks",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_LifecycleCreatedPackageIsVisibleThroughNativeApi",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateContentVersion_WithoutBody_SavesVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.CreateVersion_FlagOn_MixedOwnerDraftCannotMoveAnotherOwnersCurrentPointer",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOn_OwnerCrudSucceeds_CrossUserDenied_ElevatedGatedOnGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.BridgedAnalysisPackage_KeepsItsTenant_AndIsHiddenFromAnotherTenant",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioLifecycle_WithinOneTenant_IsUnchanged"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-package-drafts-draftid-preview-plan",
-      "route": "/api/v1/studio/package-drafts/{draftId}/preview-plan",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-package-drafts-draftid-validate",
-      "route": "/api/v1/studio/package-drafts/{draftId}/validate",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "post-api-v1-studio-kind-id-export",
-      "route": "/api/v1/studio/{kind}/{id}/export",
-      "method": "POST",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_DashboardAsPdf_ReturnsPdfArtifact",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_DashboardAsPng_ReturnsPngArtifact",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_FlagOn_NonOwnerCanExportOnlyThePublishedVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_FlagOn_NonOwnerDeniedWhenItemHasNoPublishedVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_FlagOn_OwnerCanExportTheCurrentUnpublishedVersion",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_KindMismatch_ReturnsBadRequest",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_MapAsPdf_ReturnsPdfArtifact",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_MapAsPng_ReturnsPngArtifact",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_NoRenderableTypeface_ReturnsServiceUnavailableWithMachineReadableCode",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_ReportAsPdf_ReturnsPdfArtifact",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_ReportAsPng_ReturnsPngArtifact",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_UnknownItem_ReturnsNotFound",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.ExportDeliverable_WithoutAdmin_ReturnsUnauthorized"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
     },
     {
       "id": "post-api-v1-tasks",
@@ -25711,8 +24884,6 @@
         "Honua.Server.Tests.Admin.McpPublishedServicePostgresDurabilityTests.PublishTwice_QueuedCompletionAndHostRestart_ReadPersistedGraphAtExactUri",
         "Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests\u002BBrowserSessions.PasswordSignIn_WithoutOidc_IssuesBearerWithDurableMcpIdentity",
         "Honua.Server.Tests.Features.Admin.ConsoleBrowserRouteAccessTests.McpFromConsoleOrigin_PreflightAllowsAndResponseExposesSessionHeader",
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.EvidenceBoundProposal_BootstrapAdminIsRejectedBeforePersistence",
-        "Honua.Server.Tests.Features.Infrastructure.Monitoring.ProposalEvidenceSecurityJourneyTests.FullProposalEvidenceJourney_EmitsExactDenominator_WithZeroSkippedScenarios",
         "Honua.Server.Tests.Features.Infrastructure.MultiTenancy.TenantDenialContractMatrixTests.TenantDenial_McpNotification_SuppressesJsonRpcResponseWithoutHandlerSideEffects",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
@@ -25766,7 +24937,6 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpConnectionDiscoveryIntegrationTests.ConnectionDiscovery_AdminAndNonAdminKeys_MatchRestPermissionsAndReturnOnlySafeFields",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpConnectionDiscoveryIntegrationTests.InputRefusals_InvalidJobIdType_NamesFieldAndProducer",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpConnectionDiscoveryIntegrationTests.InputRefusals_MissingArguments_NameFieldsAndValueSources",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpConnectionDiscoveryIntegrationTests.InputRefusals_UnexpectedEvidence_PreservesAuthorityRefusalBeforeInputGuidance",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpConnectionDiscoveryIntegrationTests.InspectorHost_ToolsList_AdvertisesRateBudget",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpConnectionDiscoveryIntegrationTests.StockClientHost_AllViews_StayWithinDescriptorBudgets",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpEndpointIntegrationTests.BatchContainingInitialize_IsRejectedAsInvalidRequest",
@@ -25840,12 +25010,6 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpModernBearerAuthenticationTests.Request_ModernSessionVerbWithReusedBearer_Returns405AndPreservesScope",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpModernBearerAuthenticationTests.Request_TokenValidityExceedsRetentionMaximum_IsRefusedOnEverySurface",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpModernEndpointIntegrationTests.Post_ModernDiscoveryWithoutInitialize_ReturnsCapabilitiesAndNoSession",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpPackageDraftIntegrationTests.ResourcesRead_AppDraftUri_ResolvesWithoutADeployment",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpPackageDraftIntegrationTests.ResourcesRead_MapDraftUri_ResolvesWithoutADeployment",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpPackageDraftIntegrationTests.ResourcesRead_UnknownPackageUri_StillReportsNotFound",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpPackageDraftIntegrationTests.ToolsCall_CreateApp_ReturnsRealPackageWithStableIdentifier",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpPackageDraftIntegrationTests.ToolsCall_CreateMap_ReturnsRealPackageWithStableIdentifier",
-        "Honua.Server.Tests.Features.Protocols.Mcp.McpPackageDraftIntegrationTests.ToolsCall_CreateMap_WithNoArgumentsAtAll_StillCreatesAPackage",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpRequestCancellationIntegrationTests.CancelNotification_EndsBlockedDatabaseWork_WhileOriginalHttpRequestStaysOpen",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpScopeAuthorizationTests.ToolsCall_AdminTokenWithFullScope_IsAuthorized",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpScopeAuthorizationTests.ToolsCall_AdminTokenWithMatchingScope_IsAuthorized",
@@ -25865,17 +25029,6 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.McpEnabledFalse_Returns404ForMcpAndMetadataEvenWithBearerHeader",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.ProtocolsEnabled_NarrowedAllowlist_Returns404ForDisabledAnd200ForEnabled",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.RequireAuthForDiscovery_RejectsUnauthenticatedToolsServesMetadataAnonymouslyAndEnforcesRfc8707Audience",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioDashboardMcpIntegrationTests.AgentDraftAuthoring_OwnDraft_RunsWithoutPerEditApproval",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioDashboardMcpIntegrationTests.Dashboard_AllElevenCompositionVerbs_PersistExpectedValuesAndRejectStaleWrites",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioLayerVisibilityMcpToolTests.SetLayerVisibility_AfterToolCall_SurvivesADraftSyncReadBack",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioLayerVisibilityMcpToolTests.SetLayerVisibility_PreservesTheLayersStyleBindingAndSourceThroughSync",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioLayerVisibilityMcpToolTests.SetLayerVisibility_WhenGenerationIsStale_SurfacesFailedPreconditionLikeSiblingCompositionTools",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioLayerVisibilityMcpToolTests.SetLayerVisibility_WithUnknownLayerOrMissingVisible_SurfacesTypedToolErrors",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioLayerVisibilityMcpToolTests.SetVisibilityInteraction_BoundToADraft_DispatchesThroughTheServerToolEndToEnd",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioMapStyleMcpToolTests.SetMapStyle_AfterToolCall_SurvivesADraftSyncReadBack",
-        "Honua.Server.Tests.Features.Protocols.Mcp.StudioMapStyleMcpToolTests.SetView_WithABearingOutOfBounds_SurfacesAnOutOfBoundsViolationWithoutWriting",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.PostChat_SuppliedSession_BindsToVerifiedOwnerBeforeAdmissionOrSse",
-        "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests.StudioAiProxy_FlagOn_SameNonAdminBearerReachesProxyAndMcpDiscovery",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_DistributedCacheWithoutRedis_FallsBackToMemoryReplayProtection",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_ReusedBearerToken_IsAdmittedWithinLifetimeButReplaysOnMcpWhenReplayProtectionEnabled"
       ],
@@ -32489,7 +31642,7 @@
       "method": "PUT",
       "family": "Admin API",
       "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.Studio.cs",
+      "code_location": "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.LocalProcess_AllOperations_RejectNonOwnerBeforeContactingSandbox",
         "Honua.Server.Tests.Features.AgentWorkspace.LocalProcessWorkspaceEndpointTests.ReadOnlyBearer_ReadsOwnedWorkspace_ButCannotCreateEditOrRun"
@@ -32628,26 +31781,6 @@
       ],
       "security_tests": [],
       "proof_ledger_surface": "console-content-rbac",
-      "maturity": "implemented",
-      "capability": "admin.control-plane"
-    },
-    {
-      "id": "put-api-v1-studio-package-drafts-draftid",
-      "route": "/api/v1/studio/package-drafts/{draftId}",
-      "method": "PUT",
-      "family": "Admin API",
-      "protocol": "http-route-family",
-      "code_location": "src/Honua.Server/EndpointRegistry.cs",
-      "proving_tests": [
-        "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests.FormFamily_ConsoleAuthoredPackageRoundTripsLosslesslyThroughLifecycle",
-        "Honua.Server.Tests.Features.Studio.StudioHumanDraftMutationTests.MutateDraft_VerifiedHuman_OnlyStoredOwnerExecutesDirectly",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.EndUserAuthorization_FlagOn_OwnerCrudSucceeds_CrossUserDenied_ElevatedGatedOnGrant",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.StudioPackageLifecycleEndpoints_CreateVersionPublishReopenAndRollback",
-        "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests.UpdateDraft_WithStaleGeneration_ReturnsConflictProblem",
-        "Honua.Server.Tests.Features.Studio.StudioTenantIsolationTests.StudioDraftMutations_AnotherTenantsDraft_AreRefusedAndLeaveTheDraftIntact"
-      ],
-      "security_tests": [],
-      "proof_ledger_surface": "studio-package-lifecycle",
       "maturity": "implemented",
       "capability": "admin.control-plane"
     },

@@ -156,20 +156,6 @@ public sealed partial class AdminAuthEndpointsTests
 
         [IntegrationTest]
         [Endpoint("POST /api/v1/admin/auth/session")]
-        [Endpoint("GET /api/v1/studio/package-families")]
-        public async Task PasswordSignIn_WithoutOidc_CanAccessStudio()
-        {
-            var client = _baseClient;
-            client.BaseAddress = new Uri("https://localhost");
-            await BrowserCsrf.SetHeaderAsync(client);
-            using var signIn = await client.PostAsJsonAsync("/api/v1/admin/auth/session", new { password = "test-admin-key" });
-            signIn.StatusCode.Should().Be(HttpStatusCode.NoContent);
-            using var studio = await client.GetAsync("/api/v1/studio/package-families");
-            studio.StatusCode.Should().Be(HttpStatusCode.OK);
-        }
-
-        [IntegrationTest]
-        [Endpoint("POST /api/v1/admin/auth/session")]
         [Endpoint("POST /api/v1/admin/auth/bearer")]
         [Endpoint("POST /mcp")]
         public async Task PasswordSignIn_WithoutOidc_IssuesBearerWithDurableMcpIdentity()

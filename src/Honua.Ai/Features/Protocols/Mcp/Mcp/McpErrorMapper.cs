@@ -133,7 +133,6 @@ internal static class McpErrorMapper
             Data = new McpErrorData
             {
                 Code = Codes.FailedPrecondition,
-                CurrentGeneration = (preconditionEx as Studio.StudioDraftGenerationConflictException)?.CurrentGeneration,
             }
         },
 

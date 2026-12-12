@@ -1,20 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Security.Claims;
-using System.Text.Json;
-using Honua.Core.Features.Authorization.Domain;
-using Honua.Core.Features.Geoprocessing.Domain;
-using Honua.Core.Features.Guardrails.Domain;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.PackageReview.Abstractions;
 using Honua.Core.Features.PackageReview.Domain;
-using Honua.Core.Features.Studio.Abstractions;
-using Honua.Core.Features.Studio.Domain;
-using Honua.Server.Features.Console;
-using Honua.Server.Features.Operations;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
@@ -48,21 +36,6 @@ internal static partial class PackageReviewEndpoints
             .Produces<ApiResponse<PackageReviewResponse>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status500InternalServerError)
             .WithRouteAgentRule("Changes nothing.");
-
-        var maps = endpoints.MapGroup("/api/v{version:apiVersion}/admin/maps")
-            .WithApiVersionSet()
-            .HasApiVersion(1, 0)
-            .WithTags("Admin", "Maps")
-            .RequireAdminAuthorization();
-
-        maps.MapPost("/", HandlePublishMap)
-            .WithDisplayName("Publish Map")
-            .WithSummary("Persist a Map as an immutable Studio version and propose its publication for separate-principal approval.")
-            .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Post }))
-            .Accepts<MapPublishRequest>("application/json")
-            .Produces<MapPublishResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status409Conflict);
     }
 
     private static Task<IResult> HandleValidate(
@@ -119,156 +92,4 @@ internal static partial class PackageReviewEndpoints
                 "An internal error occurred while reviewing the package.");
         }
     }
-
-    private static async Task<IResult> HandlePublishMap(
-        HttpContext context,
-        [FromServices] IStudioDraftMutationRuntime mutationRuntime)
-    {
-        // The body is read here rather than bound by the framework. Framework
-        // binding refused every Map the installed CLI sends with an empty 400: the
-        // honua_map.v1 document makes status/createdAt optional where Map marks
-        // them required, and the combined HTTP resolver reads PackageStatus without the
-        // package contexts' string-enum converter.
-        var read = await MapPublishRequestReader.ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
-        if (read.MissingMap)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                context, StatusCodes.Status400BadRequest, "Map is required", "map.mapId is required.");
-        }
-
-        if (read.Request is not { } request)
-        {
-            return ProblemDetailsHelpers.CreateValidationProblem(context, StatusCodes.Status400BadRequest, read.Errors);
-        }
-
-        var actor = ConsolePrincipal.ResolveActorId(context.User);
-        var mutation = BuildMutationContext(context, actor);
-        var packageJson = JsonSerializer.SerializeToElement(request.Map, PackagingJsonContext.Default.Map);
-        var draftReceipt = await mutationRuntime.CreateAsync(new CreateStudioPackageDraftCommand
-        {
-            PackageKey = request.Map.MapId,
-            WorkspaceId = request.WorkspaceId,
-            OwnerId = actor,
-            Envelope = new StudioPackageEnvelope
-            {
-                Family = StudioPackageFamily.Map,
-                SchemaVersion = "1.0",
-                Format = request.Map.Format,
-                Body = packageJson,
-                PublicationIntent = request.Intent
-            },
-            ActorId = actor
-        }, WithStep(mutation, "draft"), context.RequestAborted).ConfigureAwait(false);
-        OperationHandleResponseHeaders.SetOperationHeaders(context, draftReceipt.Operation);
-        if (draftReceipt.Operation.Status != OperationHandleStatus.Completed || draftReceipt.Value is not { } draft)
-        {
-            return MutationRefused(context, draftReceipt.Operation, "Map draft could not be created");
-        }
-
-        var versionReceipt = await mutationRuntime.SaveVersionAsync(
-            draft.DraftId, draft.Generation, request.Message, actor, WithStep(mutation, "version"), context.RequestAborted)
-            .ConfigureAwait(false);
-        OperationHandleResponseHeaders.SetOperationHeaders(context, versionReceipt.Operation);
-        if (versionReceipt.Operation.Status != OperationHandleStatus.Completed || versionReceipt.Value is not { } version)
-        {
-            return MutationRefused(context, versionReceipt.Operation, "Map could not be versioned");
-        }
-
-        // Publication is proposed, never executed, on this route. An admin MCP propose publishes
-        // in the same call; this REST route still waits for a separate principal.
-        var proposalReceipt = await mutationRuntime.CreatePublicationRequestAsync(
-            version.ItemId,
-            version.VersionId,
-            version.ContentHash,
-            request.Intent,
-            request.WarningAcknowledgement,
-            actor,
-            WithStep(mutation, "publication") with { ActionDiscriminator = BuiltInGuardrailActions.StudioPublicationProposal },
-            context.RequestAborted).ConfigureAwait(false);
-        var operation = proposalReceipt.Operation;
-        OperationHandleResponseHeaders.SetOperationHeaders(context, operation);
-        if (operation.Status != OperationHandleStatus.RequiresApproval || string.IsNullOrWhiteSpace(operation.ProposalId))
-        {
-            return MutationRefused(context, operation, "Map publication was not proposed");
-        }
-
-        return Results.Json(new MapPublishResponse
-        {
-            MapId = request.Map.MapId,
-            ItemId = version.ItemId,
-            VersionId = version.VersionId,
-            ContentHash = version.ContentHash,
-            Map = request.Map with { Status = PackageStatus.Ready, UpdatedAt = version.CreatedAt },
-            PublicationStatus = "AwaitingApproval",
-            ProposalId = operation.ProposalId,
-            OperationInstanceId = operation.OperationInstanceId,
-            AuditId = operation.AuditId,
-            CorrelationId = operation.CorrelationId
-        }, PackageReviewJsonContext.Default.MapPublishResponse, statusCode: StatusCodes.Status202Accepted);
-    }
-
-    private static StudioDraftMutationContext BuildMutationContext(HttpContext context, string? actorId) => new()
-    {
-        PrincipalId = actorId,
-        TenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId,
-        SchemaName = context.RequestServices.GetService<ISchemaContext>()?.CurrentSchema,
-        CorrelationId = context.TraceIdentifier,
-        IdempotencyKey = context.Request.Headers["Idempotency-Key"].FirstOrDefault(),
-        AuthorizationOutcome = "authorized",
-        Roles = context.User.FindAll(ClaimTypes.Role).Select(static claim => claim.Value).ToArray(),
-        ScopeGoverned = OperatorScopeCatalog.IsScopeGoverned(context.User),
-        RecognizedScopes = OperatorScopeCatalog.CollectRecognizedScopes(context.User)
-            .OrderBy(static scope => scope, StringComparer.Ordinal)
-            .ToArray(),
-    };
-
-    // One publish request drives three runtime operations; the runtime scopes an idempotency key
-    // by tenant and principal only, so each step gets its own derived key to keep them distinct.
-    private static StudioDraftMutationContext WithStep(StudioDraftMutationContext context, string step)
-        => string.IsNullOrWhiteSpace(context.IdempotencyKey)
-            ? context
-            : context with { IdempotencyKey = $"{context.IdempotencyKey}:map-package-publish:{step}" };
-
-    private static IResult MutationRefused(HttpContext context, OperationHandle operation, string title)
-    {
-        var detail = operation.Reason ?? "The Studio operation did not complete.";
-        var statusCode = operation.Result?.Details.TryGetValue("errorKind", out var errorKind) == true
-            ? errorKind switch
-            {
-                "argument" => StatusCodes.Status400BadRequest,
-                "not-found" => StatusCodes.Status404NotFound,
-                _ => StatusCodes.Status409Conflict,
-            }
-            : operation.Status switch
-            {
-                OperationHandleStatus.Denied => StatusCodes.Status403Forbidden,
-                OperationHandleStatus.Failed => StatusCodes.Status500InternalServerError,
-                _ => StatusCodes.Status409Conflict,
-            };
-        return ProblemDetailsHelpers.CreateAdminProblem(context, statusCode, title, detail);
-    }
-
-    internal sealed record MapPublishRequest
-    {
-        public required Map Map { get; init; }
-        public string? WorkspaceId { get; init; }
-        public string? Message { get; init; }
-        public string? WarningAcknowledgement { get; init; }
-        public StudioPublicationIntent? Intent { get; init; }
-    }
-
-    internal sealed record MapPublishResponse
-    {
-        public required string MapId { get; init; }
-        public required Guid ItemId { get; init; }
-        public required Guid VersionId { get; init; }
-        public required string ContentHash { get; init; }
-        public required Map Map { get; init; }
-        public required string PublicationStatus { get; init; }
-        public required string ProposalId { get; init; }
-        public required string OperationInstanceId { get; init; }
-        public string? AuditId { get; init; }
-        public required string CorrelationId { get; init; }
-    }
-
 }

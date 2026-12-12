@@ -26,8 +26,8 @@ using Microsoft.IdentityModel.Tokens;
 namespace Honua.Server.Tests.Features.AgentWorkspace;
 
 [Collection("Database")]
-[Protocol(TestProtocols.Studio)]
-[Operation(Operations.StudioLifecycle)]
+[Protocol(TestProtocols.Admin)]
+[Operation(Operations.Security)]
 public sealed class LocalProcessWorkspaceEndpointTests : IAsyncLifetime
 {
     private const string Issuer = "https://idp.example.com";
@@ -58,8 +58,7 @@ public sealed class LocalProcessWorkspaceEndpointTests : IAsyncLifetime
         builder.UseSetting("HONUA_DEV_AUTH", "false");
         // Tenant isolation is only observable when the tid claim selects the request tenant.
         builder.UseSetting("MultiTenancy:Enabled", "true");
-        builder.UseSetting("Studio:EndUserAuthorization:Enabled", "true");
-        builder.UseSetting("Studio:Session:EnvironmentId", "local-process-test");
+        builder.UseSetting("AgentWorkspace:EnvironmentId", "local-process-test");
         builder.UseSetting("Oidc:Enabled", "true");
         builder.UseSetting("Oidc:RequireHttps", "true");
         builder.UseSetting("Oidc:TokenValidation:SymmetricSigningKey", SigningKey);

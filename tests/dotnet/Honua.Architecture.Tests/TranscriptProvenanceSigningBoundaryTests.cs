@@ -13,14 +13,12 @@ namespace Honua.Architecture.Tests;
 public sealed class TranscriptProvenanceSigningBoundaryTests
 {
     [Fact]
-    public void ProductionTranscriptSigning_DelegatesToManagedKeyWithoutImportingPrivateKeys()
+    public void ProductionAiAssembly_NeverImportsOrConstructsMlDsaPrivateKeys()
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
         var sourceRoot = ArchitectureTestHelpers.CombinePath(root, "src", "Honua.Ai");
-        var signerSource = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
-            sourceRoot, "Features", "StudioAiProxy", "StudioAiTranscriptSigner.cs"));
-        signerSource.Should().Contain("IManagedMlDsaSigningKey? signingKeyProvider");
-        signerSource.Should().Contain("signingKeyProvider.SignAsync(");
+        Directory.Exists(ArchitectureTestHelpers.CombinePath(sourceRoot, "Features", "StudioAiProxy"))
+            .Should().BeFalse("StudioAiProxy is retired per ADR-0081");
 
         var sourceFiles = Directory
             .EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
@@ -43,7 +41,7 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
             .ToArray();
 
         privateKeyConstructionFiles.Should().BeEmpty(
-            "the production transcript signer must never import ML-DSA private keys");
+            "Honua.Ai must never import or construct ML-DSA private keys");
     }
 
     [Theory]
@@ -71,26 +69,6 @@ public sealed class TranscriptProvenanceSigningBoundaryTests
             ]);
 
         ContainsPrivateKeyConstruction(compilation.GetSemanticModel(syntaxTree), syntaxTree).Should().BeTrue();
-    }
-
-    [Fact]
-    public void ProductionSigner_DoesNotGenerateFallbackKeyMaterial()
-    {
-        var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var signerPath = ArchitectureTestHelpers.CombinePath(
-            root,
-            "src",
-            "Honua.Ai",
-            "Features",
-            "StudioAiProxy",
-            "StudioAiTranscriptSigner.cs");
-        var signerSource = File.ReadAllText(signerPath);
-
-        signerSource.Should().NotContain("RandomNumberGenerator");
-        signerSource.Should().NotContain("SecureRandom");
-        signerSource.Should().NotContain("GenerateSeed");
-        signerSource.Should().Contain("return null;",
-            "missing or invalid managed signing configuration must fail closed");
     }
 
     private static bool ContainsPrivateKeyConstruction(SemanticModel semanticModel, SyntaxTree syntaxTree) =>

@@ -10,7 +10,6 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Authentication;
@@ -117,7 +116,6 @@ internal static partial class LayerDeletionEndpoints
                 ConnectionId = connectionId,
                 ManagedConnectionId = await ManagedImportConnection.ResolveOwnerAsync(services, context.RequestAborted)
                     .ConfigureAwait(false),
-                StudioReferences = services.GetService<IStudioSourceReferenceIndex>()
             },
             context.RequestAborted).ConfigureAwait(false);
         return (connectionId, result);

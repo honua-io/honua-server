@@ -3,7 +3,6 @@
 
 using System.Globalization;
 using System.Reflection;
-using Honua.Core.Features.Collaboration.Operations;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Domain;
 using Honua.Core.Features.FileImport.Domain;
@@ -18,31 +17,6 @@ namespace Honua.Db.Postgres.Tests;
 [global::Xunit.Trait("Tier", "Fast")]
 public sealed class ServiceCollectionExtensionsImportLimitsTests
 {
-    [Fact]
-    public void AddPostgreSqlServices_RegistersSingletonOperationLogWithoutCapturingScopedProvider()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:DefaultConnection"] =
-                    "Host=localhost;Database=honua_test;Username=honua;Password=test"
-            })
-            .Build();
-        var services = new ServiceCollection();
-        services.AddLogging();
-
-        services.AddPostgreSqlServices(configuration, TestCoreSchemaMigrations.Manifest);
-
-        services.Single(descriptor =>
-                descriptor.ServiceType == typeof(ISavedMapOperationLogRepository))
-            .Lifetime.Should().Be(ServiceLifetime.Singleton);
-
-        using var provider = services.BuildServiceProvider(
-            new ServiceProviderOptions { ValidateScopes = true });
-        provider.GetRequiredService<ISavedMapOperationLogRepository>()
-            .Should().NotBeNull();
-    }
-
     [Fact]
     public void AddPostgreSqlServices_WithNegativeImportLimits_FallsBackToDefaults()
     {

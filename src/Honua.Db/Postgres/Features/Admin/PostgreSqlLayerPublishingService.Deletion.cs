@@ -4,7 +4,6 @@
 using System.Globalization;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
@@ -92,35 +91,22 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var scope = new LayerDeletionScope(membership.DeletedLayerIds, storageScope) { ServiceName = serviceName };
         var plan = new DeletionPlan(scope, PlanLayerDeletionGraph(graph, scope), membership);
-        var references = await FindReferencesAsync(session, new ReferenceScan(graph, plan, request.StudioReferences), cancellationToken)
+        var references = await FindReferencesAsync(session, new ReferenceScan(graph, plan), cancellationToken)
             .ConfigureAwait(false);
         return references.Count > 0 ? throw new LayerInUseException(references) : plan;
     }
 
-    private sealed record ReferenceScan(MetadataV2Graph Graph, DeletionPlan Plan, IStudioSourceReferenceIndex? Studio);
+    private sealed record ReferenceScan(MetadataV2Graph Graph, DeletionPlan Plan);
 
     private async Task<List<LayerReference>> FindReferencesAsync(
         DeletionSession session,
         ReferenceScan scan,
         CancellationToken cancellationToken)
     {
-        var references = FindRemainingRelationshipReferences(scan.Graph, scan.Plan.Graph)
+        return FindRemainingRelationshipReferences(scan.Graph, scan.Plan.Graph)
             .Concat(await ReadCatalogRelationshipReferencesAsync(session, scan.Plan.Membership.DeletedLayerIds, cancellationToken)
                 .ConfigureAwait(false))
             .ToList();
-        if (scan.Studio is { } studio)
-        {
-            var items = await studio.FindReferencingItemsAsync(BuildStudioReferenceQuery(scan.Graph, scan.Plan.Graph), cancellationToken)
-                .ConfigureAwait(false);
-            references.AddRange(items.Select(item => new LayerReference
-            {
-                Kind = item.Family,
-                Id = item.ItemId,
-                Name = item.PackageKey
-            }));
-        }
-
-        return references;
     }
 
     private async Task<DeletionMembership?> ReadLayerMembershipAsync(

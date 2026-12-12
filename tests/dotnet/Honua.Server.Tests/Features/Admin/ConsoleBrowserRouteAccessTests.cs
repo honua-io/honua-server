@@ -72,12 +72,7 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
         builder.UseSetting("Cors:AllowedOrigins:0", ConsoleOrigin);
         builder.UseSetting("Authentication:OperatorBearer:Enabled", "true");
         builder.UseSetting("Authentication:OperatorBearer:SigningKey", OperatorBearerSigningKey);
-        builder.UseSetting("Studio:Session:EnvironmentId", ConsoleEnvironmentId);
         _configureTenancy(builder);
-        if (_configuredSourcePathBase is not null)
-        {
-            builder.UseSetting("Studio:Session:SourcePathBase", _configuredSourcePathBase);
-        }
     }
 
     // One host per test class, started by its first case: no case depends on state another leaves behind.
@@ -108,17 +103,15 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
     [InlineData("/api/styles/987654.json")]
     [InlineData("/tiles/987654/0/0/0.mvt")]
     [InlineData("/scenes/console-missing/tileset.json")]
-    [InlineData("/api/v1/studio/package-families")]
-    [InlineData("/api/v1/studio/ai/capabilities")]
-    [InlineData("/api/v1/studio/session")]
+    [InlineData("/api/v1/console/content")]
+    [InlineData("/api/v1/console/publications")]
     [Endpoint("GET /rest/services")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     [Endpoint("GET /api/styles/{publicationId}.json")]
     [Endpoint("GET /tiles/{layerId}/{z}/{x}/{y}.mvt")]
     [Endpoint("GET /scenes/{sceneId}/tileset.json")]
-    [Endpoint("GET /api/v1/studio/package-families")]
-    [Endpoint("GET /api/v1/studio/ai/capabilities")]
-    [Endpoint("GET /api/v1/studio/session")]
+    [Endpoint("GET /api/v1/console/content")]
+    [Endpoint("GET /api/v1/console/publications")]
     public async Task ConsoleRoute_CrossOriginOperatorBearer_MatchesSameOriginSession(string route)
     {
         using var session = await SignInSameOriginAsync();
@@ -166,10 +159,10 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
     }
 
     [IntegrationTheory]
-    [InlineData("/api/v1/studio/package-families")]
-    [InlineData("/api/v1/studio/session")]
-    [Endpoint("GET /api/v1/studio/package-families")]
-    [Endpoint("GET /api/v1/studio/session")]
+    [InlineData("/api/v1/console/content")]
+    [InlineData("/api/v1/console/publications")]
+    [Endpoint("GET /api/v1/console/content")]
+    [Endpoint("GET /api/v1/console/publications")]
     public async Task ConsoleRoute_WithoutCredential_StaysProtected(string route)
     {
         using var anonymous = _fixture.CreateClient();
@@ -180,18 +173,16 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
 
     // The Console re-issues its bearer only when a route refuses it. A forged or unsigned bearer
     // must therefore be refused visibly on every route the Console calls with it, never served
-    // as an anonymous caller: Studio routes answer 401, GeoServices routes the GSR token error.
+    // as an anonymous caller: Console routes answer 401, GeoServices routes the GSR token error.
     [IntegrationTheory]
-    [InlineData("/api/v1/studio/session", "tampered")]
-    [InlineData("/api/v1/studio/session", "unsigned")]
-    [InlineData("/api/v1/studio/package-families", "tampered")]
-    [InlineData("/api/v1/studio/ai/capabilities", "unsigned")]
+    [InlineData("/api/v1/console/content", "tampered")]
+    [InlineData("/api/v1/console/content", "unsigned")]
+    [InlineData("/api/v1/console/publications", "tampered")]
     [InlineData("/rest/services?f=json", "tampered")]
     [InlineData("/rest/services?f=json", "unsigned")]
     [InlineData("/rest/services/console-missing/FeatureServer/0/query?where=1%3D1&returnGeometry=false&f=json", "tampered")]
-    [Endpoint("GET /api/v1/studio/session")]
-    [Endpoint("GET /api/v1/studio/package-families")]
-    [Endpoint("GET /api/v1/studio/ai/capabilities")]
+    [Endpoint("GET /api/v1/console/content")]
+    [Endpoint("GET /api/v1/console/publications")]
     [Endpoint("GET /rest/services")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
     public async Task ConsoleRoute_ForgedOperatorBearer_IsRefusedNotServedAnonymously(string route, string forgery)
@@ -253,53 +244,6 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
         var header = Convert.ToBase64String("{\"alg\":\"none\",\"typ\":\"JWT\"}"u8.ToArray())
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         return $"{header}.{jwt.Split('.')[1]}.";
-    }
-
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/studio/session")]
-    public async Task StudioSession_CookieAndCrossOriginBearer_ReturnServerOwnedBootstrap()
-    {
-        using var session = await SignInSameOriginAsync();
-        using var bearer = await SignInCrossOriginAsync();
-
-        foreach (var client in new[] { session, bearer })
-        {
-            using var response = await client.GetAsync("/api/v1/studio/session");
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            response.Headers.CacheControl?.NoStore.Should().BeTrue();
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            var data = document.RootElement.GetProperty("data");
-            data.GetProperty("authenticated").GetBoolean().Should().BeTrue();
-            data.GetProperty("principalId").GetString().Should().NotBeNullOrWhiteSpace();
-            data.GetProperty("environmentId").GetString().Should().Be(ConsoleEnvironmentId);
-            data.GetProperty("sourcePathBase").GetString().Should().Be(_expectedSourcePathBase);
-        }
-    }
-
-    // The Console re-issues its bearer on 401 (lifetime <= 30 min). Studio records the caller's
-    // actor id as draft owner, so a re-issued bearer must resolve to the same principal. The
-    // cookie and the bearer are different credential schemes and resolve to different actor ids
-    // (the bearer is issuer-qualified by the operator bearer issuer); a deployment uses one of them.
-    [IntegrationTest]
-    [Endpoint("GET /api/v1/studio/session")]
-    public async Task StudioSession_ReissuedOperatorBearer_KeepsPrincipalId()
-    {
-        using var first = await SignInCrossOriginAsync();
-        using var second = await SignInCrossOriginAsync();
-
-        var firstId = await ReadPrincipalIdAsync(first);
-        var secondId = await ReadPrincipalIdAsync(second);
-
-        secondId.Should().Be(firstId);
-    }
-
-    private static async Task<string?> ReadPrincipalIdAsync(HttpClient client)
-    {
-        using var response = await client.GetAsync("/api/v1/studio/session");
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        return document.RootElement.GetProperty("data").GetProperty("principalId").GetString();
     }
 
     private async Task<HttpClient> SignInSameOriginAsync()

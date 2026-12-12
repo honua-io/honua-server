@@ -154,7 +154,7 @@ public sealed class McpRegistryCompositionTests
             NullLogger<McpDataAccessSurface>.Instance,
             toolSources: provider.GetServices<IMcpToolSource>());
 
-        // Non-vacuous: the composition really publishes Studio, legacy-admin and
+        // Non-vacuous: the composition really publishes legacy-admin and
         // Admin-family operation tools that have no static registry descriptor.
         var registryToolNames = Registry.All
             .Where(d => d.McpToolName is not null)
@@ -165,7 +165,6 @@ public sealed class McpRegistryCompositionTests
             .Select(tool => tool.Name)
             .Where(name => !registryToolNames.Contains(name))
             .ToArray();
-        published.Should().Contain(name => name.StartsWith("honua_op_studio_", StringComparison.Ordinal));
         published.Should().Contain(name => name.StartsWith(PublishedOperationTool.AdminNamePrefix, StringComparison.Ordinal));
 
         var check = new McpRegistryBindingStartupCheck(
@@ -328,10 +327,6 @@ public sealed class McpRegistryCompositionTests
                 .Where(operationId => !AdminMcpOperationExclusions.ContainsOperation(operationId))
                 .Select(PublishedOperationTool.ProjectName));
 
-        // honua_studio_propose_publication owns Studio publication with owner authorization;
-        // the generic projection of the same operation is never published.
-        catalogOperationIds.Should().Contain("studio.content.create-publication-request");
-        published.Should().NotContain(PublishedOperationTool.ProjectName("studio.content.create-publication-request"));
         published.Should().Contain(name => name.StartsWith(PublishedOperationTool.NamePrefix, StringComparison.Ordinal));
     }
 

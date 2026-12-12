@@ -14,9 +14,7 @@ public sealed partial class McpWorkflowViewTests
 {
     private static readonly Dictionary<string, string> ProducerReadbacks = new(StringComparer.Ordinal)
     {
-        ["honua_execute_plan"] = "honua_list_jobs",
-        ["honua_studio_create_draft"] = "honua_studio_get_draft",
-        ["honua_studio_save_version"] = "honua_studio_get_version"
+        ["honua_execute_plan"] = "honua_list_jobs"
     };
 
     [UnitTest]
@@ -44,18 +42,6 @@ public sealed partial class McpWorkflowViewTests
         foreach (var gap in gaps) _output.WriteLine(gap);
         writes.Should().BePositive();
         gaps.Should().BeEmpty("write resources and read prerequisites must be reachable in the selected view");
-    }
-
-    [UnitTest]
-    public async Task LiveWorkflowViews_RemovedDraftReadback_IsRejected()
-    {
-        var entries = await LiveCatalogAsync();
-        var catalog = entries.ToDictionary(entry => entry.Descriptor.Name, entry => entry.Descriptor, StringComparer.Ordinal);
-        var available = McpWorkflowViewProjector.Project(McpWorkflowViewCatalog.Setup, entries).Members
-            .Select(member => member.ToolName).Where(name => name != "honua_studio_get_draft").ToHashSet(StringComparer.Ordinal);
-        var audit = new WriteResourceDiscoveryAudit(catalog, available);
-        audit.Inspect(catalog["honua_studio_save_version"]);
-        audit.Missing.Should().Contain("honua_studio_get_draft");
     }
 
     private sealed class WriteResourceDiscoveryAudit(Dictionary<string, McpToolDescriptor> catalog, HashSet<string> available)

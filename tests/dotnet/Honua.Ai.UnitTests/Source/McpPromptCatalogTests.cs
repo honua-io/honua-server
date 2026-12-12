@@ -185,14 +185,6 @@ public sealed class McpPromptCatalogTests
                 .Distinct(StringComparer.Ordinal);
             foreach (var name in named)
             {
-                if (prompt == "setup_and_publish" && name.StartsWith("honua_studio_", StringComparison.Ordinal))
-                {
-                    McpWorkflowViewCatalog.Setup.FindStageIndex(name).Should().BeGreaterThanOrEqualTo(0,
-                        $"'{prompt}' switches to setup for Studio authoring");
-                    text.Should().Contain("view \"setup\"");
-                    continue;
-                }
-
                 if (configureOnly is not null && string.Equals(name, configureOnly, StringComparison.Ordinal))
                 {
                     McpWorkflowViewCatalog.Configure.FindStageIndex(name).Should().BeGreaterThanOrEqualTo(0,
@@ -224,7 +216,7 @@ public sealed class McpPromptCatalogTests
         }
 
         setup.Should().NotContain("{source}");
-        setup.Should().Contain("view \"configure\"").And.Contain("view \"setup\"");
+        setup.Should().Contain("view \"configure\"");
     }
 
     [UnitTheory]
