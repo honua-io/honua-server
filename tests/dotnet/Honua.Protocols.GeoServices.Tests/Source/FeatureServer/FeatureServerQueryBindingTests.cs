@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Security.Claims;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -29,7 +30,14 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
         // Isolate binding lookups from graph reads for related fields, validation and provider routing.
         const int LayerWithoutRelationships = 1;
         var services = new RequestServices(fixture.GetService<IServiceProvider>(), fixture.GetService<IMetadataV2GraphProvider>());
-        var context = new DefaultHttpContext { RequestServices = services };
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "query-binding-test")],
+                "Test"))
+        };
+        context.Request.Method = HttpMethods.Get;
         var query = new QueryParameters
         {
             Where = "1=1",
@@ -38,19 +46,29 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
             ResultRecordCount = 100
         };
 
-        var (response, error) = await fixture.GetService<FeatureServerQueryHandler>().HandleServiceQueryLayerAsync(
-            WebAppFixture.TestServiceId,
-            LayerWithoutRelationships,
-            query,
-            context,
-            fixture.GetService<ICommonQueryValidator>());
+        var accessor = fixture.GetService<IHttpContextAccessor>();
+        var previous = accessor.HttpContext;
+        accessor.HttpContext = context;
+        try
+        {
+            var (response, error) = await fixture.GetService<FeatureServerQueryHandler>().HandleServiceQueryLayerAsync(
+                WebAppFixture.TestServiceId,
+                LayerWithoutRelationships,
+                query,
+                context,
+                fixture.GetService<ICommonQueryValidator>());
 
-        error.Should().BeNull();
-        response.Should().NotBeNull();
-        response!.Count.HasValue.Should().Be(query.ReturnCountOnly);
-        (response.ObjectIds is not null).Should().Be(query.ReturnIdsOnly);
-        (response.Features is not null).Should().Be(mode == "features");
-        services.GraphReads.Should().Be(0);
+            error.Should().BeNull();
+            response.Should().NotBeNull();
+            response!.Count.HasValue.Should().Be(query.ReturnCountOnly);
+            (response.ObjectIds is not null).Should().Be(query.ReturnIdsOnly);
+            (response.Features is not null).Should().Be(mode == "features");
+            services.GraphReads.Should().Be(0);
+        }
+        finally
+        {
+            accessor.HttpContext = previous;
+        }
     }
 
     private sealed class RequestServices(IServiceProvider inner, IMetadataV2GraphProvider graph)
