@@ -18,7 +18,7 @@ using NSubstitute;
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 [Collection("Database")]
-public sealed class PostgresStorageMappedFirstPageTotalIntegrationTests(PostgresFixture fixture) : IAsyncLifetime
+public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(PostgresFixture fixture) : IAsyncLifetime
 {
     private const string OnePass = "honua:first-page-total";
     private string _schema = null!;
@@ -204,30 +204,6 @@ public sealed class PostgresStorageMappedFirstPageTotalIntegrationTests(Postgres
 
         AssertSameResult(actual, expected);
         (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains(OnePass, StringComparison.Ordinal));
-    }
-
-    [IntegrationTest]
-    public async Task QueryGeoServicesRawPointPageAsync_WideProjection_BuildsOneRecordAfterMasking()
-    {
-        var aliases = Enumerable.Range(1, 100).Select(index => new MetadataV2Field
-        {
-            Name = $"Label {index}",
-            SourceColumn = "name",
-            Type = MetadataV2FieldType.String
-        }).ToArray();
-        var reader = CreateReader("points", Reads.OnePass, aliases);
-        var query = new FeatureQuery { Limit = 1, Offset = 5, EnforcedMaskedFields = ["label 25"] };
-
-        var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
-
-        page.HasMoreResults.Should().BeTrue();
-        var point = page.Items.Should().ContainSingle().Subject;
-        point.Id.Should().Be(6);
-        using var attributes = System.Text.Json.JsonDocument.Parse(point.AttributesJson!);
-        attributes.RootElement.EnumerateObject().Should().HaveCount(101);
-        attributes.RootElement.GetProperty("Label 100").GetString().Should().Be("point 6");
-        attributes.RootElement.TryGetProperty("Label 25", out _).Should().BeFalse();
-        (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains("pg_catalog.to_jsonb(", StringComparison.Ordinal));
     }
 
     [IntegrationTest]

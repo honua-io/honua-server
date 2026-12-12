@@ -1,0 +1,82 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
+
+public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
+{
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_FlatColumns_UsesCompactJsonInCanonicalKeyOrder()
+    {
+        var reader = CreateReader("points", Reads.OnePass,
+            new MetadataV2Field { Name = "A", SourceColumn = "name", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "aa", SourceColumn = "id", Type = MetadataV2FieldType.BigInteger });
+        var query = new FeatureQuery { Limit = 1 };
+        var point = (await reader.QueryGeoServicesRawPointPageAsync(1, query)).Items.Single();
+
+        point.AttributesJson.Should().Be("""{"A":"point 1","aa":1,"id":1,"name":"point 1"}""");
+        var canonical = await reader.QueryGeoServicesRawPointPageAsync(1, query with { PreferRecordPointAttributes = true });
+        canonical.Items.Single().AttributesJson.Should().Be("""{"A": "point 1", "aa": 1, "id": 1, "name": "point 1"}""");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_ScalarColumns_PreservesExponentsPrecisionAndNulls()
+    {
+        await fixture.ExecuteAsync($$"""
+            ALTER TABLE {{_schema}}.points ADD value double precision, ADD exact numeric, ADD missing boolean;
+            UPDATE {{_schema}}.points SET value = 1e-10, exact = 12345678901234567890.0012300 WHERE id = 1;
+            """);
+        var reader = CreateReader("points", Reads.OnePass,
+            new MetadataV2Field { Name = "value", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "exact", Type = MetadataV2FieldType.Decimal },
+            new MetadataV2Field { Name = "missing", Type = MetadataV2FieldType.Boolean });
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 1 });
+
+        page.Items.Single().AttributesJson.Should().Be(
+            """{"id":1,"name":"point 1","exact":"12345678901234567890.0012300","value":0.0000000001,"missing":null}""");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_SourceTypeChangesToJson_RetainsCanonicalNestedValue()
+    {
+        var reader = CreateReader("repeated_points", Reads.OnePass);
+        var query = new FeatureQuery { Limit = 1 };
+        await reader.QueryGeoServicesRawPointPageAsync(1, query);
+        await fixture.ExecuteAsync($$"""
+            ALTER TABLE {{_schema}}.repeated_points ALTER COLUMN name TYPE json USING '{"k":1,"k":2,"n":1e3}'::json;
+            """);
+
+        var point = (await reader.QueryGeoServicesRawPointPageAsync(1, query)).Items.Single();
+
+        point.AttributesJson.Should().Be("""{"id": 1, "name": {"k": 2, "n": 1000}}""");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_WideProjection_BuildsOneRecordAfterMasking()
+    {
+        var aliases = Enumerable.Range(1, 100).Select(index => new MetadataV2Field
+        {
+            Name = $"Label {index}",
+            SourceColumn = "name",
+            Type = MetadataV2FieldType.String
+        }).ToArray();
+        var reader = CreateReader("points", Reads.OnePass, aliases);
+        var query = new FeatureQuery { Limit = 1, Offset = 5, EnforcedMaskedFields = ["label 25"] };
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
+
+        page.HasMoreResults.Should().BeTrue();
+        var point = page.Items.Should().ContainSingle().Subject;
+        point.Id.Should().Be(6);
+        using var attributes = System.Text.Json.JsonDocument.Parse(point.AttributesJson!);
+        attributes.RootElement.EnumerateObject().Should().HaveCount(101);
+        attributes.RootElement.GetProperty("Label 100").GetString().Should().Be("point 6");
+        attributes.RootElement.TryGetProperty("Label 25", out _).Should().BeFalse();
+        (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains("pg_catalog.row_to_json(", StringComparison.Ordinal));
+    }
+}

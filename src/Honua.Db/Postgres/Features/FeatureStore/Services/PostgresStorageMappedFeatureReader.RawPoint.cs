@@ -3,8 +3,10 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 
@@ -130,12 +132,23 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             return "'{}'::jsonb";
         }
 
-        // For wide rows, converting one record avoids repeatedly merging chunks of jsonb.
-        // A record cannot preserve an overlong alias or more than 1600 attributes.
-        // The key/value builder can also handle duplicate field names without ambiguity.
-        if ((!query.PreferRecordPointAttributes && fields.Length <= MaxJsonbBuildObjectPairs) ||
-            fields.Length > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
+        // Aliases in a record must be unambiguous and fit PostgreSQL's identifier
+        // and column limits. The key/value builder has neither restriction.
+        if (fields.Length > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
             fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
+        {
+            return BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter);
+        }
+
+        // GeoServices rewrites each property. The OGC record path needs the
+        // original JSONB text, including whitespace. Keep nested JSON canonical.
+        if (!query.PreferRecordPointAttributes &&
+            fields.All(field => field.Type != MetadataV2FieldType.Json && Ascii.IsValid(field.Name)))
+        {
+            return BuildCompactPointAttributes(fields);
+        }
+
+        if (!query.PreferRecordPointAttributes && fields.Length <= MaxJsonbBuildObjectPairs)
         {
             return BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter);
         }
@@ -143,6 +156,47 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         var columns = string.Join(", ", fields.Select(field =>
             $"{ColumnValueExpression(field)} AS {SqlIdentifier.QuoteIdentifier(field.Name)}"));
         return $"(SELECT pg_catalog.to_jsonb(__honua_properties.*) FROM (SELECT {columns}) AS __honua_properties)";
+    }
+
+    private static string BuildCompactPointAttributes(MetadataV2Field[] fields)
+    {
+        // JSONB emits short keys first, then compares bytes. For ASCII keys
+        // length and ordinal comparison give the same order without encoding.
+        var columns = new List<string>(fields.Length);
+        var types = new List<string>(fields.Length);
+        foreach (var field in fields.OrderBy(field => field.Name.Length).ThenBy(field => field.Name, StringComparer.Ordinal))
+        {
+            var name = SqlIdentifier.QuoteIdentifier(field.Name);
+            var value = ColumnValueExpression(field);
+            if (field.Type is MetadataV2FieldType.Float or MetadataV2FieldType.Double)
+            {
+                // Preserve JSONB number formatting even for exponent notation.
+                value = $"pg_catalog.to_jsonb({value})";
+            }
+            else
+            {
+                types.Add($"pg_catalog.pg_typeof(__honua_properties.{name})");
+            }
+
+            columns.Add($"{value} AS {name}");
+        }
+
+        // Physical column types can change behind a prepared query. Check the
+        // actual types and fall back for anything requiring JSONB normalization.
+        var safe = types.Count == 0 ? "TRUE" : $"""
+            ARRAY[{string.Join(", ", types)}] <@ ARRAY[
+                'pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype,
+                'pg_catalog.int8'::pg_catalog.regtype, 'pg_catalog.bool'::pg_catalog.regtype,
+                'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+                'pg_catalog.bpchar'::pg_catalog.regtype, 'pg_catalog.date'::pg_catalog.regtype,
+                'pg_catalog.timestamp'::pg_catalog.regtype, 'pg_catalog.timestamptz'::pg_catalog.regtype]
+            """;
+        return $"""
+            (SELECT CASE WHEN {safe}
+                THEN pg_catalog.row_to_json(__honua_properties.*)::text
+                ELSE pg_catalog.to_jsonb(__honua_properties.*)::text END
+             FROM (SELECT {string.Join(", ", columns)}) AS __honua_properties)
+            """;
     }
 
     // The GeoServices writer emits a null public id as the numeric object id. A public id that
