@@ -106,7 +106,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         var skip = sql.AddParameter(offset);
         var take = sql.AddParameter(limit);
         var table = sql.AddParameter(_qualifiedTableName);
-        var keyName = sql.AddParameter(_mapping.PrimaryKeyColumn);
+        var keyName = sql.AddParameter(_mapping.PrimaryKeyColumn.Trim());
         var key = _primaryKeyColumn;
         var projection = string.Join(", ", page.Columns);
 
@@ -125,7 +125,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                         WHERE i.indrelid = pg_catalog.to_regclass({table})
                           AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
                           AND i.indnkeyatts = 1 AND a.attname = {keyName}
-                          AND a.atttypid IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype)
+                          AND a.atttypid IN ('pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype, 'pg_catalog.int8'::pg_catalog.regtype)
                           AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
                     )
                 )
