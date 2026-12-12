@@ -64,9 +64,9 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
             """);
 
         var options = Options.Create(new SqlServerOptions { ConnectionString = _connectionString });
-        var connectionFactory = new SqlServerConnectionFactory(options);
+        _reads = new CountingConnectionFactory(new SqlServerConnectionFactory(options));
         var dataAccess = new SqlServerFeatureDataAccess(
-            connectionFactory,
+            _reads,
             options,
             NullLogger<SqlServerFeatureDataAccess>.Instance);
 

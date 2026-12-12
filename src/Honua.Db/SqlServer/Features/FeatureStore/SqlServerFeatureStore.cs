@@ -136,8 +136,9 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         }
 
         var offset = query.Offset ?? 0;
-        long exactMatchCount = features.Length;
-        if (hasMore || offset > 0)
+        // A nonempty last page proves the offset exists. An empty page can start past the end.
+        long exactMatchCount = (long)offset + features.Length;
+        if (hasMore || (offset > 0 && features.IsEmpty))
         {
             var countSql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
             exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _boundConnection, cancellationToken).ConfigureAwait(false);
