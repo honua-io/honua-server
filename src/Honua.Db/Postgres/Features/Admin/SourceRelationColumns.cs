@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Admin.Domain;
+using Honua.Db.Postgres.Features.FileImport;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.Admin;
@@ -36,7 +37,10 @@ internal static class SourceRelationColumns
                 information_schema._pg_truetypmod(a.*, t.*)) AS character_maximum_length,
             coalesce(a.attnum = ANY(relation_key.key_columns), false) AS is_primary_key,
             (a.attname IN ('properties', 'created_at')
-                AND col_description(c.oid, a.attnum) = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column
+                AND col_description(c.oid, a.attnum) = 'honua:import-bookkeeping:v1') IS TRUE AS is_internal_import_column,
+            CASE WHEN starts_with(col_description(c.oid, a.attnum), @sourceNamePrefix)
+                THEN substr(col_description(c.oid, a.attnum), length(@sourceNamePrefix) + 1)
+            END AS source_name
         FROM pg_catalog.pg_attribute AS a
         JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid
         JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
@@ -71,6 +75,7 @@ internal static class SourceRelationColumns
         var command = new NpgsqlCommand(Sql, connection, transaction);
         command.Parameters.AddWithValue("schema", relation.Schema);
         command.Parameters.AddWithValue("table", relation.Table);
+        command.Parameters.AddWithValue("sourceNamePrefix", ImportSourceNames.CommentPrefix);
         return command;
     }
 
@@ -87,7 +92,8 @@ internal static class SourceRelationColumns
                 IsNullable = reader.GetBoolean(2),
                 MaxLength = reader.IsDBNull(3) ? null : reader.GetInt32(3),
                 IsPrimaryKey = reader.GetBoolean(4),
-                IsInternalImportColumn = reader.GetBoolean(5)
+                IsInternalImportColumn = reader.GetBoolean(5),
+                SourceName = reader.IsDBNull(6) ? null : reader.GetString(6)
             });
         }
 

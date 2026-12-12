@@ -39,6 +39,8 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
         }
     }
 
+    public IReadOnlyList<(string Source, string Published)> RenamedProperties => _renamed;
+
     // The name a source key seen so far is stored under.
     public string PublishedNameOf(string sourceName)
         => _published.TryGetValue(sourceName, out var published) && published is not null ? published : sourceName;
