@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
@@ -12,6 +13,8 @@ using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
@@ -27,9 +30,17 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     private const string QualifiedLayerName = $"{ServiceName}:{TypeName}";
 
     private readonly WebAppFixture _fixture = new();
+    private readonly ConcurrentQueue<string> _commands = new();
 
     public async Task InitializeAsync()
     {
+        _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ =>
+        {
+            var builder = new NpgsqlDataSourceBuilder(_fixture.Postgres.ConnectionString);
+            builder.ConfigureTracing(tracing => tracing.ConfigureCommandEnrichmentCallback(
+                (_, command) => _commands.Enqueue(command.CommandText)));
+            return builder.Build();
+        })));
         await _fixture.InitializeAsync();
         var schema = _fixture.CurrentSchema;
         schema.Should().NotBeNullOrWhiteSpace();
@@ -154,22 +165,13 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_FullSourcePage_CountsMatchesOnlyOnce(string format)
     {
-        var counts = 0;
         using var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "Npgsql",
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity =>
-            {
-                if (activity.GetTagItem("db.query.text") is string sql &&
-                    sql.Contains(SourceTable, StringComparison.Ordinal) &&
-                    sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase))
-                {
-                    Interlocked.Increment(ref counts);
-                }
-            }
         };
         ActivitySource.AddActivityListener(listener);
+        _commands.Clear();
 
         var body = await ReadAsync(
             $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&COUNT=1&SORTBY=objectid{format}");
@@ -183,7 +185,9 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
             collection.Attribute("next")!.Value.Should().ContainEquivalentOf("startIndex=1");
         }
 
-        counts.Should().Be(1, "the plan already includes the exact total");
+        var counts = _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal) &&
+            sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase));
+        counts.Should().HaveCount(1, "the plan already includes the exact total. SQL was {0}", string.Join('\n', _commands));
     }
 
     [IntegrationTheory]
