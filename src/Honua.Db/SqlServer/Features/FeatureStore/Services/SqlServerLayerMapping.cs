@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Db.SqlServer.Features.FeatureStore.Services;
 
@@ -39,14 +40,75 @@ internal sealed record SqlServerLayerMapping
         }
     }
 
-    public string QuotedPrimaryKeyColumn => SqlServerIdentifier.Quote(PrimaryKeyColumn);
+    private Dictionary<string, string>? SourceColumns { get; init; }
+
+    public string QuoteColumn(string field)
+        => SourceColumns?.TryGetValue(field, out var source) == true ? source : SqlServerIdentifier.QuoteAttribute(field);
+
+    public string ProjectAttribute(string field)
+    {
+        var alias = SqlServerIdentifier.QuoteAttribute(field);
+        return SourceColumns?.TryGetValue(field, out var source) == true ? $"{source} AS {alias}" : alias;
+    }
+
+    public string QuotedPrimaryKeyColumn => QuoteColumn(PrimaryKeyColumn);
 
     public string? QuotedGeometryColumn =>
-        GeometryColumn is null ? null : SqlServerIdentifier.Quote(GeometryColumn);
+        GeometryColumn is null ? null : QuoteColumn(GeometryColumn);
 
     public string GeometryTypeToken => GeometryColumnType == SqlServerGeometryColumnType.Geography
         ? "geography"
         : "geometry";
+
+    public static SqlServerLayerMapping FromBinding(int layerId, FeatureStorageMapping storage, MetadataV2Object resource)
+    {
+        Dictionary<string, string>? columns = null;
+        foreach (var field in resource.SchemaFields)
+        {
+            if (field.SourceColumn is { } source && !string.Equals(source, field.Name, StringComparison.Ordinal))
+            {
+                columns ??= new(StringComparer.OrdinalIgnoreCase);
+                columns.Add(field.Name, SqlServerIdentifier.QuoteSourceColumn(source));
+            }
+        }
+
+        if (columns is null)
+        {
+            return FromStorage(layerId, storage);
+        }
+
+        // A binding can specify the physical key or geometry, while inferred storage
+        // uses the public field name. Keep the latter for query and edit validation.
+        var key = resource.FindPrimaryIdField();
+        var geometry = resource.FindPrimaryGeometryField();
+        var logical = storage with
+        {
+            PrimaryKeyColumn = key?.SourceColumn is { } pk && pk.Equals(storage.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase)
+                ? key.Name : storage.PrimaryKeyColumn,
+            GeometryColumn = geometry?.SourceColumn is { } shape && shape.Equals(storage.GeometryColumn, StringComparison.OrdinalIgnoreCase)
+                ? geometry.Name : storage.GeometryColumn
+        };
+        var mapping = FromStorage(layerId, logical) with { SourceColumns = columns };
+        var keyColumn = mapping.QuotedPrimaryKeyColumn;
+        var geometryColumn = mapping.QuotedGeometryColumn;
+        foreach (var field in resource.SchemaFields)
+        {
+            if (field.Name.Equals(mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase) ||
+                field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
+            {
+                continue;
+            }
+
+            var quoted = mapping.QuoteColumn(field.Name);
+            if (quoted.Equals(keyColumn, StringComparison.OrdinalIgnoreCase) ||
+                quoted.Equals(geometryColumn, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException($"Field '{field.Name}' maps to a reserved key or geometry column.", nameof(resource));
+            }
+        }
+
+        return mapping;
+    }
 
     public static SqlServerLayerMapping FromStorage(int layerId, LayerStorageMapping storage)
     {

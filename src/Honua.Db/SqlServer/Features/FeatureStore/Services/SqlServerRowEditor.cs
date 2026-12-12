@@ -144,7 +144,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
     private async Task<Feature?> ReadLockedAsync(long id, CancellationToken ct)
     {
         await using var command = CreateCommand(id);
-        var columns = layer.Attributes.Select(SqlServerIdentifier.QuoteAttribute);
+        var columns = layer.Attributes.Select(layer.Mapping.QuoteColumn);
         var geometry = layer.Mapping.QuotedGeometryColumn is { } name ? $"{name}.STAsBinary()" : "NULL";
         command.CommandText = $"SELECT {string.Join(", ", columns.Prepend(geometry))} FROM {layer.Mapping.QuotedTableReference} WITH (UPDLOCK,HOLDLOCK) WHERE {VisibleRow}";
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -217,11 +217,11 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
             }
             if (dbValue == DBNull.Value)
             {
-                columns.Add(SqlServerIdentifier.QuoteAttribute(name), "NULL");
+                columns.Add(layer.Mapping.QuoteColumn(name), "NULL");
                 continue;
             }
             var parameter = "@v" + columns.Count.ToString(CultureInfo.InvariantCulture);
-            columns.Add(SqlServerIdentifier.QuoteAttribute(name), parameter);
+            columns.Add(layer.Mapping.QuoteColumn(name), parameter);
             command.Parameters.AddWithValue(parameter, dbValue);
         }
         return columns;

@@ -35,7 +35,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         AppendSelect(sb, query, query.Distinct);
         sb.Append(query.Distinct ? "0" : mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid], ");
         sb.Append(includeGeometry ? BuildGeometryWkbExpression(mapping) : "CAST(NULL AS varbinary(max))").Append(" AS [__geometry]");
-        AppendQuotedAttributeColumns(sb, projectedAttributes);
+        AppendQuotedAttributeColumns(sb, mapping, projectedAttributes);
 
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
         sb.Append(" WHERE 1=1");
@@ -98,7 +98,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         }
         else
         {
-            sb.Append(string.Join(", ", projectedAttributes.Select(SqlServerIdentifier.QuoteAttribute)));
+            sb.Append(string.Join(", ", projectedAttributes.Select(mapping.ProjectAttribute)));
         }
 
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
@@ -248,11 +248,11 @@ internal static partial class SqlServerFeatureQueryBuilder
         return columns.ToList();
     }
 
-    private static void AppendQuotedAttributeColumns(StringBuilder sb, IReadOnlyList<string> projectedAttributes)
+    private static void AppendQuotedAttributeColumns(StringBuilder sb, SqlServerLayerMapping mapping, IReadOnlyList<string> projectedAttributes)
     {
         foreach (var column in projectedAttributes)
         {
-            sb.Append(", ").Append(SqlServerIdentifier.QuoteAttribute(column));
+            sb.Append(", ").Append(mapping.ProjectAttribute(column));
         }
     }
 
@@ -289,7 +289,7 @@ internal static partial class SqlServerFeatureQueryBuilder
     {
         var predicate = FeatureTextSearchSql.Build(
             search,
-            field => SqlServerIdentifier.QuoteAttribute(
+            field => context.Mapping.QuoteColumn(
                 ResolveTextSearchField(context.Mapping, context.AttributeColumns, field)),
             text =>
             {
@@ -536,7 +536,7 @@ internal static partial class SqlServerFeatureQueryBuilder
             if (seen.Add(field))
             {
                 var direction = orderBy.Ascending ? "ASC" : "DESC";
-                clauses.Add($"{SqlServerIdentifier.QuoteAttribute(field)} {direction}");
+                clauses.Add($"{mapping.QuoteColumn(field)} {direction}");
             }
         }
 
@@ -620,7 +620,7 @@ internal static partial class SqlServerFeatureQueryBuilder
                 field = ResolveDeclaredField(mapping, attributeColumns, field, "WHERE");
                 var notToken = nullMatch.Groups["not"].Value;
                 var notClause = string.IsNullOrWhiteSpace(notToken) ? string.Empty : "NOT ";
-                rendered.Add($"{SqlServerIdentifier.QuoteAttribute(field)} IS {notClause}NULL");
+                rendered.Add($"{mapping.QuoteColumn(field)} IS {notClause}NULL");
                 continue;
             }
 
@@ -636,7 +636,7 @@ internal static partial class SqlServerFeatureQueryBuilder
                     placeholders.Add("@p" + parameters.Count.ToString(CultureInfo.InvariantCulture));
                     parameters.Add(LegacyWhereClauseParser.ParseValueToken(valueMatch.Value));
                 }
-                rendered.Add($"{SqlServerIdentifier.QuoteAttribute(field)} IN ({string.Join(", ", placeholders)})");
+                rendered.Add($"{mapping.QuoteColumn(field)} IN ({string.Join(", ", placeholders)})");
                 continue;
             }
 
@@ -651,7 +651,7 @@ internal static partial class SqlServerFeatureQueryBuilder
 
                 var paramName = "@p" + parameters.Count.ToString(CultureInfo.InvariantCulture);
                 parameters.Add(value);
-                rendered.Add($"{SqlServerIdentifier.QuoteAttribute(field)} {op} {paramName}");
+                rendered.Add($"{mapping.QuoteColumn(field)} {op} {paramName}");
                 continue;
             }
 

@@ -125,7 +125,7 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         var field = context.TryGetField(property.PropertyName)
             ?? throw UnknownFilterFieldException.ForProperty(property.PropertyName);
         var name = field.IsPrimaryKey ? mapping?.PrimaryKeyColumn : field.IsGeometry ? mapping?.GeometryColumn : null;
-        return SqlServerIdentifier.QuoteAttribute(name ?? field.Name);
+        return mapping?.QuoteColumn(name ?? field.Name) ?? SqlServerIdentifier.QuoteAttribute(field.Name);
     }
 
     private string GeometryOperand(FilterExpression operand, FilterTranslationContext context)

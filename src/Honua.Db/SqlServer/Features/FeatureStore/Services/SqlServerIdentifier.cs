@@ -38,6 +38,18 @@ internal static partial class SqlServerIdentifier
         return "[" + identifier.Replace("]", "]]", StringComparison.Ordinal) + "]";
     }
 
+    // Only for one physical name from the resource schema. Request fields
+    // must still resolve to a published name and pass QuoteAttribute.
+    public static string QuoteSourceColumn(string column)
+    {
+        if (string.IsNullOrWhiteSpace(column) || column.Length > 128 || column.Any(char.IsControl))
+        {
+            throw new ArgumentException("Invalid SQL Server source column name.", nameof(column));
+        }
+
+        return "[" + column.Replace("]", "]]", StringComparison.Ordinal) + "]";
+    }
+
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdentifierPattern();
 }
