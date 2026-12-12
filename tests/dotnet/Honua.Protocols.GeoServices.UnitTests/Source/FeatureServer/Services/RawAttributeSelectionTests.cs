@@ -44,6 +44,84 @@ public sealed class RawAttributeSelectionTests
         actualTypes.Should().HaveCount(9);
     }
 
+    [UnitTest]
+    public void Choose_RepeatedNameAtSameOrdinal_OnlyLooksUpFirstOccurrenceAndMismatches()
+    {
+        var comparer = new CountingComparer();
+        var allowed = new HashSet<string>(AllowedNames, comparer);
+        var selection = new RawAttributeSelection(allowed, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
+        using var first = JsonDocument.Parse("""{"Event_Date":1}""");
+        using var other = JsonDocument.Parse("""{"extra":2}""");
+        var timestamp = first.RootElement.EnumerateObject().Single();
+        var unknown = other.RootElement.EnumerateObject().Single();
+
+        (selection.Choose(timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
+        (selection.Choose(timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
+        selection.Choose(unknown, 0).Should().BeNull();
+        (selection.Choose(timestamp, 0)?.TemporalType).Should().Be(MetadataV2FieldType.DateTime);
+        comparer.SpanHashCount.Should().Be(2);
+    }
+
+    [UnitTest]
+    public void Choose_SameNamesOnDifferentPages_UsesCurrentVisibility()
+    {
+        var visible = new HashSet<string>(["name"], StringComparer.OrdinalIgnoreCase);
+        var restricted = new HashSet<string>(["other"], StringComparer.OrdinalIgnoreCase);
+        var first = new RawAttributeSelection(visible, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
+        var second = new RawAttributeSelection(restricted, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
+        using var row = JsonDocument.Parse("""{"name":"sample"}""");
+        var name = row.RootElement.EnumerateObject().Single();
+        first.Choose(name, 0).Should().NotBeNull();
+        second.Choose(name, 0).Should().BeNull();
+        first.Choose(name, 0).Should().NotBeNull();
+        second.Choose(name, 0).Should().BeNull();
+    }
+
+    [UnitTest]
+    public void Choose_PageAndColumnLimits_OnlyCacheEligibleNames()
+    {
+        var comparer = new CountingComparer();
+        var narrow = new HashSet<string>(["name"], comparer);
+        var wide = Enumerable.Range(0, 300).Select(index => $"field{index}").ToHashSet(comparer);
+        wide.Add("name");
+        var shortPage = new RawAttributeSelection(narrow, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 8 };
+        var narrowPage = new RawAttributeSelection(narrow, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
+        var widePage = new RawAttributeSelection(wide, TemporalFieldTypes, ObjectIdFieldName) { PageSize = 9 };
+        using var row = JsonDocument.Parse("""{"name":"sample"}""");
+        var name = row.RootElement.EnumerateObject().Single();
+
+        for (var i = 0; i < 2; i++)
+        {
+            shortPage.Choose(name, 0).Should().NotBeNull();
+            narrowPage.Choose(name, 1).Should().NotBeNull();
+            widePage.Choose(name, 255).Should().NotBeNull();
+            widePage.Choose(name, 256).Should().NotBeNull();
+        }
+
+        comparer.SpanHashCount.Should().Be(7, "only ordinal 255 on the wide page is eligible");
+    }
+
+    private sealed class CountingComparer :
+        IEqualityComparer<string>, IAlternateEqualityComparer<ReadOnlySpan<char>, string>
+    {
+        public int SpanHashCount { get; private set; }
+
+        public bool Equals(string? x, string? y) => StringComparer.OrdinalIgnoreCase.Equals(x, y);
+
+        public int GetHashCode(string obj) => StringComparer.OrdinalIgnoreCase.GetHashCode(obj);
+
+        public bool Equals(ReadOnlySpan<char> alternate, string other)
+            => alternate.Equals(other, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode(ReadOnlySpan<char> alternate)
+        {
+            SpanHashCount++;
+            return string.GetHashCode(alternate, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public string Create(ReadOnlySpan<char> alternate) => new(alternate);
+    }
+
     private static (byte[] Bytes, List<MetadataV2FieldType?> Types) Write(
         string json,
         Func<Utf8JsonWriter, JsonProperty, MetadataV2FieldType?[], bool> writeName)
@@ -76,7 +154,7 @@ public sealed class RawAttributeSelectionTests
 
     private static bool WriteWithSelection(Utf8JsonWriter writer, JsonProperty property, MetadataV2FieldType?[] type)
     {
-        if (Selection.Choose(property) is not { } choice)
+        if (Selection.Choose(property, 0) is not { } choice)
         {
             return false;
         }

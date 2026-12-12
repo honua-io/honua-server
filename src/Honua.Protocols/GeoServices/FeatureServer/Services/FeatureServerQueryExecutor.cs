@@ -171,7 +171,10 @@ internal sealed partial class FeatureServerQueryExecutor
         var selection = new RawAttributeSelection(
             queryFields.Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
             GeoServicesFieldConventions.ResolveTemporalFieldTypes(resource),
-            objectIdFieldName);
+            objectIdFieldName)
+        {
+            PageSize = result.Items.Length
+        };
         var displayFieldName = QueryFormatter.ResolveDisplayFieldName(resource, queryFields, objectIdFieldName);
         var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var buffer = new ArrayBufferWriter<byte>(EstimateRawGeoServicesPointPayloadCapacity(result, queryFields));
@@ -252,9 +255,10 @@ internal sealed partial class FeatureServerQueryExecutor
             return;
         }
 
+        var ordinal = 0;
         foreach (var property in document.RootElement.EnumerateObject())
         {
-            if (selection.Choose(property) is { } choice)
+            if (selection.Choose(property, ordinal++) is { } choice)
             {
                 RawAttributeSelection.WriteName(writer, property, choice);
                 WriteDeclaredRawAttributeValue(writer, property.Value, choice.TemporalType);

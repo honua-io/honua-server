@@ -13,6 +13,12 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 internal sealed class RawAttributeSelection
 {
     internal const int MaxDecodedNameLength = 256;
+    private const int MaxUncachedPageSize = 8;
+    private const int MaxCachedNames = 256;
+
+    private readonly record struct CachedAttribute(byte[]? RawName, RawAttributeChoice? Choice);
+
+    private readonly CachedAttribute[] _ordinals = [];
 
     private readonly HashSet<string> _allowedAttributeNames;
     private readonly Dictionary<string, MetadataV2FieldType> _temporalFieldTypes;
@@ -34,9 +40,23 @@ internal sealed class RawAttributeSelection
 
     internal string ObjectIdFieldName { get; }
 
-    internal RawAttributeChoice? Choose(JsonProperty property)
+    internal int PageSize
+    {
+        init => _ordinals = value > MaxUncachedPageSize
+            ? new CachedAttribute[Math.Min(_allowedAttributeNames.Count, MaxCachedNames)]
+            : [];
+    }
+
+    internal RawAttributeChoice? Choose(JsonProperty property, int ordinal)
     {
         var rawName = JsonMarshal.GetRawUtf8PropertyName(property);
+        // Stored rows can omit, reorder or add keys. An ordinal alone never determines visibility.
+        var canCache = (uint)ordinal < (uint)_ordinals.Length;
+        if (canCache && _ordinals[ordinal].RawName is { } nameAtOrdinal && rawName.SequenceEqual(nameAtOrdinal))
+        {
+            return _ordinals[ordinal].Choice;
+        }
+
         if (rawName.Length > _nameBuffer.Length || rawName.Contains((byte)'\\'))
         {
             // Escaped or unusually long names are decoded; the written name is the same.
@@ -49,6 +69,17 @@ internal sealed class RawAttributeSelection
             return new RawAttributeChoice(_temporalFieldTypes.TryGetValue(name, out var type) ? type : null, name);
         }
 
+        var choice = ChooseUnescaped(rawName);
+        if (canCache && _ordinals[ordinal].RawName is null)
+        {
+            _ordinals[ordinal] = new CachedAttribute(rawName.ToArray(), choice);
+        }
+
+        return choice;
+    }
+
+    private RawAttributeChoice? ChooseUnescaped(ReadOnlySpan<byte> rawName)
+    {
         ReadOnlySpan<char> chars = _nameBuffer.AsSpan(0, Encoding.UTF8.GetChars(rawName, _nameBuffer));
         if (IsReserved(chars) || !_allowedLookup.Contains(chars))
         {
