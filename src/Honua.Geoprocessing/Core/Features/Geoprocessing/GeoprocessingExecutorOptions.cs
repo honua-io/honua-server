@@ -17,10 +17,10 @@ internal sealed class GeoprocessingExecutorOptions
     public int MaxLayerExecutionSeconds { get; set; } = 300;
 
     [Range(1, 1_000_000)]
-    public int MaxLayerVertices { get; set; } = 100_000;
+    public int MaxLayerVertices { get; set; } = 500_000;
 
     [Range(1, 1_000_000_000)]
-    public long MaxTopologyWork { get; set; } = 4_000_000;
+    public long MaxTopologyWork { get; set; } = 100_000_000;
 
     // The ceiling stays small so neither the web heap nor the durable job store becomes part of the raster data plane.
     [Range(1024, 64 * 1024, ErrorMessage = "MaxInlineRasterSourceBytes must be between 1 KiB and 64 KiB")]

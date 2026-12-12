@@ -89,7 +89,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
         }
 
         var vertices = buffered.Sum(entry => (long)entry.Geometry.NumPoints);
-        LayerComputationBudget.EnsureTopologyWork(vertices, vertices, Options.CurrentValue.MaxTopologyWork);
+        LayerComputationBudget.EnsureTopologyWork(vertices, Options.CurrentValue.MaxTopologyWork);
 
         var groups = new Dictionary<string, GroupAccumulator>(StringComparer.Ordinal);
         var order = new List<string>();
@@ -194,7 +194,7 @@ internal sealed class LayerBufferAggregateExecutor : LayerSourcedFeatureExecutor
                 continue;
             }
 
-            LayerComputationBudget.EnsureTopologyWork(geometry.NumPoints, geometry.NumPoints, maxTopologyWork);
+            LayerComputationBudget.EnsureTopologyWork(geometry.NumPoints, maxTopologyWork);
             var srid = geometry.SRID > 0 ? geometry.SRID : storageSrid;
 
             byte[] bufferedWkb;

@@ -119,11 +119,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         var request = inspection.Request;
         var requestedFamily = MixedGeometryFamily(request.GeometryType);
-        var family = request.ManagedStore
-            ? null
-            : requestedFamily ?? (IsGenericGeometryColumn(inspection.TableInfo.GeometryType)
-                ? health?.SingleSampledFamily()
-                : null);
+        var family = requestedFamily ?? (!request.ManagedStore && IsGenericGeometryColumn(inspection.TableInfo.GeometryType)
+            ? health?.SingleSampledFamily()
+            : null);
         AddGeometryHealthChecks(health, inspection.Checks, request.AllowEmptyTable);
         await AddInvalidGeometryCheckAsync(inspection, health, cancellationToken).ConfigureAwait(false);
         SelectGeometryFamily(health, inspection.Checks, family);
