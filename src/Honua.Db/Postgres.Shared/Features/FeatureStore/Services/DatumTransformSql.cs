@@ -132,12 +132,14 @@ internal static class DatumTransformSql
             + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
             + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN 180 ELSE LEAST(u.e + {margin}, 180) END, "
             + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
-            + "FROM (SELECT " + string.Join(", ", new[] { "w", "s", "e", "n" }.Select(static ordinate =>
-                $"(xpath('/table/row/{ordinate}/text()', x.doc))[1]::text::float8 AS {ordinate}"))
+            + $"FROM (SELECT {AreaOfUseOrdinate("w")}, {AreaOfUseOrdinate("s")}, {AreaOfUseOrdinate("e")}, {AreaOfUseOrdinate("n")}"
             + $" FROM (SELECT query_to_xml('{lookup}', false, false, '') AS doc "
             + "WHERE to_regproc('postgis_srs') IS NOT NULL) x) u "
             + "WHERE u.w IS NOT NULL";
     }
+
+    private static string AreaOfUseOrdinate(string name)
+        => $"(xpath('/table/row/{name}/text()', x.doc))[1]::text::float8 AS {name}";
 
     // Tile and feature statements rebuild the same transform for every request. Without a catalog
     // selection the text depends only on the operand and both SRIDs, so each is built once. Target
