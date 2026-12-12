@@ -230,13 +230,21 @@ internal static class OgcFeatureIdentifierResolver
                 Limit = 1
             };
             var query = queryProcessor.ToFeatureQuery(unifiedQuery, resource);
-            var result = await featureReader.QueryAsync(sLayerId, query, cancellationToken).ConfigureAwait(false);
-            if (!result.Items.IsDefaultOrEmpty)
+            var pages = featureReader as IPagedFeatureReader;
+            var items = pages is null
+                ? (await featureReader.QueryAsync(sLayerId, query, cancellationToken).ConfigureAwait(false)).Items
+                : (await pages.QueryPageAsync(sLayerId, query, cancellationToken).ConfigureAwait(false)).Items;
+            if (!items.IsDefaultOrEmpty)
             {
-                var feature = result.Items[0];
+                var feature = items[0];
                 if (!requireEditSnapshot)
                 {
-                    return new ResolvedFeature(feature.Id, feature);
+                    return new ResolvedFeature(feature.Id, feature)
+                    {
+                        IsStorageSnapshot = pages?.ReturnsStorageSnapshots(query) == true &&
+                            TryGetAttributeValue(feature.Attributes, idField.Name, out var publicId) &&
+                            string.Equals(FormatPayloadId(publicId), featureId, StringComparison.Ordinal)
+                    };
                 }
                 // Query projections may mask fields without carrying the complete
                 // row token needed by edits. Re-read through the token-aware by-ID

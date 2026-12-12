@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Immutable;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -104,6 +105,40 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("id").GetString().Should().Be("alpha-1");
         document.RootElement.GetProperty("properties").GetProperty("name").GetString().Should().Be("String ID Alpha");
+    }
+
+    [IntegrationTheory]
+    [InlineData(false, "alpha-1", 1)]
+    [InlineData(true, "alpha-1", 0)]
+    [InlineData(true, "other", 1)]
+    [Operation(Operations.GetById)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    public async Task GetItem_WithPagedPublicId_OnlyReusesMatchingStorageSnapshotsForGml(
+        bool returnsSnapshots, string lookupId, int expectedGets)
+    {
+        var reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
+        var attributes = ImmutableDictionary<string, object?>.Empty.Add("id", "alpha-1").Add("name", "String ID Alpha");
+        var snapshot = Feature.Create(1, null, attributes);
+        var lookup = returnsSnapshots
+            ? Feature.Create(1, null, attributes.SetItem("id", lookupId))
+            : Feature.Create(1, null, attributes.Remove("name"));
+        var pages = (IPagedFeatureReader)reader;
+        pages.ReturnsStorageSnapshots(Arg.Any<FeatureQuery>()).Returns(returnsSnapshots);
+        pages.QueryPageAsync(StringIdLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(PagedQueryResult<Feature>.Create([lookup]));
+        reader.GetAsync(StringIdLayerId, 1, Arg.Any<CancellationToken>()).Returns(snapshot);
+        using var factory = CreateFactory(reader);
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync($"/ogc/features/collections/{StringIdLayerId}/items/alpha-1?f=gml");
+
+        response.Be200Ok();
+        var gml = await response.Content.ReadAsStringAsync();
+        gml.Should().Contain("alpha-1").And.Contain("String ID Alpha");
+        await pages.Received(1).QueryPageAsync(StringIdLayerId,
+            Arg.Is<FeatureQuery>(query => query.Limit == 1 && query.SqlFilter != null), Arg.Any<CancellationToken>());
+        await reader.DidNotReceive().QueryAsync(StringIdLayerId, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await reader.Received(expectedGets).GetAsync(StringIdLayerId, 1, Arg.Any<CancellationToken>());
     }
 
     [IntegrationTest]
@@ -535,7 +570,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
         document.RootElement.GetProperty("properties").GetProperty("name").GetString().Should().Be("String ID Batch Created");
     }
 
-    private static WebApplicationFactory<Program> CreateFactory()
+    private static WebApplicationFactory<Program> CreateFactory(IFeatureReader? reader = null)
     {
         return new TestWebApplicationFactory().WithWebHostBuilder(builder =>
         {
@@ -552,7 +587,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
                 services.RemoveAll<IGeometryTopologyValidator>();
                 services.RemoveAll<ISqlFilterTranslator>();
                 services.AddSingleton<TestFeatureStore>();
-                services.AddSingleton<IFeatureReader>(provider => provider.GetRequiredService<TestFeatureStore>());
+                services.AddSingleton<IFeatureReader>(provider => reader ?? provider.GetRequiredService<TestFeatureStore>());
                 services.AddSingleton<IFeatureWriter>(provider => provider.GetRequiredService<TestFeatureStore>());
                 services.AddSingleton<ITileProvider>(provider => provider.GetRequiredService<TestFeatureStore>());
                 services.AddSingleton<IRelationshipStore>(provider => provider.GetRequiredService<TestFeatureStore>());

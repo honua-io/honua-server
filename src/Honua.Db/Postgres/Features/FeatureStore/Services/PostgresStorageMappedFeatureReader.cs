@@ -502,6 +502,18 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         CancellationToken cancellationToken = default)
         => throw new NotSupportedException("H3 queries are not supported for source-backed PostGIS layers yet.");
 
+    // Source GetAsync reads a full page. Managed writes need a separate concurrency snapshot.
+    public bool ReturnsStorageSnapshots(FeatureQuery query)
+        => !HasManagedFeatureMapping && query == new FeatureQuery
+        {
+            Limit = 1,
+            SqlFilter = query.SqlFilter,
+            JsonFields = query.JsonFields,
+            GeometryType = query.GeometryType,
+            SpatialReferenceSrid = query.SpatialReferenceSrid,
+            PublicIdAttributeName = query.PublicIdAttributeName
+        };
+
     public async Task<PagedQueryResult<Feature>> QueryPageAsync(
         int layerId,
         FeatureQuery query,
