@@ -1404,7 +1404,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     }
 
     private const string BogusSpatialRelQuery =
-        "geometry=-180,-90,180,90&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelBogus";
+        "geometry=-180,-90,180,90&geometryType=esriGeometryEnvelope&spatialRel=bogusRelation";
 
     [IntegrationTest]
     [Operation(Operations.Query)]
