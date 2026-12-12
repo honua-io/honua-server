@@ -1,10 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.GeoServices.FeatureServer;
+using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -63,6 +66,38 @@ public sealed class FeatureServerRawPointEncodingTests
             """;
         using var payload = JsonDocument.Parse(Encode(Page(json)));
         payload.RootElement.GetProperty("features")[999].GetProperty("attributes").GetRawText().Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("1969-12-31T23:59:59Z", -1000L)]
+    [InlineData("1970-01-01T00:00:00+00:00", 0L)]
+    [InlineData("1970-01-01T05:30:01+05:30", 1000L)]
+    [InlineData("1969-12-31T16:00:02-08:00", 2000L)]
+    [InlineData("2038-01-19T03:14:08Z", 2147483648000L)]
+    [InlineData("1970-01-01T00:00:01.99999999Z", null)]
+    [InlineData("1970-01-01T00:00:01.9999Z", null)]
+    [InlineData("1970-01-01T00:00:01", null)]
+    [InlineData("1970-01-01T00:00:01.12345", null)]
+    [InlineData("1970-01-01 00:00:01Z", null)]
+    [InlineData("1970-01-01", null)]
+    [InlineData("1970-02-30T00:00:00Z", null)]
+    [InlineData("1970-01-01T00:00:01+15:00", null)]
+    [InlineData(@"1970-01-01T00:00:01\u005A", null)]
+    public void CreateRawGeoServicesPointPayload_TimestampStrings_MatchSharedEpochConversion(
+        string raw, long? wholeSecondEpoch)
+    {
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes($"\"{raw}\""));
+        reader.Read();
+        RawPointAttributeWriter.ReadWholeSecondEpoch(ref reader).Should().Be(wholeSecondEpoch);
+
+        var text = reader.GetString();
+        object? value = GeoServicesFieldConventions.TryParseDateStringToEpochMilliseconds(text, out var epoch) ? epoch : text;
+        var expected = JsonSerializer.Serialize(value, FeatureServerJsonContext.Default.Object);
+        var row = $$"""{"created_at":"{{raw}}","updated_at":"{{raw}}"}""";
+        var page = PagedQueryResult<RawGeoServicesFeature>.Create([RawGeoServicesFeature.Create(1, row, 1.5, 2.5)]);
+        using var payload = JsonDocument.Parse(Encode(page));
+        payload.RootElement.GetProperty("features")[0].GetProperty("attributes").GetRawText()
+            .Should().Be($$"""{"created_at":{{expected}},"updated_at":{{expected}},"objectid":1}""");
     }
 
     [UnitTest]

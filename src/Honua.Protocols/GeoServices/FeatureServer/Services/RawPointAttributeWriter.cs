@@ -136,6 +136,12 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
             return;
         }
 
+        if (ReadWholeSecondEpoch(ref reader) is { } wholeSecondEpoch)
+        {
+            writer.WriteNumberValue(wholeSecondEpoch);
+            return;
+        }
+
         const int MaxStackChars = 64;
         Span<char> buffer = stackalloc char[MaxStackChars];
         ReadOnlySpan<char> text = reader.ValueSpan.Length <= buffer.Length
@@ -149,6 +155,23 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
         {
             writer.WriteStringValue(text);
         }
+    }
+
+    internal static long? ReadWholeSecondEpoch(ref Utf8JsonReader reader)
+    {
+        // The shared parser assumes UTC for missing zones and can round fractional seconds.
+        var raw = reader.ValueSpan;
+        var explicitZone = raw.Length switch
+        {
+            20 => raw[19] == 'Z',
+            25 => raw[19] is (byte)'+' or (byte)'-' && raw[22] == ':',
+            _ => false
+        };
+        return explicitZone && !reader.ValueIsEscaped
+            && raw[10] == 'T' && raw[13] == ':' && raw[16] == ':'
+            && reader.TryGetDateTimeOffset(out var timestamp)
+                ? timestamp.ToUnixTimeMilliseconds()
+                : null;
     }
 
     private void WriteConvertedValue(ref Utf8JsonReader reader, MetadataV2FieldType? temporalType)
