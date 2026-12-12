@@ -32,7 +32,8 @@ internal static partial class SqlServerFeatureQueryBuilder
 
         var projectedAttributes = ResolveProjectedAttributeColumns(query, attributeColumns);
         // DISTINCT applies to attribute tuples. The reader still expects the ID and geometry slots.
-        AppendSelect(sb, query, query.Distinct);
+        sb.Append(query.Distinct ? "SELECT DISTINCT " : "SELECT ");
+        AppendZeroLimit(sb, query);
         sb.Append(query.Distinct ? "0" : mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid], ");
         sb.Append(includeGeometry ? BuildGeometryWkbExpression(mapping) : "CAST(NULL AS varbinary(max))").Append(" AS [__geometry]");
         AppendQuotedAttributeColumns(sb, mapping, projectedAttributes);
@@ -125,7 +126,8 @@ internal static partial class SqlServerFeatureQueryBuilder
         var sb = new StringBuilder();
         var parameters = new List<object>();
 
-        AppendSelect(sb, query, distinct: false);
+        sb.Append("SELECT ");
+        AppendZeroLimit(sb, query);
         sb.Append(mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid]");
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
         sb.Append(" WHERE 1=1");
@@ -451,8 +453,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         // query to silently return zero rows. The MySQL provider throws NotSupportedException for
         // cross-SRID filters. Mirror that contract here so callers receive a clear error instead
         // of an empty result set.
-        if ((filter.Srid is > 0 && mapping.Srid.HasValue && filter.Srid.Value != mapping.Srid.Value)
-            || (filter.Srid is > 0 && !mapping.Srid.HasValue))
+        if (filter.Srid is > 0 && !mapping.MatchesStorageSrid(filter.Srid.Value))
         {
             var layerSridDescription = mapping.Srid.HasValue
                 ? mapping.Srid.Value.ToString(CultureInfo.InvariantCulture)
@@ -463,11 +464,7 @@ internal static partial class SqlServerFeatureQueryBuilder
                 $"Pre-project the filter geometry to the layer's SRID before submitting the request.");
         }
 
-        // SQL Server's geometry/geography static parsers require an explicit SRID. Use the
-        // filter's SRID when supplied; otherwise inherit the layer SRID for safe comparison.
-        // If neither is available the expression resolves to SRID 0, which causes SQL Server
-        // spatial predicates to return NULL (not false) for all rows -> silent zero-row result.
-        // Throw rather than silently returning nothing, mirroring the MySQL/cross-SRID contract.
+        // SQL Server requires the exact stored SRID even for equivalent Web Mercator aliases.
         if (filter.Srid is not > 0 && !mapping.Srid.HasValue)
         {
             throw new NotSupportedException(
@@ -491,9 +488,8 @@ internal static partial class SqlServerFeatureQueryBuilder
             : $"geometry::STGeomFromWKB({wkbParam}, {sridLiteral})";
     }
 
-    private static void AppendSelect(StringBuilder sb, FeatureQuery query, bool distinct)
+    private static void AppendZeroLimit(StringBuilder sb, FeatureQuery query)
     {
-        sb.Append(distinct ? "SELECT DISTINCT " : "SELECT ");
         // FETCH NEXT requires a positive row count. TOP (0) also works without an offset.
         if (query.Limit == 0)
         {

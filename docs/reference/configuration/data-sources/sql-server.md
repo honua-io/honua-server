@@ -123,8 +123,10 @@ a published name to a physical column. This works for the primary key, geometry
 and scalar attributes. For example, `objectid` can map to `Record ID` and `status`
 can map to `Inspection Status`. The provider quotes each physical name as one
 identifier of up to 128 characters and escapes each `]` as `]]`.
-Use published field names for filters, ordering, and edits. The provider returns
-those names on reads, including locked reads during edits.
+Each published field must map to a distinct physical column. The provider compares
+column names case-insensitively. Use published field names for filters, ordering,
+and edits. The provider returns those names on reads, including locked reads
+during edits.
 
 Use one table per layer with a column per scalar attribute. The provider rejects
 shared-table mappings with `layerDiscriminatorColumn` and JSON attribute mappings
@@ -167,6 +169,8 @@ An empty spatial value is distinct from SQL `NULL`.
 The provider passes plain WKB and an SRID to `geometry::STGeomFromWKB` or
 `geography::STGeomFromWKB`. Filters without an SRID inherit the storage SRID.
 A conflicting explicit SRID or positive SRID embedded in EWKB is rejected.
+Equivalent Web Mercator identifiers such as 102100 and 3857 are accepted.
+The provider uses the exact storage SRID for SQL predicates and writes.
 Filter conversion preserves Z and M values using ISO WKB type codes. Edits
 and returned feature geometries use two-dimensional WKB.
 

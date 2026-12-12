@@ -95,4 +95,20 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
         Assert.Equal("Alpha", page.Items[0].Attributes["name"]);
         Assert.Equal("Charlie", page.Items[0].Attributes["label"]);
     }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task QueryAsync_DuplicatePhysicalAttribute_RejectsBindingBeforeOpeningConnection()
+    {
+        var binding = CreateBinding(_provider);
+        var resource = binding.Resource with
+        {
+            SchemaFields = [.. binding.Resource.SchemaFields,
+                new MetadataV2Field { Name = "label", SourceColumn = "NAME", Type = MetadataV2FieldType.String }]
+        };
+        var reader = _provider.CreateReaderForBinding(binding with { Resource = resource });
+
+        await Assert.ThrowsAsync<ArgumentException>(() => reader.QueryAsync(LayerId,
+            new FeatureQuery { OrderBy = [OrderByClause.Asc("name"), OrderByClause.Asc("label")] }));
+        Assert.Equal(0, _reads.Opens);
+    }
 }

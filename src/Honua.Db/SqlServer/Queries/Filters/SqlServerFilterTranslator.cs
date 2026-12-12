@@ -134,7 +134,8 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
             return TranslateProperty(property, context);
         }
         var srid = mapping?.Srid ?? context.Wkid;
-        if (operand is not GeometryLiteral geometry || (geometry.Srid != 0 && geometry.Srid != srid))
+        if (operand is not GeometryLiteral geometry ||
+            (geometry.Srid != 0 && !SqlServerLayerMapping.AreEquivalentSrids(geometry.Srid, srid)))
         {
             throw new NotSupportedException("SQL Server spatial filters require a geometry in the layer's coordinate reference system.");
         }

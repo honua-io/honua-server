@@ -305,7 +305,10 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
     private static Feature Row(long id, string name)
         => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", name));
 
-    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')", string? nameColumn = null, int? storageSrid = null)
+    private sealed record LayerSrids(int Storage, int? Advertised = null);
+
+    private IFeatureWriter FilteredWriter(
+        string expression = "name IN ('Alpha','Charlie')", string? nameColumn = null, LayerSrids? srids = null)
     {
         var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
         var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
@@ -318,7 +321,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
         };
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
-        var binding = CreateBinding(provider, nameColumn, storageSrid);
+        var binding = CreateBinding(provider, nameColumn, srids);
         var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } };
         return Assert.IsAssignableFrom<IFeatureWriter>(provider.CreateWriterForBinding(binding with { Connection = connection, Resource = resource }));
     }
@@ -330,12 +333,16 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
         await command.ExecuteNonQueryAsync();
     }
 
-    private FeatureProviderBinding CreateBinding(SqlServerFeatureStore provider, string? nameColumn = null, int? storageSrid = null)
+    private FeatureProviderBinding CreateBinding(
+        SqlServerFeatureStore provider, string? nameColumn = null, LayerSrids? srids = null)
     {
+        var advertised = srids?.Advertised is int srid
+            ? new MetadataV2SpatialReference { Srid = srid }
+            : MetadataV2SpatialReference.Wgs84;
         var service = new MetadataV2Service
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "svc-test", Name = "Test" },
-            SpatialReference = MetadataV2SpatialReference.Wgs84
+            SpatialReference = advertised
         };
         var resource = new MetadataV2Object
         {
@@ -362,8 +369,8 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
             ],
             Spatial = new MetadataV2ObjectSpatial
             {
-                SpatialReference = MetadataV2SpatialReference.Wgs84,
-                StorageCrs = storageSrid is null ? null : new MetadataV2SpatialReference { Srid = storageSrid },
+                SpatialReference = advertised,
+                StorageCrs = srids is null ? null : new MetadataV2SpatialReference { Srid = srids.Storage },
                 GeometryType = MetadataV2GeometryType.Point,
                 PrimaryGeometryField = "shape"
             }

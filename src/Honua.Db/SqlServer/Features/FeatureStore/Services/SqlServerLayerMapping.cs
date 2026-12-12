@@ -96,30 +96,40 @@ internal sealed record SqlServerLayerMapping
                 ? geometry.Name : storage.GeometryColumn
         };
         var mapping = FromStorage(layerId, logical, resource.ReadSrid()) with { SourceColumns = columns };
-        var keyColumn = mapping.QuotedPrimaryKeyColumn;
-        var geometryColumn = mapping.QuotedGeometryColumn;
+        mapping.ValidateSourceColumns(resource);
+        return mapping;
+    }
+
+    private void ValidateSourceColumns(MetadataV2Object resource)
+    {
+        // SQL Server rejects duplicate targets in edits and ORDER BY clauses.
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { QuotedPrimaryKeyColumn };
+        if (QuotedGeometryColumn is { } geometryColumn && !targets.Add(geometryColumn))
+        {
+            throw new ArgumentException("The primary key and geometry require distinct source columns.", nameof(resource));
+        }
+
         foreach (var field in resource.SchemaFields)
         {
-            if (field.Name.Equals(mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase) ||
+            if (field.Name.Equals(PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase) ||
                 field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
             {
                 continue;
             }
 
-            var quoted = mapping.QuoteColumn(field.Name);
-            if (quoted.Equals(keyColumn, StringComparison.OrdinalIgnoreCase) ||
-                quoted.Equals(geometryColumn, StringComparison.OrdinalIgnoreCase))
+            if (!targets.Add(QuoteColumn(field.Name)))
             {
-                throw new ArgumentException($"Field '{field.Name}' maps to a reserved key or geometry column.", nameof(resource));
+                throw new ArgumentException($"Field '{field.Name}' maps to a column already used by another field.", nameof(resource));
             }
         }
-
-        return mapping;
     }
 
     public bool MatchesStorageSrid(int srid)
-        => Srid is int storageSrid && SpatialReferenceExtensions.NormalizeWebMercatorSrid(storageSrid)
-            == SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid);
+        => Srid is int storageSrid && AreEquivalentSrids(storageSrid, srid);
+
+    public static bool AreEquivalentSrids(int left, int right)
+        => SpatialReferenceExtensions.NormalizeWebMercatorSrid(left)
+            == SpatialReferenceExtensions.NormalizeWebMercatorSrid(right);
 
     public static SqlServerLayerMapping FromStorage(int layerId, LayerStorageMapping storage)
     {

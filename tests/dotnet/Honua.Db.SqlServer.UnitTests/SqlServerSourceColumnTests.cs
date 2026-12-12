@@ -42,9 +42,10 @@ public class SqlServerSourceColumnTests
     [Theory]
     [InlineData("Actual Id")]
     [InlineData("SHAPE")]
+    [InlineData("LaBel")]
     [InlineData(" ")]
     [InlineData("bad\0name")]
-    public void FromBinding_ReservedOrInvalidSourceColumn_RejectsMapping(string source)
+    public void FromBinding_ReservedDuplicateOrInvalidSourceColumn_RejectsMapping(string source)
         => Assert.Throws<ArgumentException>(() => Map(source));
 
     private static SqlServerLayerMapping Map(string source) => SqlServerLayerMapping.FromBinding(
@@ -57,7 +58,8 @@ public class SqlServerSourceColumnTests
             SchemaFields =
             [
                 new MetadataV2Field { Name = "objectid", SourceColumn = "Actual Id", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },
-                new MetadataV2Field { Name = "name", SourceColumn = source, Type = MetadataV2FieldType.String }
+                new MetadataV2Field { Name = "name", SourceColumn = source, Type = MetadataV2FieldType.String },
+                new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String }
             ]
         });
 }

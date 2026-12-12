@@ -871,6 +871,23 @@ public class SqlServerFeatureQueryBuilderTests
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(3857, 102100)]
+    [InlineData(102100, 3857)]
+    public void BuildSelectQuery_WebMercatorFilterAlias_UsesExactStoredSrid(int storageSrid, int filterSrid)
+    {
+        var mapping = BuildMapping(srid: storageSrid);
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create([0x01], SpatialRelationship.Intersects, srid: filterSrid)
+        };
+
+        var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
+
+        Assert.Contains(FormattableString.Invariant($"STGeomFromWKB(@p0, {storageSrid})"), result.Sql, StringComparison.Ordinal);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
     public void BuildSelectQuery_OutputSridMatchingLayer_Succeeds()
     {

@@ -43,9 +43,9 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
         await Execute(connection, $"UPDATE [dbo].[{_tableName}] SET [shape].STSrid = 3857");
-        var reader = _provider.CreateReaderForBinding(CreateBinding(_provider, storageSrid: 3857));
+        var reader = _provider.CreateReaderForBinding(CreateBinding(_provider, srids: new(3857)));
         await Execute(connection, $"ALTER TABLE [dbo].[{_tableName}] ADD [Actual Name] nvarchar(100) NULL");
-        var aliased = _provider.CreateReaderForBinding(CreateBinding(_provider, "Actual Name", storageSrid: 3857));
+        var aliased = _provider.CreateReaderForBinding(CreateBinding(_provider, "Actual Name", srids: new(3857)));
         await Assert.ThrowsAsync<NotSupportedException>(() => aliased.GetAsync(LayerId, 2));
 
         await Assert.ThrowsAsync<NotSupportedException>(() => reader.GetAsync(LayerId, 2));
@@ -70,7 +70,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
     public async Task ApplyEditsAsync_DifferentAdvertisedSrid_DoesNotRelabelGeometry()
     {
-        var writer = FilteredWriter(storageSrid: 3857);
+        var writer = FilteredWriter(srids: new(3857));
         var point = new WKBWriter().Write(new WKTReader().Read("POINT (10 20)"));
         var edit = Row(4, "Alpha") with { Geometry = point };
         var batch = FeatureEditBatch.Create(creates: [edit, Row(5, "Charlie")]);
