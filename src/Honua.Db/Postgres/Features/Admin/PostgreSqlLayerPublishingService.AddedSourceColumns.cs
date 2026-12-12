@@ -12,12 +12,12 @@ namespace Honua.Db.Postgres.Features.Admin;
 // A column that an append adds to a published table is a compatible change, so the layers published
 // from the table gain it as a field. Only columns the append marked are added: columns left out when a
 // layer was published, or added to the table outside an append, stay out until a refresh names them.
-// The marks are cleared once the layers have the fields.
+// The marks are cleared once the layers have the fields; a column keeps the comment that followed its mark.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private sealed record AddedField(int LayerId, string FieldName, MetadataV2FieldType Type);
+    private sealed record AddedField(int LayerId, string FieldName, MetadataV2FieldType Type, string? SourceTitle);
 
-    private sealed record MarkedColumn(string Schema, string Table, string Column);
+    private sealed record MarkedColumn(string Schema, string Table, string Column, string? KeptComment);
 
     private sealed record MarkedColumns(List<AddedField> Unpublished, List<MarkedColumn> Marks);
 
@@ -76,7 +76,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var added = selection.Columns
-            .Select(column => new AddedField(layer.LayerId, column.Name, PublishFieldTypePolicy.MapPostgresType(column.DataType)))
+            .Select(column => new AddedField(
+                layer.LayerId, column.Name, PublishFieldTypePolicy.MapPostgresType(column.DataType), column.SourceName))
             .ToList();
         await CommitAddedFieldsAsync(transaction, new AddedFields(refresh, added), cancellationToken).ConfigureAwait(false);
     }
@@ -153,30 +154,45 @@ internal sealed partial class PostgreSqlLayerPublishingService
             SELECT layer.layer_id, layer.table_schema, layer.table_name, source.column_name::text, source.data_type::text,
                    EXISTS (
                        SELECT 1 FROM {LayerFieldsTable} field
-                       WHERE field.layer_id = layer.layer_id AND lower(field.field_name) = lower(source.column_name))
+                       WHERE field.layer_id = layer.layer_id AND lower(field.field_name) = lower(source.column_name)),
+                   nullif(substr(marked.comment, length(@marker || @markSeparator) + 1), '')
             FROM {LayersTable} layer
             INNER JOIN information_schema.columns source
                 ON source.table_schema = layer.table_schema
                AND source.table_name = layer.table_name
+            CROSS JOIN LATERAL (
+                SELECT col_description(format('%I.%I', layer.table_schema, layer.table_name)::regclass, source.ordinal_position::int)
+                    AS comment) marked
             WHERE layer.layer_id = ANY(@layerIds)
-              AND col_description(format('%I.%I', layer.table_schema, layer.table_name)::regclass, source.ordinal_position::int) = @marker
+              AND (marked.comment = @marker OR starts_with(marked.comment, @marker || @markSeparator))
             ORDER BY layer.layer_id, source.ordinal_position;
             """, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@layerIds", layerIds.ToArray());
         command.Parameters.AddWithValue("@marker", ImportAddedColumns.Marker);
+        command.Parameters.AddWithValue("@markSeparator", ImportAddedColumns.MarkSeparator);
         var marked = new MarkedColumns([], []);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            marked.Marks.Add(new MarkedColumn(reader.GetString(1), reader.GetString(2), reader.GetString(3)));
+            var keptComment = reader.IsDBNull(6) ? null : reader.GetString(6);
+            marked.Marks.Add(new MarkedColumn(reader.GetString(1), reader.GetString(2), reader.GetString(3), keptComment));
             if (!reader.GetBoolean(5))
             {
-                marked.Unpublished.Add(new AddedField(reader.GetInt32(0), reader.GetString(3), PublishFieldTypePolicy.MapPostgresType(reader.GetString(4))));
+                marked.Unpublished.Add(new AddedField(
+                    reader.GetInt32(0),
+                    reader.GetString(3),
+                    PublishFieldTypePolicy.MapPostgresType(reader.GetString(4)),
+                    SourceTitleIn(keptComment)));
             }
         }
 
         return marked;
     }
+
+    private static string? SourceTitleIn(string? comment)
+        => comment is not null && comment.StartsWith(ImportSourceNames.CommentPrefix, StringComparison.Ordinal)
+            ? comment[ImportSourceNames.CommentPrefix.Length..]
+            : null;
 
     private async Task InsertAddedFieldAsync(NpgsqlTransaction transaction, AddedField field, CancellationToken cancellationToken)
     {
@@ -201,10 +217,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
         foreach (var mark in marks.Distinct())
         {
             await using var clear = new NpgsqlCommand(
-                $"COMMENT ON COLUMN {SqlIdentifier.QuoteIdentifier(mark.Schema)}.{SqlIdentifier.QuoteIdentifier(mark.Table)}.{SqlIdentifier.QuoteIdentifier(mark.Column)} IS NULL",
+                "SELECT format('COMMENT ON COLUMN %I.%I.%I IS %L', @schema, @table, @column, @keptComment)",
                 transaction.Connection,
                 transaction);
-            await clear.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            clear.Parameters.AddWithValue("@schema", mark.Schema);
+            clear.Parameters.AddWithValue("@table", mark.Table);
+            clear.Parameters.AddWithValue("@column", mark.Column);
+            clear.Parameters.Add(new NpgsqlParameter<string?>("@keptComment", mark.KeptComment));
+            var statement = (string)(await clear.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
+            await using var restore = new NpgsqlCommand(statement, transaction.Connection, transaction);
+            await restore.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -214,7 +236,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .Where(field => field.LayerId == layerId
                 && !fields.Any(existing => string.Equals(existing.Name, field.FieldName, StringComparison.OrdinalIgnoreCase)))
             .Select(static field => MapLayerFieldToMetadataV2(
-                new LayerFieldInsert(field.FieldName, field.Type, MaxLength: null, Nullable: true, Description: null),
+                new LayerFieldInsert(field.FieldName, field.Type, MaxLength: null, Nullable: true, Description: null)
+                {
+                    SourceTitle = field.SourceTitle,
+                },
                 primaryKeyColumn: string.Empty,
                 geometryColumn: null))];
 }
