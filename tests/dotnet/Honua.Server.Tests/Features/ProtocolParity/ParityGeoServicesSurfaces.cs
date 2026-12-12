@@ -26,7 +26,7 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
 
         return format == "geojson"
             ? ParityHttp.ReadJson(response, root => ParityGeoJson.Collection(layer.Layer, root))
-            : ParityHttp.ReadJson(response, root => EsriFeatures(layer.Layer, root));
+            : ParityHttp.ReadJson(response, root => GeoServicesJsonFeatures(layer.Layer, root));
     }
 
     private static string Parameters(PublishedParityLayer layer, ParityQuery query) => query switch
@@ -61,7 +61,7 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
         }
     }
 
-    private static CanonicalFeature[] EsriFeatures(ParityLayer layer, JsonElement root)
+    private static CanonicalFeature[] GeoServicesJsonFeatures(ParityLayer layer, JsonElement root)
     {
         var srid = root.TryGetProperty("spatialReference", out var reference) ? SpatialReferenceCode(reference) : ParityNormalizer.Wgs84;
         var idField = root.TryGetProperty("objectIdFieldName", out var name) ? name.GetString()! : ParityLayer.IdField;
@@ -72,7 +72,7 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
                 attributes.TryGetProperty(idField, out var id) ? ParityNormalizer.ParseFeatureId(id) ?? -1 : -1,
                 ParityNormalizer.Attributes(layer, field =>
                     attributes.TryGetProperty(field.Name, out var value) ? (true, ParityNormalizer.FromJson(field, value)) : (false, null)),
-                feature.TryGetProperty("geometry", out var geometry) ? EsriVertices(geometry, srid) : []);
+                feature.TryGetProperty("geometry", out var geometry) ? GeoServicesJsonVertices(geometry, srid) : []);
         }).ToArray();
     }
 
@@ -81,7 +81,7 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
             : reference.TryGetProperty("wkid", out var wkid) && wkid.TryGetInt32(out var code) ? code
             : ParityNormalizer.Wgs84;
 
-    private static ParityVertex[] EsriVertices(JsonElement geometry, int srid)
+    private static ParityVertex[] GeoServicesJsonVertices(JsonElement geometry, int srid)
     {
         if (geometry.TryGetProperty("x", out var x))
         {
