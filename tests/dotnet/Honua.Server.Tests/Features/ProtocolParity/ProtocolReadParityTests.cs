@@ -45,18 +45,12 @@ public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : ICl
 
     public static TheoryData<string, string, ParityQuery> HttpZCases => Rows(ParityKnownMismatches.HttpReadersDropZ);
 
-    public static TheoryData<string, string, ParityQuery> McpZCases => Rows(ParityKnownMismatches.McpDropsZ);
-
-    public static TheoryData<string, string, ParityQuery> StacNullPropertyCases => Rows(ParityKnownMismatches.StacOmitsNullProperties);
-
     [IntegrationTheory]
     [MemberData(nameof(ActiveCases))]
     [MemberData(nameof(ProjectedWorldBboxCases), Skip = "honua-io/honua-server#10942: a world bbox on a projected-CRS layer matches nothing")]
     [MemberData(nameof(WfsProjectedCrsCases), Skip = "honua-io/honua-server#10946: WFS GeoJSON in a projected default CRS has no crs member")]
     [MemberData(nameof(StacMalformedLimitCases), Skip = "honua-io/honua-server#10972: STAC answers a malformed limit with an empty 400")]
     [MemberData(nameof(HttpZCases), Skip = "honua-io/honua-server#10945: OGC API Features, WFS, OData, STAC and CSV drop Z")]
-    [MemberData(nameof(McpZCases), Skip = "honua-io/honua-server#10990: MCP honua_query_features drops Z")]
-    [MemberData(nameof(StacNullPropertyCases), Skip = "honua-io/honua-server#10991: STAC items omit null-valued properties")]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]

@@ -20,8 +20,6 @@ public static class ParityKnownMismatches
     public const int WfsGeoJsonOmitsProjectedCrs = 10946;
     public const int StacMalformedLimitHasEmptyBody = 10972;
     public const int HttpReadersDropZ = 10945;
-    public const int McpDropsZ = 10990;
-    public const int StacOmitsNullProperties = 10991;
 
     private static readonly string[] SurfacesFilteringByBbox =
         ["ogc-features-json", "ogc-features-csv", "wfs-geojson", "wfs-csv", "odata", "stac", "gsr-query-json", "gsr-query-geojson", "grpc", "mcp"];
@@ -41,12 +39,6 @@ public static class ParityKnownMismatches
             parityCase.Surface == "stac" && parityCase.Query == ParityQuery.InvalidLimit),
         new(HttpReadersDropZ, static parityCase =>
             SurfacesDroppingZ.Contains(parityCase.Surface) && parityCase.OnElevatedLayer && parityCase.ReturnsFeatures),
-        new(McpDropsZ, static parityCase =>
-            parityCase.Surface == "mcp" && parityCase.OnElevatedLayer && parityCase.ReturnsFeatures),
-        // Feature 2 of the attribute layer is the row whose optional fields are all null.
-        new(StacOmitsNullProperties, static parityCase =>
-            parityCase.Surface == "stac" && parityCase.Layer == ParityLayers.AttributeVariety.Key
-            && parityCase.ReturnsFeatures && parityCase.Query.ExpectedIds(ParityLayers.AttributeVariety).Contains(ParityLayer.SingleFeatureId)),
     ];
 
     public static int? IssueFor(ParityCase parityCase)
