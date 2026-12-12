@@ -43,7 +43,7 @@ public sealed partial class WfsFallbackGeometryTransactionTests
         command.Parameters.AddWithValue("id", id);
         ((long)(await command.ExecuteScalarAsync())!).Should().Be(0);
 
-        var changes = await _fixture.ReadCommittedFeatureChangesAsync(0, id, since);
+        var changes = await _fixture.ReadCommittedFeatureChangesAsync(new EditedFeatureWindow(0, id, since));
         changes.Select(change => change.Operation).Should().Equal("create", "update", "delete");
         changes.Should().OnlyContain(change => !string.IsNullOrWhiteSpace(change.RequestId));
     }

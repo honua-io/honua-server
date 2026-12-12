@@ -60,7 +60,7 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
         rejected.StatusCode.Should().Be(HttpStatusCode.PreconditionFailed);
 
         await AssertCurrentVersionAsync(itemPath, winner.Headers.ETag!, winningBody);
-        var change = (await _fixture.ReadCommittedFeatureChangesAsync(0, id, since)).Should().ContainSingle().Subject;
+        var change = (await _fixture.ReadCommittedFeatureChangesAsync(new EditedFeatureWindow(0, id, since))).Should().ContainSingle().Subject;
         change.Operation.Should().Be("update");
     }
 
@@ -89,8 +89,8 @@ public sealed class OgcFeaturesFieldClientConcurrencyTests : IAsyncLifetime
         using var missing = await _fixture.Client.GetAsync(path);
         missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
 
-        var changes = await _fixture.ReadCommittedFeatureChangesAsync(
-            0, Convert.ToInt64(feature.Id, System.Globalization.CultureInfo.InvariantCulture), since);
+        var changes = await _fixture.ReadCommittedFeatureChangesAsync(new EditedFeatureWindow(
+            0, Convert.ToInt64(feature.Id, System.Globalization.CultureInfo.InvariantCulture), since));
         changes.Select(change => change.Operation).Should().Equal("create", "update", "delete");
         changes.Should().OnlyContain(change => !string.IsNullOrWhiteSpace(change.RequestId));
     }

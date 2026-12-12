@@ -20,15 +20,9 @@ public static class WebAppFixtureExtensions
         });
     }
 
-    /// <summary>
-    /// The feature changes a PostgreSQL install committed for one feature at or after
-    /// <paramref name="since"/>, in commit order: the outbox rows the dispatcher publishes.
-    /// </summary>
     public static async Task<IReadOnlyList<CommittedFeatureChange>> ReadCommittedFeatureChangesAsync(
         this WebAppFixture fixture,
-        int layerId,
-        long objectId,
-        DateTimeOffset since)
+        EditedFeatureWindow window)
     {
         ArgumentNullException.ThrowIfNull(fixture);
 
@@ -40,9 +34,9 @@ public static class WebAppFixtureExtensions
             WHERE layer_id = @layerId AND object_id = @objectId AND created_at >= @since
             ORDER BY created_at, outbox_id
             """;
-        command.Parameters.AddWithValue("layerId", layerId);
-        command.Parameters.AddWithValue("objectId", objectId);
-        command.Parameters.AddWithValue("since", since);
+        command.Parameters.AddWithValue("layerId", window.LayerId);
+        command.Parameters.AddWithValue("objectId", window.ObjectId);
+        command.Parameters.AddWithValue("since", window.Since);
         var changes = new List<CommittedFeatureChange>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
@@ -152,3 +146,5 @@ public static class WebAppFixtureExtensions
 }
 
 public sealed record CommittedFeatureChange(string Operation, string RequestId);
+
+public sealed record EditedFeatureWindow(int LayerId, long ObjectId, DateTimeOffset Since);
