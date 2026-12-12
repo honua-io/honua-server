@@ -44,6 +44,12 @@ from urllib.parse import urlsplit
 # SHA before dispatch and the harness re-validates as defense-in-depth.
 _GIT_SHA_RE = re.compile(r"\A[0-9a-f]{40}\Z")
 
+_SHA256_DIGEST_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
+_SAFE_ARTIFACT_NAME_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+SOURCE_MODE_GIT = "git"
+SOURCE_MODE_BAKED = "baked"
+SUPPORTED_SOURCE_MODES = frozenset({SOURCE_MODE_GIT, SOURCE_MODE_BAKED})
+
 _DEFAULT_OUTPUT_MAX_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB
 
 # The highest serving<->worker job-contract version this harness can run (ADR-0060
@@ -76,6 +82,9 @@ class JobSpec:
     job_token: str
     contract_version: int = 1
     redemption_code: str | None = None
+    source_mode: str = SOURCE_MODE_GIT
+    weights_artifact: str | None = None
+    weights_sha256: str | None = None
 
     @property
     def entrypoint_module(self) -> str:
@@ -221,38 +230,63 @@ def load_job_spec(env: Mapping[str, str] | None = None) -> JobSpec:
             return env.get(f"CUSTOMCODE_{key.upper()}")
 
     runtime = field("runtime") or "python"
+    source_mode = (field("source_mode") or SOURCE_MODE_GIT).strip().lower()
+    if source_mode not in SUPPORTED_SOURCE_MODES:
+        raise JobSpecError(
+            f"source_mode must be one of {sorted(SUPPORTED_SOURCE_MODES)}, got {source_mode!r}."
+        )
     repo_url = field("repo_url")
     git_ref = field("git_ref")
     entrypoint = field("entrypoint")
     deps_manifest = field("deps_manifest") or None
     output_prefix = field("output_prefix")
 
-    # Auth spine is ALWAYS env-only — never sourced from the spec file.
+    # Auth spine & weights pin are ALWAYS env-only — never sourced from the spec file.
     base_url = env.get("HONUA_BASE_URL")
     job_token = env.get("HONUA_JOB_TOKEN")
     redemption_code = env.get("HONUA_JOB_REDEMPTION_CODE")
+    weights_artifact = (env.get("HONUA_MODEL_WEIGHTS_ARTIFACT") or "").strip() or None
+    weights_sha256 = (env.get("HONUA_MODEL_WEIGHTS_SHA256") or "").strip() or None
 
     # Serving<->worker job-contract gate (ADR-0060 #3b), env-only like the auth spine.
     contract_version = _coerce_contract_version(env.get(CONTRACT_VERSION_ENV))
 
-    _require(repo_url, "repo_url / CUSTOMCODE_REPO_URL")
-    _require(git_ref, "git_ref / CUSTOMCODE_GIT_REF")
+    if source_mode == SOURCE_MODE_GIT:
+        _require(repo_url, "repo_url / CUSTOMCODE_REPO_URL")
+        _require(git_ref, "git_ref / CUSTOMCODE_GIT_REF")
+        if not is_valid_git_sha(git_ref):
+            raise JobSpecError(
+                f"git_ref must be a 40-character hex commit SHA (got {git_ref!r}). "
+                "Branches, tags, and abbreviated SHAs are rejected."
+            )
+        if not str(repo_url).startswith(("https://", "git@", "ssh://", "http://")):
+            raise JobSpecError("repo_url has an unsupported scheme.")
+        if _embeds_credentials(str(repo_url)):
+            # The URL is logged and echoed in git errors, so credentials must never travel in it.
+            raise JobSpecError("repo_url must not embed credentials.")
+    else:
+        # Baked pack mode: immutable code is already baked into HONUA_BAKED_PACK_ROOT.
+        repo_url = str(repo_url or "")
+        git_ref = str(git_ref or "")
+        if git_ref and not is_valid_git_sha(git_ref):
+            raise JobSpecError(
+                f"git_ref must be a 40-character hex commit SHA when supplied (got {git_ref!r})."
+            )
+
     _require(output_prefix, "output_prefix / CUSTOMCODE_OUTPUT_PREFIX")
     _require(base_url, "HONUA_BASE_URL")
     _require(job_token or redemption_code, "HONUA_JOB_REDEMPTION_CODE (or HONUA_JOB_TOKEN for local runs)")
 
-    if not is_valid_git_sha(git_ref):
-        raise JobSpecError(
-            f"git_ref must be a 40-character hex commit SHA (got {git_ref!r}). "
-            "Branches, tags, and abbreviated SHAs are rejected."
-        )
     validate_entrypoint(entrypoint)
 
-    if not str(repo_url).startswith(("https://", "git@", "ssh://", "http://")):
-        raise JobSpecError("repo_url has an unsupported scheme.")
-    if _embeds_credentials(str(repo_url)):
-        # The URL is logged and echoed in git errors, so credentials must never travel in it.
-        raise JobSpecError("repo_url must not embed credentials.")
+    if weights_artifact is not None:
+        if not _SAFE_ARTIFACT_NAME_RE.fullmatch(weights_artifact) or weights_artifact in {".", ".."}:
+            raise JobSpecError(f"HONUA_MODEL_WEIGHTS_ARTIFACT is malformed: {weights_artifact!r}.")
+        if not weights_sha256 or not _SHA256_DIGEST_RE.fullmatch(weights_sha256):
+            raise JobSpecError(
+                "HONUA_MODEL_WEIGHTS_SHA256 must be 'sha256:<64 lowercase hex>' when weights are configured."
+            )
+
     if not str(output_prefix).startswith("s3://"):
         raise JobSpecError(f"output_prefix must be an s3:// URI, got {output_prefix!r}.")
 
@@ -270,6 +304,9 @@ def load_job_spec(env: Mapping[str, str] | None = None) -> JobSpec:
         job_token=str(job_token or ""),
         contract_version=contract_version,
         redemption_code=str(redemption_code) if redemption_code else None,
+        source_mode=source_mode,
+        weights_artifact=weights_artifact,
+        weights_sha256=weights_sha256,
     )
 
 

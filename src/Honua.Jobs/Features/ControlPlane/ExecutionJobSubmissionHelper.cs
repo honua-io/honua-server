@@ -110,6 +110,11 @@ internal static partial class ExecutionJobSubmissionHelper
         };
         if (!await jobStore.TrySetAsync(provisioning, cancellationToken: cancellationToken).ConfigureAwait(false))
         {
+            if (backend is IBatchComputeSubmissionPreparer discardedPreparer)
+            {
+                await discardedPreparer.OnPreparationDiscardedAsync(job, prepared, CancellationToken.None).ConfigureAwait(false);
+            }
+
             var current = await jobStore.GetAsync(job.OperationId, cancellationToken).ConfigureAwait(false);
             if (current != null)
             {

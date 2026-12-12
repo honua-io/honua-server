@@ -11,5 +11,6 @@ public static partial class EndpointRegistry
         new("PUT", "/api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}"),
         new("GET", "/api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}"),
         new("POST", "/api/geoprocessing/jobs/{jobId}/attempts/{attempt}/capability"),
+        new("GET", "/api/geoprocessing/jobs/{jobId}/attempts/{attempt}/weights/{artifactId}"),
     ];
 }

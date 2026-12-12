@@ -91,6 +91,8 @@ public static class FeatureCatalog
 
     public const string AiGroundingKey = "ai.grounding";
 
+    public const string GpuGeoprocessingKey = "gp.gpu-packs";
+
     public const string PluginSdkKey = "plugin.sdk";
 
     public const string BatchGeocodingKey = "geocoding.batch";
@@ -315,6 +317,8 @@ public static class FeatureCatalog
             HonuaEdition.Pro, "Apply executable specs and submit MCP plan execution jobs from agentic tooling."),
         new(AiGroundingKey, "Spec Grounding Mutations", Categories.Ai,
             HonuaEdition.Pro, "Ground natural-language turns into validated spec mutation plans."),
+        new(GpuGeoprocessingKey, "Managed GPU Geoprocessing Packs", Categories.Analytics,
+            HonuaEdition.Pro, "Run release-pinned Earth Observation and GeoAI GPU packs (such as NVIDIA GeoNeMo) across MCP, OGC API Processes, and GeoServices GPServer on scale-to-zero GPU compute."),
 
         // Scene — Enterprise (CityGML/BIM ingest + Building Scene Layer publishing)
         new(SceneBimIngestKey, "CityGML/BIM Scene Ingest", Categories.Scene,

@@ -1562,6 +1562,21 @@
       "capability": "process.geoprocessing"
     },
     {
+      "id": "get-api-geoprocessing-jobs-jobid-attempts-attempt-weights-artifactid",
+      "route": "/api/geoprocessing/jobs/{jobId}/attempts/{attempt}/weights/{artifactId}",
+      "method": "GET",
+      "family": "Geoprocessing Output Artifacts",
+      "protocol": "http-route-family",
+      "code_location": "src/Honua.Server/EndpointRegistry.Geoprocessing.cs",
+      "proving_tests": [
+        "Honua.Server.Tests.Features.Geoprocessing.CustomCodeArtifactEndpointsTests.DownloadWeights_RequiresBoundAttemptCredentialAndStreamsPinnedObject"
+      ],
+      "security_tests": [],
+      "proof_ledger_surface": "geoprocessing-output-artifacts",
+      "maturity": "preview",
+      "capability": "process.geoprocessing"
+    },
+    {
       "id": "get-api-geoprocessing-jobs-jobid-custom-artifacts-name",
       "route": "/api/geoprocessing/jobs/{jobId}/custom-artifacts/{name}",
       "method": "GET",
@@ -5826,7 +5841,8 @@
         "Honua.Server.Tests.Features.Export.ExportLayerIdentityTests.Export_ServiceIndexDiffersFromStorage_QueuesResolvedStorage",
         "Honua.Server.Tests.Features.Export.ExportLayerIdentityTests.Export_ServiceIndexDiffersFromStorage_StreamsResolvedStorage",
         "Honua.Server.Tests.Features.Export.ExportNonAsciiLayerNameTests.Export_NonAsciiLayerName_Returns200WithRfc5987ContentDisposition",
-        "Honua.Server.Tests.Features.Infrastructure.Resilience.DatabaseOutageRecoveryIntegrationTests.DatabaseOutage_WhenContainerStopsAndRestarts_ReturnsRetryable503ThenRecovers"
+        "Honua.Server.Tests.Features.Infrastructure.Resilience.DatabaseOutageRecoveryIntegrationTests.DatabaseOutage_WhenContainerStopsAndRestarts_ReturnsRetryable503ThenRecovers",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows"
       ],
       "security_tests": [],
       "proof_ledger_surface": "control-plane-admin",
@@ -9449,6 +9465,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.DeactivatedConnection_PublicProtocolsAnswerServiceUnavailable",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.OData.ODataAuthorizationTests.GetFeatures_WithoutApiKey_RefusesAndDisclosesNoRecords",
         "Honua.Server.Tests.Features.Protocols.OData.ODataBboxShorthandTests.Apply_ConfiguredInputBudget_RejectsOverflowAndAcceptsExactLimit",
         "Honua.Server.Tests.Features.Protocols.OData.ODataBboxShorthandTests.Bbox_NextLink_StaysInsideWindow",
@@ -9484,6 +9501,7 @@
       "protocol": "http-route-family",
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.OData.ODataEndpointTests.LayerFeature_WithObjectId_ReturnsFeature"
       ],
       "security_tests": [],
@@ -9903,6 +9921,7 @@
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMask_RefusesOgcItemsWithForbidden",
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.StoryCollection_AfterReset_ReturnsSeededOgcFeatures",
         "Honua.Server.Tests.Features.Infrastructure.PostgresCachedPlanAutoHealEndpointTests.QueryOgcFeatures_AfterAlterTableOnBackingTable_AutoHealsAndReturnsHttp200",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.FolderServiceRoutingTests.NativeFeatures_FolderMove_PreservesCollectionIdsAndData",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAdmissionErrorTests.FeatureRead_WhenAdmissionUnavailable_Preserves503AndRetryAfter",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAdmissionErrorTests.StreamingItems_EmptyOrSingleRow_PreservesRowsAndDisposesSource",
@@ -10047,6 +10066,7 @@
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishManagedCopy_FromUploadedData_WritesAndReadsTheSameRows",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.ReplaceFeature_OnEditableCopyWithCustomPrimaryKey_AcceptsTheReadBackFeature",
         "Honua.Server.Tests.Features.API.EndpointCoverageTests.OgcApi_GetFeature_ShouldReturnSingleFeature",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesAdmissionErrorTests.FeatureRead_WhenAdmissionUnavailable_Preserves503AndRetryAfter",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesClientDiscoveryTests.Wgs84Collection_AdvertisesLongitudeFirstStorage_AndHonorsExplicitAxisOrder",
         "Honua.Server.Tests.Features.Protocols.Ogc.Api.Features.OgcFeaturesCsvHeaderTests.Csv_WithIdProperty_PreservesIdentifierAndProperty",
@@ -14050,6 +14070,7 @@
         "Honua.Server.Tests.Features.CloudDemo.CloudDemoEndpointsTests.Reset_WithValidToken_SeedsFeatureServerContractAliases",
         "Honua.Server.Tests.Features.Geoprocessing.Execution.VectorProcessParityIntegrationTests.CommittedPostgisSink_ResultPackagePublishesAndQueriesAuthoredRows",
         "Honua.Server.Tests.Features.Infrastructure.Resilience.DatabaseOutageRecoveryIntegrationTests.DatabaseOutage_WhenContainerStopsAndRestarts_ReturnsRetryable503ThenRecovers",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.GeoServices.BigIntegerFieldContractTests.Get_BigIntegerField_UsesEsriTypeAndPreservesValues",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.GeoservicesSoapCatalogDiscoveryTests.RestCatalog_AdminAndRoleOperationHandoffsAgreeWithCatalogVisibility",
         "Honua.Server.Tests.Features.Protocols.GeoServices.ClientCompatErrorHandlingTests.FeatureServer_MalformedWhereClause_ReturnsErrorEnvelope",
@@ -18443,6 +18464,7 @@
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_CreatesDiscoverableStacCollection",
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishWithTemporalColumn_DrivesTimeFilteringConsistentlyAcrossProtocols",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItems_EachItemHasRequiredStacFields",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItems_EncodesBboxInPaginationLinks",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItems_EncodesDatetimeInPaginationLinks",
@@ -18478,6 +18500,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Admin.LayerPublishingIntegrationTests.PublishLayer_CreatesDiscoverableStacCollection",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItem_ById_ReturnsStacItem",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItem_ByNumericLookingStacId_ReturnsStacItemBeforeObjectIdFallback",
         "Honua.Server.Tests.Features.Protocols.Stac.StacItemsTests.GetItem_ByStacId_PrefersCanonicalStacIdBeyondIdCollisions",
@@ -19018,6 +19041,7 @@
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMaskOnOneLayer_ARequestNamingThatLayerIsForbidden",
         "Honua.Server.Tests.Features.Admin.FieldMaskPolicyEndpointsTests.StoredObjectIdMaskOnOneLayer_ListingsOmitThatLayerAndKeepTheRest",
         "Honua.Server.Tests.Features.Capabilities.DeploymentCapabilityProfileIntegrationTests.ConfiguredProfile_ReportsAndEnforcesExactHttpSurface",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.GeoServices.Catalog.FolderProtocolEndpointTests.PublicEndpoint_FolderPublication_ResolvesAtBothMounts",
         "Honua.Server.Tests.Features.Protocols.MetadataCrosswalkProtocolAgreementTests.OgcCapabilities_DescribeTheLayerFromTheCrosswalk",
         "Honua.Server.Tests.Features.Protocols.MetadataCrosswalkProtocolAgreementTests.ServiceDescriptions_InheritGovernanceThroughTheCrosswalk",
@@ -25701,6 +25725,7 @@
         "Honua.Server.Tests.Features.OperationsToolset.PublishInspectionMcpIntegrationTests.InspectionTool_AdminRuns_AndReaderIsRefused",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.AgentProposal_ImportsOnlyAfterHumanApproval_AndNonAdminIsRefused",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.Preview_ForbiddenSchemas_ReturnsFailedEnvelopeWithoutPreviewBinding",
+        "Honua.Server.Tests.Features.ProtocolParity.ProtocolReadParityTests.Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpAuthenticationGuidanceTests.ResourcesRead_AnonymousKnownOrUnknownUri_ReturnsSameCredentialGuidance",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpAuthenticationGuidanceTests.ToolsCall_AnonymousKnownOrUnknownTool_ReturnsSameCredentialGuidance",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpAuthenticationGuidanceTests.ToolsList_AnonymousFullExport_ReturnsPermissionDenied",

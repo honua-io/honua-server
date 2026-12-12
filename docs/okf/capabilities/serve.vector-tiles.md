@@ -1,7 +1,7 @@
 ---
 type: capability
 title: "Vector Tiles (MVT/TileJSON/PMTiles)"
-description: "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."
+description: "Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives."
 resource: "honua://capability/serve.vector-tiles"
 tags: [capability, serve, community]
 ---
@@ -9,7 +9,7 @@ tags: [capability, serve, community]
 
 # Vector Tiles (MVT/TileJSON/PMTiles)
 
-Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives.
+Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives.
 
 | | |
 | --- | --- |
@@ -19,7 +19,7 @@ Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives.
 | Status | ga |
 | Surface maturity | 11 implemented |
 | Registry entries | 11 |
-| Proving tests | 147 |
+| Proving tests | 152 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
