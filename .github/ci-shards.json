@@ -75,6 +75,14 @@
     "max_shard_minutes": 10,
     "max_total_minutes": 45
   },
+  "_always_on_run_all_comment": "Test classes whose owning shards join every capped run_all selection in PR Gate (scripts/ci/compute-affected-shards.py resolve_run_all_pins). These tests cross every protocol, so no changed-file signal ranks their shards and the cap drops them; a TestKit change that broke the write round-trips merged with 9 of 188 shards run. Each name resolves through the coverage guard's filter evaluator to the shards that actually run it, so a shard split or rename moves the pin with it; a name that no shard runs fails the selector. Pinned shards run on top of the cap and outside pr_time_budget.",
+  "always_on_run_all": [
+    "FeatureServerWriteRoundTripTests",
+    "OgcFeaturesWriteRoundTripTests",
+    "Wfs20WriteRoundTripTests",
+    "GrpcWriteRoundTripTests",
+    "ProtocolReadParityTests"
+  ],
   "_pr_heavy_placement_comment": "PR Gate places an affected shard on the honua-heavy pool only when the slower pool cannot set its producer lane's wall clock (scripts/ci/shard_time_budget.py place_heavy). `heavy_slowdown` is the median heavy/hosted job-duration ratio of the same shard: 1.83 over 27 shards that ran on both pools in 75 green PR Gate runs (21-22 November 2026). A shard goes heavy, shortest first and at most half its lane (the former even-index share), only while dispatch_rank * heavy_slowdown stays within that lane's longest shard; the longest shard always stays hosted. Re-measure when the heavy pool's instance type changes.",
   "pr_heavy_placement": {
     "heavy_slowdown": 1.83

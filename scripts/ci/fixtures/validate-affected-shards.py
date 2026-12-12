@@ -244,6 +244,45 @@ def check_temporal_source_survives_the_cap(config: dict[str, Any]) -> None:
     raise FixtureError("temporal cap probe accepted copied catch-all source ownership")
 
 
+def check_run_all_pins_survive_the_cap(config: dict[str, Any]) -> None:
+    """The cross-protocol round-trip and parity owners run on every capped run_all, on top of the cap."""
+    pins = selector.resolve_run_all_pins(REPO_ROOT, config)
+    if not pins:
+        raise FixtureError(f"{selector.RUN_ALL_PINS_KEY} resolved to no shard")
+    probe = ["tests/dotnet/Honua.TestKit/Helpers/EditableLayerRoundTrip.cs"]
+    descriptor = router(config, probe)
+    if not descriptor.get("run_all"):
+        raise FixtureError("the round-trip helper no longer escalates to run_all; pick a live infrastructure_paths file")
+    hits = selector.count_test_class_hits(REPO_ROOT, config, probe)
+    unpinned = selector.select(config, probe, selector.SelectionInputs(descriptor, None, 1, hits))
+    if set(pins) <= set(unpinned["shards"]):
+        raise FixtureError("the pin probe keeps every pinned shard without pins; it proves nothing")
+    for cap in (1, selector.DEFAULT_CAP):
+        result = selector.select(config, probe, selector.SelectionInputs(descriptor, None, cap, hits, (), tuple(pins)))
+        if len(result["shards"]) != cap + len(pins) or not set(pins) <= set(result["shards"]):
+            raise FixtureError(f"cap={cap} selected {result['shards']}; pins {pins} must run on top of the cap")
+        if set(pins) & set(result["dropped"]):
+            raise FixtureError("a pinned shard was reported as dropped")
+    uncapped = selector.select(config, probe, selector.SelectionInputs(
+        descriptor, None, len(config["shards"]), hits, (), tuple(pins)))
+    starved = {"max_shard_minutes": 0.1, "max_total_minutes": 0.1}
+    if set(selector.apply_time_budget(uncapped, 1, starved)["shards"]) != set(pins):
+        raise FixtureError("the time budget deferred or displaced a pinned shard")
+    if not set(pins) <= set(run_selector(probe, cap=1)["shards"]):
+        raise FixtureError("the selector CLI does not pass the pins into a run_all selection")
+    owner = next(shard["name"] for shard in config["shards"] if shard["name"] not in pins and not shard.get("advisory"))
+    targeted = {"run_all": False, "reason": "targeted", "shards": [owner]}
+    if set(pins) & set(selector.select(config, probe, selector.SelectionInputs(
+            targeted, None, 1, hits, (), tuple(pins)))["shards"]):
+        raise FixtureError("pins joined a targeted answer; they belong to run_all only")
+    renamed = {**config, selector.RUN_ALL_PINS_KEY: ["RenamedAwayWriteRoundTripTests"]}
+    try:
+        selector.resolve_run_all_pins(REPO_ROOT, renamed)
+    except selector.SelectionError:
+        return
+    raise FixtureError("a pinned class that no shard runs resolved silently")
+
+
 def check_cap_is_enforced(config: dict[str, Any]) -> None:
     """A run_all router answer must never fan out past the cap."""
     probe = ["tests/dotnet/Honua.TestKit/AffectedShardsFixtureProbe.cs"]
@@ -968,6 +1007,7 @@ def main() -> int:
     covered = check_feature_namespace_selects_its_shard(config)
     check_cap_is_enforced(config)
     check_temporal_source_survives_the_cap(config)
+    check_run_all_pins_survive_the_cap(config)
     check_explicit_source_priority(config)
     check_largest_impact_first(config)
     owned = check_changed_test_file_selects_its_running_shard(config)
