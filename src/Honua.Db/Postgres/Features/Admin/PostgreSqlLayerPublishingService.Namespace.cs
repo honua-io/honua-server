@@ -20,9 +20,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         PublicationScope scope,
         bool requireExistingScopedService = false)
     {
-        var existing = graph.Services.Where(service =>
-            string.Equals(service.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(service.Metadata.Id, serviceName, StringComparison.Ordinal)).ToArray();
+        var existing = graph.Services.Where(service => LayerPublicationScope.NamesService(service, serviceName)).ToArray();
 
         // An existing SQL service without persisted metadata is a legacy shared service;
         // it cannot be adopted by a tenant merely by supplying a new namespace.

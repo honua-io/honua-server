@@ -12,7 +12,7 @@ internal static class GeoServicesGeometryParser
 {
     private static readonly char[] _coordinateSeparators = { ',', ' ' };
 
-    // The Esri geometryType enum (esriGeometryType). An unknown value must be rejected
+    // The GSR geometryType enum (esriGeometryType). An unknown value must be rejected
     // rather than silently coerced to an envelope based on coordinate count.
     private static readonly FrozenSet<string> _knownGeometryTypes = new[]
     {
@@ -32,7 +32,7 @@ internal static class GeoServicesGeometryParser
         geometry = null;
         error = null;
 
-        // Validate geometryType against the Esri esriGeometryType enum up-front. An unknown
+        // Validate geometryType against the GSR esriGeometryType enum up-front. An unknown
         // value (e.g. esriGeometryBogus) must produce a 400 instead of being silently coerced
         // to an envelope by coordinate count.
         if (!string.IsNullOrWhiteSpace(geometryType) &&

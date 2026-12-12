@@ -29,7 +29,7 @@ using CanonicalOperationExecutor = Honua.Core.Features.Operations.Abstractions.I
 
 namespace Honua.Server.Features.Admin;
 
-internal static class ProposalEndpoints
+internal static partial class ProposalEndpoints
 {
     public static void MapProposalEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -143,8 +143,14 @@ internal static class ProposalEndpoints
 
         var names = ProposalActorNames.For(context);
         var summaries = new List<ProposalSummaryResponse>();
-        foreach (var proposal in filtered)
+        foreach (var listed in filtered)
         {
+            var proposal = await SettleListedAsync(listed, context).ConfigureAwait(false);
+            if (proposal.Status != listed.Status)
+            {
+                continue;
+            }
+
             summaries.Add(await names.NameAsync(ToSummary(proposal), proposal).ConfigureAwait(false));
         }
 
@@ -170,6 +176,7 @@ internal static class ProposalEndpoints
             || (proposal.Evidence is not null
                 && !string.Equals(proposal.Evidence.TenantId, tenantContext?.TenantId, StringComparison.Ordinal)))
             return Results.NotFound();
+        proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
         var execution = instanceStore is not null && proposal.Audit.OperationInstanceId is { Length: > 0 } instanceId
             ? await instanceStore.GetAsync(instanceId, context.RequestAborted).ConfigureAwait(false)
             : null;
@@ -206,6 +213,11 @@ internal static class ProposalEndpoints
         if (proposal is null) return Results.NotFound();
         var transportDenial = await DenyNonHumanApprovalAsync(proposal, actor!, context).ConfigureAwait(false);
         if (transportDenial is not null) return transportDenial;
+        var settled = await SettleAsync(proposal, context).ConfigureAwait(false);
+        if (settled.Status != proposal.Status)
+        {
+            return Results.Problem(detail: settled.ResolutionReason, statusCode: StatusCodes.Status409Conflict);
+        }
 
         var operationId = proposal.OperationId ?? LegacyOperationIds.For(proposal.Kind);
         if (operationExecutors is null || !operationExecutors.Any(executor =>
@@ -321,6 +333,7 @@ internal static class ProposalEndpoints
                 return Results.NotFound();
             }
 
+            proposal = await SettleAsync(proposal, context).ConfigureAwait(false);
             var review = await authority.OpenReviewAsync(proposal, context).ConfigureAwait(false);
             var pinState = await ServicePublishProposalFreshness.ReadPinStateAsync(proposal, context.RequestServices, context.RequestAborted)
                 .ConfigureAwait(false);
@@ -477,6 +490,31 @@ internal static class ProposalEndpoints
         UpdatedAt = proposal.UpdatedAt,
     };
 
+    // One proposal whose target cannot be read must not take the whole approval queue down with it.
+    private static async Task<OperationProposal> SettleListedAsync(OperationProposal proposal, HttpContext context)
+    {
+        try
+        {
+            return await SettleAsync(proposal, context).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogSettlementFailed(
+                context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ProposalEndpoints)),
+                proposal.ProposalId,
+                ex);
+            return proposal;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not check whether proposal {ProposalId} is still approvable")]
+    private static partial void LogSettlementFailed(ILogger logger, string proposalId, Exception exception);
+
+    private static Task<OperationProposal> SettleAsync(OperationProposal proposal, HttpContext context)
+        => context.RequestServices.GetService<IOperationProposalSettlement>() is { } settlement
+            ? settlement.SettleAsync(proposal, context.RequestAborted)
+            : Task.FromResult(proposal);
+
     private static bool RequiresFreshProposal(OperationProposal proposal) =>
         proposal.Status is OperationProposalStatus.Planned or OperationProposalStatus.AwaitingApproval
         && proposal.Initiation is not { Version: OperationInitiationEvidence.CurrentVersion };
@@ -516,7 +554,7 @@ internal static class ProposalEndpoints
             ResolvedAt = proposal.ResolvedAt,
         };
 
-    // A publish pinned to a catalog revision that has since moved can only succeed as a fresh proposal.
+    // A publish whose pinned service or folder has since changed can only succeed as a fresh proposal.
     private static bool CatalogMoved(
         OperationProposal proposal, OperationProposalExecutionView? execution, ServicePublishPinState pinState)
         => pinState == ServicePublishPinState.Stale || ServicePublishProposalFreshness.FailedOnStalePin(

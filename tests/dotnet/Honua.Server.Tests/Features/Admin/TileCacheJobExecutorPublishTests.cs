@@ -137,7 +137,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
             var payload = PMTilesDirectory.Decompress(
                 archiveBytes[start..(start + (int)tile.Length)], header.TileCompression);
             MvtTileDecoder.TryDecode(payload, out var decoded).Should().BeTrue(
-                $"the archived tile {tile.TileId} must be a decodable Mapbox Vector Tile");
+                $"the archived tile {tile.TileId} must be a decodable MVT vector tile");
             decoded!.Layers.Should().NotBeEmpty();
             decoded.FeatureCount.Should().BeGreaterThan(0);
         }
@@ -809,7 +809,7 @@ public sealed partial class TileCacheJobExecutorPublishTests
                     Arg.Any<Honua.Core.Features.Tiles.GridGeometry?>(),
                     Arg.Any<CancellationToken>())
                 // This stub returned `[0x01, 0x02, 0x03, 0x04]`, which is not a
-                // Mapbox Vector Tile, so every "published PMTiles archive" this suite validated held
+                // MVT vector tile, so every "published PMTiles archive" this suite validated held
                 // four arbitrary bytes per tile. Push a real, decodable tile instead — it costs one
                 // call and lets the archive assertions read back what a client would actually get.
                 .Returns(MvtTileBuilder.Canonical());

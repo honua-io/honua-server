@@ -1,4 +1,4 @@
-/** Real Honua MVT geometry and independent canvas assertions for each style slice. */
+/** Real Honuan MVT geometry and independent canvas assertions for each style slice. */
 import { test, expect } from '@playwright/test';
 import MVT from 'ol/format/MVT.js';
 import { assertFixtureGeometry, FIXTURE_TILE } from './fixture-geometry-oracle.js';

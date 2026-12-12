@@ -18,11 +18,11 @@ internal static class MapServerPublicationResolver
 
         // Rank every candidate publication for the service so that a resource exposed
         // through several protocol adapters under the same service-local numeric ID
-        // (automatic publishing emits, for example, an Esri feature layer plus a STAC
-        // collection) resolves to a single deterministic winner: an explicit Esri map
-        // publication first, then a valid Esri feature publication, then any remaining
+        // (automatic publishing emits, for example, a GSR feature layer plus a STAC
+        // collection) resolves to a single deterministic winner: an explicit GSR map
+        // publication first, then a valid GSR feature publication, then any remaining
         // adapter. We deliberately do NOT drop a layer whose only publication is
-        // non-Esri: the MapServer render/tile path (ResolveTileLayerDescriptors)
+        // non-GSR: the MapServer render/tile path (ResolveTileLayerDescriptors)
         // enumerates this same publication set unfiltered, so the legend, metadata,
         // find, identify and KML surfaces must describe every layer the service
         // actually renders — otherwise a service whose tiles draw returns an empty

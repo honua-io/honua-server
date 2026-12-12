@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Claims;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp.Models;
+using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Guardrails.Domain;
@@ -191,6 +192,48 @@ public sealed class McpOpsObservabilityReaderTests
         result.GetProperty("sourceErrors").GetProperty("log").GetString().Should().Be("log source unavailable");
         var item = result.GetProperty("items").EnumerateArray().Should().ContainSingle().Subject;
         item.GetProperty("kind").GetString().Should().Be("release");
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task GetOpsFindings_OpenEpisode_ReportsWhenTheFindingWasFirstSeen()
+    {
+        var firstSeen = DateTimeOffset.Parse("2026-12-08T09:00:00Z", CultureInfo.InvariantCulture);
+        var evaluatedAt = DateTimeOffset.Parse("2026-12-11T06:13:15Z", CultureInfo.InvariantCulture);
+        var findings = Substitute.For<IOpsFindingsEvidenceSource>();
+        findings.EvaluateWithEvidenceAsync(Arg.Any<CancellationToken>()).Returns(new OpsFindingsEvaluation
+        {
+            EvaluatedAt = evaluatedAt,
+            Findings =
+            [
+                new OpsFinding
+                {
+                    Id = "ops-alert-subscription-unconfirmed-1",
+                    Rule = "ops-alert-subscription-unconfirmed",
+                    Severity = OpsFindingSeverity.Critical,
+                    Title = "No operations email: alerts are going nowhere",
+                    Explanation = "Subscribe an operations email address.",
+                    DetectedAt = evaluatedAt,
+                    Subject = new OpsFindingSubject { WorkloadId = "ops-alert-topic" },
+                    EvidenceRefs = ["ops-alert-subscription-unconfirmed"],
+                },
+            ],
+            Posture = EvidencePostureFactory.Build(evaluatedAt),
+        });
+        var episodes = Substitute.For<IOpsFindingEpisodeReader>();
+        episodes.ReadOpenFindingEpisodesAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<CancellationToken>())
+            .Returns(new Dictionary<string, OpsFindingEpisode>
+            {
+                ["ops-alert-subscription-unconfirmed-1"] = new(firstSeen, null, null),
+            });
+        var collection = new ServiceCollection();
+        collection.AddSingleton(episodes);
+        using var services = collection.BuildServiceProvider();
+        var reader = CreateReader(services: services, findings: findings);
+
+        var result = await reader.GetOpsFindingsAsync(CreatePrincipal(), new McpOpsFindingsArgument(), CancellationToken.None);
+
+        result.GetProperty("findings")[0].GetProperty("detectedAt").GetDateTimeOffset().Should().Be(firstSeen);
     }
 
     private static McpOpsObservabilityReader CreateReader(

@@ -419,14 +419,14 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
             url += $"&view={Uri.EscapeDataString(_configuration.View)}";
         }
 
-        // Esri reverseGeocode `distance` maps to the Azure reverse `radius` (meters):
+        // GSR reverseGeocode `distance` maps to the Azure reverse `radius` (meters):
         // both bound the search to a circle around the query point.
         if (request.DistanceMeters is > 0 and var radius)
         {
             url += $"&radius={radius.ToString("F0", CultureInfo.InvariantCulture)}";
         }
 
-        // Esri reverseGeocode `featureTypes` maps to the Azure reverse `entityType`
+        // GSR reverseGeocode `featureTypes` maps to the Azure reverse `entityType`
         // filter, which restricts the geography level of the returned match.
         if (request.FeatureTypes is { Length: > 0 } featureTypes)
         {
@@ -452,7 +452,7 @@ internal sealed class AzureMapsGeocodeProvider : BaseGeocodeProvider
             _ => GeocodeErrorCodes.ServiceUnavailable
         };
 
-    // Maps Esri feature-type tokens to the Azure Maps reverse `entityType` values.
+    // Maps GSR feature-type tokens to the Azure Maps reverse `entityType` values.
     // Tokens Azure does not model are passed through unchanged so callers using
     // native Azure entity types continue to work.
     private static string MapFeatureTypeToEntityType(string featureType)

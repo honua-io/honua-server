@@ -1,11 +1,17 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.ControlPlane.Domain;
+
 namespace Honua.Geoprocessing.CustomCode;
 
 public static class CustomCodeJobContract
 {
     public const string RuntimeProfile = "custom-code";
+
+    public static bool UsesBrokeredLane(string? runtimeProfile)
+        => string.Equals(runtimeProfile, RuntimeProfile, StringComparison.Ordinal)
+            || string.Equals(runtimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal);
 
     // A server must not submit a job to a worker whose contract version is below this one.
     public const int ContractVersion = 1;
@@ -50,6 +56,24 @@ public static class CustomCodeJobContract
     public const string BaseUrlEnvName = "HONUA_BASE_URL";
 
     public const string JobTokenEnvName = "HONUA_JOB_TOKEN";
+
+    // --- release-pinned GPU pack extensions (server-owned; never caller-supplied) ---
+
+    public const string SourceModeParam = "customcode.source_mode";
+
+    public const string SourceModeEnvName = "CUSTOMCODE_SOURCE_MODE";
+
+    public const string WeightsArtifactParam = "honua.release.weights_artifact";
+
+    public const string WeightsSha256Param = "honua.release.weights_sha256";
+
+    public const string WeightsObjectKeyParam = "honua.release.weights_object_key";
+
+    public const string WeightsArtifactEnvName = "HONUA_MODEL_WEIGHTS_ARTIFACT";
+
+    public const string WeightsSha256EnvName = "HONUA_MODEL_WEIGHTS_SHA256";
+
+    public const string AllowedStacHostsEnvName = "HONUA_ALLOWED_STAC_HOSTS";
 
     // --- projected CUSTOMCODE_* container env var names (the harness reads these) --
     //

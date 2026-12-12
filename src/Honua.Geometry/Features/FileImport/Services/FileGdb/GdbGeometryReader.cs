@@ -501,9 +501,9 @@ internal sealed class GdbGeometryReader
             return _factory.CreatePolygon(rings[0]);
         }
 
-        // Esri convention: clockwise rings are exterior shells, counter-clockwise
+        // GSR convention: clockwise rings are exterior shells, counter-clockwise
         // are holes. Classify each ring and group holes with their preceding shell.
-        // NTS IsCCW uses the signed-area test; Esri CW = !IsCCW = shell.
+        // NTS IsCCW uses the signed-area test; GSR CW = !IsCCW = shell.
         var polygons = new List<Polygon>();
         LinearRing? currentShell = null;
         var currentHoles = new List<LinearRing>();

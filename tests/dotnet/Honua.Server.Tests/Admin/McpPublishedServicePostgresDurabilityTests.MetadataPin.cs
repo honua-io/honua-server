@@ -5,16 +5,21 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Admin.Domain;
+using Honua.Core.Features.ControlPlane.Abstractions;
+using Honua.Core.Features.ControlPlane.Domain;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Server.Tests.Admin;
 
 public sealed partial class McpPublishedServicePostgresDurabilityTests
 {
-    // An agent's publication proposal is pinned to the metadata base it saw. When that base changes
-    // before a person approves, the approved queued publication is refused and creates no layer.
+    // An agent's publication proposal is pinned to the service it publishes into. When that service's
+    // access changes before a person approves, the system rejects the proposal for re-proposal and no
+    // layer is created.
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp")]
@@ -31,10 +36,12 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests
             $"/api/v1/admin/services/{_serviceName}/access-policy", new { allowAnonymous = false });
         change.IsSuccessStatusCode.Should().BeTrue(await change.Content.ReadAsStringAsync());
 
-        var approved = await HumanApprovedOperation.ApproveAndReadHandleAsync(_fixture, proposalId, "Submitted");
-        var jobId = approved.GetProperty("jobId").GetString();
-        jobId.Should().NotBeNullOrWhiteSpace(approved.GetRawText());
-        (await AwaitJobFailureAsync(jobId!)).Should().Contain("metadata", "the worker refuses the stale base");
+        using var human = await EmulatedHumanApprovalSession.CreateClientAsync(_fixture.Services, () => _fixture.CreateClient());
+        using var review = await human.GetAsync($"/api/v1/admin/proposals/{proposalId}/approval-review");
+        review.StatusCode.Should().Be(HttpStatusCode.Conflict, await review.Content.ReadAsStringAsync());
+        var proposal = await _fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
+        proposal!.Status.Should().Be(OperationProposalStatus.Rejected);
+        proposal.ResolutionReason.Should().Be(LayerPublicationBaseChanged.ProposalReason);
         (await PublishedLayerCountAsync(_secondTable)).Should().Be(0);
     }
 
@@ -69,28 +76,6 @@ public sealed partial class McpPublishedServicePostgresDurabilityTests
         var proposal = document.RootElement.GetProperty("result").GetProperty("structuredContent");
         proposal.GetProperty("status").GetString().Should().Be("RequiresApproval", body);
         return proposal.GetProperty("proposalId").GetString()!;
-    }
-
-    private async Task<string> AwaitJobFailureAsync(string jobId)
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        while (!deadline.IsCancellationRequested)
-        {
-            using var response = await _client.GetAsync(
-                $"/api/v1/admin/connections/{_connectionId:D}/layers/jobs/{jobId}", deadline.Token);
-            var body = await response.Content.ReadAsStringAsync(deadline.Token);
-            using var document = JsonDocument.Parse(body);
-            var status = document.RootElement.GetProperty("data").GetProperty("status").GetString();
-            status.Should().NotBe("Completed", body);
-            if (status is "Failed")
-            {
-                return body;
-            }
-
-            await Task.Delay(TimeSpan.FromMilliseconds(250), deadline.Token);
-        }
-
-        throw new TimeoutException($"Layer publish job {jobId} did not finish within 90 seconds.");
     }
 
     private async Task<long> PublishedLayerCountAsync(string table)

@@ -55,17 +55,17 @@ internal static partial class FeatureServerEndpoints
         // strict allowlist that rejects them returns 400 and makes the desktop client report
         // the layer as "does not exist or is not supported" (MakeFeatureLayer /
         // Add Data fails). Accept and ignore them, mirroring the layer-query
-        // treatment of unsupported-but-harmless ArcGIS client parameters.
+        // treatment of unsupported-but-harmless GSR client parameters.
         private static readonly string[] GeoServicesMetadataClientParameters =
         [
             "returnFieldGroups",
             "returnPbfFeatureEncodings",
-            // The ArcGIS Maps SDK for .NET appends returnAdvancedSymbols to the
+            // The GSR client SDKs appends returnAdvancedSymbols to the
             // layer/service metadata GET during ServiceFeatureTable.LoadAsync.
             // Rejecting it here makes LoadAsync return 400, which blocks the entire
             // .NET FeatureServer client.
             "returnAdvancedSymbols",
-            // ArcGIS portal-token auth passes the token as a query parameter.
+            // GSR portal-token auth passes the token as a query parameter.
             // Auth middleware consumes it; accept-and-ignore on metadata endpoints
             // so token-bearing metadata requests are not rejected with 400.
             "token"
@@ -178,12 +178,12 @@ internal static partial class FeatureServerEndpoints
         public static readonly FrozenSet<string> Relationships =
             new[] { "f", "token" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-        // Esri's queryTopFeatures accepts the standard FeatureServer layer-query
-        // parameter family on top of its own "topFilter". The ArcGIS API for Python
+        // the GSR queryTopFeatures accepts the standard FeatureServer layer-query
+        // parameter family on top of its own "topFilter". The GSR API for Python
         // query_top_features() always appends returnIdsOnly (and the other common
         // query flags), so a hand-rolled allowlist that omitted them returned 400
         // ("Unknown query parameter: returnIdsOnly") and made the operation unusable
-        // from real Esri clients. Derive the set from the shared layer-query
+        // from real GSR clients. Derive the set from the shared layer-query
         // allowlist so the two operations stay in lockstep, then add "topFilter".
         public static readonly FrozenSet<string> QueryTopFeatures =
             GeoServicesRequestValueHelpers.LayerQueryAllowedParameters
@@ -262,7 +262,7 @@ internal static partial class FeatureServerEndpoints
         public static readonly FrozenSet<string> JsonOnly =
             new[] { "json", "pjson" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-        // queryTopFeatures supports pbf (mirroring ArcGIS), unlike queryRelatedRecords
+        // queryTopFeatures supports pbf (mirroring GSR), unlike queryRelatedRecords
         // which stays json/pjson-only.
         public static readonly FrozenSet<string> TopFeatures =
             new[] { "json", "pjson", "pbf" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
@@ -295,7 +295,7 @@ internal static partial class FeatureServerEndpoints
             SupportsQueryWithDistance = supportsAdvancedQueries && hasGeometry,
             SupportsSqlExpression = false,
             // queryTopFeatures is served unconditionally by HandleQueryTopFeatures;
-            // advertise it whenever the layer supports advanced queries so Esri
+            // advertise it whenever the layer supports advanced queries so GSR
             // clients (arcgis query_top_features) discover the operation.
             SupportsTopFeaturesQuery = supportsAdvancedQueries,
             SupportsBatchEditing = supportsAdvancedQueries,

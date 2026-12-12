@@ -79,7 +79,7 @@ public sealed class MigrationAcceptanceScanStageTests
     {
         var report = await BuildReportAsync();
 
-        // The ArcGIS MapServer-MixedRenderers fixture exercises an explicitly unsupported renderer
+        // The GSR MapServer-MixedRenderers fixture exercises an explicitly unsupported renderer
         // (heatmap) — the scan stage must surface it in the rollup so manifest/apply stages can
         // refuse to silently auto-migrate destructive or unsupported source items.
         report.Summary.UnsupportedCount.Should().BeGreaterThan(0,
@@ -103,7 +103,7 @@ public sealed class MigrationAcceptanceScanStageTests
     {
         var report = await BuildReportAsync();
 
-        // The ArcGIS GeoServices request body sets a token query string when supplied. Even when
+        // The GSR GeoServices request body sets a token query string when supplied. Even when
         // the secure fixture path is exercised, the artifact must never echo the credential back.
         var json = JsonSerializer.Serialize(report, ArtifactJsonOptions);
 

@@ -17,7 +17,6 @@ using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
@@ -67,7 +66,7 @@ internal sealed class ImageServerCatalogQueryHandler
                 return StandardErrorHelpers.CreateNotFound(context, "Layer not found.");
             }
 
-            var limits = context.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value;
+            var limits = EffectiveLimits.For(context.RequestServices);
             var parseLimits = new CatalogQueryParseLimits(
                 GeoServicesGeometryConverter.ResolveConfiguredCurveVertexBudget(context.RequestServices),
                 limits?.MaxPageSize is > 0 ? limits.MaxPageSize : MaxRecordCount,

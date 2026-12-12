@@ -38,7 +38,7 @@ public sealed class AuthorizedRouteAnonymousDenialMatrixTests : IAsyncLifetime
 
     // Cross-cutting: the denominator is every endpoint-authorized route in the live route table. The
     // [Endpoint] entries name representative routes this test drives that have no other anonymous proof:
-    // the admin SSE stream and the introspection route (ArcGIS 499 envelope).
+    // the admin SSE stream and the introspection route (GSR 499 envelope).
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/live")]
     [Endpoint("POST /sharing/rest/oauth2/introspect")]

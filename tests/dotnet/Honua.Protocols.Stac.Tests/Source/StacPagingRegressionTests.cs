@@ -174,6 +174,28 @@ public sealed class StacPagingRegressionTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [InlineData("/stac/search?limit=abc", "limit must be a valid integer.")]
+    [InlineData("/stac/search?limit=1.5", "limit must be a valid integer.")]
+    [InlineData("/stac/search?offset=abc", "offset must be a valid integer.")]
+    [InlineData("/stac/search?offset=-1", "offset must be greater than or equal to 0.")]
+    [InlineData("/stac/collections/0/items?limit=abc", "limit must be a valid integer.")]
+    [InlineData("/stac/collections/0/items?offset=-1", "offset must be greater than or equal to 0.")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Operation(Operations.StacSearch)]
+    public async Task InvalidPagingParameter_ReturnsProblemBodyBeforeAnyRead(string path, string expectedDetail)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(content);
+        problem.RootElement.GetProperty("detail").GetString().Should().Be(expectedDetail);
+        RequestedLimits().Should().BeEmpty("an invalid paging parameter must not read any collection");
+    }
+
+    [IntegrationTheory]
     [InlineData("get-offset")]
     [InlineData("get-next")]
     [InlineData("post")]

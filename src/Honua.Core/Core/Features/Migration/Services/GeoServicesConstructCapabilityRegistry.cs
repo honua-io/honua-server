@@ -34,8 +34,8 @@ public sealed class GeoServicesConstructCapabilityRegistry
         public const string ResourceTimeMetadata = "resource.time-metadata";
 
         // --- Portal-facade serve lane -------------------------------
-        // The Portal facade re-exposes imported Esri-shaped Metadata v2 services
-        // as ArcGIS Portal items. These keys carry the per-service-construct
+        // The Portal facade re-exposes imported GSR-shaped Metadata v2 services
+        // as GSR Portal items. These keys carry the per-service-construct
         // "can this construct be served through the facade?" verdict so the
         // facade lane resolves from the shared registry instead of a private
         // protocol→item-type table.

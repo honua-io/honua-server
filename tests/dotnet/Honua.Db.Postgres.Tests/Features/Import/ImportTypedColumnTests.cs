@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Text;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Import.Reports;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Db.Postgres.Features.FileImport;
 using Honua.TestKit;
@@ -583,13 +584,13 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
 
     [IntegrationTest]
     [Operation(Operations.Import)]
-    public async Task ImportFileAsync_MixedOrdinatesAndNull_KeepsPointAndEveryOrdinate()
+    public async Task ImportFileAsync_MixedOrdinates_KeepsPointAndEveryOrdinate()
     {
-        const string csv = "name,wkt\nxy,POINT (1 2)\nxyz,POINT Z (1 2 3)\nxym,POINT M (1 2 4)\nxyzm,POINT ZM (1 2 3 4)\nnone,\n";
+        const string csv = "name,wkt\nxy,POINT (1 2)\nxyz,POINT Z (1 2 3)\nxym,POINT M (1 2 4)\nxyzm,POINT ZM (1 2 3 4)\n";
         var imported = await ImportAsync("ordinates", "ordinates.csv", Encoding.UTF8.GetBytes(csv));
         try
         {
-            imported.Result.FeatureCount.Should().Be(5);
+            imported.Result.FeatureCount.Should().Be(4);
             (await ImportedGeometryTypeAsync(imported.Schema, imported.Table)).Should().Be("POINT");
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var command = connection.CreateCommand();
@@ -609,8 +610,6 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
                 }
                 reader.GetInt32(3).Should().Be(4326);
             }
-            (await reader.ReadAsync()).Should().BeTrue();
-            reader.IsDBNull(0).Should().BeTrue();
             (await reader.ReadAsync()).Should().BeFalse();
         }
         finally
@@ -792,7 +791,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
             TargetSchema = schema,
             SourceSrid = upload.SourceSrid,
             TargetSrid = upload.TargetSrid ?? upload.SourceSrid,
-            CsvOptions = upload.CsvOptions
+            CsvOptions = upload.CsvOptions,
+            RowRecorder = upload.RowRecorder
         });
         return new ImportedTable(schema, result.PhysicalTableName ?? string.Empty, result);
     }
@@ -804,6 +804,8 @@ public sealed partial class ImportTypedColumnTests(PostgresFixture fixture)
         public int? TargetSrid { get; init; }
 
         public CsvImportOptions? CsvOptions { get; init; }
+
+        public ImportReportRecorder? RowRecorder { get; init; }
     }
 
     private static async Task<ImportResult> ImportIntoAsync(

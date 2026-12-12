@@ -113,7 +113,7 @@ internal sealed class ImageServerRasterFunctionPlanner
             return currentDepth;
         }
 
-        // Esri raster function chains nest by passing another function document
+        // GSR raster function chains nest by passing another function document
         // through the "Raster" or "Raster2" argument. The MVP only walks "Raster".
         if (TryGetNestedFunction(arguments, "Raster", out var nested))
         {
@@ -176,7 +176,7 @@ internal sealed class ImageServerRasterFunctionPlanner
             throw new ImageServerRasterFunctionException("Stretch raster function requires a StretchType argument.");
         }
 
-        // Esri encodes StretchType as the integer esriRasterStretchType value
+        // GSR encodes StretchType as the integer esriRasterStretchType value
         // (3=StandardDeviations, 5=MinimumMaximum, 6=PercentMinimumMaximum, etc.).
         if (stretchType is JsonElement json && json.ValueKind == JsonValueKind.Number)
         {
@@ -245,7 +245,7 @@ internal sealed class ImageServerRasterFunctionPlanner
 
     private static string InferOutputPixelType(List<string> executed)
     {
-        // Stretch always produces an 8-bit unsigned output by Esri convention.
+        // Stretch always produces an 8-bit unsigned output by GSR convention.
         for (var i = 0; i < executed.Count; i++)
         {
             if (string.Equals(executed[i], "Stretch", StringComparison.OrdinalIgnoreCase))
@@ -256,7 +256,7 @@ internal sealed class ImageServerRasterFunctionPlanner
         return "F32";
     }
 
-    // Esri esriRasterStretchType integer values for the StretchType the service executes.
+    // GSR esriRasterStretchType integer values for the StretchType the service executes.
     private const int StretchTypeNone = 0;
     private const int StretchTypeStandardDeviation = 3;
     private const int StretchTypeMinMax = 5;
@@ -421,7 +421,7 @@ internal sealed class ImageServerRasterFunctionPlanner
     }
 
     // Translates a Hillshade/Slope/Aspect raster function into the canonical
-    // RasterTerrainFunction. Esri encodes hillshade illumination as Azimuth/Altitude and a
+    // RasterTerrainFunction. GSR encodes hillshade illumination as Azimuth/Altitude and a
     // ZFactor; the elevation band is taken from BandId (0-based) when supplied, defaulting to
     // band 1. The numeric arguments are validated against the same ranges the store enforces so
     // an out-of-range value surfaces a clean 400 rather than aborting the PostGIS function.
@@ -484,16 +484,16 @@ internal sealed class ImageServerRasterFunctionPlanner
         return RenderingRuleMapping.Executable(null, null, null, null, null, terrain);
     }
 
-    // Esri esriBandArithmeticMethod integer values for the supported indices.
+    // GSR esriBandArithmeticMethod integer values for the supported indices.
     private const int BandArithmeticMethodNdvi = 3;
     private const int BandArithmeticMethodSavi = 5;
     private const int BandArithmeticMethodNdwi = 9;
 
-    // BandArithmetic derives a single analytic band from two source bands. Esri encodes the
+    // BandArithmetic derives a single analytic band from two source bands. GSR encodes the
     // two operands as a BandIndexes (or BandIDs) array of 0-based band indices and selects the
     // formula with Method (NDVI = 3, SAVI = 5, NDWI = 9). The canonical raster pipeline uses
     // 1-based bands, so each index is shifted by one. Exactly two band indices are required.
-    // Each supported method maps to a vetted hardcoded formula in the store; other Esri
+    // Each supported method maps to a vetted hardcoded formula in the store; other GSR
     // band-arithmetic methods surface a clean not-implemented result.
     private static RenderingRuleMapping MapBandArithmeticArguments(Dictionary<string, object?> arguments)
     {
@@ -505,7 +505,7 @@ internal sealed class ImageServerRasterFunctionPlanner
             method = parsedMethod;
         }
 
-        // The operand ordering convention differs per index. By Esri convention BandIndexes for
+        // The operand ordering convention differs per index. By GSR convention BandIndexes for
         // NDVI/SAVI is [visible, infrared]; for NDWI (McFeeters) it is [green, NIR]. The store
         // maps InfraredBand -> first operand (rast1), VisibleBand -> second operand (rast2).
         RasterBandArithmeticMethod resolvedMethod;
@@ -590,7 +590,7 @@ internal sealed class ImageServerRasterFunctionPlanner
         return false;
     }
 
-    // ExtractBand selects/reorders the output bands. Esri encodes the selection as a
+    // ExtractBand selects/reorders the output bands. GSR encodes the selection as a
     // BandIds array of 0-based band indices; the canonical raster pipeline uses 1-based
     // indices, so each index is shifted by one before being threaded onto RasterQuery.Bands.
     // Selection by BandNames (string band labels) is recognized but not executable because
@@ -677,7 +677,7 @@ internal sealed class ImageServerRasterFunctionPlanner
 
     private static RenderingRuleMapping MapClipArguments(Dictionary<string, object?> arguments)
     {
-        // Esri esriRasterClippingType: 1 (esriRasterClippingOutside, the default) keeps
+        // GSR esriRasterClippingType: 1 (esriRasterClippingOutside, the default) keeps
         // pixels inside the geometry. 2 (esriRasterClippingInside) keeps pixels outside
         // the geometry. ClipType is the same value under the alternate argument name.
         // Any other value, including 0, is rejected.
@@ -825,7 +825,7 @@ internal sealed class ImageServerRasterFunctionPlanner
 
     private static RenderingRuleMapping MapColormapArguments(Dictionary<string, object?> arguments)
     {
-        // Esri supports a named ColorrampName or an explicit Colormap array of
+        // GSR supports a named ColorrampName or an explicit Colormap array of
         // [value, r, g, b] (optionally with a) stops. An explicit array wins; otherwise a
         // recognised ColorrampName is resolved to anchor stops over the display range.
         if (!arguments.TryGetValue("Colormap", out var raw) || raw is not JsonElement element)
@@ -891,7 +891,7 @@ internal sealed class ImageServerRasterFunctionPlanner
         return RenderingRuleMapping.Executable(null, new RasterColormap { Entries = entries });
     }
 
-    // Esri encodes the inline ramp under either "Colorramp" or "ColorRamp"; accept both spellings.
+    // GSR encodes the inline ramp under either "Colorramp" or "ColorRamp"; accept both spellings.
     private static bool TryGetColorrampElement(Dictionary<string, object?> arguments, out JsonElement element)
     {
         element = default;
@@ -919,7 +919,7 @@ internal sealed class ImageServerRasterFunctionPlanner
     {
         if (!TryGetInt(arguments, "StretchType", out var stretchType))
         {
-            // ArcGIS applies a default (min-max / DRA-style) display stretch when a Stretch
+            // GSR applies a default (min-max / DRA-style) display stretch when a Stretch
             // function carries no explicit StretchType. Map a bare {"rasterFunction":"Stretch"}
             // to a MinMax stretch so it renders through the supported stretch path instead of
             // 400-ing; the store auto-derives the min/max bounds from the raster's persisted
@@ -971,7 +971,7 @@ internal sealed class ImageServerRasterFunctionPlanner
         }
     }
 
-    // Esri supplies precomputed per-band statistics as Statistics: [[min, max, mean, stddev], ...].
+    // GSR supplies precomputed per-band statistics as Statistics: [[min, max, mean, stddev], ...].
     private static RasterStretch WithStatistics(RasterStretch stretch, Dictionary<string, object?> arguments)
     {
         if (!arguments.TryGetValue("Statistics", out var raw) ||

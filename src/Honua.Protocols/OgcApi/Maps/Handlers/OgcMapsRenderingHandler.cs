@@ -499,7 +499,7 @@ internal sealed class OgcMapsRenderingHandler
                 .GetAssociatedStylesheetAsync(
                     resource.Metadata.Id,
                     styleId,
-                    OgcStyleEncoding.MapboxStyle,
+                    OgcStyleEncoding.GlStyle,
                     cancellationToken)
                 .ConfigureAwait(false);
             if (stylesheet is null)

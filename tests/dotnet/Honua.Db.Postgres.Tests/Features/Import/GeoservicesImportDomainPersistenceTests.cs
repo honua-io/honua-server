@@ -186,7 +186,7 @@ public sealed class GeoservicesImportDomainPersistenceTests(PostgresFixture fixt
         });
     }
 
-    // Minimal ArcGIS FeatureServer mock that advertises a coded-value domain on
+    // Minimal GSR FeatureServer mock that advertises a coded-value domain on
     // 'status' and a range domain on 'score', plus a plain 'name' field.
     private sealed class DomainFeatureServerHandler : HttpMessageHandler
     {

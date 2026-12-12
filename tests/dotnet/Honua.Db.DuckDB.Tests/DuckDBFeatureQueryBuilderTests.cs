@@ -363,7 +363,7 @@ public class DuckDBFeatureQueryBuilderTests
     [Fact]
     public void BuildSelectQuery_WithinFilter_LeadsWithFilterGeometry()
     {
-        // Esri esriSpatialRelWithin = filter geometry is within feature geometry, so the filter
+        // GSR esriSpatialRelWithin = filter geometry is within feature geometry, so the filter
         // geometry must be the FIRST operand: ST_Within(filter, feature). Leading with the
         // feature column inverts the relationship and returns the wrong (empty) set.
         var wkb = new byte[] { 1, 2, 3, 4 };
@@ -381,7 +381,7 @@ public class DuckDBFeatureQueryBuilderTests
     [Fact]
     public void BuildSelectQuery_ContainsFilter_LeadsWithFilterGeometry()
     {
-        // Esri esriSpatialRelContains = filter geometry contains feature geometry: the filter
+        // GSR esriSpatialRelContains = filter geometry contains feature geometry: the filter
         // geometry must be the FIRST operand, ST_Contains(filter, feature).
         var wkb = new byte[] { 1, 2, 3, 4 };
         var query = new FeatureQuery

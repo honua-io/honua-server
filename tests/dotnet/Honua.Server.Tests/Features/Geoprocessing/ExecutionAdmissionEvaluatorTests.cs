@@ -334,7 +334,7 @@ public sealed class ExecutionAdmissionEvaluatorTests
     {
         // Backpressure, concurrency and cost all read this snapshot. With a limit configured and
         // no snapshot, admitting would step past a gate we cannot evaluate, so the submission is
-        // refused with the retry-after an Esri client can act on.
+        // refused with the retry-after a GSR client can act on.
         var options = DefaultOptions();
         options.DefaultRetryAfterSeconds = 7;
 

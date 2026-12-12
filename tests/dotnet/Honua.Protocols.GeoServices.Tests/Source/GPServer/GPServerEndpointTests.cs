@@ -185,7 +185,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
-        // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
         root.TryGetProperty("currentVersion", out _).Should().BeFalse();
         root.GetProperty("executionType").GetString().Should().Be("esriExecutionTypeAsynchronous");
         root.TryGetProperty("capabilities", out _).Should().BeTrue();
@@ -360,7 +360,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         await StartDefaultApplicationAsync();
         // A missing defaultValue key makes
         // arcgis.geoprocessing.import_toolbox() raise KeyError('defaultValue').
-        // Esri always emits the key (null when unset) on every parameter.
+        // GSR always emits the key (null when unset) on every parameter.
         var response = await _client.GetAsync($"/rest/services/{ServiceId}/GPServer/geometry.buffer");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -390,7 +390,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
         string taskName, string parameterName, string dataType, JsonValueKind expectedKind, string expectedJson)
     {
         await StartDefaultApplicationAsync();
-        // Esri's Python SDK writes non-string defaults into
+        // the GSR Python SDK writes non-string defaults into
         // generated code with str(), so a "false" string became an unbound name.
         using var response = await _client.GetAsync($"/rest/services/{ServiceId}/GPServer/{taskName}");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -616,7 +616,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task ExecutePost_WithContextOutSR_ReprojectsGeometryOutput()
     {
-        // The Esri 10.6.1+ `context` parameter replaces env:*; context.outSR must
+        // The GSR 10.6.1+ `context` parameter replaces env:*; context.outSR must
         // reproject the result exactly like env:outSR instead of being stored and ignored.
         // The job serves a WGS 84 point (1, 2); the baseline request without context proves
         // the output is otherwise unprojected, so the projected ordinates come from context.
@@ -782,7 +782,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
     [Endpoint("POST /rest/services/{serviceId}/GPServer/{taskName}/execute")]
     public async Task ExecutePost_TerminalFailedOrCancelledJob_ReturnsEsriErrorEnvelope()
     {
-        // Esri clients decide execute success by the absence of an `error` object,
+        // GSR clients decide execute success by the absence of an `error` object,
         // so a failed or cancelled synchronous run must return the GeoServices error
         // envelope — never `results: []`, which reads as an empty successful run.
         var cases = new (ExecutionJobStatus Status, string? ErrorMessage, string GeoServicesStatus, string Outcome)[]
@@ -917,7 +917,7 @@ public sealed class GPServerEndpointTests : IClassFixture<PostgresFixture>, ICla
     public async Task SubmitJob_ChoiceValueInNonCatalogCasing_RemainsExecutable()
     {
         await StartDefaultApplicationAsync();
-        // Esri's GP framework matches value lists case-insensitively, so the
+        // the GSR GP framework matches value lists case-insensitively, so the
         // adapter accepts 'Detection'. It must not then pass the caller's spelling
         // through verbatim, or the ordinally-comparing canonical plan validator
         // rejects the very submission the adapter just accepted.

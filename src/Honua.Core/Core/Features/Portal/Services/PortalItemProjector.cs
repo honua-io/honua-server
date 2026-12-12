@@ -170,7 +170,7 @@ public sealed class PortalItemProjector : IPortalItemProjector
 
     private static IReadOnlyList<string> BuildTypeKeywords(string itemType)
     {
-        // Esri clients key capability detection off these tokens. "Data" + "Service"
+        // GSR clients key capability detection off these tokens. "Data" + "Service"
         // are common to all hosted service items; the type-specific token follows.
         return itemType switch
         {

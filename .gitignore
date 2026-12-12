@@ -287,7 +287,7 @@ scripts/setup-github-app-env.sh
 # Coverage
 coverage*/
 
-# Esri Leaflet browser test artifacts (CI uploads these)
+# Leaflet GSR plugin browser test artifacts (CI uploads these)
 tests/js-browser/evidence/
 tests/js-browser/test-results/
 tests/python/gdal-ogr-results*.json

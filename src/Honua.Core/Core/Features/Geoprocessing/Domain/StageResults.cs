@@ -23,4 +23,14 @@ public sealed record DryRunResult
     public IReadOnlyList<ArtifactKind> EstimatedArtifacts { get; init; } = [];
 
     public IReadOnlyList<string> SideEffects { get; init; } = [];
+
+    public int? EstimatedTiles { get; init; }
+
+    public double? EstimatedGpuMinutes { get; init; }
+
+    public bool RequiresHeavyOperationConfirmation { get; init; }
+
+    public string? SelectedRuntime { get; init; }
+
+    public string? RoutingReason { get; init; }
 }

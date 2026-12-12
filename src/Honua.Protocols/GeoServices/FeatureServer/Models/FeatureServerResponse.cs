@@ -8,8 +8,8 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
 public sealed class FeatureServerResponse
 {
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
 
     public required string ServiceName { get; init; }
@@ -36,7 +36,7 @@ public sealed class FeatureServerResponse
 
     public string Units { get; init; } = "esriMeters";
 
-    // This value is a comma-delimited string because the ArcGIS Maps SDK for JavaScript calls split on supportedQueryFormats.
+    // This value is a comma-delimited string because the GSR client SDKs calls split on supportedQueryFormats.
     [System.Text.Json.Serialization.JsonConverter(typeof(CommaDelimitedStringArrayConverter))]
     public string[] SupportedQueryFormats { get; init; } = ["JSON", "GeoJSON"];
 

@@ -11,7 +11,7 @@ internal sealed class FeatureQueryValidator
 {
     private readonly ICommonQueryValidator _commonQueryValidator;
 
-    // ArcGIS silently caps an over-maximum resultRecordCount to maxRecordCount and
+    // GSR silently caps an over-maximum resultRecordCount to maxRecordCount and
     // returns the capped page with exceededTransferLimit:true rather than rejecting the
     // request with a 400. Clients commonly pass a large "give me
     // everything" resultRecordCount, so clamp to the limit instead of failing. The

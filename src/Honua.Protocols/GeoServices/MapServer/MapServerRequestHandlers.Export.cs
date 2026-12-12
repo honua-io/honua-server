@@ -161,7 +161,7 @@ internal static partial class MapServerEndpoints
             }
 
             // GeoServices bbox is always xmin,ymin,xmax,ymax in CRS x/y (EastNorth) order
-            // regardless of the bboxSR datum. Esri never sends lat/lon-first bbox strings;
+            // regardless of the bboxSR datum. GSR never sends lat/lon-first bbox strings;
             // passing the geographic CRS axis order (NorthEast) silently transposes extents
             // where |lon|<=90 (Europe, Africa, India, etc.).
             if (!TryParseBbox(normalizedBbox, AxisOrder.EastNorth, bboxCrsDefinition.IsGeographic, out var extent))
@@ -342,7 +342,7 @@ internal static partial class MapServerEndpoints
             var scaleDenominator = CoordinateTransformer.CalculateScaleDenominator(
                 extent, imageWidth, dpi, bboxSrid.Value, linearUnitFactor);
 
-            // Esri layer min/max scale gating (IsLayerVisibleAtScale) and MapLibre minzoom/maxzoom
+            // GSR layer min/max scale gating (IsLayerVisibleAtScale) and MapLibre minzoom/maxzoom
             // gating are independent: the former is layer metadata, the latter belongs to the bound
             // style document. Both apply to an export.
             var renderZoom = await DeriveRenderZoomAsync(
@@ -795,7 +795,10 @@ internal static partial class MapServerEndpoints
     // An f=image rejection is a real HTTP 400, because an image client treats HTTP 200 as raster bytes; f=json and f=pjson keep the GeoServices HTTP 200 error envelope.
     private static IResult CreateExportBadRequest(HttpContext context, string responseFormat, string message)
         => IsBinaryImageExportResponse(responseFormat)
-            ? ValidationErrorHelpers.CreateGeoServicesValidationError(message)
+            ? StandardErrorResponseFormatter.FormatError(
+                context,
+                StandardErrorResponse.BadRequest(message),
+                new ErrorResponseFormatterOptions { GeoServicesUseHttpStatus = true })
             : StandardErrorHelpers.CreateBadRequest(context, message);
 
     private static bool TryNormalizeImageFormat(string? format, out string normalized, out string? error)
@@ -812,15 +815,15 @@ internal static partial class MapServerEndpoints
         switch (candidate)
         {
             case "jpgpng":
-                // Esri "jpgpng" means "JPEG where opaque, PNG where transparency is needed".
+                // GSR "jpgpng" means "JPEG where opaque, PNG where transparency is needed".
                 // This handler emits a single concrete encoding, so normalise to png: it
                 // preserves transparency and is the safe lossless choice for the combined
                 // token. ImageServerExportHandler.TryResolveOutputFormat already does
                 // exactly this, and the two services should not disagree about a format
-                // Esri defines identically for both.
+                // GSR defines identically for both.
                 //
                 // Omitting it was a real interop break, not a style choice: jpgpng is the
-                // Image Encoding QGIS's ArcGIS REST Server connection defaults to, so a
+                // Image Encoding QGIS's GeoServices REST Server connection defaults to, so a
                 // stock QGIS user adding a Honua MapServer got an empty canvas and
                 // "Error 400: Bad Request" while identify, legend and the service document
                 // all worked.

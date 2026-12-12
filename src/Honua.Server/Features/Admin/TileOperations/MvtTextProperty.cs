@@ -6,7 +6,7 @@ using Google.Protobuf;
 
 namespace Honua.Server.Features.Admin.TileOperations;
 
-// Rewrites one feature property of a Mapbox Vector Tile so every value it carries is text. An Export
+// Rewrites one feature property of an MVT vector tile so every value it carries is text. An Export
 // whose identity is the object id renders it as text; its tiles must carry the same text value.
 internal static class MvtTextProperty
 {

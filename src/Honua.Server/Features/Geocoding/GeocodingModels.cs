@@ -74,8 +74,8 @@ internal sealed record GeocodeSuggestion(
 
 internal sealed record GeocodeServerInfoResponse
 {
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by
     // NoHonuaServerGeoServicesVersionTests / NoGeoServicesServerVersionTests).
 
@@ -103,7 +103,7 @@ internal sealed record GeocodeServerInfoResponse
     public required string Capabilities { get; init; }
 
     // Candidate result schema includes the location and score as well as attributes.
-    // Shape/Score are the Esri field names for those always-present result members;
+    // Shape/Score are the GSR field names for those always-present result members;
     // do not advertise Status or locator-engine fields that Honua does not emit.
     [JsonPropertyName("candidateFields")]
     public GeocodeAddressField[] CandidateFields { get; init; } =
@@ -245,10 +245,10 @@ internal sealed record GeocodeAddressesResponse
 
 internal sealed record GeocodeAddressLocation
 {
-    // Esri geocodeAddresses reports a ResultID on every location that correlates it back to
+    // GSR geocodeAddresses reports a ResultID on every location that correlates it back to
     // the submitted record: Honua emits the record's OBJECTID, or its one-based position when the
     // record has none, so clients can map each location to its input even when an input
-    // produced no match. Emitted first to mirror the Esri response field ordering.
+    // produced no match. Emitted first to mirror the GSR response field ordering.
     [JsonPropertyName("resultId")]
     public required int ResultId { get; init; }
 

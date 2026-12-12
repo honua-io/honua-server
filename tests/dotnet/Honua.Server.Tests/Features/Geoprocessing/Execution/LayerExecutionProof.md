@@ -20,7 +20,7 @@ layer execution cases ran, not skipped* now reads `layer-execution-proof.trx` ba
 case, on zero passes, and on a missing receipt for any test the matrix still cites as proven evidence for
 `source.honua-layer`, `source.esri-featureserver` or `sink.honua-layer`.
 
-Counting outcomes alone would not have been enough. The Esri cases are in-process HTTP fixtures that need no
+Counting outcomes alone would not have been enough. The GSR cases are in-process HTTP fixtures that need no
 database, so they would have held the passed count above zero even if both PostGIS-backed classes had
 disappeared — and those two classes are the entire real-persistence argument for `source.honua-layer` and
 `sink.honua-layer`. The step therefore reads the required test names out of
@@ -37,9 +37,9 @@ The immutable 2026.1 candidate required by #3848 and the linked post-cut certifi
 The semantic oracles first accept the real execution result, then reject the following independently introduced defects. A success status and a valid artifact are required before checking the negative oracle. No production-output snapshot supplies the expected values.
 
 - Honua source: execute the real PostGIS source again with the where predicate, bbox restriction, field restriction or requested projection lost. The same selection/metadata oracle must reject every artifact. For the wrong projection the bbox is expressed in degrees so the correct row still reaches the SRID assertion.
-- Esri source: the fixture returns a duplicated final page row, swapped X/Y ordinates or an incremented numeric value. The actual connector/executor converts and publishes each response; `EsriSource_WellFormedWrongFixtureOutput_FailsSemanticOracle` requires rejection by the same literal row oracle.
+- GSR source: the fixture returns a duplicated final page row, swapped X/Y ordinates or an incremented numeric value. The actual connector/executor converts and publishes each response; `EsriSource_WellFormedWrongFixtureOutput_FailsSemanticOracle` requires rejection by the same literal row oracle.
 - Honua sink: append a duplicate keyed row through the real persistence executor instead of upserting, then reject the canonical read-back with the same oracle. Separately challenge that oracle with an unchanged pre-upsert value and swapped point axes. Exact property sets exclude unexpected fields and rejected rows. The existing database CHECK failure continues to prove transaction rollback.
 
-These are vector fixtures: raster nodata and masks do not apply. Missing data is represented by the Esri null attribute and the sink's explicitly rejected null geometry.
+These are vector fixtures: raster nodata and masks do not apply. Missing data is represented by the GSR null attribute and the sink's explicitly rejected null geometry.
 
 Shared qualification is consumed via the matrix's `audit.candidateBinding` / `sharedRuntimeGaps`: #3848 owns exact server/worker identity and qualification receipts; #3852 owns staged-output durability (these fixtures publish inline artifacts); #3855 owns Postgres restart/retry barriers. These local proofs do not replace those suites or claim their candidate-bound receipts. The candidate-only criterion is released because the immutable release candidate is required for that receipt; no execution-correctness criterion is waived.

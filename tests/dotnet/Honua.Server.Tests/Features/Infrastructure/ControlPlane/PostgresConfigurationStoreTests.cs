@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using FluentAssertions;
 using Honua.Server.Tests.Infrastructure.Authentication;
 using Honua.Server.Features.Infrastructure.Configuration;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Identity.Domain;
 
 using Honua.Core.Features.RateLimiting.Domain;
@@ -343,6 +344,66 @@ public sealed class PostgresConfigurationStoreTests(DatabaseFixtureAdapter datab
         Assert.False(findings[0].IsReachable);
         await store.UpdateProviderAsync(configured.ProviderId, _ => Provider(false, configured.ProviderId));
         Assert.Empty(await source.ReadIdentityProvidersAsync(default));
+    }
+
+    [IntegrationTest]
+    public async Task RuntimeServerSettings_SavedOnTaskA_ApplyOnTaskBAfterItsNextPoll()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var documentsA = harness.CreateConfigurationDocuments();
+        using var refreshA = new ConfigurationRuntimeRefresh(documentsA, new OidcRuntimeProviderRegistry());
+        var taskA = new PostgresRuntimeServerSettingsStore(documentsA, refreshA);
+        var documentsB = harness.CreateConfigurationDocuments();
+        using var refreshB = new ConfigurationRuntimeRefresh(documentsB, new OidcRuntimeProviderRegistry());
+        var taskB = new PostgresRuntimeServerSettingsStore(documentsB, refreshB);
+        (await taskB.GetAsync()).Should().BeNull();
+        var generationBefore = await refreshB.RefreshAsync(CancellationToken.None);
+
+        await taskA.UpdateAsync(_ => new RuntimeServerSettings
+        {
+            PublicCatalogEnabled = false,
+            DefaultMaxRecordCount = 250,
+            BasemapToken = "provider-token-value",
+        });
+        var generationAfter = await refreshB.RefreshAsync(CancellationToken.None);
+        var seen = await taskB.GetAsync();
+
+        generationAfter.Should().BeGreaterThan(generationBefore);
+        seen!.PublicCatalogEnabled.Should().BeFalse();
+        seen.DefaultMaxRecordCount.Should().Be(250);
+        taskB.Current.Should().Be(seen);
+        var payload = await harness.ScalarAsync<byte[]>(
+            $"SELECT payload FROM {harness.Table("configuration_documents")} WHERE kind = 'runtime-server-settings'");
+        System.Text.Encoding.UTF8.GetString(payload!).Should().NotContain("provider-token-value");
+    }
+
+    [IntegrationTest]
+    public async Task RuntimeServerSettings_UnreadableDocument_ClosesTheCatalogAndIsReplacedByTheNextSave()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var foreignDocuments = harness.CreateConfigurationDocuments(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        using var foreignRefresh = new ConfigurationRuntimeRefresh(foreignDocuments, new OidcRuntimeProviderRegistry());
+        await new PostgresRuntimeServerSettingsStore(foreignDocuments, foreignRefresh)
+            .UpdateAsync(_ => new RuntimeServerSettings { DefaultMaxRecordCount = 10 });
+        var documents = harness.CreateConfigurationDocuments();
+        using var refresh = new ConfigurationRuntimeRefresh(documents, new OidcRuntimeProviderRegistry());
+        var store = new PostgresRuntimeServerSettingsStore(documents, refresh);
+
+        var unreadable = await store.GetAsync();
+        var cachedAfterRead = store.Current;
+        var saved = await store.UpdateAsync(previous => new RuntimeServerSettings
+        {
+            PublicCatalogEnabled = previous is null,
+            DefaultMaxRecordCount = 300,
+        });
+        var reread = await store.GetAsync();
+
+        unreadable!.IsUnreadable.Should().BeTrue();
+        unreadable.PublicCatalogEnabled.Should().BeFalse();
+        cachedAfterRead.Should().BeSameAs(RuntimeServerSettings.Unreadable);
+        saved.PublicCatalogEnabled.Should().BeTrue("the change receives null in place of the unreadable document");
+        reread!.IsUnreadable.Should().BeFalse();
+        reread.DefaultMaxRecordCount.Should().Be(300);
     }
 
     private Task<ControlPlaneStateHarness> CreateHarnessAsync()

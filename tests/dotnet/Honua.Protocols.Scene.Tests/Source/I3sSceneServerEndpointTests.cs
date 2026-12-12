@@ -601,7 +601,7 @@ public sealed class I3sSceneServerEndpointTests : IClassFixture<I3sSceneServerEn
     public async Task GetNodeAttribute_EnterpriseEdition_ReturnsObjectIdAttributeFile()
     {
         // The attributes route serves the per-field OBJECTID binary file an
-        // ArcGIS SceneLayer client reads for identify. The values are the served
+        // GSR SceneLayer client reads for identify. The values are the served
         // geometry's feature ids (the stub transcodes one feature with Id=1).
         var response = await _enterpriseFixture.Client.GetAsync(
             $"/rest/services/{SceneId}/SceneServer/layers/0/nodes/0/attributes/f_0/0");

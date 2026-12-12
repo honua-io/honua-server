@@ -26,9 +26,9 @@ internal sealed partial class PortalOAuthTokenService(
     private const string RefreshTokenGrant = "refresh_token";
     private const string ClientCredentialsGrant = "client_credentials";
 
-    // ArcGIS OAuth2 refresh tokens are long lived; clamp to the portal max-token
+    // GSR OAuth2 refresh tokens are long lived; clamp to the portal max-token
     // lifetime so a refresh token never outlives the operator's configured ceiling
-    // by an unbounded amount. 90 days mirrors the ArcGIS Online default.
+    // by an unbounded amount. 90 days mirrors the GSR portal default.
     private static readonly TimeSpan RefreshTokenLifetime = TimeSpan.FromDays(90);
 
     private readonly IPortalTokenIssuer _tokenIssuer = tokenIssuer;
@@ -541,7 +541,7 @@ internal sealed partial class PortalOAuthTokenService(
                 cancellationToken).ConfigureAwait(false);
         }
 
-        // Esri oauth2/token reports expires_in in SECONDS (generateToken reports
+        // GSR oauth2/token reports expires_in in SECONDS (generateToken reports
         // `expires` in milliseconds); we honor the per-endpoint convention.
         var expiresInSeconds = (long)Math.Max(0, (issuance.ExpiresAt - TimeProvider.GetUtcNow()).TotalSeconds);
 

@@ -116,7 +116,7 @@ public static class GeoServicesAttributeRuleParser
                 continue;
             }
 
-            // Esri uses 'Insert'/'Update'/'Delete'; normalize to lowercase canonical tokens.
+            // GSR uses 'Insert'/'Update'/'Delete'; normalize to lowercase canonical tokens.
             result.Add(value.Trim().ToLowerInvariant());
         }
 

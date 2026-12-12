@@ -242,7 +242,7 @@ public readonly record struct ImageServerMosaicRule
 
         if (methodName.Equals("esriMosaicAttribute", StringComparison.OrdinalIgnoreCase))
         {
-            // Esri ByAttribute with a base sortValue ranks rasters by their distance from that
+            // GSR ByAttribute with a base sortValue ranks rasters by their distance from that
             // value. The raster store only orders by the attribute itself, so a base value is a
             // recognized-but-unsupported form; a direction token ("asc"/"desc") is not.
             if (!string.IsNullOrWhiteSpace(sortValue) && !IsSortDirectionToken(sortValue))
@@ -270,11 +270,11 @@ public readonly record struct ImageServerMosaicRule
         return MosaicMethod.Unsupported;
     }
 
-    // Maps an Esri esriMosaicAttribute sortField onto a strictly allowlisted physical raster
+    // Maps a GSR esriMosaicAttribute sortField onto a strictly allowlisted physical raster
     // catalog column. Only stable, numeric/sortable columns the catalog actually carries are
     // permitted; everything else (including sensor/nadir-style fields that are not modeled) is
     // rejected so an arbitrary, injectable, or meaningless sort never reaches the SQL ORDER BY.
-    // Accepts the Esri canonical catalog field names and their physical aliases. Sensor- and
+    // Accepts the GSR canonical catalog field names and their physical aliases. Sensor- and
     // orientation-derived fields (e.g. off-nadir) are intentionally absent here: the dedicated
     // esriMosaicNadir method (MosaicMethod.Nadir) ranks by the off-nadir angle from sensor
     // metadata; an esriMosaicAttribute sort over a raw sensor field stays unsupported.
@@ -317,7 +317,7 @@ public readonly record struct ImageServerMosaicRule
     }
 
     // An attribute mosaic is treated as a date ordering when it sorts on a recognized
-    // acquisition/date field, or when no explicit sort field is supplied (the implicit Esri
+    // acquisition/date field, or when no explicit sort field is supplied (the implicit GSR
     // default is the acquisition date). Anything else is an unsupported arbitrary attribute.
     private static bool IsDateSortField(string? sortField)
     {
@@ -335,9 +335,9 @@ public readonly record struct ImageServerMosaicRule
     private static bool IsSortDirectionToken(string sortValue)
         => sortValue.Trim().ToLowerInvariant() is "asc" or "ascending" or "desc" or "descending";
 
-    // Esri sortValue/ascending semantics: an explicit "ascending": true wins. Otherwise a
+    // GSR sortValue/ascending semantics: an explicit "ascending": true wins. Otherwise a
     // sortValue of "asc"/"ascending" requests an ascending (oldest-first) ordering. The
-    // default is descending (newest-first), matching the Esri acquisition default.
+    // default is descending (newest-first), matching the GSR acquisition default.
     private static bool ResolveAscending(JsonElement root)
     {
         if (root.TryGetProperty("ascending", out var ascendingProperty))
@@ -508,7 +508,7 @@ public readonly record struct ImageServerMosaicRule
             case "latest":
             case "first":
             case "mt_first":
-                // Esri mosaicOperator "First" / MT_FIRST is the first raster in the
+                // GSR mosaicOperator "First" / MT_FIRST is the first raster in the
                 // mosaic order. The store's Newest aggregate keeps the last sorted
                 // raster, which is the same winner the service advertises as First.
                 strategy = RasterMergeStrategy.Newest;

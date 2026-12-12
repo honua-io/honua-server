@@ -191,6 +191,10 @@ jobs:
         run: |
           python3 scripts/ci/check-surface-vocabulary.test.py
           python3 scripts/ci/check-surface-vocabulary.py --base "$BASE_SHA"
+      - name: Refuse new competitor names
+        run: |
+          python3 scripts/ci/check-competitor-terms.test.py
+          python3 scripts/ci/check-competitor-terms.py
   shared-hygiene:
     uses: honua-io/.github/.github/workflows/repo-hygiene.yml@6e11b43c973d7fbbd0345282ec4fb3fd474019e4 # three-ticket bundle rule, publisher branches exempt
   repo-hygiene:

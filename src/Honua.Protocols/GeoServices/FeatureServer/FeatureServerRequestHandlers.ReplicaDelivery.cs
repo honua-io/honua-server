@@ -13,7 +13,6 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -410,7 +409,7 @@ internal static partial class FeatureServerEndpoints
 
         var changeTracker = context.RequestServices.GetRequiredService<IChangeTracker>();
         var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-        var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+        var limits = EffectiveLimits.For(context.RequestServices);
         var maxChangesPerLayer = Math.Max(1, limits.Replica.MaxChangesPerLayer);
         var pageSize = Math.Max(1, limits.Query.MaxRecordCount);
 

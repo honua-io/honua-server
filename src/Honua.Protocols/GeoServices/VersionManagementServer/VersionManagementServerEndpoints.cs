@@ -364,7 +364,7 @@ public static class VersionManagementServerEndpoints
         }
 
         // The owner is security metadata, not a client-controlled version attribute.
-        // ArcGIS clients may send an owner field, but accepting it lets any editor create
+        // GSR clients may send an owner field, but accepting it lets any editor create
         // a version attributed to another principal.
         var owner = ResolveOwner(context);
         var access = ParseAccess(GeoServicesRequestValueHelpers.GetValueString(values!, "accessPermission"));
@@ -627,7 +627,7 @@ public static class VersionManagementServerEndpoints
                 .ConfigureAwait(false);
             var hasConflicts = !result.Conflicts.IsDefaultOrEmpty && result.Conflicts.Length > 0;
 
-            // withPost=true posts the version in the same operation after a clean reconcile (Esri
+            // withPost=true posts the version in the same operation after a clean reconcile (GSR
             // conformance). When conflicts remain it is a no-op-with-conflicts response: the
             // reconcile conflicts are returned and nothing is posted.
             var posted = false;
@@ -1237,7 +1237,7 @@ public static class VersionManagementServerEndpoints
         var raw = GeoServicesRequestValueHelpers.GetValueString(values, "conflictResolution")
             ?? GeoServicesRequestValueHelpers.GetValueString(values, "resolutionPolicy");
 
-        // abortIfConflicts=true is Esri's "do not auto-resolve" intent; force manual review.
+        // abortIfConflicts=true is the GSR "do not auto-resolve" intent; force manual review.
         var abortRaw = GeoServicesRequestValueHelpers.GetValueString(values, "abortIfConflicts");
         if (string.Equals(abortRaw?.Trim(), "true", StringComparison.OrdinalIgnoreCase))
         {

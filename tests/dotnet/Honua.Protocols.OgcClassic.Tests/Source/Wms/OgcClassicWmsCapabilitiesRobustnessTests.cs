@@ -77,7 +77,7 @@ public sealed class OgcClassicWmsCapabilitiesRobustnessTests : IAsyncLifetime
     private async Task SetTemporalAttributeToEpochMillisAsync()
     {
         // Overwrite the seeded ISO-8601 "timestamp" attribute with an epoch-ms text
-        // value to reproduce the Esri applyEdits on-disk encoding that 500'd the
+        // value to reproduce the GSR applyEdits on-disk encoding that 500'd the
         // capabilities builder.
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
         await using var command = connection.CreateCommand();

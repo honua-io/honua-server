@@ -11,7 +11,7 @@
 // (the same canonical path FeatureServer's /tiles/{layerId}/{z}/{x}/{y}.mvt uses). No new
 // data-access path is introduced.
 //
-// Esri addresses tiles as {z}/{y}/{x} over the WebMercatorQuad matrix set (top-left origin),
+// GSR addresses tiles as {z}/{y}/{x} over the WebMercatorQuad matrix set (top-left origin),
 // which is the same origin as the canonical (x, y, z) tuple, so the mapping is direct
 // (z -> zoomLevel, x -> tileCol, y -> tileRow).
 
@@ -49,8 +49,8 @@ internal static partial class VectorTileServerEndpoints
                     => HandleGetTile(context, z, y, x, cancellationToken))
             .WithDisplayName("Get Vector Tile")
             .WithName("GetVectorTile")
-            .WithSummary("Get a Mapbox Vector Tile (.pbf) from a VectorTileServer service")
-            .WithDescription("Returns a protobuf-encoded Mapbox Vector Tile carrying one vector layer per readable layer of the service over the WebMercatorQuad tile matrix set.")
+            .WithSummary("Get an MVT vector tile (.pbf) from a VectorTileServer service")
+            .WithDescription("Returns a protobuf-encoded MVT vector tile carrying one vector layer per readable layer of the service over the WebMercatorQuad tile matrix set.")
             .WithTags("VectorTileServer")
             .AllowAnonymous()
             .CacheOutput("MvtTile")
@@ -149,7 +149,7 @@ internal static partial class VectorTileServerEndpoints
             await TileGeneration.MarkWhenCurrentAsync(
                 context, new TileGenerationTarget(snapshot, publication, storageLayerId.Value), cancellationToken).ConfigureAwait(false);
 
-            // Esri tile/{z}/{y}/{x} -> canonical (tileCol=x, tileRow=y, zoom=z); same top-left origin.
+            // GSR tile/{z}/{y}/{x} -> canonical (tileCol=x, tileRow=y, zoom=z); same top-left origin.
             var result = await VectorTileExecution.ExecuteAsync(
                 context,
                 providerResolution.Provider,

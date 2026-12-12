@@ -126,7 +126,7 @@ internal sealed record ImageServerCatalogSpatialFilter(
     byte[]? Geometry = null,
     RasterCatalogSpatialRelation Relation = RasterCatalogSpatialRelation.EnvelopeIntersects);
 
-// Spatial, identity, and temporal predicates are pushed to the provider; Esri where clauses and computed-field ordering stay in memory over that bounded set.
+// Spatial, identity, and temporal predicates are pushed to the provider; GSR where clauses and computed-field ordering stay in memory over that bounded set.
 internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
 {
     internal const double CellSizeRangeFactor = 10;
@@ -160,7 +160,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
             !query.ReturnExtentOnly;
 
         // The neutral contract pushes the spatial/identity/temporal predicates into the provider.
-        // Esri `where` evaluation and computed-field `orderByFields` ordering are not part of the
+        // GSR `where` evaluation and computed-field `orderByFields` ordering are not part of the
         // neutral contract, so when either is present we finish those steps in memory over the
         // (already spatially bounded) provider result — a declared bounded fallback for those shapes.
         ImageServerCatalogSecurity.Validate(query, query.EnforcedMaskedFields);
@@ -305,7 +305,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
         }
 
         // Compute aggregate extent BEFORE pagination but AFTER filtering, so returnExtentOnly
-        // honours objectIds/where filters per Esri spec.
+        // honours objectIds/where filters per GSR spec.
         RasterExtent? aggregateExtent = null;
         if (projected.Count > 0)
         {
@@ -349,7 +349,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
                 .ConfigureAwait(false);
         }
 
-        // ArcGIS returns all matching IDs for returnIdsOnly, without maxRecordCount pagination.
+        // GSR returns all matching IDs for returnIdsOnly, without maxRecordCount pagination.
         List<ImageServerCatalogItem> pageItems;
         bool exceeded;
         if (query.ReturnIdsOnly)
@@ -587,7 +587,7 @@ internal sealed class ImageServerCatalogReader : IImageServerCatalogReader
         }
 
         // LowPS/HighPS are the source cell. MinPS/MaxPS are the visibility window.
-        // ArcGIS sets MinPS to 0 on the finest rasters and MaxPS to HighPS times the
+        // GSR sets MinPS to 0 on the finest rasters and MaxPS to HighPS times the
         // default range factor when nothing coarser takes over. Using the cell size for
         // both ends shows the raster at exactly one resolution.
         var lowPixelSize = Math.Min(pixelSizeX, pixelSizeY);

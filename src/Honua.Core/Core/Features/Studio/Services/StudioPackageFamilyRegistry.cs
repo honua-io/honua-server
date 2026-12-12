@@ -10,6 +10,8 @@ namespace Honua.Core.Features.Studio.Services;
 
 public sealed class StudioPackageFamilyRegistry
 {
+    public const string CurrentSchemaVersion = "1.0";
+
     private const int DefaultMaxPackageBytes = 1_048_576;
     private static readonly StudioPackageOperation[] AllLifecycleOperations =
     [
@@ -85,7 +87,7 @@ public sealed class StudioPackageFamilyRegistry
             return new StudioPackageFamilyDescriptor
             {
                 Family = family,
-                CurrentSchemaVersion = "1.0",
+                CurrentSchemaVersion = CurrentSchemaVersion,
                 Format = bridge.Format,
                 SupportLevel = StudioPackageSupportLevel.Limited,
                 SupportedOperations = bridge.SupportedOperations,
@@ -118,7 +120,7 @@ public sealed class StudioPackageFamilyRegistry
         return new StudioPackageFamilyDescriptor
         {
             Family = family,
-            CurrentSchemaVersion = "1.0",
+            CurrentSchemaVersion = CurrentSchemaVersion,
             Format = format,
             SupportLevel = supportLevel,
             SupportedOperations = AllLifecycleOperations,

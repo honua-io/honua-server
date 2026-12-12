@@ -29,7 +29,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
     private static readonly FrozenDictionary<string, int> _wellKnownEpsgCodes =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
-            // WGS84 variants (including ArcGIS-style names)
+            // WGS84 variants (including GSR-style names)
             ["WGS84"] = 4326,
             ["WGS_84"] = 4326,
             ["WGS 84"] = 4326,
@@ -44,7 +44,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
             ["WEB_MERCATOR"] = 3857,
             ["PSEUDO_MERCATOR"] = 3857,
 
-            // NAD83 variants (including ArcGIS-style names)
+            // NAD83 variants (including GSR-style names)
             ["NAD83"] = 4269,
             ["NAD_83"] = 4269,
             ["NAD_1983"] = 4269,
@@ -88,7 +88,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
     public Task<int?> DetectFromPrjAsync(string prjContent, CancellationToken cancellationToken = default)
     {
         // A .prj sidecar is a single WKT string (WKT1 or WKT2 / PROJ-6). The WKT detection
-        // path handles authority/ID nodes, ESRI projected names, well-known names, and the
+        // path handles authority/ID nodes, GSR projected names, well-known names, and the
         // spatial_ref_sys fallback, so .prj detection delegates to it rather than duplicating
         // (and re-running) the same logic.
         if (string.IsNullOrWhiteSpace(prjContent))
@@ -145,7 +145,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         // 2. Bare "EPSG:NNNN" reference (rare inside WKT but cheap to check). Only trusted for
         //    non-projected WKT: for projected WKT the first match grabs the inner base-geographic
         //    authority (4326-family) and would mis-georeference the data, so projected WKT
-        //    skips straight to ESRI-name / spatial_ref_sys matching or an explicit source SRID.
+        //    skips straight to GSR-name / spatial_ref_sys matching or an explicit source SRID.
         if (!isProjected)
         {
             var epsgMatch = _epsgCodeRegex.Match(cleanedContent);
@@ -172,7 +172,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         else if (TryMatchEsriProjectedName(cleanedContent) is int esriEpsg
                  && await ValidateSridAsync(esriEpsg, cancellationToken))
         {
-            // 3. Common ESRI projected .prj files carry no authority node; match the projected
+            // 3. Common GSR projected .prj files carry no authority node; match the projected
             //    CRS name (Web Mercator, UTM families) to an EPSG code.
             return esriEpsg;
         }
@@ -182,7 +182,7 @@ internal sealed partial class CrsDetectionService : ICrsDetectionService
         if (textMatch.HasValue || !isProjected)
             return textMatch;
 
-        // 5. ESRI-dialect projected WKT (State Plane, national grids, Albers and Lambert projections) never
+        // 5. GSR-dialect projected WKT (State Plane, national grids, Albers and Lambert projections) never
         //    matches spatial_ref_sys text; compare its projection parameters, unit and datum instead.
         return await FindSridByProjectedParametersAsync(cleanedContent, cancellationToken);
     }

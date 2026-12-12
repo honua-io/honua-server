@@ -604,7 +604,7 @@ describe('Edge Cases', () => {
 
   it('should clamp a very large resultRecordCount to maxRecordCount', async () => {
     // A resultRecordCount beyond the layer maxRecordCount is clamped (OGC fc-limit-response-1
-    // / Esri maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
+    // / GSR maxRecordCount semantics) — the server returns 200 with a capped page, not 400.
     const response = await client.query({
       where: '1=1',
       resultRecordCount: 1000000,

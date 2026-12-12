@@ -10,7 +10,7 @@ namespace Honua.Geoprocessing.CustomCode;
 internal sealed partial class CustomCodeDispatchJobExecutor : IJobExecutor
 {
     private static readonly IReadOnlySet<string> CustomCodeProfileSet =
-        new HashSet<string>(StringComparer.Ordinal) { CustomCodeJobContract.RuntimeProfile };
+        new HashSet<string>(StringComparer.Ordinal) { CustomCodeJobContract.RuntimeProfile, RuntimeProfiles.GpuPack };
 
     private readonly ILogger<CustomCodeDispatchJobExecutor> _logger;
 
@@ -36,10 +36,13 @@ internal sealed partial class CustomCodeDispatchJobExecutor : IJobExecutor
         // worker instead of being dispatched to the custom-code Batch workload. That
         // is a deployment misconfiguration: custom (untrusted) user code must run in
         // the isolated Batch container, never in the server process. Fail closed.
+        var runtimeProfile = string.IsNullOrWhiteSpace(job.Spec.RuntimeProfile)
+            ? CustomCodeJobContract.RuntimeProfile
+            : job.Spec.RuntimeProfile;
         Log.CustomCodeNotDispatchedToBatch(_logger, job.OperationId);
         return Task.FromResult(JobExecutionResult.Failed(
-            "Custom-code jobs must be dispatched to the custom-code Batch workload and cannot run in-process. " +
-            "Configure a ControlPlane execution workload with RuntimeProfile='custom-code'."));
+            $"Brokered workload jobs (RuntimeProfile='{runtimeProfile}') must be dispatched to an isolated Batch workload and cannot run in-process. " +
+            $"Configure a ControlPlane execution workload with RuntimeProfile='{runtimeProfile}'."));
     }
 
     private static partial class Log

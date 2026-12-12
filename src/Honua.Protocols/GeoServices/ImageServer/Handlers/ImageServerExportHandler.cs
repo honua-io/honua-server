@@ -260,7 +260,7 @@ internal sealed partial class ImageServerExportHandler
 
                 ImageServerLog.NoRastersFound(_logger, layerId);
 
-                // Esri answers an exportImage whose extent holds no data with an empty image, not
+                // GSR answers an exportImage whose extent holds no data with an empty image, not
                 // an error, and tiling clients depend on that: QGIS's arcgismapserver provider
                 // splits the canvas into a grid of adjacent extents and treats a JSON body as a
                 // failed tile, so every tile past the layer's footprint failed. Only a framed
@@ -621,7 +621,7 @@ internal sealed partial class ImageServerExportHandler
     }
 
     // Builds the export response extent. Prefers a real extent from the raster store; when
-    // none is available falls back to the requested bbox (which Esri exportImage is expected
+    // none is available falls back to the requested bbox (which GSR exportImage is expected
     // to echo). Returns null when neither is available so callers can omit the property rather
     // than emit a fabricated [0,0,1,1] envelope.
     private static ImageServerExtent? BuildExtent(
@@ -666,7 +666,7 @@ internal sealed partial class ImageServerExportHandler
         return null;
     }
 
-    // Translates an Esri renderingRule (Identity/Stretch chain) into the canonical
+    // Translates a GSR renderingRule (Identity/Stretch chain) into the canonical
     // RasterStretch threaded onto the query. Unsupported chains surface a 400 (unknown
     // function) or 501 (recognized but unimplemented function/option).
     private static bool TryMapRenderingRule(
@@ -828,7 +828,7 @@ internal sealed partial class ImageServerExportHandler
 
             // An ExtractBand renderingRule and the bandIds parameter express the same
             // band-selection intent. When both are present the renderingRule chain wins,
-            // matching ArcGIS clients that author band selection through the function chain.
+            // matching GSR clients that author band selection through the function chain.
             var effectiveBands = renderingBands ?? bands;
 
             // BandArithmetic selects its own two source bands by index, so it cannot be
@@ -850,7 +850,7 @@ internal sealed partial class ImageServerExportHandler
                 OutputHeight = requestedHeight,
                 TiffCompression = tiffCompression,
                 Bands = effectiveBands,
-                // ArcGIS exportImage defaults to bilinear interpolation. Keep that
+                // GSR exportImage defaults to bilinear interpolation. Keep that
                 // default in the canonical query while preserving whether the client
                 // explicitly supplied interpolation for multidimensional slice validation.
                 ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
@@ -876,7 +876,7 @@ internal sealed partial class ImageServerExportHandler
                 var writer = new NetTopologySuite.IO.WKBWriter();
                 var geometryBytes = writer.Write(geometry);
 
-                // Esri clients paint the returned pixels across the requested bbox, so the image
+                // GSR clients paint the returned pixels across the requested bbox, so the image
                 // must cover the whole bbox with NoData outside the data, not just the
                 // bbox-raster intersection stretched to size.
                 query = query with
@@ -914,8 +914,8 @@ internal sealed partial class ImageServerExportHandler
         }
     }
 
-    // The ArcGIS Maps SDK clients (ArcGIS API for Python ImageryLayer.export_image,
-    // ArcGIS Maps SDK for JavaScript ImageryLayer) default to and send Esri-specific
+    // The GSR client SDKs clients (GSR API for Python ImageryLayer.export_image,
+    // GSR client SDKs ImageryLayer) default to and send GSR-specific
     // ImageServer format tokens such as "jpgpng" and the PNG bit-depth variants
     // (png8/png24/png32). Those are not raster container formats the shared
     // RasterParsingHelpers parser recognizes, so normalize them to a concrete
@@ -932,7 +932,7 @@ internal sealed partial class ImageServerExportHandler
                 outputFormat = RasterFormat.Raw;
                 return true;
             case "jpgpng":
-                // Esri "jpgpng" means "JPEG where opaque, PNG where transparency is needed".
+                // GSR "jpgpng" means "JPEG where opaque, PNG where transparency is needed".
                 // This service emits a single concrete encoding; PNG preserves transparency
                 // and is the safe lossless choice for the combined token.
                 outputFormat = RasterFormat.PNG;
@@ -949,7 +949,7 @@ internal sealed partial class ImageServerExportHandler
         }
     }
 
-    // bandIds selects and orders the output bands (Esri sends a CSV of 0-based band
+    // bandIds selects and orders the output bands (GSR sends a CSV of 0-based band
     // indices). Honua's raster store uses 1-based band indexing, so each index is
     // shifted by one. The selection is forwarded to the shared export pipeline via
     // RasterQuery.Bands; an empty or whitespace value means "all bands".
@@ -996,7 +996,7 @@ internal sealed partial class ImageServerExportHandler
     // noData / noDataInterpretation are validated for shape so callers get a structured
     // 400 rather than a silently ignored value. The NoData fill is applied by the shared
     // raster export pipeline when the underlying driver supports it; the interpretation
-    // token is constrained to the Esri enumeration.
+    // token is constrained to the GSR enumeration.
     private static bool TryValidateNoData(string? noData, string? noDataInterpretation, out string? error)
     {
         error = null;
@@ -1074,7 +1074,7 @@ internal sealed partial class ImageServerExportHandler
         return false;
     }
 
-    // Public /exportImage follows the ArcGIS contract: size is "width,height" and
+    // Public /exportImage follows the GSR contract: size is "width,height" and
     // defaults to 400,400 when omitted.
     private static bool TryParseRequestedSize(string? size, out int width, out int height, out string? error)
     {

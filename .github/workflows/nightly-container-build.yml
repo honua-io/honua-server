@@ -660,7 +660,7 @@ jobs:
 
       # Boot the exact candidate digest on both linux/arm64 (primary deploy target) and
       # linux/amd64 against the digest-pinned multi-arch PostGIS image and require native
-      # ParquetSharp GeoParquet bytes, Skia map/font rendering, GeoPackage/Shapefile I/O,
+      # GeoParquet bytes, Skia map/font rendering, GeoPackage/Shapefile I/O,
       # and excluded-store refusal before any registry tag moves.
       - name: Smoke nightly AOT candidate GeoParquet encoder before registry publication
         shell: bash

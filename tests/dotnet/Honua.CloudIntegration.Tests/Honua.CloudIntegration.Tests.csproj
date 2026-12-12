@@ -34,6 +34,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Independent Arrow C++ reader that checks the managed Parquet encoder's output. -->
+    <PackageReference Include="ParquetSharp" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio">

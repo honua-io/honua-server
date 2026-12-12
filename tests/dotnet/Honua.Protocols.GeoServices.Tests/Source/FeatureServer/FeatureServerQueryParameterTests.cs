@@ -142,7 +142,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     // backing service doesn't honor them. Rejecting the request would break
     // out-of-the-box client connections for interop-compat reasons, so these
     // compatibility-oriented knobs are silently accepted (no-ops on the server).
-    // returnExceededLimitFeatures is included here because the ArcGIS Maps SDK for
+    // returnExceededLimitFeatures is included here because the GSR client SDKs for
     // .NET ServiceFeatureTable.QueryFeaturesAsync always sends it, and its contract
     // ("return rows beyond maxRecordCount + report exceededTransferLimit") matches
     // Honua's default behavior, so it is accept-and-ignore.
@@ -164,7 +164,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     }
 
     // ReturnExceededLimitFeatures must be accepted (not 400) alongside
-    // other query controls, since the ArcGIS Maps SDK for .NET always sends it.
+    // other query controls, since the GSR client SDKs always sends it.
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
@@ -193,7 +193,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
     // A resultRecordCount above maxRecordCount must be silently capped
     // to maxRecordCount (and the page returned) rather than rejected with a 400 — this is
-    // what ArcGIS does, and clients routinely pass a large "give me everything" count. The
+    // what GSR does, and clients routinely pass a large "give me everything" count. The
     // default maxRecordCount in the test host is 10000, so 100000 is over the limit.
     [IntegrationTest]
     [Operation(Operations.Query)]
@@ -944,7 +944,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
     public async Task Query_WithoutFormatAndWildcardAccept_DefaultsToJson()
     {
-        // Esri REST defaults f to json; a no-f request (even with a wildcard Accept that a
+        // GSR REST defaults f to json; a no-f request (even with a wildcard Accept that a
         // browser/curl sends) must not silently return binary protobuf.
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
@@ -1262,7 +1262,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
 
     // When outStatistics is present the result columns ARE the statistic aliases plus
     // the groupByFieldsForStatistics columns, so ordering by an alias is the only way to order
-    // aggregate output. ArcGIS Server accepts it; validating against the layer's source fields
+    // aggregate output. the reference GSR server accepts it; validating against the layer's source fields
     // (the non-aggregate denominator) rejected it. The test layer groups to test=3, sample=2.
     [IntegrationTest]
     [Operation(Operations.Query)]

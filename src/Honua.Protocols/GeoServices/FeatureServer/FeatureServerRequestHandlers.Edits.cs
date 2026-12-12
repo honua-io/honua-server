@@ -116,7 +116,7 @@ internal static partial class FeatureServerEndpoints
                 ["features parameter is required"]);
         }
 
-        // Standalone endpoints default to rollbackOnFailure=true per ArcGIS spec
+        // Standalone endpoints default to rollbackOnFailure=true per GSR spec
         ApplyStandaloneEditDefaults(request);
 
         return await ExecuteEditsRequestAsync(
@@ -173,7 +173,7 @@ internal static partial class FeatureServerEndpoints
                 ["features parameter is required"]);
         }
 
-        // Standalone endpoints default to rollbackOnFailure=true per ArcGIS spec
+        // Standalone endpoints default to rollbackOnFailure=true per GSR spec
         ApplyStandaloneEditDefaults(request);
 
         return await ExecuteEditsRequestAsync(
@@ -239,7 +239,7 @@ internal static partial class FeatureServerEndpoints
                 [queryError ?? "Invalid query parameters."]);
         }
 
-        // where/geometry may arrive in the query string OR the request body (ArcGIS clients commonly
+        // where/geometry may arrive in the query string OR the request body (GSR clients commonly
         // POST them form-encoded), so resolve against a merged value map with the query string
         // taking precedence over the body for any overlapping key.
         var filterValues = MergeDeleteFilterValues(bodyFilterValues, context.Request.Query);
@@ -250,7 +250,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var resolveResult = await TryResolveDeleteIdsFromFilterAsync(
-            serviceId, layerId, context, filter, limitsOptions.Value, cancellationToken);
+            serviceId, layerId, context, filter, EffectiveLimits.For(context.RequestServices), cancellationToken);
         if (resolveResult.Error != null)
         {
             return resolveResult.Error;
@@ -285,7 +285,7 @@ internal static partial class FeatureServerEndpoints
                 ["objectIds, where, or geometry parameter is required"]);
         }
 
-        // Standalone endpoints default to rollbackOnFailure=true per ArcGIS spec
+        // Standalone endpoints default to rollbackOnFailure=true per GSR spec
         ApplyStandaloneEditDefaults(request);
 
         return await ExecuteDeleteRequestAsync(
@@ -684,7 +684,7 @@ internal static partial class FeatureServerEndpoints
         // the byte-identical non-versioned path.
 
         // Group entries by layer id while preserving first-seen layer order so the response
-        // emits one result entry per distinct layer (matching ArcGIS), and merge their
+        // emits one result entry per distinct layer (matching GSR), and merge their
         // adds/updates/deletes so each layer is applied in a single transaction.
         var orderedLayerIds = new List<int>();
         var mergedEdits = new Dictionary<int, ServiceLayerEdits>();
@@ -745,7 +745,7 @@ internal static partial class FeatureServerEndpoints
             if (layerResult is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult)
             {
                 var response = jsonResult.Value;
-                // A real Esri FeatureServer always emits all three per-layer arrays
+                // A real GSR FeatureServer always emits all three per-layer arrays
                 // (empty when the layer had no edits of that kind); the desktop scripting cursor
                 // raises KeyError without them. Coalesce nulls to empty arrays so the
                 // service-level response never omits updateResults/deleteResults.
@@ -769,7 +769,7 @@ internal static partial class FeatureServerEndpoints
                 // Earlier layers' edits are already committed in their own
                 // transactions, so don't short-circuit with a bare error that
                 // discards their results. Record a per-layer failure entry instead
-                // (Esri per-layer result contract) so the response reflects exactly
+                // (GSR per-layer result contract) so the response reflects exactly
                 // which edits were applied.
                 var statusCode = ResolveLayerResultStatusCode(layerResult);
                 var errorMessage = ResolveLayerResultErrorDescription(layerResult);
@@ -908,7 +908,7 @@ internal static partial class FeatureServerEndpoints
 
     // Best-effort objectId extraction from a submitted feature's attributes. The service-level
     // applyEdits handler does not resolve the per-layer resource, so the canonical OBJECTID
-    // field name is used (matching Esri's default objectIdField).
+    // field name is used (matching the GSR default objectIdField).
     private static long? TryGetSubmittedObjectId(GeoServicesFeature feature)
     {
         if (feature.Attributes is not { Count: > 0 } attributes)
@@ -1499,7 +1499,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // A deleteFeatures request may carry no body at all when every selection
-        // parameter (objectIds/where/geometry) is supplied in the query string. ArcGIS
+        // parameter (objectIds/where/geometry) is supplied in the query string. GSR
         // clients commonly POST these as a bodyless request, which arrives with no
         // Content-Length (null) and no Content-Type. Treat an absent/empty body as an
         // empty request so the query-string filter can drive row selection, rather than
@@ -1846,7 +1846,7 @@ internal static partial class FeatureServerEndpoints
 
         ReadJsonTextOptions(root, request);
 
-        // Unsupported Esri controls: read them so a non-default value is rejected, not dropped.
+        // Unsupported GSR controls: read them so a non-default value is rejected, not dropped.
         if (root.TryGetProperty("async", out var asyncElement))
         {
             if (!TryParseBooleanElement(asyncElement, out var isAsync))

@@ -302,7 +302,7 @@ internal sealed class VectorAwareRasterMapRenderer : IRasterMapRenderer
         try
         {
             var stylesheet = await styleProjection
-                .GetStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
+                .GetStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
                 .ConfigureAwait(false);
             return stylesheet?.Content;
         }

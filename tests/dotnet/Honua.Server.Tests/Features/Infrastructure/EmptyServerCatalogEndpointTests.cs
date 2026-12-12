@@ -141,7 +141,7 @@ public sealed class EmptyServerCatalogEndpointTests(EmptyServerCatalogEndpointTe
             "STAC catalog must be returned as JSON");
     }
 
-    // --- ArcGIS site root ---
+    // --- GSR site root ---
 
     [IntegrationTest]
     [Operation(Operations.GetServiceInfo)]
@@ -198,7 +198,7 @@ public sealed class EmptyServerCatalogEndpointTests(EmptyServerCatalogEndpointTe
         var root = doc.RootElement;
 
         // Valid GeoServices directory structure.
-        // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
         // A fresh server still publishes the built-in Utilities/PrintingTools GPServer.
         root.TryGetProperty("currentVersion", out _).Should().BeFalse();
         var services = root.GetProperty("services").EnumerateArray().ToArray();

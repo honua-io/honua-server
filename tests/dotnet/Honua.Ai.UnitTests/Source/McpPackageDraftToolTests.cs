@@ -11,7 +11,6 @@ using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 
@@ -172,25 +171,16 @@ public sealed class McpPackageDraftToolTests
     [Operation(Operations.Create)]
     [Endpoint("POST /mcp tools/call honua_create_map")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public async Task ToolsCall_CreateMapPackage_WithPrompt_IgnoresIt()
+    public async Task ToolsCall_CreateMap_WithPrompt_IsRefusedAsUndeclared()
     {
-        // A caller that still sends prose gets the same draft as one that does
-        // not: the prompt is not a modelled member, so it cannot reach the
-        // factory and cannot change the output.
-        var withPrompt = await DispatchAsync(ToolCall("map-4", CreateMapTool.ToolName,
+        // Prose is not a modelled member, so the closed input schema refuses it instead of dropping it.
+        var response = await DispatchAsync(ToolCall("map-4", CreateMapTool.ToolName,
             """{"prompt":"a beautiful map of parcels in red","styleId":"style_blue"}"""));
-        var withoutPrompt = await DispatchAsync(ToolCall("map-5", CreateMapTool.ToolName,
-            """{"styleId":"style_blue"}"""));
 
-        static JsonElement PackageOf(McpJsonRpcResponse? response) =>
-            response!.Result!.Value.GetProperty("structuredContent").GetProperty("map");
-
-        // Everything except the freshly minted identity must match.
-        var promptedStyle = PackageOf(withPrompt).GetProperty("styleRefs").EnumerateArray().Single();
-        var plainStyle = PackageOf(withoutPrompt).GetProperty("styleRefs").EnumerateArray().Single();
-        promptedStyle.GetProperty("styleId").GetString().Should().Be("style_blue");
-        plainStyle.GetProperty("styleId").GetString().Should().Be("style_blue");
-        PackageOf(withPrompt).TryGetProperty("rationale", out _).Should().BeFalse();
+        var result = response!.Result!.Value;
+        result.GetProperty("isError").GetBoolean().Should().BeTrue();
+        result.GetProperty("structuredContent").GetProperty("code").GetString().Should().Be("invalid_argument");
+        result.GetProperty("content")[0].GetProperty("text").GetString().Should().Contain("prompt");
     }
 
     [UnitTest]
@@ -304,7 +294,7 @@ public sealed class McpPackageDraftToolTests
             drafts,
             NullLogger<CreateAppTool>.Instance);
         using var arguments = JsonDocument.Parse("{}");
-        var caller = McpTestFactory.AuthenticatedHttpContext("ada");
+        var caller = McpTestFactory.StudioHttpContext("ada");
 
         var mapResult = await mapTool.InvokeAsync(caller, arguments.RootElement.Clone(), CancellationToken.None);
         var appResult = await appTool.InvokeAsync(caller, arguments.RootElement.Clone(), CancellationToken.None);
@@ -359,10 +349,7 @@ public sealed class McpPackageDraftToolTests
             [],
             NullLogger<McpDataAccessSurface>.Instance);
 
-        var context = McpTestFactory.AuthenticatedHttpContext();
-        context.RequestServices = new ServiceCollection().BuildServiceProvider();
-
-        return surface.DispatchAsync(context, request, CancellationToken.None);
+        return surface.DispatchAsync(McpTestFactory.StudioHttpContext(), request, CancellationToken.None);
     }
 
     private static McpJsonRpcRequest ListToolsRequest(string id) => new()

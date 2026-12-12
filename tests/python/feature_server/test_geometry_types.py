@@ -248,7 +248,7 @@ class TestGeometryTypes:
             test_geom: TestGeometry to add
             may_fail: If True, don't fail if add is not supported
         """
-        esri_geom = test_geom.to_esri_json()
+        esri_geom = test_geom.to_gsr_json()
         adds = [
             {
                 "geometry": esri_geom,
@@ -329,7 +329,7 @@ class TestGeometryMatrixCoverage:
     ):
         """Query features with each geometry type."""
         geom = getattr(geometry_generator, geometry_method)()
-        esri_geom = geom.to_esri_json()
+        esri_geom = geom.to_gsr_json()
 
         # Use geometry as a spatial filter
         geometry_type_map = {

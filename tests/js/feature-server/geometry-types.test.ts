@@ -289,7 +289,7 @@ describe('Geometry Type Matrix - Query Coverage', () => {
         expect(response.status).toBe(200);
         const data = assertEsriFeatureSet(response);
 
-        // Validate Esri geometry structure if features returned
+        // Validate GSR geometry structure if features returned
         for (const feature of data.features) {
           if (feature.geometry) {
             const geomData = feature.geometry as Record<string, unknown>;
@@ -428,7 +428,7 @@ describe('Geometry Validity', () => {
       if (feature.geometry) {
         const geom = feature.geometry as Record<string, unknown>;
 
-        // Check for valid Esri geometry structure
+        // Check for valid GSR geometry structure
         const hasPoint = 'x' in geom && 'y' in geom;
         const hasMultiPoint = 'points' in geom && Array.isArray(geom.points);
         const hasPolyline = 'paths' in geom && Array.isArray(geom.paths);

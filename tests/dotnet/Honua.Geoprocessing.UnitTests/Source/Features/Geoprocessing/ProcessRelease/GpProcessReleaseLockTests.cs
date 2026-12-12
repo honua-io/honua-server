@@ -139,9 +139,9 @@ public sealed class GpProcessReleaseLockTests
         var act = () => GpProcessReleaseLock.Parse(withExtra);
         act.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain("notes is not part of the v1 lock");
 
-        var wrongSchema = CommittedLock.Replace("honua.gp-process-release-lock/v1", "honua.gp-process-release-lock/v2", StringComparison.Ordinal);
+        var wrongSchema = CommittedLock.Replace("honua.gp-process-release-lock/v1", "honua.gp-process-release-lock/v99", StringComparison.Ordinal);
         var actSchema = () => GpProcessReleaseLock.Parse(wrongSchema);
-        actSchema.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain("schema must be honua.gp-process-release-lock/v1");
+        actSchema.Should().Throw<GpProcessReleaseLockException>().Which.Errors.Should().Contain("schema must be honua.gp-process-release-lock/v1 or honua.gp-process-release-lock/v2");
     }
 
     [Fact]

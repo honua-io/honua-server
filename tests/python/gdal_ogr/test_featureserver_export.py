@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from .conftest import esrijson_dsn
+from .conftest import gsrjson_dsn
 from .geoservices_helpers import SEEDED_NAMES
 
 
@@ -25,7 +25,7 @@ class TestFeatureServerExport:
 
     def test_exports_to_geopackage(self, featureserver_layer_url, ogr_run, tmp_path: Path):
         target = tmp_path / "featureserver.gpkg"
-        ogr_run(["ogr2ogr", "-f", "GPKG", str(target), esrijson_dsn(featureserver_layer_url), "-nln", "points"]) \
+        ogr_run(["ogr2ogr", "-f", "GPKG", str(target), gsrjson_dsn(featureserver_layer_url), "-nln", "points"]) \
             .assert_success("ogr2ogr could not export the FeatureServer layer to GeoPackage")
         layer = json.loads(ogr_run(["ogrinfo", "-json", "-so", str(target), "points"]).assert_success().stdout)["layers"][0]
 

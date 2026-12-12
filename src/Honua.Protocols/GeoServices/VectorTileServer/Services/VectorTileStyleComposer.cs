@@ -1,9 +1,9 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 //
-// Composes the Mapbox GL v8 style document served by the GeoServices VectorTileServer
+// Composes the GL style specification v8 document served by the GeoServices VectorTileServer
 // resources/styles/root.json endpoint. Given the canonical
-// MapLibre/Mapbox style stored for the service's primary layer (or none), it produces a
+// MapLibre style stored for the service's primary layer (or none), it produces a
 // GL v8 document whose vector source's url names this service's descriptor and whose
 // tile template resolves to this service's tile/{z}/{y}/{x}.pbf route.
 //

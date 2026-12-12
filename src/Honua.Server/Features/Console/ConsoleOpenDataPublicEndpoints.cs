@@ -3,6 +3,7 @@
 
 using System.Runtime.CompilerServices;
 using System.Text;
+using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Server.Features.Console.Models;
@@ -38,7 +39,8 @@ internal static class ConsoleOpenDataPublicEndpoints
             .HasApiVersion(1, 0)
             .WithTags("Console")
             .AllowAnonymous()
-            .CacheOutput(policy => policy.NoCache());
+            .CacheOutput(policy => policy.NoCache())
+            .AddEndpointFilter(RequirePublicCatalogAsync);
 
         group.MapGet("/datasets", HandleListDatasets)
             .WithDisplayName("List Anonymous Open-Data Datasets")
@@ -74,6 +76,18 @@ internal static class ConsoleOpenDataPublicEndpoints
             .WithDisplayName("Read Anonymous Open-Data STAC Item")
             .WithSummary("Returns the representative STAC item for a published collection. Unpublished/ineligible/missing return 404.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Get }));
+    }
+
+    // A platform administrator can close the public catalog at runtime; it then answers as if nothing were published.
+    private static async ValueTask<object?> RequirePublicCatalogAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        var settings = http.RequestServices.GetService<IRuntimeServerSettingsStore>() is { } store
+            ? await store.GetAsync(http.RequestAborted).ConfigureAwait(false)
+            : null;
+        return settings is { PublicCatalogEnabled: false }
+            ? TypedResults.NotFound(ApiResponse<object>.Failure(OpenDataDeniedMessage))
+            : await next(context).ConfigureAwait(false);
     }
 
     private static async Task<Results<Ok<ApiResponse<ConsoleOpenDataPage>>, NotFound<ApiResponse<object>>, ProblemHttpResult>> HandleGetDataset(

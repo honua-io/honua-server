@@ -1319,7 +1319,7 @@ public class PostgresSqlFilterTranslatorTests
             SemanticRoles = semanticRoles,
         };
 
-    // ArcGIS SQL parity: clauses are parsed by the GeoServices SQL parser and
+    // GSR SQL parity: clauses are parsed by the GeoServices SQL parser and
     // must translate to parameterized PostgreSQL — only allowlisted constructs ever
     // reach the database, and every literal becomes a bound parameter.
 
@@ -1354,7 +1354,7 @@ public class PostgresSqlFilterTranslatorTests
 
         var result = _translator.Translate(expression, _resource);
 
-        // The length is preserved so the cast truncates exactly as ArcGIS does;
+        // The length is preserved so the cast truncates exactly as GSR does;
         // only the compared value is parameterized.
         result.Sql.Should().Be("(\"age\")::VARCHAR(20) = @p0");
         result.Parameters.Should().ContainSingle().Which.Should().Be("42");

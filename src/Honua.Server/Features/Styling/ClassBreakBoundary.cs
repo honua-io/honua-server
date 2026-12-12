@@ -3,7 +3,7 @@
 
 namespace Honua.Server.Features.Styling;
 
-// An Esri class includes its classMaxValue, while a MapLibre step stop starts the next class at the
+// A GSR class includes its classMaxValue, while a MapLibre step stop starts the next class at the
 // stop itself. The adjacent representable double separates the two, so a value equal to a class
 // maximum draws, and reads back, in the class it closes.
 internal static class ClassBreakBoundary

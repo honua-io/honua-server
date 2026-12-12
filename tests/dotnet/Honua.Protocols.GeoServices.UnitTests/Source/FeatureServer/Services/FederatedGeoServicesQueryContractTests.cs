@@ -131,7 +131,7 @@ public sealed class FederatedGeoServicesQueryContractTests
     [InlineData(SpatialRelationship.Touches, "esriSpatialRelTouches")]
     [InlineData(SpatialRelationship.Overlaps, "esriSpatialRelOverlaps")]
     [InlineData(SpatialRelationship.Disjoint, "esriSpatialRelDisjoint")]
-    public void BuildFeatureQueryUrl_EnvelopeSpatialRel_UsesMatchingEsriToken(
+    public void BuildFeatureQueryUrl_EnvelopeSpatialRel_UsesMatchingGsrToken(
         SpatialRelationship relationship,
         string expectedRel)
     {

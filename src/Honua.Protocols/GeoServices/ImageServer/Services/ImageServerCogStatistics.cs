@@ -33,7 +33,7 @@ internal sealed record ImageServerCogStatisticsResult(RasterStatistics[] Statist
 // The overview is a full-extent sample of the image, so the statistics are approximate the way
 // GDAL's approximate statistics are. Where COGs overlap, the first registration whose extent covers
 // a pixel counts it. Work is bounded (tile reads and bands) and results are cached per COG scan,
-// because ArcGIS clients ask for service info, which carries these statistics, on every connect.
+// because GSR clients ask for service info, which carries these statistics, on every connect.
 internal static class ImageServerCogStatistics
 {
     internal const int MaxTiles = 16;

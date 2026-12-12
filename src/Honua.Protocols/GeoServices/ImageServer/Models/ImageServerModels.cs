@@ -8,8 +8,8 @@ namespace Honua.Protocols.GeoServices.ImageServer.Models;
 
 public sealed class ImageServerServiceInfo
 {
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
 
     [JsonPropertyName("serviceDescription")]
@@ -48,11 +48,11 @@ public sealed class ImageServerServiceInfo
     [JsonPropertyName("pixelType")]
     public required string PixelType { get; init; }
 
-    // Zero matches ArcGIS Server and means no zoom-in limit; a positive minimum pixel size is in the raster's units.
+    // Zero matches the reference GSR server and means no zoom-in limit; a positive minimum pixel size is in the raster's units.
     [JsonPropertyName("minPixelSize")]
     public required double MinPixelSize { get; init; }
 
-    // Zero matches ArcGIS Server and means no zoom-out limit.
+    // Zero matches the reference GSR server and means no zoom-out limit.
     [JsonPropertyName("maxPixelSize")]
     public required double MaxPixelSize { get; init; }
 
@@ -85,8 +85,8 @@ public sealed class ImageServerServiceInfo
     [JsonPropertyName("objectIdField")]
     public string? ObjectIdField { get; init; }
 
-    // Esri ImageServers always emit a `fields` array (the raster catalog
-    // attribute fields). Default to an empty array rather than null: the ArcGIS
+    // GSR ImageServers always emit a `fields` array (the raster catalog
+    // attribute fields). Default to an empty array rather than null: the GSR
     // Maps SDK for JavaScript calls fields.find(...) during ImageryLayer.load()
     // and throws "Cannot read properties of null (reading 'find')" on a null.
     [JsonPropertyName("fields")]
@@ -98,16 +98,16 @@ public sealed class ImageServerServiceInfo
     [JsonPropertyName("supportsStatistics")]
     public bool SupportsStatistics { get; init; } = true;
 
-    // Unprefixed Esri vocabulary describing the ordering a rule-less request actually executes
+    // Unprefixed GSR vocabulary describing the ordering a rule-less request actually executes
     // (newest acquisition first), not an aspirational method.
     [JsonPropertyName("defaultMosaicMethod")]
     public string DefaultMosaicMethod { get; init; } = Services.ImageServerMosaicRule.DefaultMosaicMethod;
 
-    // Esri serializes allowedMosaicMethods as a comma-separated STRING, not an
-    // array. The ArcGIS Maps SDK for .NET native runtime parses the ImageServer
+    // GSR serializes allowedMosaicMethods as a comma-separated STRING, not an
+    // array. The GSR client SDKs native runtime parses the ImageServer
     // config with a strict reader that rejects an array here ("Invalid
-    // configuration file"), so emit the Esri string form. The tokens are the unprefixed
-    // Esri names of the methods the mosaic-rule parser executes.
+    // configuration file"), so emit the GSR string form. The tokens are the unprefixed
+    // GSR names of the methods the mosaic-rule parser executes.
     [JsonPropertyName("allowedMosaicMethods")]
     public string AllowedMosaicMethods { get; init; } = Services.ImageServerMosaicRule.AllowedMosaicMethods;
 
@@ -144,7 +144,7 @@ public sealed class ImageServerServiceInfo
     [JsonPropertyName("singleFusedMapCache")]
     public bool SingleFusedMapCache { get; init; } = false;
 
-    // Dynamic (non-fused-cache) services have no tile scheme. Esri omits tileInfo
+    // Dynamic (non-fused-cache) services have no tile scheme. GSR omits tileInfo
     // entirely in that case; emitting "tileInfo":null trips the native .NET
     // runtime's strict ImageServer config parser, so omit when unset.
     [JsonPropertyName("tileInfo")]
@@ -156,7 +156,7 @@ public sealed class ImageServerServiceInfo
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ImageServerStorageInfo? StorageInfo { get; init; }
 
-    // blockWidth is emitted at the service root as well as under storageInfo, because the ArcGIS Maps SDK for .NET reads it from the root.
+    // blockWidth is emitted at the service root as well as under storageInfo, because the GSR client SDKs reads it from the root.
     [JsonPropertyName("blockWidth")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? BlockWidth { get; init; }
@@ -246,7 +246,7 @@ public sealed class ImageServerTimeReference
     public bool RespectsDaylightSaving { get; init; }
 }
 
-// Shape the ArcGIS Maps SDK reads from ImageryLayer.multidimensionalInfo.
+// Shape the GSR client SDKs reads from ImageryLayer.multidimensionalInfo.
 public sealed class ImageServerMultidimensionalInfo
 {
     [JsonPropertyName("variables")]
@@ -335,7 +335,7 @@ public sealed class SpatialReference
     [JsonPropertyName("latestWkid")]
     public int? LatestWkid { get; init; }
 
-    // Esri omits wkt entirely when a well-known id is present. The ArcGIS Maps
+    // GSR omits wkt entirely when a well-known id is present. The GSR Maps
     // SDK for .NET native runtime reads the ImageServer config (descriptor /
     // conf.json) with a strict parser that rejects a null wkt, so omit it when
     // unset rather than emitting "wkt":null.
@@ -492,7 +492,7 @@ public sealed class ExportImageResponse
     [JsonPropertyName("height")]
     public required int Height { get; init; }
 
-    // Esri echoes the export extent here. When no real extent can be resolved we omit the
+    // GSR echoes the export extent here. When no real extent can be resolved we omit the
     // property rather than fabricate a 1×1 box, so clients can tell a genuine extent apart
     // from a placeholder.
     [JsonPropertyName("extent")]
@@ -590,7 +590,7 @@ public sealed record ExportImageRequest
     [StringLength(100, ErrorMessage = "Bbox is too long")]
     public string? Bbox { get; init; }
 
-    // Public /exportImage follows the ArcGIS contract: explicit width,height only.
+    // Public /exportImage follows the GSR contract: explicit width,height only.
     [RegularExpression(@"^\d{1,4},\d{1,4}$",
         ErrorMessage = "Size must be a comma-separated width,height pair")]
     [StringLength(11, ErrorMessage = "Size is too long")]
@@ -598,8 +598,8 @@ public sealed record ExportImageRequest
 
     // No RegularExpression constraint: the handler parses imageSR/bboxSR through
     // SpatialReferenceHelpers, which accepts bare SRIDs, EPSG:/URN/OGC URI forms,
-    // CRS84, and the Esri JSON spatial-reference form ({"wkid":N}/{"latestWkid":N})
-    // that ArcGIS SDK clients (ArcGIS API for Python export_image) send. A digits-only
+    // CRS84, and the GSR JSON spatial-reference form ({"wkid":N}/{"latestWkid":N})
+    // that GSR SDK clients (GSR API for Python export_image) send. A digits-only
     // regex would advertise an incorrect contract and reject those valid SDK forms.
     [StringLength(512, ErrorMessage = "ImageSr is too long")]
     public string? ImageSr { get; init; }
@@ -607,7 +607,7 @@ public sealed record ExportImageRequest
     [StringLength(512, ErrorMessage = "BboxSr is too long")]
     public string? BboxSr { get; init; }
 
-    // Accepts the Esri ImageServer format tokens the ArcGIS SDKs send. png8/png24/png32
+    // Accepts the GSR ImageServer format tokens the GSR SDKs send. png8/png24/png32
     // and jpgpng are normalised to a concrete encoding by the handler; bmp and gif are
     // accepted for shape but rejected with a clear 400 because the shared raster export
     // pipeline only emits png/jpeg/tiff containers. bsq, bip and lerc return the raw

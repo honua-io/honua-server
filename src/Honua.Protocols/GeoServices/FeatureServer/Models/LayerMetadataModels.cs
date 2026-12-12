@@ -66,7 +66,7 @@ public sealed class AdvancedQueryCapabilities
 
     public bool SupportsQueryAnalytic { get; init; }
 
-    // The nested supportsQueryAttachments flag must match the layer root, or the ArcGIS Maps SDK for JavaScript refuses queryAttachments on a layer that advertises attachments.
+    // The nested supportsQueryAttachments flag must match the layer root, or the GSR client SDKs refuses queryAttachments on a layer that advertises attachments.
     public bool SupportsQueryAttachments { get; init; }
 }
 

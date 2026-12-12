@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "files": {
+    "certification/bounded-roster/lanes/maplibre/maplibre_cells.py": 3,
+    "certification/bounded-roster/lanes/qgis/qgis_cells.py": 3,
+    "docs/gis/CROSS_CLIENT_CERTIFICATION_MATRIX.md": 2,
+    "docs/gis/data/client-certification-checklist.v1.json": 4,
+    "docs/gis/data/client-certification-matrix.v1.json": 1,
+    "docs/gis/data/client-certification-results.v1.json": 4,
+    "docs/gis/data/client-certification-roster.v1.json": 5,
+    "docs/gis/data/geoservices-parity-judgment.json": 2,
+    "docs/gis/data/geoservices-rest-parity.json": 2,
+    "docs/gis/vector-tile-server.md": 5,
+    "docs/okf/capabilities/serve.vector-tiles.md": 2,
+    "docs/reference/compatibility/geoservices-parity.md": 2,
+    "scripts/certification/build-client-checklist.py": 3,
+    "src/Honua.Hosting/Features/Rendering/MvtTileComposer.cs": 1,
+    "src/Honua.Server/Features/Infrastructure/Security/ContentSecurityPolicyBuilder.cs": 2,
+    "src/Honua.Server/Migrations/042_CreateStyleCatalog.sql": 1,
+    "src/Honua.Server/appsettings.Production.json": 3,
+    "src/Honua.Server/appsettings.Security.json": 3,
+    "tests/dotnet/Honua.Server.Tests/Infrastructure/Security/ContentSecurityPolicyBuilderTests.cs": 7
+  }
+}

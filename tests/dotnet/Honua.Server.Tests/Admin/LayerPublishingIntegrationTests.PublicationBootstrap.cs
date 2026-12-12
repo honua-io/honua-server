@@ -24,11 +24,11 @@ public sealed partial class LayerPublishingIntegrationTests
     [InlineData(0)]
     [InlineData(1)]
     [Operation(Operations.ContractTesting)]
-    public async Task PublicationRevision_FirstSnapshotCreatedBeforeSave_RejectsWithoutPublishing(long revision)
+    public async Task PublicationScope_FirstSnapshotCreatingTheTargetBeforeSave_RejectsWithoutPublishing(long revision)
     {
         await UseServerFeatureStoreConnectionAsync();
         var bootstrap = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = revision }, "bootstrap", DateTimeOffset.UtcNow);
-        var changed = new MetadataV2GraphSnapshot(bootstrap.Graph with { Revision = 1 }, "concurrent", DateTimeOffset.UtcNow);
+        var changed = new MetadataV2GraphSnapshot(WithTargetService(bootstrap.Graph), "concurrent", DateTimeOffset.UtcNow);
         var store = Substitute.For<IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader>();
         var concurrentWrite = false;
         ((IMetadataV2GraphWriteBaseReader)store).TryGetPersistedCurrentAsync(Arg.Any<CancellationToken>())
@@ -47,7 +47,7 @@ public sealed partial class LayerPublishingIntegrationTests
             _publishingFixture.SetGraph(call.ArgAt<MetadataV2Graph>(0));
             return Task.FromResult(new MetadataV2GraphSnapshot(call.ArgAt<MetadataV2Graph>(0), "overwritten", DateTimeOffset.UtcNow));
         });
-        var publish = () => PublishRevisionPinnedAsync(RevisionPinnedPublication(revision, "bootstrap"), store);
+        var publish = () => PublishRevisionPinnedAsync(ScopePinnedPublication(bootstrap.Graph), store);
 
         var rejected = (await publish.Should().ThrowAsync<LayerPublishingException>()).Which;
         rejected.ErrorKind.Should().Be(LayerPublishingErrorKind.Conflict, rejected.Message);
@@ -58,10 +58,10 @@ public sealed partial class LayerPublishingIntegrationTests
 
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    public async Task PublicationRevision_FirstSnapshotBeforeGraphLoadWithSameRevision_RejectsWithoutPublishing()
+    public async Task PublicationScope_FirstSnapshotCreatingTheTargetBeforeGraphLoad_RejectsWithoutPublishing()
     {
         await UseServerFeatureStoreConnectionAsync();
-        var changed = new MetadataV2GraphSnapshot(new MetadataV2Graph { Revision = 1 }, "concurrent", DateTimeOffset.UtcNow);
+        var changed = new MetadataV2GraphSnapshot(WithTargetService(new MetadataV2Graph()), "concurrent", DateTimeOffset.UtcNow);
         var store = Substitute.For<IMetadataV2GraphStore, IMetadataV2GraphWriteBaseReader>();
         ((IMetadataV2GraphWriteBaseReader)store).TryGetPersistedCurrentAsync(Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<MetadataV2GraphSnapshot?>(changed));
@@ -70,7 +70,7 @@ public sealed partial class LayerPublishingIntegrationTests
 #pragma warning restore CA2012
         store.SaveAsync(Arg.Any<MetadataV2Graph>(), Arg.Any<string?>(), Arg.Any<CancellationToken>())
             .Returns(call => Task.FromResult(new MetadataV2GraphSnapshot(call.ArgAt<MetadataV2Graph>(0), "saved", DateTimeOffset.UtcNow)));
-        var request = RevisionPinnedPublication(1, "bootstrap");
+        var request = ScopePinnedPublication(new MetadataV2Graph());
         var publish = () => PublishRevisionPinnedAsync(request, store);
 
         var rejected = (await publish.Should().ThrowAsync<LayerPublishingException>()).Which;

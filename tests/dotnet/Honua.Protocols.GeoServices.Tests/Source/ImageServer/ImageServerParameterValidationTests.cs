@@ -55,7 +55,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = json.RootElement;
 
-        // Verify required Esri ImageServer properties. Honua does not advertise an ArcGIS
+        // Verify required GSR ImageServer properties. Honua does not advertise a GSR
         // Server version (see NoGeoServicesServerVersionTests).
         root.TryGetProperty("currentVersion", out _).Should().BeFalse();
         root.TryGetProperty("serviceDescription", out _).Should().BeTrue();
@@ -209,7 +209,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     [Endpoint("GET /rest/services/{id}/ImageServer/exportImage")]
     public async Task ExportImage_WithEsriJsonSpatialReferences_ReturnsSeededRaster()
     {
-        // ArcGIS SDK clients send spatial references as Esri JSON, e.g. bboxSR={"wkid":4326}.
+        // GSR SDK clients send spatial references as GSR JSON, e.g. bboxSR={"wkid":4326}.
         var imageSr = Uri.EscapeDataString("{\"wkid\":4326}");
         var bboxSr = Uri.EscapeDataString("{\"wkid\":4326}");
 
@@ -239,8 +239,8 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     [Endpoint("POST /rest/services/{id}/ImageServer/exportImage")]
     public async Task ExportImage_PostFormBody_WithEsriJsonSpatialReferences_ReturnsSeededRaster()
     {
-        // The ArcGIS API for Python ImageryLayer.export_image POSTs a form body
-        // carrying the spatial references in Esri JSON form (bboxSR={"wkid":4326}).
+        // The GSR API for Python ImageryLayer.export_image POSTs a form body
+        // carrying the spatial references in GSR JSON form (bboxSR={"wkid":4326}).
         using var content = new FormUrlEncodedContent(new[]
         {
             new KeyValuePair<string, string>("f", "json"),
@@ -263,7 +263,7 @@ public class ImageServerParameterValidationTests : IClassFixture<ImageServerPara
     [Endpoint("POST /rest/services/{id}/ImageServer/exportImage")]
     public async Task ExportImage_PostJsonBody_WithEsriJsonSpatialReferences_ReturnsSeededRaster()
     {
-        // ArcGIS clients may also POST a JSON body where bboxSR/imageSR are nested
+        // GSR clients may also POST a JSON body where bboxSR/imageSR are nested
         // JSON objects ({"wkid":4326}) rather than strings.
         using var content = new StringContent(
             "{\"f\":\"json\",\"bbox\":\"0,0,4,2\",\"size\":\"256,256\"," +

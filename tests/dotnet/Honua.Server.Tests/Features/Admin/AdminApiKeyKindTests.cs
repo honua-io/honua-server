@@ -106,6 +106,21 @@ public sealed class AdminApiKeyKindTests
         AdminApiKeyKind.CallerOf(context).Should().Be(AdminApiKeyCaller.Person);
     }
 
+    [UnitTheory]
+    [InlineData(new[] { "agent", "ops:read", "ops:propose" }, "admin.api_key.agent", "api_key")]
+    [InlineData(new[] { "agent", "read:*" }, "admin.api_key.agent", "api_key")]
+    [InlineData(new[] { "ops:read" }, "ops.support_session", "ops_support_session")]
+    public void AuditedGrantOf_AgentKeyIsNotASupportSession(string[] permissions, string action, string resourceType)
+    {
+        var grant = AdminApiKeyEndpoints.AuditedGrantOf(permissions);
+
+        grant.Should().Be(new AdminApiKeyEndpoints.AuditedKeyGrant(action, resourceType));
+    }
+
+    [UnitTest]
+    public void AuditedGrantOf_StandardKeyWithoutOpsGrants_IsNotAudited()
+        => AdminApiKeyEndpoints.AuditedGrantOf(["admin:read"]).Should().BeNull();
+
     private static AdminApiKeyKindRequest Request(string? kind, IReadOnlyList<string> permissions, AdminApiKeyCaller caller)
         => new() { Kind = kind, Permissions = permissions, Caller = caller };
 }

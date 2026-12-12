@@ -56,7 +56,7 @@ internal static class FileUploadSecurity
             ".csv", ".tsv", ".txt",
             ".xls", ".xlsx",
             ".geojson", ".json",
-            ".esrijson", // Esri JSON feature set
+            ".esrijson", // GSR JSON feature set
             ".gpkg",
             ".wkt",
             ".wkb", // Well-Known Binary geometry

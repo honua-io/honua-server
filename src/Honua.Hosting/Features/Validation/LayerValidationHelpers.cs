@@ -457,7 +457,7 @@ internal static partial class LayerValidationHelpers
 
         // When a protocol is specified, prefer the matching publication so a STAC
         // collection request that shares a serviceLocalId with another protocol's
-        // publication (e.g. an Esri Feature Service publication with the same local id)
+        // publication (e.g. a GSR Feature Service publication with the same local id)
         // doesn't get dispatched to the wrong protocol. Among protocol-enabled candidates,
         // prefer the one whose publication type is the canonical surface for the protocol
         // (e.g. an ogc-collection for OGC API Features); a single layer index is commonly
@@ -908,7 +908,7 @@ internal static partial class LayerValidationHelpers
                 canonicalError);
         }
 
-        // Declared capabilities are an editing contract, not advisory text. The Esri
+        // Declared capabilities are an editing contract, not advisory text. The GSR
         // GeoServices edits handler already refuses an edit kind the publication never
         // declared; this surface did not, so a layer published with the default
         // ["Query","Extract"] capabilities accepted OGC API Features writes it never

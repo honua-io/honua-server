@@ -18,7 +18,7 @@ internal sealed class CustomCodeArtifactRetryGuard : IExecutionJobRetryGuard
 {
     public ExecutionJobRetryDecision? EvaluateRetry(ExecutionJobRecord job)
     {
-        if (job.Spec.Kind != ExecutionJobKind.Geoprocessing || job.Spec.RuntimeProfile != CustomCodeJobContract.RuntimeProfile)
+        if (job.Spec.Kind != ExecutionJobKind.Geoprocessing || !CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile))
         {
             return null;
         }

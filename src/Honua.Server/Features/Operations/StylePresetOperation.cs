@@ -84,14 +84,17 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
     public async Task<OperationValidation> ValidateAsync(OperationRequest request, CancellationToken cancellationToken = default)
     {
         _ = await ResolveStorageLayerAsync(request, cancellationToken).ConfigureAwait(false);
+        var styleId = Required(request, "styleId");
         var catalog = services.GetRequiredService<IStyleCatalog>();
-        var style = await catalog.GetStyleAsync(Required(request, "styleId"), cancellationToken).ConfigureAwait(false);
+        var exists = await catalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false) is not null
+            || await services.GetRequiredService<IOgcStyleProjection>()
+                .GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false) is not null;
         _ = services.GetRequiredService<IMetadataV2StyleGraphSync>();
         return new OperationValidation
         {
-            IsValid = style is not null,
-            Status = style is null ? "invalid" : "valid",
-            Messages = style is null ? ["The requested style preset does not exist."] : [],
+            IsValid = exists,
+            Status = exists ? "valid" : "invalid",
+            Messages = exists ? [] : ["The requested style preset does not exist."],
         };
     }
 
@@ -106,8 +109,10 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
             var catalog = services.GetRequiredService<IStyleCatalog>();
             var graphSync = services.GetRequiredService<IMetadataV2StyleGraphSync>();
             var styleId = Required(request, "styleId");
-            var preset = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false)
-                ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
+            var associated = await catalog.AssociatePrimaryLayerAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false);
+            var applied = associated is not null
+                ? new AppliedStyle(associated, Previous: null)
+                : await WriteLayerStyleAsync(storageLayerId, styleId, cancellationToken).ConfigureAwait(false);
 
             string? warning = null;
             try
@@ -145,7 +150,7 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
                 Result = new OperationResultSummary
                 {
                     Summary = "Applied layer style preset.",
-                    Details = RecordedDetails(request, preset, warning),
+                    Details = RecordedDetails(request, applied, warning),
                 },
             };
         }
@@ -156,8 +161,42 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
         }
     }
 
-    private static Dictionary<string, string> RecordedDetails(OperationRequest request, StyleCatalogRecord preset, string? warning)
+    private sealed record AppliedStyle(StyleCatalogRecord Preset, OgcLayerStyleRevision? Previous);
+
+    // A style OGC API - Styles serves outside the catalog, such as another layer's own style, is
+    // written as the target layer's own style, addressed by its storage layer id and only over the
+    // revision it read, which the receipt records so the change can be reviewed and undone.
+    private async Task<AppliedStyle> WriteLayerStyleAsync(int storageLayerId, string styleId, CancellationToken cancellationToken)
     {
+        var projection = services.GetRequiredService<IOgcStyleProjection>();
+        var source = await projection.GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The style or layer no longer exists; no preset association was applied.");
+        var previous = await projection.GetLayerStyleRevisionAsync(storageLayerId, cancellationToken).ConfigureAwait(false)
+            ?? throw new InvalidOperationException("The target layer no longer exists; no style was applied.");
+        var document = source.CanonicalMapLibreJson ?? source.Content;
+        var written = await projection.UpdateLayerStyleAsync(
+                new OgcLayerStyleWrite(storageLayerId, document, new OgcStyleWriteOptions { ExpectedVersion = previous.Version }),
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (written.Status != OgcStyleUpdateStatus.Updated)
+        {
+            throw new ArgumentException(written.ErrorMessage ?? $"Style '{styleId}' could not be applied to this layer.");
+        }
+
+        var applied = await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false);
+        return new AppliedStyle(new StyleCatalogRecord
+        {
+            StyleId = styleId,
+            Title = applied?.Title,
+            StyleVersion = applied?.VersionNumber() ?? 0,
+            MapLibreStyleJson = document,
+        }, previous);
+    }
+
+    private static Dictionary<string, string> RecordedDetails(OperationRequest request, AppliedStyle applied, string? warning)
+    {
+        var preset = applied.Preset;
         var details = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["serviceId"] = Required(request, "serviceId"),
@@ -172,6 +211,14 @@ internal sealed class StylePresetExecutor(IServiceProvider services) : IOperatio
         if (preset.Title is { } title)
         {
             details["styleTitle"] = title;
+        }
+        if (applied.Previous is { } previous)
+        {
+            details["previousStyleVersion"] = previous.Version.ToString(CultureInfo.InvariantCulture);
+            if (previous.MapLibreStyleJson is { } previousDocument)
+            {
+                details["previousMapLibreStyleJson"] = previousDocument;
+            }
         }
         if (warning is not null)
         {

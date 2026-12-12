@@ -861,7 +861,7 @@ internal static partial class ServiceCollectionExtensions
         services.TryAddScoped<IInterruptedImportCleanup>(static serviceProvider =>
             (IInterruptedImportCleanup)serviceProvider.GetRequiredService<IFileImportService>());
 
-        // Register ArcGIS REST client for Geoservices service imports with resilience
+        // Register GeoServices REST client for Geoservices service imports with resilience
         services.AddResilientHttpClient<GeoServicesRestClient>(
             "arcgis-rest",
             HttpResiliencePolicies.SlowServiceDefaults,
@@ -882,7 +882,7 @@ internal static partial class ServiceCollectionExtensions
 
         // Register Geoservices import service. The optional IAttachmentStore parameter is
         // automatically resolved from the container when registered above so attachment
-        // copy runs during ArcGIS layer imports without a separate wiring step.
+        // copy runs during GSR layer imports without a separate wiring step.
         services.AddScoped<IGeoservicesImportService, GeoservicesImportService>();
 
         // Footprint-driven batch import run catalog. Persists batch
@@ -929,7 +929,7 @@ internal static partial class ServiceCollectionExtensions
         services.AddScoped<IMigrationCatalogWriter, PostgresMigrationCatalogWriter>();
         services.AddScoped<IMigrationStyleApplicator, PostgresMigrationStyleApplicator>();
 
-        // Register ArcGIS migration evidence store. Replaces the Core
+        // Register GSR migration evidence store. Replaces the Core
         // in-memory default so admin endpoints can serve persisted manifest + parity
         // artifacts across server restarts and across instances.
         services.RemoveAll<IGeoServicesMigrationEvidenceStore>();
@@ -1079,7 +1079,7 @@ internal static partial class ServiceCollectionExtensions
                 OgcServiceMigrationScanner.PinnedDnsOptions));
         services.AddScoped<IOgcTileCacheSink, PostgresOgcTileCacheSink>();
 
-        // Esri tile/vector-tile cache package importer + serving binding.
+        // GSR tile/vector-tile cache package importer + serving binding.
         // The reader and import orchestrator are provider-agnostic; the serving read
         // path is Postgres-backed (reads the tile catalog populated by the importer).
         services.AddSingleton<Honua.Core.Features.TileCachePackage.Abstractions.ITileCachePackageReader,

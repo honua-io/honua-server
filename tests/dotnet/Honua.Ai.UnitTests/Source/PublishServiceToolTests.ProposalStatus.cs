@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
@@ -57,6 +58,41 @@ public sealed partial class PublishServiceToolTests
         status.TryGetProperty("resourceIds", out _).Should().BeFalse();
     }
 
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_PublishWhoseTargetChanged_TellsTheAgentToProposeAgain()
+    {
+        var settlement = Substitute.For<IOperationProposalSettlement>();
+        settlement.SettleAsync(Arg.Any<OperationProposal>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.Arg<OperationProposal>() with
+            {
+                Status = OperationProposalStatus.Rejected,
+                ResolutionReason = LayerPublicationBaseChanged.ProposalReason,
+            });
+        var context = PublishProposalContext(
+            new Dictionary<string, string>(StringComparer.Ordinal), OperationProposalStatus.AwaitingApproval, settlement);
+
+        var status = await ReadProposalAsync(context);
+
+        status.GetProperty("status").GetString().Should().Be("Rejected");
+        status.GetProperty("requiresReproposal").GetBoolean().Should().BeTrue();
+        status.GetProperty("resolutionReason").GetString().Should().Be(LayerPublicationBaseChanged.ProposalReason);
+    }
+
+    [UnitTest]
+    [Operation(Operations.StudioLifecycle)]
+    [Endpoint("POST /mcp resources/read honua://proposals/{proposalId}")]
+    public async Task ProposalStatus_PublishAwaitingApproval_DoesNotAskForAFreshProposal()
+    {
+        var context = PublishProposalContext(
+            new Dictionary<string, string>(StringComparer.Ordinal), OperationProposalStatus.AwaitingApproval);
+
+        var status = await ReadProposalAsync(context);
+
+        status.GetProperty("requiresReproposal").GetBoolean().Should().BeFalse();
+    }
+
     private static async Task<JsonElement> ReadProposalAsync(Microsoft.AspNetCore.Http.HttpContext context)
     {
         var resource = new ProposalStatusResource(NullLogger<ProposalStatusResource>.Instance);
@@ -66,18 +102,10 @@ public sealed partial class PublishServiceToolTests
 
     private static Microsoft.AspNetCore.Http.DefaultHttpContext PublishProposalContext(
         IReadOnlyDictionary<string, string> publishedIds,
-        OperationProposalStatus status = OperationProposalStatus.Succeeded)
+        OperationProposalStatus status = OperationProposalStatus.Succeeded,
+        IOperationProposalSettlement? settlement = null)
     {
-        var operation = new OperationHandle
-        {
-            OperationInstanceId = "publish-instance",
-            OperationId = PublishServiceTool.PublishOperationId,
-            CorrelationId = "publish-correlation",
-            Status = OperationHandleStatus.Completed,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            ResourceIds = publishedIds,
-        };
+        var operation = PublishOperation(publishedIds);
         var instances = Substitute.For<IOperationInstanceStore>();
         instances.GetAsync(operation.OperationInstanceId, Arg.Any<CancellationToken>()).Returns(operation);
         var store = Substitute.For<IOperationProposalStore>();
@@ -86,6 +114,10 @@ public sealed partial class PublishServiceToolTests
             services.AddSingleton(store);
             services.AddSingleton(instances);
             services.AddSingleton(Substitute.For<IGeoprocessingJobService>());
+            if (settlement is not null)
+            {
+                services.AddSingleton(settlement);
+            }
         });
         var proposal = new OperationProposal
         {
@@ -101,4 +133,15 @@ public sealed partial class PublishServiceToolTests
         store.GetAsync(PublishProposalId, Arg.Any<CancellationToken>()).Returns(proposal);
         return context;
     }
+
+    private static OperationHandle PublishOperation(IReadOnlyDictionary<string, string> publishedIds) => new()
+    {
+        OperationInstanceId = "publish-instance",
+        OperationId = PublishServiceTool.PublishOperationId,
+        CorrelationId = "publish-correlation",
+        Status = OperationHandleStatus.Completed,
+        CreatedAt = DateTimeOffset.UtcNow,
+        UpdatedAt = DateTimeOffset.UtcNow,
+        ResourceIds = publishedIds,
+    };
 }

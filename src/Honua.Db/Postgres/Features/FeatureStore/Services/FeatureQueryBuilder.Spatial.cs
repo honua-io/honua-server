@@ -107,7 +107,7 @@ internal sealed partial class FeatureQueryBuilder
                 break;
 
             case SpatialRelationship.Within:
-                // Esri semantics: esriSpatialRelWithin = filter geometry is within feature geometry.
+                // GSR semantics: esriSpatialRelWithin = filter geometry is within feature geometry.
                 // PostGIS: ST_Within(filter, feature) = filter is within feature.
                 filterGeometry = BuildSpatialFilterGeometryExpression(filter, query, ref paramIndex, parameters);
                 clause = IndexedAnd(
@@ -118,7 +118,7 @@ internal sealed partial class FeatureQueryBuilder
                 break;
 
             case SpatialRelationship.Contains:
-                // Esri semantics: esriSpatialRelContains = filter geometry contains feature geometry.
+                // GSR semantics: esriSpatialRelContains = filter geometry contains feature geometry.
                 // PostGIS: ST_Contains(filter, feature) = filter contains feature.
                 filterGeometry = BuildSpatialFilterGeometryExpression(filter, query, ref paramIndex, parameters);
                 clause = IndexedAnd(

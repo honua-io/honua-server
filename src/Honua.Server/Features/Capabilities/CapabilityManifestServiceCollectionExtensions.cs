@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Infrastructure.Abstractions;
 using Honua.Server.Startup;
@@ -53,6 +54,7 @@ internal static class CapabilityManifestServiceCollectionExtensions
             configuration,
             services.GetService<Microsoft.Extensions.Options.IOptions<Honua.Ai.Protocols.Mcp.McpOptions>>()?.Value);
         snapshot.ApplyImportLimits(services.GetService<Honua.Core.Features.Import.Domain.ImportLimits>());
+        snapshot.ApplyEffectiveLimits(services.GetService<EffectiveLimits>());
         return snapshot;
     }
 }

@@ -51,6 +51,31 @@ public sealed class McpScopedReadKeyTests
 
     [UnitTest]
     [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_list_layers")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ListLayers_KeyThatCanReadNoLayer_SaysItLacksReadAccess()
+    {
+        var response = await DispatchAsync(ListLayersTool.ToolName, "{}", ServiceScopedReadKey("missing"));
+
+        response.Error.Should().BeNull();
+        var output = response.Result!.Value.GetProperty("structuredContent");
+        output.GetProperty("layerCount").GetInt32().Should().Be(0);
+        output.GetProperty("accessNote").GetString().Should().Contain("cannot read any of them");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /mcp tools/call honua_list_layers")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    public async Task ListLayers_KeyThatReadsSomeLayers_DoesNotDescribeTheOthers()
+    {
+        var response = await DispatchAsync(ListLayersTool.ToolName, "{}");
+
+        response.Result!.Value.GetProperty("structuredContent").TryGetProperty("accessNote", out _).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
     [Endpoint("POST /mcp tools/call honua_describe_layer")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
     public async Task DescribeLayer_ServiceScopedReadKey_DescribesTheGrantedServicesLayer()
@@ -152,11 +177,11 @@ public sealed class McpScopedReadKeyTests
         }, CancellationToken.None))!;
     }
 
-    private static ClaimsPrincipal ServiceScopedReadKey() => new(new ClaimsIdentity(
+    private static ClaimsPrincipal ServiceScopedReadKey(string service = GrantedService) => new(new ClaimsIdentity(
         [
             new Claim(ClaimTypes.NameIdentifier, "api-key:agent"),
             new Claim(ClaimTypes.Role, LayerScopedWriteKey.ScopedKeyRole),
-            new Claim("permission", $"read:{GrantedService}/*"),
+            new Claim("permission", $"read:{service}/*"),
         ],
         "ApiKey"));
 

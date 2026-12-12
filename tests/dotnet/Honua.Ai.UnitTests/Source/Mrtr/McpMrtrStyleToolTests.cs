@@ -116,6 +116,9 @@ public sealed class McpMrtrStyleToolTests
             Title = "Parcels",
             MapLibreStyleJson = "{}",
         });
+        var projection = Substitute.For<IOgcStyleProjection>();
+        projection.GetStyleMetadataAsync("parcels", Arg.Any<CancellationToken>())
+            .Returns(new OgcStyleMetadata("parcels", "Parcels", null, [], null, null));
         var approvals = Substitute.For<IOperatorApprovalEvaluator>();
         approvals.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>()).Returns(ApprovalRequirement.NotRequired());
         return new ServiceCollection().AddLogging()
@@ -125,7 +128,7 @@ public sealed class McpMrtrStyleToolTests
             .AddSingleton(_proposals).AddSingleton(_operations).AddSingleton(_invoker)
             .AddSingleton<IAuthorizationService, McpMrtrPublishToolTests.AllowAll>()
             .AddSingleton(new OperatorApprovalGate(Substitute.For<IOperatorAuthorizationEvaluator>(), approvals, NullLogger<OperatorApprovalGate>.Instance))
-            .AddSingleton(Substitute.For<IMetadataV2StyleGraphSync>()).AddSingleton(catalog)
+            .AddSingleton(Substitute.For<IMetadataV2StyleGraphSync>()).AddSingleton(catalog).AddSingleton(projection)
             .AddSingleton<IMetadataV2GraphProvider>(new TestMetadataV2GraphBuilder()
                 .AddResource("res-parcels", "Parcels").AddStorageBinding("bind-parcels", "res-parcels", "public.parcels", storageLayerId: 42)
                 .AddService("svc-parcels", "Parcels").AddPublication("pub-parcels", "svc-parcels", "res-parcels", layerIndex: 0, storageBindingId: "bind-parcels").BuildProvider())

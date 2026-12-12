@@ -49,7 +49,7 @@ internal static class CustomCodeCapabilityRedemptionEndpoints
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
 
-    private static async Task<IResult> RedeemAsync(string jobId, int attempt, HttpContext context)
+    internal static async Task<IResult> RedeemAsync(string jobId, int attempt, HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
         var codes = context.Request.Headers[CodeHeader];
@@ -78,7 +78,14 @@ internal static class CustomCodeCapabilityRedemptionEndpoints
 
             var spent = new Dictionary<string, string>(job!.Spec.Parameters, StringComparer.Ordinal);
             spent.Remove(RedemptionCodeParameter);
-            if (await jobs.TrySetAsync(job with { Spec = job.Spec with { Parameters = spent } }, cancellationToken: context.RequestAborted).ConfigureAwait(false))
+            var transitioned = job with
+            {
+                Status = job.Status == ExecutionJobStatus.Queued ? ExecutionJobStatus.Running : job.Status,
+                CurrentPhase = job.Status == ExecutionJobStatus.Queued ? "Running" : job.CurrentPhase,
+                UpdatedAt = DateTimeOffset.UtcNow,
+                Spec = job.Spec with { Parameters = spent }
+            };
+            if (await jobs.TrySetAsync(transitioned, cancellationToken: context.RequestAborted).ConfigureAwait(false))
             {
                 return Results.Text(job.Spec.Parameters[CustomCodeJobContract.JobTokenEnvParam], "text/plain", Encoding.UTF8);
             }
@@ -91,7 +98,7 @@ internal static class CustomCodeCapabilityRedemptionEndpoints
     {
         var (jobId, attempt, code) = claim;
         if (job is null || job.Audit.CustomCodeOwnerScope is null
-            || job.Spec.Kind != ExecutionJobKind.Geoprocessing || job.Spec.RuntimeProfile != CustomCodeJobContract.RuntimeProfile
+            || job.Spec.Kind != ExecutionJobKind.Geoprocessing || !CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile)
             || !Matches(job, JobIdParameter, jobId) || !Matches(job, AttemptParameter, attempt.ToString(CultureInfo.InvariantCulture))
             || !job.Spec.Parameters.TryGetValue(RedemptionCodeParameter, out var stored) || !SameCode(stored, code)
             || !job.Spec.Parameters.TryGetValue(CustomCodeJobContract.JobTokenEnvParam, out var token) || string.IsNullOrEmpty(token))

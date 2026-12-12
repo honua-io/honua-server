@@ -112,7 +112,7 @@ public static class CapabilityKeyCatalog
         new("serve.wps", "WPS 2.0", Categories.Serve,
             HonuaEdition.Community, "Submit and poll processes through OGC WPS 2.0 (GetCapabilities, DescribeProcess, Execute, GetStatus, GetResult).", Status: PreviewStatus),
         new("serve.vector-tiles", "Vector Tiles (MVT/TileJSON/PMTiles)", Categories.Serve,
-            HonuaEdition.Community, "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."),
+            HonuaEdition.Community, "Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives."),
         new("serve.sensorthings", "OGC SensorThings API", Categories.Serve,
             HonuaEdition.Community, "Query sensor observation data through OGC SensorThings API v1.1."),
         new("serve.stac", "STAC API", Categories.Serve,

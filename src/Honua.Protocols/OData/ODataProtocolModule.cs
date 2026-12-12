@@ -21,6 +21,6 @@ public sealed class ODataProtocolModule : IHonuaProtocolModule
     public void MapEndpoints(IEndpointRouteBuilder endpoints)
     {
         ArgumentNullException.ThrowIfNull(endpoints);
-        endpoints.MapODataEndpoints();
+        endpoints.MapODataSurface();
     }
 }

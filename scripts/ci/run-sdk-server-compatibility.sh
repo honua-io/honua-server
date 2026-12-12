@@ -22,7 +22,7 @@ MIGRATION_EVIDENCE_FILE="$RESULTS_DIR/migration-automation.json"
 MIGRATION_SERVER_BASE_URL="${HONUA_SDK_MIGRATION_SERVER_BASE_URL:-http://localhost:5001}"
 MIGRATION_GEOSERVER_URL="${HONUA_SDK_MIGRATION_GEOSERVER_URL:-http://127.0.0.1:5011/geoserver/rest}"
 MIGRATION_GEOSERVER_FIXTURE="${HONUA_SDK_MIGRATION_GEOSERVER_FIXTURE:-tests/dotnet/Honua.Db.Postgres.Tests/Features/Import/Fixtures/GeoServer/CatalogApplySlice.json}"
-# The JS ArcGIS import surface must reach Completed, so its source layer must be
+# The JS GSR import surface must reach Completed, so its source layer must be
 # one a single-layer import can migrate at full fidelity. ServiceRequest layer 0
 # declares a composite relationship, which single-layer import deliberately
 # reports as NeedsReview since #4834 (#4864). Wildfire layer 0 has the same

@@ -15,7 +15,7 @@ You'll have a DEM served as Terrain-RGB tiles for MapLibre 3D terrain, plus nume
 
 **Prerequisites:** A running server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), and a single-band DEM GeoTIFF. Raster storage needs the `postgis_raster` extension in the server's database. Without it, as on the feature-only quickstart, `POST /api/v1/admin/import/raster` returns `503` with that operator action (enable `postgis_raster`, then restart the server), and terrain and elevation requests return `404`.
 
-Honua encodes registered single-band raster sources as Mapbox Terrain-RGB PNG tiles and Cesium quantized-mesh tiles, and exposes the same data through point/profile elevation endpoints. This guide covers the workflow; the full endpoint contract lives in the [terrain and elevation reference](../../reference/protocols/terrain-and-elevation.md).
+Honua encodes registered single-band raster sources as Terrain-RGB PNG tiles and Cesium quantized-mesh tiles, and exposes the same data through point/profile elevation endpoints. This guide covers the workflow; the full endpoint contract lives in the [terrain and elevation reference](../../reference/protocols/terrain-and-elevation.md).
 
 ## Steps
 

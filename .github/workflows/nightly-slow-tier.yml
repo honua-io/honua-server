@@ -135,7 +135,7 @@ jobs:
           # Per ADR-0037 this workflow runs the emulator subfamily of Tier=Slow
           # (LocalStack S3 + Azurite + Postgres). The Scale/Cloud/External
           # subfamilies need additional fixtures (multi-node compose, real
-          # cloud credentials, Esri Geoportal) and are tracked as separate
+          # cloud credentials, GSR Geoportal) and are tracked as separate
           # workflows. Filtering by Category=Emulator scopes execution to the
           # subfamily this runner actually provisions.
           dotnet test ${{ matrix.csproj }} \

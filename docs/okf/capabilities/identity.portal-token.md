@@ -19,7 +19,7 @@ Expose POST/GET /sharing/rest/generateToken so Esri clients can authenticate aga
 | Status | ga |
 | Surface maturity | 2 implemented |
 | Registry entries | 2 |
-| Proving tests | 37 |
+| Proving tests | 38 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

@@ -128,7 +128,7 @@ public sealed class RoutingUtilityServiceTests : IClassFixture<NAServerEndpointT
         try
         {
             // GeoServices represents a missing credential as body error 499 (TokenRequired),
-            // while retaining HTTP 200 for Esri clients' authentication flow.
+            // while retaining HTTP 200 for GSR clients' authentication flow.
             await AssertErrorAsync(fixture.Client, "/rest/services/Routing/GPServer?f=json", 499);
             await AssertErrorAsync(fixture.Client, "/rest/services/Routing/GPServer/GetTravelModes?f=json", 499);
             await AssertErrorAsync(fixture.Client, "/rest/services/Routing/GPServer/FindRoutes/execute?f=json", 499);
@@ -168,7 +168,7 @@ public sealed class RoutingUtilityServiceTests : IClassFixture<NAServerEndpointT
         try
         {
             // GeoServices represents a missing credential as body error 499 (TokenRequired),
-            // while retaining HTTP 200 for Esri clients' authentication flow.
+            // while retaining HTTP 200 for GSR clients' authentication flow.
             await AssertErrorAsync(fixture.Client, $"{mount}/rest/services/Routing/GPServer?f=json", 499);
             await AssertErrorAsync(fixture.Client, $"{mount}/rest/services/Routing/GPServer/GetTravelModes?f=json", 499);
             await AssertErrorAsync(fixture.Client, $"{mount}/rest/services/Routing/GPServer/FindRoutes/execute?f=json", 499);

@@ -557,7 +557,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
     }
 
     // Browser SDK batch geocoding (and desktop GSR clients) serialize a configured output spatial reference as the canonical
-    // Esri JSON object, e.g. outSR={"wkid":4326}, not a bare WKID integer. The batch
+    // GSR JSON object, e.g. outSR={"wkid":4326}, not a bare WKID integer. The batch
     // geocodeAddresses op must accept that JSON spatial-reference shape rather than
     // rejecting it with "Invalid outSR parameter." (HTTP 400).
     [IntegrationTest]
@@ -571,7 +571,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["addresses"] = addresses,
-            // Canonical Esri spatial-reference JSON object, as browser and desktop GSR clients send it.
+            // Canonical GSR spatial-reference JSON object, as browser and desktop GSR clients send it.
             ["outSR"] = """{"wkid":4326}""",
             ["f"] = "json"
         });
@@ -588,7 +588,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         Assert.Equal(1, locations.GetArrayLength());
     }
 
-    // FindAddressCandidates must likewise accept the Esri JSON
+    // FindAddressCandidates must likewise accept the GSR JSON
     // spatial-reference object for outSR (latestWkid form), reprojecting candidate
     // locations to that WKID rather than rejecting the request with HTTP 400.
     [IntegrationTest]
@@ -614,7 +614,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
     [Endpoint("POST /rest/services/{locatorName}/GeocodeServer/geocodeAddresses")]
     public async Task BatchGeocode_Post_EmitsJsSdkAddressesToLocationsResponseShape()
     {
-        // The ArcGIS Maps SDK for JavaScript locator.addressesToLocations switches from GET
+        // The GSR client SDKs locator.addressesToLocations switches from GET
         // to POST once the addresses payload makes the URL too long. Its response parser reads
         // { locations, spatialReference } from the response ROOT and maps each entry via
         // AddressCandidate.fromJSON, which requires address/location/score per location and a
@@ -656,7 +656,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
     [Endpoint("POST /rest/services/{locatorName}/GeocodeServer/geocodeAddresses")]
     public async Task BatchGeocode_ResultIdEchoesRecordObjectId_FallingBackToOneBasedPosition()
     {
-        // GeoServices clients (the .NET SDK BatchGeocodeDetailedAsync, ArcGIS clients) correlate
+        // GeoServices clients (the .NET SDK BatchGeocodeDetailedAsync, GSR clients) correlate
         // batch results by ResultID == the submitted record's OBJECTID. A record without
         // an OBJECTID gets its one-based position. ResultID must hold on the location and in its
         // attributes, even when outFields narrows the attributes.
@@ -1099,7 +1099,7 @@ public sealed class GeocodingEndpointTests : IClassFixture<GeocodingEndpointTest
         var fakeProvider = ResetDefaultProvider();
         using var client = _fixture.Application.CreateClient();
 
-        // GET path accepts the Esri JSON envelope form of searchExtent.
+        // GET path accepts the GSR JSON envelope form of searchExtent.
         var envelope = """{"xmin":-90.0,"ymin":39.0,"xmax":-89.0,"ymax":40.0,"spatialReference":{"wkid":4326}}""";
         using var getResponse = await client.GetAsync(
             $"/rest/services/World/GeocodeServer/findAddressCandidates?singleLine=Springfield&searchExtent={Uri.EscapeDataString(envelope)}&f=json");

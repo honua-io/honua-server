@@ -123,7 +123,7 @@ public sealed class FeatureCatalogTests
     [Fact]
     public void All_FeatureServerEditingIsProTier()
     {
-        // Only the Esri GeoServices FeatureServer write surface is
+        // Only the GSR GeoServices FeatureServer write surface is
         // Pro-gated. Open-protocol edits remain Community while using the shared
         // edit pipeline.
         var feature = FeatureCatalog.All.SingleOrDefault(f => f.Key == FeatureCatalog.FeatureServerEditsKey);
@@ -152,7 +152,7 @@ public sealed class FeatureCatalogTests
         feature.Category.Should().Be(FeatureCatalog.Categories.FieldOps);
         feature.MinimumEdition.Should().Be(HonuaEdition.Pro);
 
-        // Replica delivery produces Esri JSON only (createReplica rejects every
+        // Replica delivery produces GSR JSON only (createReplica rejects every
         // other dataFormat), so the description must not advertise a GeoPackage container.
         feature.Description.Should().Contain("Esri JSON");
         feature.Description.Should().NotContain("GeoPackage");

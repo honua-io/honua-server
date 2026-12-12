@@ -163,7 +163,7 @@ public sealed partial class OgcStylesEndpointTests
 
     private static async Task PutAsync(HttpClient client, StyleReview review, StylePut save)
     {
-        using var content = new StringContent(save.Body, Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(save.Body, Encoding.UTF8, GlStyleMediaType);
         using var request = new HttpRequestMessage(HttpMethod.Put, review.Path) { Content = content };
         if (save.IfMatch is not null)
         {

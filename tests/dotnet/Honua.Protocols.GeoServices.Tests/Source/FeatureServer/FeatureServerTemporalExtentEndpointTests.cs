@@ -51,7 +51,7 @@ public sealed class FeatureServerTemporalExtentEndpointTests : IAsyncLifetime
         min.ValueKind.Should().Be(JsonValueKind.String);
         max.ValueKind.Should().Be(JsonValueKind.String);
 
-        // Epoch ms variant must mirror the ISO timestamps for ArcGIS-compatible clients.
+        // Epoch ms variant must mirror the ISO timestamps for GSR-compatible clients.
         root.TryGetProperty("minEpochMs", out var minEpoch).Should().BeTrue();
         root.TryGetProperty("maxEpochMs", out var maxEpoch).Should().BeTrue();
         minEpoch.ValueKind.Should().Be(JsonValueKind.Number);
@@ -230,7 +230,7 @@ public sealed class FeatureServerTemporalExtentEndpointTests : IAsyncLifetime
     public async Task TemporalExtent_EpochMillisStoredValues_ReturnsExtent()
     {
         // A time field whose JSONB value is stored as epoch-milliseconds (a JSON number,
-        // as Esri applyEdits posts it) must NOT 500 with Postgres 22008 "date/time field
+        // as GSR applyEdits posts it) must NOT 500 with Postgres 22008 "date/time field
         // value out of range". The MIN/MAX temporal-extent cast has to detect numeric
         // epoch-ms and convert via to_timestamp, mirroring the WHERE/filter path. Insert
         // a row whose `timestamp` attribute is a raw epoch-ms number alongside the

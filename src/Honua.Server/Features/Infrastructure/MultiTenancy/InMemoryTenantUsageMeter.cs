@@ -11,6 +11,7 @@ namespace Honua.Infrastructure.MultiTenancy;
 internal sealed class InMemoryTenantUsageMeter : ITenantUsageMeter
 {
     private readonly ConcurrentDictionary<string, long> _counts = new();
+    private readonly ConcurrentDictionary<string, (long JobCount, double TotalGpuSeconds)> _gpuUsage = new(System.StringComparer.Ordinal);
 
     public long RecordRequest(string tenantId)
     {
@@ -32,4 +33,21 @@ internal sealed class InMemoryTenantUsageMeter : ITenantUsageMeter
             .Select(static pair => new TenantUsageSnapshot(pair.Key, pair.Value))
             .ToList();
     }
+
+    public void RecordGpuCompute(TenantGpuComputeUsage usage)
+    {
+        var tenantKey = string.IsNullOrWhiteSpace(usage.TenantId) ? "default" : usage.TenantId;
+        var gpuSeconds = System.Math.Max(0.0, usage.WallSeconds) * System.Math.Max(1, usage.GpuCount);
+        _gpuUsage.AddOrUpdate(
+            tenantKey,
+            (1L, gpuSeconds),
+            (_, current) => (current.JobCount + 1L, current.TotalGpuSeconds + gpuSeconds));
+    }
+
+    public IReadOnlyList<TenantGpuUsageSnapshot> GpuSnapshot()
+        => _gpuUsage
+            .ToArray()
+            .OrderBy(static pair => pair.Key, System.StringComparer.Ordinal)
+            .Select(static pair => new TenantGpuUsageSnapshot(pair.Key, pair.Value.JobCount, pair.Value.TotalGpuSeconds))
+            .ToList();
 }

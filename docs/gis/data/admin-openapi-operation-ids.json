@@ -927,6 +927,12 @@
       "path": "/performance/database/query-cache/statistics"
     },
     {
+      "operationId": "getDefaultBasemapTile",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/server/basemap/tiles/{z}/{x}/{y}"
+    },
+    {
       "operationId": "getDeployOperation",
       "catalogOperationId": null,
       "method": "GET",
@@ -1423,6 +1429,12 @@
       "catalogOperationId": null,
       "method": "GET",
       "path": "/security/cors"
+    },
+    {
+      "operationId": "getRuntimeServerSettings",
+      "catalogOperationId": null,
+      "method": "GET",
+      "path": "/server/settings"
     },
     {
       "operationId": "getSceneAsset",
@@ -2743,6 +2755,12 @@
       "catalogOperationId": null,
       "method": "PUT",
       "path": "/security/cors"
+    },
+    {
+      "operationId": "updateRuntimeServerSettings",
+      "catalogOperationId": null,
+      "method": "PUT",
+      "path": "/server/settings"
     },
     {
       "operationId": "updateSceneDataset",

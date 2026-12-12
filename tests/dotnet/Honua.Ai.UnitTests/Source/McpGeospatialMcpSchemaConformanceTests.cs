@@ -133,6 +133,10 @@ public sealed partial class McpTaxonomyAlignmentTests
         new(StringComparer.Ordinal)
         {
             "honua_publish_service",
+            // ADR-0033 eo-gpu profile tools: standardized upstream in geospatial-mcp
+            // (start_process / search_stac), pending vendored ConformanceSchemas refresh.
+            "honua_start_process",
+            "honua_search_stac",
             // honua_describe_layer / honua_list_jobs are Honua capability-breadth
             // extensions with no 1:1 geospatial-mcp standard tool schema:
             // the standard models layer schema via CapabilityCatalog reads and does

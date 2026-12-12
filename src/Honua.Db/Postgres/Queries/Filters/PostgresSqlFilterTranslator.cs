@@ -232,7 +232,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             && context.TryGetField(property.PropertyName)?.Type == MetadataV2FieldType.TimestampOffset;
 
     // A date/datetime attribute stored in JSONB may be ISO-8601 text (seeded rows)
-    // or epoch-milliseconds rendered as text (Esri applyEdits). A bare
+    // or epoch-milliseconds rendered as text (GSR applyEdits). A bare
     // `::timestamptz`/`::date` cast on epoch-ms text raises SQLSTATE 22008, which
     // surfaced as HTTP 500 on CQL2 temporal filters. Detect the numeric form and
     // convert via to_timestamp; otherwise cast the ISO text.
@@ -877,8 +877,8 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
             "NUMERIC" or "DECIMAL" => $"({value})::NUMERIC{typeArgs}",
             "REAL" or "FLOAT" => $"({value})::REAL",
             "DOUBLE" or "DOUBLE PRECISION" => $"({value})::DOUBLE PRECISION",
-            // CHAR/VARCHAR keep their length so a Esri `CAST(x AS VARCHAR(n))` truncates
-            // exactly as ArcGIS does; bare VARCHAR (no length) maps to unbounded TEXT.
+            // CHAR/VARCHAR keep their length so a GSR `CAST(x AS VARCHAR(n))` truncates
+            // exactly as GSR does; bare VARCHAR (no length) maps to unbounded TEXT.
             "VARCHAR" or "CHAR" when typeArgs.Length > 0 => $"({value})::{baseType}{typeArgs}",
             "TEXT" or "STRING" or "VARCHAR" => $"({value})::TEXT",
             "BOOLEAN" or "BOOL" => $"({value})::BOOLEAN",

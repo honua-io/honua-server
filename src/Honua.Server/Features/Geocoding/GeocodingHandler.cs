@@ -1151,7 +1151,7 @@ internal sealed class GeocodingHandler(
         return string.IsNullOrWhiteSpace(joined) ? null : joined;
     }
 
-    // Maps the Esri GeocodeServer structured-input fields onto the canonical StructuredAddress so
+    // Maps the GSR GeocodeServer structured-input fields onto the canonical StructuredAddress so
     // structured-capable providers (Nominatim, Azure Maps, Amazon Location, local PostGIS) can build
     // a true structured provider request rather than receiving a flattened single line.
     // Returns null when a singleLine query is present (singleLine takes precedence) or when no
@@ -1200,7 +1200,7 @@ internal sealed class GeocodingHandler(
         Honua.Geocoding.Features.Geocoding.Domain.GeocodeProviderCapabilities capabilities)
     {
         // The handler enforces this same provider limit. Both batch properties are JSON
-        // numbers in the Esri service contract; omit them when batch is unavailable.
+        // numbers in the GSR service contract; omit them when batch is unavailable.
         int? batchSize = capabilities.SupportsBatch
             ? (capabilities.MaxBatchSize > 0 ? capabilities.MaxBatchSize : 100)
             : null;
@@ -1298,7 +1298,7 @@ internal sealed class GeocodingHandler(
         return true;
     }
 
-    // Parses the forward-geocode proximity-bias parameters: the Esri `location` point and
+    // Parses the forward-geocode proximity-bias parameters: the GSR `location` point and
     // optional `distance` radius (meters) accepted by findAddressCandidates/suggest. The bias is
     // only meaningful when a location is supplied; the parsed location is stamped with the service's
     // default spatial reference (the GeoServices bias point convention) and the distance reuses the
@@ -1370,9 +1370,9 @@ internal sealed class GeocodingHandler(
             && latitude <= 90.0;
 
     // Parses the reverseGeocode featureTypes parameter (a comma-delimited list of
-    // Esri feature-type tokens, e.g. "PointAddress,StreetAddress"). Missing/blank
+    // GSR feature-type tokens, e.g. "PointAddress,StreetAddress"). Missing/blank
     // selects every feature type (null). Empty tokens are ignored rather than
-    // rejected, matching Esri's lenient treatment of this filter.
+    // rejected, matching the GSR lenient treatment of this filter.
     private static string[]? ParseFeatureTypes(string? rawFeatureTypes)
     {
         if (string.IsNullOrWhiteSpace(rawFeatureTypes))
@@ -1416,7 +1416,7 @@ internal sealed class GeocodingHandler(
             context,
             $"outSR={outSrid} is not supported for reprojection.");
 
-    // Parses the Esri outFields parameter. Missing/blank or "*" selects every
+    // Parses the GSR outFields parameter. Missing/blank or "*" selects every
     // available attribute (fields = null). An explicit comma list selects only the
     // named fields; an empty token (e.g. "a,,b") is rejected like FeatureServer.
     private static bool TryParseOutFields(string? rawOutFields, out string[]? fields, out string? error)

@@ -47,15 +47,24 @@ internal static class PostgresConfigurationStoreRegistration
         services.RemoveAll<IRateLimitPolicyStore>();
         services.AddSingleton<IRateLimitPolicyStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresRateLimitPolicyStore>() : new InMemoryRateLimitPolicyStore());
-        services.TryAddSingleton<PostgresRuntimeCorsSettingsStore>();
-        services.RemoveAll<IRuntimeCorsSettingsStore>();
-        services.AddSingleton<IRuntimeCorsSettingsStore>(provider => HasDatabase(provider)
-            ? provider.GetRequiredService<PostgresRuntimeCorsSettingsStore>() : new InMemoryRuntimeCorsSettingsStore());
+        AddRuntimeSettingsStores(services);
         services.RemoveAll<IClientCertificateTrustStore>();
         services.AddSingleton<IClientCertificateTrustStore>(provider => HasDatabase(provider)
             ? provider.GetRequiredService<PostgresClientCertificateTrustStore>()
             : new InMemoryClientCertificateTrustStore(provider.GetRequiredService<IOptions<ClientCertificateAuthenticationOptions>>()));
         return services;
+    }
+
+    private static void AddRuntimeSettingsStores(IServiceCollection services)
+    {
+        services.TryAddSingleton<PostgresRuntimeCorsSettingsStore>();
+        services.RemoveAll<IRuntimeCorsSettingsStore>();
+        services.AddSingleton<IRuntimeCorsSettingsStore>(provider => HasDatabase(provider)
+            ? provider.GetRequiredService<PostgresRuntimeCorsSettingsStore>() : new InMemoryRuntimeCorsSettingsStore());
+        services.TryAddSingleton<PostgresRuntimeServerSettingsStore>();
+        services.RemoveAll<IRuntimeServerSettingsStore>();
+        services.AddSingleton<IRuntimeServerSettingsStore>(provider => HasDatabase(provider)
+            ? provider.GetRequiredService<PostgresRuntimeServerSettingsStore>() : new InMemoryRuntimeServerSettingsStore());
     }
 
     private static bool HasDatabase(IServiceProvider provider) => provider.GetService<NpgsqlDataSource>() is not null;

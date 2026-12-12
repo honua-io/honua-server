@@ -18,12 +18,12 @@ public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    public async Task PublicationRevision_StalePreview_RejectsWithoutPublishing()
+    public async Task PublicationScope_TargetServiceChanged_RejectsWithoutPublishing()
     {
         await UseServerFeatureStoreConnectionAsync();
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var request = RevisionPinnedPublication(graph.Revision);
-        var changed = graph with { Revision = graph.Revision + 1 };
+        var request = ScopePinnedPublication(graph);
+        var changed = WithTargetService(graph);
         _publishingFixture.SetGraph(changed);
 
         var publish = () => PublishRevisionPinnedAsync(request);
@@ -34,15 +34,33 @@ public sealed partial class LayerPublishingIntegrationTests
         _fixture.GetCurrentV2GraphSnapshot().Graph.Should().BeEquivalentTo(changed);
     }
 
-    [IntegrationTheory]
-    [InlineData("matching")]
-    [InlineData("legacy")]
+    [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    public async Task PublicationRevision_CurrentOrUnpinned_Publishes(string mode)
+    public async Task PublicationScope_UnrelatedCatalogChange_Publishes()
     {
         await UseServerFeatureStoreConnectionAsync();
-        var revision = _fixture.GetCurrentV2GraphSnapshot().Graph.Revision;
-        var request = RevisionPinnedPublication(mode == "matching" ? revision : null);
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var request = ScopePinnedPublication(graph);
+        _publishingFixture.SetGraph(graph with
+        {
+            Revision = graph.Revision + 1,
+            Folders = [.. graph.Folders, new() { Metadata = new() { Id = "folder-unrelated", Name = "Unrelated" } }],
+        });
+
+        _layerId = (await PublishRevisionPinnedAsync(request)).StorageLayerId;
+
+        (await GetPublishedLayerRowCountAsync()).Should().Be(1);
+    }
+
+    [IntegrationTheory]
+    [InlineData("matching")]
+    [InlineData("unpinned")]
+    [Operation(Operations.ContractTesting)]
+    public async Task PublicationScope_CurrentOrUnpinned_Publishes(string mode)
+    {
+        await UseServerFeatureStoreConnectionAsync();
+        var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
+        var request = mode == "matching" ? ScopePinnedPublication(graph) : ScopePinnedPublication(null);
 
         _layerId = (await PublishRevisionPinnedAsync(request)).StorageLayerId;
 
@@ -51,23 +69,23 @@ public sealed partial class LayerPublishingIntegrationTests
         using var scope = _fixture.Services.CreateScope();
         var persisted = await scope.ServiceProvider
             .GetRequiredService<Honua.Core.Features.Metadata.Abstractions.IMetadataV2GraphStore>().GetCurrentAsync();
-        persisted.Graph.Revision.Should().Be(revision + 1);
+        persisted.Graph.Revision.Should().Be(graph.Revision + 1);
     }
 
     [IntegrationTest]
     [Operation(Operations.ContractTesting)]
-    public async Task PublicationRevision_ChangedDuringMaterialization_RejectsWithoutPublishing()
+    public async Task PublicationScope_TargetChangedDuringMaterialization_RejectsWithoutPublishing()
     {
         await UseServerFeatureStoreConnectionAsync();
         await InsertPostGisFeatureAsync("Second feature", 200, 2, 2);
         var graph = _fixture.GetCurrentV2GraphSnapshot().Graph;
-        var changed = graph with { Revision = graph.Revision + 1 };
+        var changed = WithTargetService(graph);
         var mutation = new ConcurrentPublicationMutation(() =>
         {
             _publishingFixture.SetGraph(changed);
         });
         using var progress = LayerSnapshotProgressScope.Begin(mutation);
-        var publish = () => PublishRevisionPinnedAsync(RevisionPinnedPublication(graph.Revision));
+        var publish = () => PublishRevisionPinnedAsync(ScopePinnedPublication(graph));
 
         (await publish.Should().ThrowAsync<LayerPublishingException>()).Which.ErrorKind
             .Should().Be(LayerPublishingErrorKind.Conflict);
@@ -75,6 +93,13 @@ public sealed partial class LayerPublishingIntegrationTests
         (await GetPublishedLayerRowCountAsync()).Should().Be(0);
         _fixture.GetCurrentV2GraphSnapshot().Graph.Should().BeEquivalentTo(changed);
     }
+
+    private Honua.Core.Features.Metadata.Domain.V2.MetadataV2Graph WithTargetService(
+        Honua.Core.Features.Metadata.Domain.V2.MetadataV2Graph graph) => graph with
+        {
+            Revision = graph.Revision + 1,
+            Services = [.. graph.Services, new() { Metadata = new() { Id = $"svc-{_serviceName}", Name = _serviceName } }],
+        };
 
     private sealed class ConcurrentPublicationMutation(Action mutate) : ILayerSnapshotProgress
     {
@@ -91,7 +116,7 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
-    private LayerPublishRequest RevisionPinnedPublication(long? revision, string? etag = null) => new()
+    private LayerPublishRequest ScopePinnedPublication(Honua.Core.Features.Metadata.Domain.V2.MetadataV2Graph? pinnedGraph) => new()
     {
         Schema = _schema,
         Table = _tableName,
@@ -104,8 +129,9 @@ public sealed partial class LayerPublishingIntegrationTests
         Fields = _idNamePopulationFields,
         ConnectionId = _connectionId,
         StorageMode = LayerStorageMode.Managed,
-        ExpectedMetadataRevision = revision,
-        ExpectedMetadataEtag = revision is null ? null : etag ?? _fixture.GetCurrentV2GraphSnapshot().Etag
+        ExpectedPublicationScope = pinnedGraph is null
+            ? null
+            : LayerPublicationScope.Fingerprint(pinnedGraph, new LayerPublicationTarget(_serviceName, null)),
     };
 
     private async Task<PublishedLayerSummary> PublishRevisionPinnedAsync(

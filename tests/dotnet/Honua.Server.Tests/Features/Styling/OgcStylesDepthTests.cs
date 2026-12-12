@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.Styling;
 [Protocol(TestProtocols.OgcApiStyles)]
 public sealed class OgcStylesDepthTests : IAsyncLifetime
 {
-    private const string MapboxStyleMediaType = "application/vnd.mapbox.style+json";
+    private const string GlStyleMediaType = "application/vnd.mapbox.style+json";
     private const string GeoServicesDrawingInfoMediaType = "application/vnd.esri.drawinginfo+json";
     private const string SldMediaType = "application/vnd.ogc.sld+xml";
 
@@ -84,7 +84,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         var response = await client.SendAsync(request);
 
         response.Be200Ok();
-        response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("version").GetInt32().Should().Be(8);
     }
@@ -106,7 +106,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
                 "application/vnd.ogc.sld+xml;q=0.4, application/vnd.mapbox.style+json;q=0.9");
             var response = await client.SendAsync(request);
             response.Be200Ok();
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+            response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         }
 
         // Reversed q-values: SLD must win.
@@ -120,7 +120,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             response.Content.Headers.ContentType?.MediaType.Should().Be(SldMediaType);
         }
 
-        // A more-specific q=0 excludes Esri even though the wildcard accepts other
+        // A more-specific q=0 excludes GSR even though the wildcard accepts other
         // representations. MapLibre remains the server-preferred wildcard fallback.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
@@ -129,21 +129,21 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
                 $"{GeoServicesDrawingInfoMediaType};q=0, */*;q=1");
             var response = await client.SendAsync(request);
             response.Be200Ok();
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+            response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         }
 
         // application/json is an accepted request alias, not the emitted vendor media
-        // type, so excluding only the alias must not override a wildcard Mapbox match.
+        // type, so excluding only the alias must not override a wildcard GL style match.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation("Accept", "application/json;q=0, */*;q=1");
             var response = await client.SendAsync(request);
             response.Be200Ok();
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+            response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         }
 
         // A positive exact JSON alias outranks a lower-quality application wildcard.
-        // The wildcard must not overwrite the alias before the Esri candidate is ranked.
+        // The wildcard must not overwrite the alias before the GSR candidate is ranked.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation(
@@ -151,16 +151,16 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
                 $"application/json;q=1, application/*;q=0.1, {GeoServicesDrawingInfoMediaType};q=0.5");
             var response = await client.SendAsync(request);
             response.Be200Ok();
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+            response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         }
 
-        // An explicit exclusion of the emitted Mapbox representation is more specific
-        // than its JSON compatibility alias, so the acceptable Esri representation wins.
+        // An explicit exclusion of the emitted GL style representation is more specific
+        // than its JSON compatibility alias, so the acceptable GSR representation wins.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation(
                 "Accept",
-                $"application/json;q=1, {MapboxStyleMediaType};q=0, {GeoServicesDrawingInfoMediaType};q=0.5");
+                $"application/json;q=1, {GlStyleMediaType};q=0, {GeoServicesDrawingInfoMediaType};q=0.5");
             var response = await client.SendAsync(request);
             response.Be200Ok();
             response.Content.Headers.ContentType?.MediaType.Should().Be(GeoServicesDrawingInfoMediaType);
@@ -168,7 +168,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
 
         // A versioned SLD range is more specific than the same unversioned media type.
         // Its q=0 exclusion vetoes SLD 1.0 only; the unversioned range still accepts
-        // SLD 1.1, which outranks the lower-quality Esri representation.
+        // SLD 1.1, which outranks the lower-quality GSR representation.
         using (var request = new HttpRequestMessage(HttpMethod.Get, path))
         {
             request.Headers.TryAddWithoutValidation(
@@ -197,7 +197,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         {
             request.Headers.TryAddWithoutValidation(
                 "Accept",
-                $"{MapboxStyleMediaType};profile=unsupported;q=1, {MapboxStyleMediaType};q=0");
+                $"{GlStyleMediaType};profile=unsupported;q=1, {GlStyleMediaType};q=0");
             (await client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NotAcceptable);
         }
 
@@ -257,7 +257,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             request.Headers.TryAddWithoutValidation("Accept", "application/json; charset=utf-8");
             var response = await client.SendAsync(request);
             response.Be200Ok();
-            response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+            response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         }
 
         // A charset the server never emits does not match, so it cannot outrank an
@@ -292,7 +292,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         var response = await client.SendAsync(request);
 
         response.Be200Ok();
-        response.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
     }
 
     // --- Manage-styles error contracts ---
@@ -316,7 +316,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     [Endpoint("POST /ogc/styles")]
     public async Task PostStyle_EsriDrawingInfoContentType_Returns415()
     {
-        // POST (create) deliberately accepts only MapLibre/Mapbox JSON; the Esri
+        // POST (create) deliberately accepts only MapLibre JSON; the GSR
         // drawingInfo request encoding is a PUT-only capability.
         var client = _fixture.CreateAdminClient();
 
@@ -334,7 +334,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         var client = _fixture.CreateAdminClient();
         var styleId = await SeedAndResolveStyleIdAsync(client);
 
-        using var content = new StringContent(string.Empty, Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(string.Empty, Encoding.UTF8, GlStyleMediaType);
         var response = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(styleId)}", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -347,7 +347,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     {
         var client = _fixture.CreateAdminClient();
 
-        using var content = new StringContent(string.Empty, Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(string.Empty, Encoding.UTF8, GlStyleMediaType);
         var response = await client.PostAsync("/ogc/styles", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -360,7 +360,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     {
         var client = _fixture.CreateAdminClient();
 
-        using var content = new StringContent("{ this is not json", Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent("{ this is not json", Encoding.UTF8, GlStyleMediaType);
         var response = await client.PostAsync("/ogc/styles", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -373,7 +373,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     {
         var client = _fixture.CreateAdminClient();
 
-        using var content = new StringContent("[1, 2, 3]", Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent("[1, 2, 3]", Encoding.UTF8, GlStyleMediaType);
         var response = await client.PostAsync("/ogc/styles", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -399,7 +399,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             response.StatusCode.Should().Be(HttpStatusCode.Created);
         }
 
-        using (var content = new StringContent(lenientMapLibre, Encoding.UTF8, MapboxStyleMediaType))
+        using (var content = new StringContent(lenientMapLibre, Encoding.UTF8, GlStyleMediaType))
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/styles") { Content = content })
         {
             request.Headers.TryAddWithoutValidation("X-Style-Id", $"strict-{Guid.NewGuid():N}");
@@ -466,7 +466,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     {
         var client = _fixture.CreateAdminClient();
 
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         var response = await client.PutAsync($"/ogc/styles/missing-{Guid.NewGuid():N}", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -480,13 +480,13 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         var client = _fixture.CreateAdminClient();
         var styleId = await SeedAndResolveStyleIdAsync(client);
 
-        using var content = new StringContent("{ broken", Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent("{ broken", Encoding.UTF8, GlStyleMediaType);
         var response = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(styleId)}", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
-    // --- Esri drawingInfo round trips through PUT ---
+    // --- GSR drawingInfo round trips through PUT ---
 
     [IntegrationTest]
     [Operation(Operations.Update)]
@@ -508,7 +508,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         // Canonical read-back: the stored style is MapLibre (ADR-0002).
         var mapLibreResponse = await client.GetAsync(path);
         mapLibreResponse.Be200Ok();
-        mapLibreResponse.Content.Headers.ContentType?.MediaType.Should().Be(MapboxStyleMediaType);
+        mapLibreResponse.Content.Headers.ContentType?.MediaType.Should().Be(GlStyleMediaType);
         using (var document = JsonDocument.Parse(await mapLibreResponse.Content.ReadAsStringAsync()))
         {
             document.RootElement.GetProperty("version").GetInt32().Should().Be(8);
@@ -519,7 +519,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             layerTypes.Should().Contain("circle", "an esriSMS point renderer projects to a MapLibre circle layer");
         }
 
-        // Esri read-back: drawingInfo is back-generated from the stored MapLibre.
+        // GSR read-back: drawingInfo is back-generated from the stored MapLibre.
         using var esriRequest = new HttpRequestMessage(HttpMethod.Get, path);
         esriRequest.Headers.TryAddWithoutValidation("Accept", GeoServicesDrawingInfoMediaType);
         var esriResponse = await client.SendAsync(esriRequest);
@@ -557,7 +557,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
             """;
         var client = _fixture.CreateAdminClient();
         var styleId = $"unbound-{Guid.NewGuid():N}";
-        using (var content = new StringContent(unboundStyle, Encoding.UTF8, MapboxStyleMediaType))
+        using (var content = new StringContent(unboundStyle, Encoding.UTF8, GlStyleMediaType))
         using (var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/styles") { Content = content })
         {
             request.Headers.TryAddWithoutValidation("X-Style-Id", styleId);
@@ -643,7 +643,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     {
         var client = _fixture.CreateAdminClient();
 
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         var response = await client.PostAsync("/ogc/styles", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.Created);
@@ -721,7 +721,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         var client = _fixture.CreateAdminClient();
         var styleId = await CreateStandaloneStyleAsync(client);
 
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         var response = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(styleId)}", content);
 
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
@@ -835,7 +835,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         const string lenientStyle = """{"version":8,"layers":[{"id":"points","type":"circle","paint":{"circle-color":"#ff0000"}}]}""";
         using var strictPut = new HttpRequestMessage(HttpMethod.Put, $"/ogc/styles/{Uri.EscapeDataString(styleId)}")
         {
-            Content = new StringContent(lenientStyle, Encoding.UTF8, MapboxStyleMediaType)
+            Content = new StringContent(lenientStyle, Encoding.UTF8, GlStyleMediaType)
         };
         strictPut.Headers.TryAddWithoutValidation("Prefer", "handling=strict");
         var strictResponse = await client.SendAsync(strictPut);
@@ -911,7 +911,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     private static async Task<string> CreateStandaloneStyleAsync(HttpClient adminClient)
     {
         var styleId = $"depth-{Guid.NewGuid():N}";
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/styles") { Content = content };
         request.Headers.TryAddWithoutValidation("X-Style-Id", styleId);
 

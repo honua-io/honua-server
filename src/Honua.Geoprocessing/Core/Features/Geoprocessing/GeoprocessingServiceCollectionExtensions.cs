@@ -77,8 +77,14 @@ internal static class GeoprocessingServiceCollectionExtensions
             }
         }
 
-        // Built-in process catalog
-        services.TryAddSingleton<IProcessCatalog, BuiltInProcessCatalog>();
+        // Built-in process catalog + release-pinned GPU pack catalog (feature/edition gated, off by default)
+        services
+            .AddOptions<Honua.Core.Configuration.GpuPacksOptions>()
+            .Bind(configuration.GetSection(Honua.Core.Configuration.GpuPacksOptions.SectionName))
+            .ValidateOnStart();
+        services.TryAddSingleton<BuiltInProcessCatalog>();
+        services.TryAddSingleton<PackReleaseProcessCatalog>();
+        services.TryAddSingleton<IProcessCatalog, CompositeProcessCatalog>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IExecutionJobRetryGuard, CustomCodeArtifactRetryGuard>());
 
         // Exposes the canonical plan validator's presence-based (including conditional)

@@ -1,8 +1,8 @@
 {
   "$schema": "./mcp-tool-roster.v1.schema.json",
   "schemaVersion": 1,
-  "serverSha": "82fd1b8c2925c071560be83367899433891448a5",
-  "generatedAt": "2026-12-08T19:22:43Z",
+  "serverSha": "6f60fa334d95c450ae8c3e956b6cb64f86c76cd7",
+  "generatedAt": "2026-12-11T22:30:26Z",
   "regenerate": "bash scripts/ci/generate-mcp-tool-roster.sh",
   "static": [
     "honua_alert_events",
@@ -47,7 +47,9 @@
     "honua_scene_get",
     "honua_scene_list",
     "honua_scene_resolve",
+    "honua_search_stac",
     "honua_solve_route",
+    "honua_start_process",
     "honua_studio_add_control",
     "honua_studio_add_layer",
     "honua_studio_add_widget",
@@ -256,6 +258,8 @@
       "honua_list_layers",
       "honua_plan_analysis",
       "honua_query_features",
+      "honua_search_stac",
+      "honua_start_process",
       "honua_validate_plan"
     ],
     "configure": [

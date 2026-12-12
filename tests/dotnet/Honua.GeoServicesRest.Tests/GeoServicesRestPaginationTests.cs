@@ -219,7 +219,7 @@ public sealed class GeoServicesRestPaginationTests
         ActivitySource.AddActivityListener(listener);
 
         // The ActivityListener is process-global, so a sibling test class that also queries the
-        // ArcGIS REST provider can emit "honua.arcgisrest.query" spans concurrently. Anchor this
+        // GeoServices REST provider can emit "honua.arcgisrest.query" spans concurrently. Anchor this
         // call under a test-local parent activity and filter captured spans by its trace id so the
         // assertion sees only the span this test produced.
         using var testSource = new ActivitySource(TestSourceName);

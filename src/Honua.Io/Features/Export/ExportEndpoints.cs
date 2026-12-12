@@ -559,13 +559,6 @@ internal static partial class ExportEndpoints
                 ProblemDetailsHelpers.GetTitle(StatusCodes.Status413PayloadTooLarge),
                 GeoParquetLimitExceededException.ClientMessage);
         }
-        catch (ParquetRuntimeUnavailableException) when (!httpContext.Response.HasStarted)
-        {
-            return ProblemDetailsHelpers.CreateAdminProblem(
-                StatusCodes.Status501NotImplemented,
-                ProblemDetailsHelpers.GetTitle(StatusCodes.Status501NotImplemented),
-                ParquetRuntimeUnavailableException.CapabilityMessage);
-        }
         catch (ServiceUnavailableException ex) when (!httpContext.Response.HasStarted)
         {
             SetRetryableUnavailableHeaders(httpContext, ex.RetryAfterSeconds);

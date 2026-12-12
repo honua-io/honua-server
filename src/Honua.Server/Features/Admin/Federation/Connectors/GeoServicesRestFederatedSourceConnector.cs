@@ -34,7 +34,7 @@ internal sealed class GeoServicesRestFederatedSourceConnector : HttpGeoJsonFeder
             ["f"] = "geojson",
             ["outFields"] = "*",
             ["returnGeometry"] = "true",
-            // Esri requires a where clause; "1=1" selects all rows when no attribute filter
+            // GSR requires a where clause; "1=1" selects all rows when no attribute filter
             // is pushed down.
             ["where"] = request.ShouldPushDown(FederationPredicateKind.AttributeFilter) &&
                         !string.IsNullOrWhiteSpace(query.Where)

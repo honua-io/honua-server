@@ -96,7 +96,7 @@ public sealed class SharingRestReadTests : IClassFixture<SharingRestReadTests.Re
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var root = doc.RootElement;
-        // Honua does not advertise an ArcGIS Portal/Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise a GSR Portal/Server version (see NoGeoServicesServerVersionTests).
         root.TryGetProperty("currentVersion", out _).Should().BeFalse();
         root.TryGetProperty("fullVersion", out _).Should().BeFalse();
         var authInfo = root.GetProperty("authInfo");
@@ -258,7 +258,7 @@ public sealed class SharingRestReadTests : IClassFixture<SharingRestReadTests.Re
         payload.Results[0].Id.Should().Be(PublicServiceId);
         payload.Results[0].Access.Should().Be("public");
         payload.Results[0].Type.Should().Be("Feature Service");
-        // The role-restricted and non-Esri services must never surface to anon.
+        // The role-restricted and non-GSR services must never surface to anon.
         payload.Results.Should().NotContain(r => r.Id == PrivateServiceId);
         payload.Results.Should().NotContain(r => r.Id == "ogc-only");
     }
@@ -383,7 +383,7 @@ public sealed class SharingRestReadTests : IClassFixture<SharingRestReadTests.Re
 
         await response.AssertGeoServicesErrorAsync(404);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        // Esri-shaped error envelope: { error: { code, message, details } }.
+        // GSR-shaped error envelope: { error: { code, message, details } }.
         var error = doc.RootElement.GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(404);
         error.TryGetProperty("message", out _).Should().BeTrue();

@@ -6,7 +6,6 @@ loader=$(find "$runtime_root/usr/lib" -name 'ld-linux*.so.*' -type f -print -qui
 test -n "$loader"
 loader=${loader#"$runtime_root"}
 test -r "$runtime_root/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-test -f "$runtime_root$app_directory/ParquetSharpNative.so"
 test -f "$runtime_root$app_directory/libSkiaSharp.so"
 cc -static -O2 -Wall -Wextra -Werror "$(dirname "$0")/verify-env.c" -o "$runtime_root/.verify-env"
 trap 'rm -f "$runtime_root/.verify-env"' EXIT

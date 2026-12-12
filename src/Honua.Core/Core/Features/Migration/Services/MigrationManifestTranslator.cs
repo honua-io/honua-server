@@ -428,7 +428,7 @@ public static partial class MigrationManifestTranslator
     {
         if (MigrationSourceKinds.IsGeoServicesRest(inventory.SourceKind))
         {
-            // Honua inventory uses container ids like "service:{serviceKey}" for ArcGIS sources.
+            // Honua inventory uses container ids like "service:{serviceKey}" for GSR sources.
             var container = inventory.Containers
                 .FirstOrDefault(static c => c.Id.StartsWith("service:", StringComparison.Ordinal));
             string? folderPath = null;
@@ -456,7 +456,7 @@ public static partial class MigrationManifestTranslator
     {
         if (MigrationSourceKinds.IsGeoServicesRest(inventory.SourceKind))
         {
-            // Honua inventory uses resource ids like "resource:{serviceName}:{kind}:{id}" for ArcGIS sources.
+            // Honua inventory uses resource ids like "resource:{serviceName}:{kind}:{id}" for GSR sources.
             const string prefix = "resource:";
             if (resource.Id.StartsWith(prefix, StringComparison.Ordinal))
             {

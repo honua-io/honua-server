@@ -34,7 +34,14 @@ public sealed partial class McpStyleToolTests
             .Returns(new OperationApprovalBridgeResult { IsDurable = true, ProposalId = "operator-style-proposal", AuditId = "operator-style-audit" });
 
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName, StyleApprovalArguments,
-            catalog: catalog, graphSync: sync, approvalRequired: true, policyDecision: policy, approvalBridge: bridge);
+            new()
+            {
+                Catalog = catalog,
+                GraphSync = sync,
+                ApprovalRequired = true,
+                PolicyDecision = policy,
+                ApprovalBridge = bridge,
+            });
 
         var result = response!.Result!.Value.GetProperty("structuredContent");
         if (policy == PolicyDecisionKind.Allow)
@@ -63,7 +70,7 @@ public sealed partial class McpStyleToolTests
 
         var response = await DispatchAsync(ApplyStylePresetTool.ToolName,
             StyleApprovalArguments.TrimEnd('}') + ", \"dryRun\": true }",
-            catalog: catalog, graphSync: sync, approvalRequired: true);
+            new() { Catalog = catalog, GraphSync = sync, ApprovalRequired = true });
 
         response!.Result!.Value.GetProperty("isError").GetBoolean().Should().BeFalse();
         await catalog.DidNotReceiveWithAnyArgs().AssociatePrimaryLayerAsync(default, default!, default);

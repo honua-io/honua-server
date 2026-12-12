@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Observability.Abstractions;
@@ -54,8 +55,9 @@ internal sealed class McpOpsObservabilityReader(
         await EnsureOpsReadAsync(principal, cancellationToken).ConfigureAwait(false);
 
         var severity = McpOpsReaderHelpers.ParseOptionalEnum<OpsFindingSeverity>(argument.Severity, "severity");
-        var evaluation = await _findings.EvaluateWithEvidenceAsync(cancellationToken).ConfigureAwait(false);
-        var filtered = evaluation.Findings.AsEnumerable();
+        var open = await _findings.ListOpenAsync(_services.GetService<IOpsFindingEpisodeReader>(), cancellationToken)
+            .ConfigureAwait(false);
+        var filtered = open.Findings.AsEnumerable();
 
         if (!string.IsNullOrWhiteSpace(argument.FindingId))
         {
@@ -67,8 +69,8 @@ internal sealed class McpOpsObservabilityReader(
 
         if (severity is not null)
         {
-            var severityValue = severity.Value;
-            filtered = filtered.Where(f => f.Severity == severityValue);
+            var severityName = severity.Value.ToString();
+            filtered = filtered.Where(f => string.Equals(f.Severity, severityName, StringComparison.Ordinal));
         }
 
         if (!string.IsNullOrWhiteSpace(argument.Rule))
@@ -81,12 +83,10 @@ internal sealed class McpOpsObservabilityReader(
 
         var response = new OpsFindingsListResponse
         {
-            // REST and MCP project the same evaluation and posture; neither adapter invents values.
-            GeneratedAt = evaluation.EvaluatedAt,
-            EvidencePosture = evaluation.Posture,
-            Findings = filtered
-                .Select(finding => OpsFindingResponseMapper.Map(finding, evaluation.Posture))
-                .ToArray(),
+            // REST and MCP project the same open findings list; neither adapter invents values.
+            GeneratedAt = open.GeneratedAt,
+            EvidencePosture = open.EvidencePosture,
+            Findings = filtered.ToArray(),
         };
 
         return Serialize(response, OpsObservabilityJsonContext.Default.OpsFindingsListResponse);

@@ -87,7 +87,7 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
     // probe compares against the configured values literally. Folding the parameter through
     // UPPER() here would silently miss valid SDO_GEOMETRY columns on tables created with
     // quoted mixed-case names (e.g. "Parcels"."Shape") and trigger the guard to reject them
-    // as non-SDO. ArcSDE versioning literals stay upper-case because Esri/SDE always create
+    // as non-SDO. enterprise geodatabase versioning literals stay upper-case because Esri/SDE always create
     // those columns unquoted, so Oracle stores them upper-case.
     internal static string BuildGeometryColumnTypeSql(bool includeOwner)
     {

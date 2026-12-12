@@ -87,7 +87,7 @@ public sealed class ImageServerKmlTests
                 "/rest/services/99999/ImageServer/kml/image.kmz");
 
             // GeoServices convention: the transport is HTTP 200; the not-found
-            // code lives in the Esri error envelope. The unknown layer must NOT fabricate a KMZ.
+            // code lives in the GSR error envelope. The unknown layer must NOT fabricate a KMZ.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             response.Content.Headers.ContentType?.MediaType
                 .Should().NotBe("application/vnd.google-earth.kmz");

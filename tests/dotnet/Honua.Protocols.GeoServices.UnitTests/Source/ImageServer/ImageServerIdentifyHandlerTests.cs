@@ -39,13 +39,13 @@ public class ImageServerIdentifyHandlerTests
             NullLogger<ImageServerIdentifyHandler>.Instance);
     }
 
-    // Esri's NLCDLandCover2001 and CharlotteLAS sample services return a feature set,
+    // the GSR NLCDLandCover2001 and CharlotteLAS sample services return a feature set,
     // not an array of Honua-specific id/name/footprint records.
     [UnitTheory]
     [InlineData(true)]
     [InlineData(false)]
     [Operation(Operations.Identify)]
-    public async Task IdentifyAsync_CatalogMatchesEsriFeatureSet(bool returnGeometry)
+    public async Task IdentifyAsync_CatalogMatchesGsrFeatureSet(bool returnGeometry)
     {
         SetupSuccessfulIdentify();
         using var json = await ExecuteIdentifyJsonAsync(new IdentifyRequest
@@ -140,9 +140,9 @@ public class ImageServerIdentifyHandlerTests
     [Operation(Operations.Identify)]
     public async Task IdentifyAsync_NoRasters_ReturnsOkNoData()
     {
-        // ArcGIS ImageServer identify returns a 200 NoData document (not 404) when the
+        // GSR ImageServer identify returns a 200 NoData document (not 404) when the
         // requested location does not intersect any raster, matching getSamples. Returning
-        // 404 broke imageService.identify for out-of-extent points in the Esri-SDK matrix.
+        // 404 broke imageService.identify for out-of-extent points in the GSR-SDK matrix.
         // POST /rest/services/0/ImageServer/identify
         // GET /rest/services/0/ImageServer/identify
         _rasterStore.QueryRastersAsync(default, default, default)
@@ -613,11 +613,11 @@ public class ImageServerIdentifyHandlerTests
             .Should().Be(StatusCodes.Status400BadRequest);
     }
 
-    // Esri identify reports a multi-band pixel as "v1, v2, v3" (invariant culture) and labels
+    // GSR identify reports a multi-band pixel as "v1, v2, v3" (invariant culture) and labels
     // the location with its spatial reference.
     [UnitTest]
     [Operation(Operations.Identify)]
-    public async Task IdentifyAsync_MultiBandPixel_ReturnsEsriCommaSeparatedValueAndLocationSpatialReference()
+    public async Task IdentifyAsync_MultiBandPixel_ReturnsGsrCommaSeparatedValueAndLocationSpatialReference()
     {
         _rasterStore.QueryRastersAsync(default, default, default)
             .ReturnsForAnyArgs([CreateTestRasterInfo()]);
@@ -976,7 +976,7 @@ public class ImageServerIdentifyHandlerTests
         await _rasterStore.DidNotReceiveWithAnyArgs().IdentifyAsync(default, default, default, default);
     }
 
-    // Esri always emits catalogItemVisibilities (an array, empty when no catalog items come
+    // GSR always emits catalogItemVisibilities (an array, empty when no catalog items come
     // back) alongside catalogItems; a native client reads it positionally against the features.
     [UnitTheory]
     [InlineData(true, 1)]

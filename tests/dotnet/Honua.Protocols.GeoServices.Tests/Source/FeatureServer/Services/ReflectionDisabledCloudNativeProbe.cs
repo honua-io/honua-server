@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
@@ -63,9 +64,9 @@ internal static class ReflectionDisabledCloudNativeProbe
         var result = QueryResult<Feature>.Create(Rows.Length, [.. Rows.Select(CreateFeature)]);
         var payload = format switch
         {
-            GeoParquetFormat => GeoParquetQueryFormatter.FormatAsGeoParquet(
-                result, CreateResource(), returnGeometry: true, outputSrid: 4326,
-                returnZ: true, returnM: false, new GeometryLimits()).response,
+            GeoParquetFormat => (await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+                new GeoParquetPage(result, CreateResource()),
+                new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true })).response,
             GeoArrowFormat => (await GeoArrowQueryFormatter.FormatAsGeoArrowAsync(
                 result, CreateResource(), returnGeometry: true, outputSrid: 4326,
                 returnZ: true, returnM: false, new GeometryLimits())).response,

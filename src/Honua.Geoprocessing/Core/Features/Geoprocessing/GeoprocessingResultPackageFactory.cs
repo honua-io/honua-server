@@ -9,6 +9,8 @@ using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
 using Honua.Core.Features.Import.Domain;
 using Honua.ControlPlane;
+using Honua.Geoprocessing.CustomCode;
+using Honua.Geoprocessing.ProcessRelease;
 
 namespace Honua.Geoprocessing;
 
@@ -25,9 +27,10 @@ internal static class GeoprocessingResultPackageFactory
                 $"Execution job '{job.OperationId}' is not terminal and cannot produce a result package.");
         }
 
-        var artifacts = job.Status == ExecutionJobStatus.Succeeded || job.CommittedEffectReferences.Count > 0
+        var built = job.Status == ExecutionJobStatus.Succeeded || job.CommittedEffectReferences.Count > 0
             ? BuildArtifacts(job, processCatalog)
             : [];
+        ArtifactRef[] artifacts;
         if (job.Status != ExecutionJobStatus.Succeeded)
         {
             // Consume each committed receipt once: byte-identical legacy outputs
@@ -35,16 +38,19 @@ internal static class GeoprocessingResultPackageFactory
             var remainingCommitted = job.CommittedEffectReferences
                 .GroupBy(reference => reference, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-            artifacts = artifacts.Where((_, index) =>
+            artifacts = built.Where(entry =>
             {
-                var reference = job.ArtifactReferences[index];
-                if (!remainingCommitted.TryGetValue(reference, out var count) || count == 0)
+                if (!remainingCommitted.TryGetValue(entry.RawReference, out var count) || count == 0)
                 {
                     return false;
                 }
-                remainingCommitted[reference] = count - 1;
+                remainingCommitted[entry.RawReference] = count - 1;
                 return true;
-            }).ToArray();
+            }).Select(static entry => entry.Artifact).ToArray();
+        }
+        else
+        {
+            artifacts = built.Select(static entry => entry.Artifact).ToArray();
         }
         var committedSummary = job.CommittedEffectReferences.Count > 0
             ? " Sink effects committed; committed-effect receipts are retained." : string.Empty;
@@ -110,7 +116,7 @@ internal static class GeoprocessingResultPackageFactory
         return $"{job.OperationId}:v{job.Version}";
     }
 
-    private static ArtifactRef[] BuildArtifacts(
+    private static (ArtifactRef Artifact, string RawReference)[] BuildArtifacts(
         ExecutionJobRecord job,
         IProcessCatalog processCatalog)
     {
@@ -120,10 +126,83 @@ internal static class GeoprocessingResultPackageFactory
         }
 
         var outputKinds = ResolveOutputArtifactKinds(job, processCatalog);
-        var artifacts = new ArtifactRef[job.ArtifactReferences.Count];
+
+        // Pre-scan available custom artifacts for this attempt to detect filename-stem collisions
+        // (e.g. foo.tif vs foo.geojson) so every artifact receives a unique, non-colliding label.
+        var stemCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var reference in job.ArtifactReferences)
+        {
+            if (CustomCodeArtifactDescriptor.TryParse(reference, out var desc)
+                && desc is not null
+                && !string.Equals(desc.Name, HarnessEvents.FileName, StringComparison.Ordinal)
+                && string.Equals(desc.State, "available", StringComparison.Ordinal)
+                && desc.Attempt == job.AttemptCount)
+            {
+                var stem = Path.GetFileNameWithoutExtension(desc.Name);
+                stemCounts[stem] = stemCounts.TryGetValue(stem, out var existing) ? existing + 1 : 1;
+            }
+        }
+
+        var claimedOutputSlots = new HashSet<int>();
+        var artifacts = new List<(ArtifactRef Artifact, string RawReference)>(job.ArtifactReferences.Count);
         for (var index = 0; index < job.ArtifactReferences.Count; index++)
         {
             var reference = job.ArtifactReferences[index];
+            if (CustomCodeArtifactDescriptor.TryParse(reference, out var customArtifact)
+                && customArtifact is not null)
+            {
+                if (string.Equals(customArtifact.Name, HarnessEvents.FileName, StringComparison.Ordinal)
+                    || !string.Equals(customArtifact.State, "available", StringComparison.Ordinal)
+                    || customArtifact.Attempt != job.AttemptCount)
+                {
+                    continue;
+                }
+
+                var customKind = InferCustomArtifactKind(customArtifact.Name);
+                var stem = Path.GetFileNameWithoutExtension(customArtifact.Name);
+                var label = stemCounts.TryGetValue(stem, out var stemCount) && stemCount > 1
+                    ? customArtifact.Name
+                    : stem;
+
+                var matchedSlot = ClaimMatchingOutputSlot(outputKinds, customKind, claimedOutputSlots);
+                var customOutputName = matchedSlot >= 0
+                    ? job.Spec.Parameters.GetValueOrDefault(
+                            $"{GeoprocessingProtocolMetadataKeys.OutputNamePrefix}{matchedSlot}")
+                        ?? job.Spec.Parameters.GetValueOrDefault(
+                            $"{GeoprocessingProtocolMetadataKeys.GPServerOutputNamePrefix}{matchedSlot}")
+                    : null;
+
+                var customMeta = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["name"] = customArtifact.Name,
+                    ["sizeBytes"] = customArtifact.SizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["attempt"] = customArtifact.Attempt.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["customArtifact"] = "true",
+                    ["objectKey"] = customArtifact.ObjectKey,
+                    ["provider"] = customArtifact.Provider.ToString(),
+                };
+                if (!string.IsNullOrWhiteSpace(customArtifact.Sha256))
+                {
+                    customMeta["sha256"] = customArtifact.Sha256;
+                }
+
+                if (!string.IsNullOrWhiteSpace(customOutputName))
+                {
+                    customMeta[GeoprocessingProtocolMetadataKeys.GeoServicesOutputParameterMetadataKey] = customOutputName;
+                }
+
+                artifacts.Add((new ArtifactRef
+                {
+                    ArtifactId = $"{job.OperationId}:artifact:{artifacts.Count + 1}",
+                    Kind = customKind,
+                    Label = label,
+                    Uri = customArtifact.ContentUrl,
+                    ContentType = InferCustomArtifactContentType(customArtifact.Name, customArtifact.ContentType),
+                    Metadata = customMeta,
+                }, reference));
+                continue;
+            }
+
             var kind = index < outputKinds.Length ? outputKinds[index] : ArtifactKind.File;
 
             // Positional slot assignment assumes one published artifact per declared
@@ -197,9 +276,9 @@ internal static class GeoprocessingResultPackageFactory
                 contentType = InferContentType(reference, kind);
             }
 
-            artifacts[index] = new ArtifactRef
+            artifacts.Add((new ArtifactRef
             {
-                ArtifactId = $"{job.OperationId}:artifact:{index + 1}",
+                ArtifactId = $"{job.OperationId}:artifact:{artifacts.Count + 1}",
                 Kind = kind,
                 Label = string.IsNullOrWhiteSpace(outputName)
                     ? BuildArtifactLabel(kind, index)
@@ -207,10 +286,62 @@ internal static class GeoprocessingResultPackageFactory
                 Uri = uri,
                 ContentType = contentType,
                 Metadata = metadata
-            };
+            }, reference));
         }
 
-        return artifacts;
+        return [.. artifacts];
+    }
+
+    private static int ClaimMatchingOutputSlot(
+        ArtifactKind[] outputKinds,
+        ArtifactKind artifactKind,
+        HashSet<int> claimedSlots)
+    {
+        for (var slot = 0; slot < outputKinds.Length; slot++)
+        {
+            if (outputKinds[slot] == artifactKind && claimedSlots.Add(slot))
+            {
+                return slot;
+            }
+        }
+
+        return -1;
+    }
+
+    private static ArtifactKind InferCustomArtifactKind(string fileName)
+    {
+        var ext = Path.GetExtension(fileName);
+        if (ext.Equals(".parquet", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".geojson", StringComparison.OrdinalIgnoreCase))
+        {
+            return ArtifactKind.FeatureLayer;
+        }
+
+        if (ext.Equals(".tif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase))
+        {
+            return ArtifactKind.Raster;
+        }
+
+        if (fileName.Equals("provenance.json", StringComparison.OrdinalIgnoreCase))
+        {
+            return ArtifactKind.Report;
+        }
+
+        return ArtifactKind.File;
+    }
+
+    private static string InferCustomArtifactContentType(string fileName, string fallback)
+    {
+        var ext = Path.GetExtension(fileName);
+        return ext.ToLowerInvariant() switch
+        {
+            ".parquet" => "application/vnd.apache.parquet",
+            ".geojson" => "application/geo+json",
+            ".tif" or ".tiff" => "image/tiff; application=geotiff; profile=cloud-optimized",
+            ".json" => "application/json",
+            _ => string.IsNullOrWhiteSpace(fallback) ? "application/octet-stream" : fallback,
+        };
     }
 
     private static void AppendCommittedPostgisDestination(
@@ -422,13 +553,55 @@ internal static class GeoprocessingResultPackageFactory
         ExecutionJobRecord job,
         IProcessCatalog processCatalog,
         ArtifactRef[] artifacts)
-        => new()
+    {
+        // Authoritative release identity is ALWAYS server-stamped from the admitted
+        // job record's pinned release lock — never trusted from worker-written JSON.
+        var releaseLockDigest = job.Spec.Parameters.GetValueOrDefault(GpProcessReleaseAdmission.ReleaseLockDigestParam);
+        var workerImage = job.Spec.Parameters.GetValueOrDefault(GpProcessReleaseAdmission.WorkerImageParam);
+        string? runtimeImageDigest = null;
+        if (!string.IsNullOrWhiteSpace(workerImage))
         {
-            Sources = [],
+            var atIdx = workerImage.IndexOf("@sha256:", StringComparison.Ordinal);
+            if (atIdx >= 0)
+            {
+                runtimeImageDigest = workerImage[(atIdx + 1)..];
+            }
+        }
+
+        var weightsSha256 = job.Spec.Parameters.GetValueOrDefault(CustomCodeJobContract.WeightsSha256Param);
+        var sources = new List<ProvenanceSource>();
+        if (!string.IsNullOrWhiteSpace(releaseLockDigest))
+        {
+            sources.Add(new ProvenanceSource
+            {
+                SourceId = job.Spec.Parameters.GetValueOrDefault(GpProcessReleaseAdmission.ReleaseProcessParam) ?? "release-pack",
+                Version = releaseLockDigest,
+                Description = "Server-verified process release lock",
+            });
+        }
+
+        var computeDevice = job.Spec.Parameters.GetValueOrDefault("honua.provenance.compute_device");
+        if (string.IsNullOrWhiteSpace(computeDevice))
+        {
+            var hasGpu = string.Equals(job.Spec.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal)
+                || (job.Spec.Parameters.TryGetValue(GpResourceProfile.BatchGpuCountKey, out var rawGpu)
+                    && int.TryParse(rawGpu, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedGpu)
+                    && parsedGpu > 0);
+            computeDevice = hasGpu ? "gpu-cuda" : RuntimeProfiles.Normalize(job.Spec.RuntimeProfile);
+        }
+
+        return new ProvenanceRecord
+        {
+            Sources = sources,
             ProcessDefinitions = ResolveProcessDefinitions(job, processCatalog),
             ExecutedAt = job.CompletedAt,
-            GeneratedArtifactIds = artifacts.Select(artifact => artifact.ArtifactId).ToArray()
+            GeneratedArtifactIds = artifacts.Select(artifact => artifact.ArtifactId).ToArray(),
+            ReleaseLockDigest = releaseLockDigest,
+            RuntimeImageDigest = runtimeImageDigest,
+            WeightsSha256 = weightsSha256,
+            ComputeDevice = computeDevice,
         };
+    }
 
     private static string[] ResolveProcessDefinitions(
         ExecutionJobRecord job,

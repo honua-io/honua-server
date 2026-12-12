@@ -4,7 +4,6 @@
 using Honua.Core.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.Stac.Models;
 
@@ -21,7 +20,7 @@ internal static class StacConstants
     public const int MaxOmitCountSearchOffset = 10_000;
 
     public static int ResolveMaxSearchLimit(HttpContext? context)
-        => context?.RequestServices?.GetService<IOptions<LimitsOptions>>()?.Value.Query.MaxRecordCount is > 0 and var configured
+        => EffectiveLimits.For(context?.RequestServices).Query.MaxRecordCount is > 0 and var configured
             ? configured
             : MaxSearchLimit;
 
@@ -85,7 +84,7 @@ internal static class StacConstants
         {
             // "offset" is a Honua extension kept for backward compatibility.
             // "next" carries the offset:N cursor. "token" stays allowed so an
-            // ArcGIS portal credential on the query string is not rejected.
+            // GSR portal credential on the query string is not rejected.
             "f", "limit", "offset", "token", "next", "bbox", "datetime", "collections", "ids",
             "intersects", "fields", "sortby", "filter", "filter-lang", "filter-crs"
         };

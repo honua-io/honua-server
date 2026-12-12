@@ -468,7 +468,7 @@ def mapserver_url(base_url: str, geoservices_service: str) -> str:
     return f"{base_url}/rest/services/{geoservices_service}/MapServer"
 
 
-def esrijson_dsn(layer_url: str, **params: str) -> str:
+def gsrjson_dsn(layer_url: str, **params: str) -> str:
     """An ESRIJSON driver DSN for a FeatureServer layer query.
 
     The ESRIJSON driver is GDAL's ArcGIS FeatureServer client: it reads the

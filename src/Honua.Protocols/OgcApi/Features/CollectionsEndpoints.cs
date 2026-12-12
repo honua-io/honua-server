@@ -687,7 +687,7 @@ internal static class CollectionsEndpoints
             collectionLinks.Add(Link.Create(
                 href: $"{baseUrl}/ogc/styles/{styleId}",
                 rel: RelationTypes.Stylesheet,
-                type: MediaTypes.MapboxStyle,
+                type: MediaTypes.GlStyle,
                 title: "Stylesheet"));
         }
 

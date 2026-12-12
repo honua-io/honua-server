@@ -15,7 +15,7 @@ namespace Honua.Core.Features.TileCachePackage.Services;
 
 public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
 {
-    // Compact Cache V2 constants (Esri spec).
+    // Compact Cache V2 constants (GSR spec).
     private const int CompactV2HeaderSize = 64;
     private const int CompactV2BlockEdge = 128;          // tiles per bundle row/column
     private const int CompactV2IndexEntries = CompactV2BlockEdge * CompactV2BlockEdge; // 16384
@@ -277,7 +277,7 @@ public sealed class GeoServicesTileCachePackageReader : ITileCachePackageReader
                                 }
                             }
 
-                            // Honua's own tile-package writer emits "x y" text. Esri conf.xml
+                            // Honua's own tile-package writer emits "x y" text. GSR conf.xml
                             // emits nested X and Y elements. Either form is a real origin.
                             if (originX is null && originY is null &&
                                 TryParseScalarTileOrigin(scalar, out var scalarX, out var scalarY))

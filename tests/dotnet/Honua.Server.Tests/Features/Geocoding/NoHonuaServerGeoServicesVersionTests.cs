@@ -18,7 +18,7 @@ public sealed class NoHonuaServerGeoServicesVersionTests
     private static readonly HashSet<string> DataVersionExemptTypes = new(StringComparer.Ordinal)
     {
         // Optimistic-concurrency conflict payload: CurrentVersion is the feature's stored edit
-        // version token returned to the client on a stale-write, unrelated to ArcGIS versioning.
+        // version token returned to the client on a stale-write, unrelated to GSR versioning.
         "Honua.Core.Features.Collaboration.FeatureLocks.FeatureVersionConflictError",
         // Admin Exports API payload: CurrentVersion is the Export's active immutable Version ID
         // (matching the Console Exports contract), unrelated to GeoServices server versioning.

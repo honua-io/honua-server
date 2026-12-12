@@ -402,7 +402,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         _ => "ST_Intersects(rd.envelope, fs.geom)",
     };
 
-    // Newest-batch time bounds: an instant (or an Esri extent end) caps the effective acquisition
+    // Newest-batch time bounds: an instant (or a GSR extent end) caps the effective acquisition
     // from above, and an extent start bounds it from below, so the selected batch is the newest
     // acquisition inside the requested window.
     private static string BuildTimeBoundsClause(
@@ -489,7 +489,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         return builder.ToString();
     }
 
-    // ----- Empty clip-extent export (Esri exportImage no-data contract) ------
+    // ----- Empty clip-extent export (GSR exportImage no-data contract) ------
     // A populated export frames the raster onto the clip envelope. When the layer holds
     // no raster reaching that envelope there is nothing to frame, and ST_Clip's empty SRID-0
     // result cannot be warped onto the frame grid at all, so the canvas is built on its own here
@@ -749,7 +749,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         var extraParams = new List<(string Name, object Value)>();
         var hasOutputDimensions = query.OutputWidth is > 0 && query.OutputHeight is > 0;
 
-        // When the output must cover the clip envelope (Esri exportImage bbox), steps 3 and 4
+        // When the output must cover the clip envelope (GSR exportImage bbox), steps 3 and 4
         // are replaced by the frame CTEs below, which warp the pipeline output onto a grid spanning
         // the envelope in the output SRID at the exact requested size.
         var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);
@@ -1378,7 +1378,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     // ----- Clip execution (export bbox + renderingRule Clip raster function) ---
     // Builds the ST_Clip wrapper for a clip region, reprojecting the clip geometry into the
-    // raster SRID when a source SRID is supplied. When the region is inverted (Esri Clip
+    // raster SRID when a source SRID is supplied. When the region is inverted (GSR Clip
     // ClippingType=1, "keep outside"), the raster is clipped to the difference between its own
     // envelope and the clip geometry so pixels inside the geometry are removed and everything
     // outside is preserved. The geometry parameters are bound by the caller via
@@ -1931,7 +1931,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             sourceRasterExpr = BuildDisplayBandCapExpression(sourceRasterExpr);
         }
 
-        // Covering the clip envelope (Esri exportImage bbox) replaces the in-place
+        // Covering the clip envelope (GSR exportImage bbox) replaces the in-place
         // reprojection and resize with the frame CTEs, exactly as on the single-raster path.
         var hasOutputDimensions = query.OutputWidth is > 0 && query.OutputHeight is > 0;
         var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);

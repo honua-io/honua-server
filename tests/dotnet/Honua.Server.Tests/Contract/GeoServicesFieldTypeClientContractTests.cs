@@ -31,7 +31,7 @@ public sealed class GeoServicesFieldTypeClientContractTests
     }
 
     [UnitTest]
-    public void MapFieldType_CalendarDateAndTimestamp_AdvertiseDistinctEsriTypes()
+    public void MapFieldType_CalendarDateAndTimestamp_AdvertiseDistinctGsrTypes()
     {
         GeoServicesFieldConventions.MapFieldType(MetadataV2FieldType.Date).Should().Be("esriFieldTypeDateOnly");
         GeoServicesFieldConventions.MapFieldType(MetadataV2FieldType.DateTime).Should().Be("esriFieldTypeDate");

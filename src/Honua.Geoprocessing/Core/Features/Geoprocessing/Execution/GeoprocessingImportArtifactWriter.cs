@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.ControlPlane.Domain;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Geoprocessing.CustomCode;
 
 namespace Honua.Geoprocessing.Execution;
 
@@ -26,7 +28,8 @@ internal static class GeoprocessingImportArtifactWriter
         IGeoprocessingFeatureStreamReader? featureStreams,
         long maximumBytes,
         long maximumInlineBytes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ICloudFileStorage? artifactStorage = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reference);
         ArgumentNullException.ThrowIfNull(authorizedJob);
@@ -60,44 +63,46 @@ internal static class GeoprocessingImportArtifactWriter
                 throw new InvalidDataException("The inline artifact encoding is invalid.");
             }
 
-            if (payload.Length == 0 || payload.LongLength > limit)
+            return await WriteGeoJsonPayloadAsync(payload, limit, output, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (CustomCodeArtifactDescriptor.TryParse(reference, out var customArtifact)
+            && customArtifact is not null)
+        {
+            if (!string.Equals(customArtifact.State, "available", StringComparison.Ordinal)
+                || !string.Equals(customArtifact.JobId, authorizedJob.OperationId, StringComparison.Ordinal)
+                || customArtifact.Attempt != authorizedJob.AttemptCount
+                || artifactStorage is null)
             {
-                throw new InvalidDataException("The inline artifact exceeds the configured byte limit.");
+                throw new InvalidDataException("The brokered artifact is not available for verified materialization.");
             }
 
-            using var document = JsonDocument.Parse(payload);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object
-                || root.EnumerateObject().Count(property => property.NameEquals("type")) != 1
-                || !root.TryGetProperty("type", out var type)
-                || type.ValueKind != JsonValueKind.String)
+            var limit = Math.Min(maximumInlineBytes, output.MaximumBytes);
+            if (customArtifact.SizeBytes <= 0 || customArtifact.SizeBytes > limit)
             {
-                throw new InvalidDataException("A canonical GeoJSON feature artifact is required.");
+                throw new InvalidDataException("The brokered artifact exceeds the configured byte limit.");
             }
 
-            var crs = FeatureArtifactSpatialReference.Read(root) ?? new("unknown", null);
-            if (type.GetString() == "FeatureCollection")
+            await using var sourceStream = await artifactStorage
+                .DownloadAsync(customArtifact.ObjectKey, cancellationToken)
+                .ConfigureAwait(false)
+                ?? throw new InvalidDataException("The brokered artifact object could not be read from storage.");
+            using var buffer = new MemoryStream((int)Math.Min(customArtifact.SizeBytes, limit));
+            await sourceStream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            var payload = buffer.ToArray();
+            if (!string.IsNullOrWhiteSpace(customArtifact.Sha256))
             {
-                if (root.EnumerateObject().Count(property => property.NameEquals("features")) != 1
-                    || !root.TryGetProperty("features", out var features)
-                    || features.ValueKind != JsonValueKind.Array)
+                var actualSha = Convert.ToHexStringLower(SHA256.HashData(payload));
+                var expectedSha = customArtifact.Sha256.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+                    ? customArtifact.Sha256["sha256:".Length..]
+                    : customArtifact.Sha256;
+                if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
                 {
-                    throw new InvalidDataException("A canonical feature collection is required.");
+                    throw new InvalidDataException("The brokered artifact digest does not match its immutable receipt.");
                 }
-
-                await output.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-                return output.Complete(features.GetArrayLength(), crs);
             }
 
-            if (type.GetString() != "Feature")
-            {
-                throw new InvalidDataException("The job artifact is not a supported feature source.");
-            }
-
-            await output.WriteAsync(CollectionPrefix, cancellationToken).ConfigureAwait(false);
-            await output.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-            await WriteTrailerAsync(output, crs, cancellationToken).ConfigureAwait(false);
-            return output.Complete(1, crs);
+            return await WriteGeoJsonPayloadAsync(payload, limit, output, cancellationToken).ConfigureAwait(false);
         }
 
         if (!DurableFeatureStream.TryParse(reference, out _) || featureStreams is null)
@@ -131,6 +136,52 @@ internal static class GeoprocessingImportArtifactWriter
 
         await WriteTrailerAsync(output, summary.Value, cancellationToken).ConfigureAwait(false);
         return output.Complete(count, summary.Value);
+    }
+
+    private static async Task<GeoprocessingImportContentSummary> WriteGeoJsonPayloadAsync(
+        byte[] payload,
+        long limit,
+        BoundedOutput output,
+        CancellationToken cancellationToken)
+    {
+        if (payload.Length == 0 || payload.LongLength > limit)
+        {
+            throw new InvalidDataException("The inline artifact exceeds the configured byte limit.");
+        }
+
+        using var document = JsonDocument.Parse(payload);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object
+            || root.EnumerateObject().Count(property => property.NameEquals("type")) != 1
+            || !root.TryGetProperty("type", out var type)
+            || type.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidDataException("A canonical GeoJSON feature artifact is required.");
+        }
+
+        var crs = FeatureArtifactSpatialReference.Read(root) ?? new("unknown", null);
+        if (type.GetString() == "FeatureCollection")
+        {
+            if (root.EnumerateObject().Count(property => property.NameEquals("features")) != 1
+                || !root.TryGetProperty("features", out var features)
+                || features.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException("A canonical feature collection is required.");
+            }
+
+            await output.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+            return output.Complete(features.GetArrayLength(), crs);
+        }
+
+        if (type.GetString() != "Feature")
+        {
+            throw new InvalidDataException("The job artifact is not a supported feature source.");
+        }
+
+        await output.WriteAsync(CollectionPrefix, cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+        await WriteTrailerAsync(output, crs, cancellationToken).ConfigureAwait(false);
+        return output.Complete(1, crs);
     }
 
     private static async Task WriteTrailerAsync(

@@ -35,7 +35,7 @@ development and compatibility testing; it is not a production distribution.
     fence routes it here.
   - `source.ogr` — **GDAL/OGR-backed import reader** for the broad format
     universe the managed `source.geojson` / `source.csv` readers cannot serve
-    (native FileGDB / OpenFileGDB, GML app-schema, KML, MapInfo TAB, ESRI
+    (native FileGDB / OpenFileGDB, GML app-schema, KML, MapInfo TAB, GSR
     Shapefile, GeoPackage, FlatGeobuf), canonicalizing to a GeoJSON
     FeatureCollection. Multi-file datasets arrive as a base64 ZIP.
   - `pcloud.translate` — LAZ/COPC decompress + reproject (PDAL).

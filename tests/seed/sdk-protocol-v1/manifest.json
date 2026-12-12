@@ -2,7 +2,7 @@
   "schema": "honua.sdk-protocol-fixture/v1",
   "coreFixture": {
     "path": "docs/gis/data/client-certification-fixture.v1.json",
-    "sha256": "5683d3c014b02fd640fbf27a7cea019947c25984051a03f660a88975326da873"
+    "sha256": "10ce3a91202660097b68673f0113d8eeb1e03dc0dd37db083bc67e730dea56d1"
   },
   "inputs": [
     {

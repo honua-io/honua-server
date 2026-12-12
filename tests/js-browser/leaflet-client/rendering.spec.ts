@@ -30,7 +30,7 @@ test.describe('Visual Rendering Assertions', () => {
   test('[CERT-RNDR-URL-01] FeatureServer drawingInfo metadata document is consumed', async ({ page, staticUrl, config }) => {
     const { baseUrl, serviceId, layerId } = config;
 
-    // Esri Leaflet's L.esri.featureLayer fetches the layer metadata
+    // the Leaflet GSR plugin's L.esri.featureLayer fetches the layer metadata
     // document (which carries drawingInfo) before drawing any features.
     // CERT-RNDR-URL-01 substantiates the "client consumes the style URL /
     // metadata document" scenario by asserting the metadata document is

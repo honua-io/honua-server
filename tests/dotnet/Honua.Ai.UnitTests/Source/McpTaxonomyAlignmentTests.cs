@@ -48,6 +48,8 @@ public sealed partial class McpTaxonomyAlignmentTests
     {
         "honua_validate_plan",
         "honua_execute_plan",
+        "honua_start_process",
+        "honua_search_stac",
         "honua_dry_run_plan",
         "honua_validate_package",
         "honua_preview_package",
@@ -379,6 +381,7 @@ public sealed partial class McpTaxonomyAlignmentTests
     {
         "honua_validate_plan",
         "honua_dry_run_plan",
+        "honua_search_stac",
         "honua_validate_package",
         "honua_preview_package",
         "honua_plan_analysis",
@@ -420,6 +423,7 @@ public sealed partial class McpTaxonomyAlignmentTests
         new(StringComparer.Ordinal)
         {
             ["honua_execute_plan"] = (Destructive: false, Idempotent: true),
+            ["honua_start_process"] = (Destructive: false, Idempotent: true),
             ["honua_cancel_job"] = (Destructive: true, Idempotent: true),
             ["honua_propose_rollback"] = (Destructive: false, Idempotent: true),
             ["honua_propose_finding"] = (Destructive: false, Idempotent: true),

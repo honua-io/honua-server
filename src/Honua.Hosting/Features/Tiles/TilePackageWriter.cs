@@ -55,7 +55,7 @@ internal static class TilePackageWriter
                 written++;
             }
 
-            // conf.xml / conf.cdi describe the cache so ArcGIS clients can mount it.
+            // conf.xml / conf.cdi describe the cache so GSR clients can mount it.
             var minLevel = levels.Count > 0 ? levels.Min : 0;
             var maxLevel = levels.Count > 0 ? levels.Max : 0;
             WriteTextEntry(
@@ -114,7 +114,7 @@ internal static class TilePackageWriter
         for (var level = minLevel; level <= maxLevel; level++)
         {
             var resolution = ZeroLevelResolution / Math.Pow(2d, level);
-            var scale = resolution / 0.00028d; // 0.28mm per pixel (Esri default DPI).
+            var scale = resolution / 0.00028d; // 0.28mm per pixel (GSR default DPI).
             writer.WriteStartElement("LODInfo");
             writer.WriteAttributeString("xsi", "type", "http://www.w3.org/2001/XMLSchema-instance", "typens:LODInfo");
             writer.WriteElementString("LevelID", level.ToString(CultureInfo.InvariantCulture));

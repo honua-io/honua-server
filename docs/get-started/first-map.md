@@ -14,7 +14,7 @@ You'll turn a published layer into a live MapLibre map using vector tiles, TileJ
 > The browser fetches tiles without credentials, so steps 2–6 require anonymous reads to be
 > enabled on the published service. Do not proceed after a refused policy change.
 
-Every published layer is automatically served as Mapbox Vector Tiles at `/tiles/{layerId}/{z}/{x}/{y}.mvt`, described by TileJSON at `/tiles/{layerId}/tile.json`, with a ready-made MapLibre style at `/api/styles/{publicationId}.json` (the graph Layer ID) — no tile cache to build, no style to author.
+Every published layer is automatically served as MVT vector tiles at `/tiles/{layerId}/{z}/{x}/{y}.mvt`, described by TileJSON at `/tiles/{layerId}/tile.json`, with a ready-made MapLibre style at `/api/styles/{publicationId}.json` (the graph Layer ID) — no tile cache to build, no style to author.
 
 ## Steps
 

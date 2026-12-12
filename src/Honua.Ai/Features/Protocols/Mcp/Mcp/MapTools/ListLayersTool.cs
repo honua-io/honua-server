@@ -85,6 +85,7 @@ internal sealed class ListLayersTool : IMcpTool
         var layers = new List<McpLayerSummary>();
         var identities = new Dictionary<(string ServiceId, int ServiceLayerIndex),
             (string ResourceId, string? BindingId, McpLayerSummary Summary)>();
+        var denied = 0;
         foreach (var service in snapshot.Graph.Services)
         {
             var publications = snapshot.PublicationsForService(service.Metadata.Id);
@@ -101,6 +102,7 @@ internal sealed class ListLayersTool : IMcpTool
                     httpContext, resource!, service, AuthorizationOperation.Metadata, cancellationToken).ConfigureAwait(false);
                 if (!access.IsAllowed)
                 {
+                    denied++;
                     continue;
                 }
 
@@ -156,6 +158,7 @@ internal sealed class ListLayersTool : IMcpTool
 
         var output = new McpListLayersOutput
         {
+            AccessNote = identities.Count == 0 && denied > 0 ? NoReadAccessNote : null,
             LayerCount = page.Count,
             TotalCount = totalCount,
             Offset = offset,
@@ -166,6 +169,10 @@ internal sealed class ListLayersTool : IMcpTool
 
         return McpToolHelpers.SuccessUntrustedResult(output, MapToolJsonContext.Default.McpListLayersOutput);
     }
+
+    // An empty list must not read as an empty catalog when the key simply cannot read any layer.
+    private const string NoReadAccessNote = "Published layers exist, but this key cannot read any of them. Ask an administrator "
+        + "for a key that can read layers (Console API key preset 'AI Agent Key', or the read:* or read:{service} grant).";
 
     private static McpLayerSummary ToSummary(
         MetadataV2Service service,

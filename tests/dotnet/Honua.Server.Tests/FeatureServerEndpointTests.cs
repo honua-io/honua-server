@@ -388,7 +388,7 @@ public sealed partial class FeatureServerEndpointTests
     public async Task GetLayerMetadata_WithSubtypes_ReturnsSubtypeFieldAndSubtypes()
     {
         await UseIsolatedApplicationAsync();
-        // An Esri subtype set carried on the canonical
+        // A GSR subtype set carried on the canonical
         // resource must be served on the FeatureServer layer metadata as
         // subtypeField / subtypes / defaultSubtypeCode, reusing the shared domain mapper
         // for per-subtype field domains.
@@ -475,7 +475,7 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}")]
     public async Task GetLayerMetadata_ObjectIdField_IsTypedEsriFieldTypeOid()
     {
-        // Esri clients (including the ArcGIS Python SDK) locate the
+        // GSR clients (including the GSR Python SDK) locate the
         // object-id field by filtering fields for type == "esriFieldTypeOID". The field that
         // matches objectIdField must therefore be typed esriFieldTypeOID, and there must be
         // exactly one such field per layer.
@@ -493,7 +493,7 @@ public sealed partial class FeatureServerEndpointTests
         oidFields.Should().ContainSingle("there must be exactly one esriFieldTypeOID field per layer");
         oidFields[0].Name.Should().Be(layerResponse.ObjectIdField);
 
-        // No field named like the object-id field should leak a non-OID Esri type.
+        // No field named like the object-id field should leak a non-OID GSR type.
         layerResponse.Fields
             .Where(f => f.Name.Equals(layerResponse.ObjectIdField, StringComparison.OrdinalIgnoreCase))
             .Should().OnlyContain(f => f.Type == "esriFieldTypeOID");
@@ -579,9 +579,9 @@ public sealed partial class FeatureServerEndpointTests
     public async Task GetLayerMetadata_WithoutSavedStyle_SynthesizesDefaultRenderer()
     {
         // Only layer 0 carries a saved esri-drawing-info style in the fixture; layer 1
-        // has none. Esri FeatureServers always return drawingInfo for renderable layers,
+        // has none. GSR FeatureServers always return drawingInfo for renderable layers,
         // so the server must synthesize a default simple renderer from the geometry type
-        // rather than omit drawingInfo (which leaves Esri clients with no symbology).
+        // rather than omit drawingInfo (which leaves GSR clients with no symbology).
         var response = await _fixture.Client.GetAsync($"/rest/services/{TestServiceId}/FeatureServer/1");
 
         response.Be200Ok();
@@ -659,7 +659,7 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer")]
     public async Task GetServiceMetadata_WithWrongHttpMethod_Returns405()
     {
-        // Service metadata answers GET and POST (Esri clients hydrate via POST);
+        // Service metadata answers GET and POST (GSR clients hydrate via POST);
         // a genuinely unsupported method (DELETE) must still return 405.
         var response = await _fixture.Client.DeleteAsync($"/rest/services/{TestServiceId}/FeatureServer");
 
@@ -698,7 +698,7 @@ public sealed partial class FeatureServerEndpointTests
         serviceResponse.Should().NotBeNull();
 
         // Required GeoServices REST service properties.
-        // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
         serviceResponse!.ServiceName.Should().NotBeNullOrEmpty();
         serviceResponse.ServiceDescription.Should().NotBeNullOrEmpty();
         serviceResponse.Layers.Should().NotBeNull();
@@ -735,7 +735,7 @@ public sealed partial class FeatureServerEndpointTests
         layerResponse.Should().NotBeNull();
 
         // Required GeoServices REST layer properties.
-        // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
         layerResponse!.Id.Should().BeGreaterThanOrEqualTo(0);
         layerResponse.Name.Should().NotBeNullOrEmpty();
         layerResponse.Type.Should().Be("Feature Layer");
@@ -789,7 +789,7 @@ public sealed partial class FeatureServerEndpointTests
         queryResponse.HasM.Should().BeFalse();
     }
 
-    // returnDistinctValues=true with a paramless WHERE clause (the canonical ArcGIS
+    // returnDistinctValues=true with a paramless WHERE clause (the canonical GSR
     // "where=1=1" select-all) plus a named outFields must not return HTTP 500 ("Parameter ''
     // cannot be null") from mis-bound parameters on the unlimited count path. The desktop
     // GSR client's Unique Values renderer relies on this exact request.
@@ -995,7 +995,7 @@ public sealed partial class FeatureServerEndpointTests
 
         using var jsonDoc = JsonDocument.Parse(content);
         jsonDoc.RootElement.TryGetProperty("features", out _).Should().BeFalse();
-        // Esri's query contract always emits exceededTransferLimit (including false).
+        // the GSR query contract always emits exceededTransferLimit (including false).
         jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out var countExceeded).Should().BeTrue();
         countExceeded.GetBoolean().Should().BeFalse();
     }
@@ -1244,7 +1244,7 @@ public sealed partial class FeatureServerEndpointTests
     public async Task QueryFeatures_WithReturnCountOnlyAndGeoJson_ReturnsBadRequest()
     {
         // Geojson on the secondary modes was silently downgraded to an
-        // Esri-JSON 200; it must be a clean 400 instead.
+        // GSR JSON 200; it must be a clean 400 instead.
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/query?where=1%3D1&returnCountOnly=true&f=geojson");
 
@@ -1297,7 +1297,7 @@ public sealed partial class FeatureServerEndpointTests
         using var jsonDoc = JsonDocument.Parse(content);
         jsonDoc.RootElement.TryGetProperty("features", out _).Should().BeFalse();
         // returnIdsOnly returns the full id set (paged by offset), not a transfer-limited
-        // FeatureSet, so Esri does not emit exceededTransferLimit on this shape.
+        // FeatureSet, so GSR does not emit exceededTransferLimit on this shape.
         jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out _).Should().BeFalse();
     }
 
@@ -1343,7 +1343,7 @@ public sealed partial class FeatureServerEndpointTests
         queryResponse!.Extent.Should().NotBeNull();
         queryResponse.Extent!.SpatialReference.Should().NotBeNull();
         queryResponse.ObjectIds.Should().BeNull();
-        // Esri's returnExtentOnly response shape is {extent, count}; the handler reports the
+        // the GSR returnExtentOnly response shape is {extent, count}; the handler reports the
         // matched-feature count alongside the extent, so count is populated (not null) here.
         queryResponse.Count.Should().Be(5);
         queryResponse.Features.Should().BeNull();
@@ -1351,7 +1351,7 @@ public sealed partial class FeatureServerEndpointTests
 
         using var jsonDoc = JsonDocument.Parse(content);
         jsonDoc.RootElement.TryGetProperty("features", out _).Should().BeFalse();
-        // Esri's query contract always emits exceededTransferLimit (including false).
+        // the GSR query contract always emits exceededTransferLimit (including false).
         jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out var extentExceeded).Should().BeTrue();
         extentExceeded.GetBoolean().Should().BeFalse();
     }
@@ -1450,7 +1450,7 @@ public sealed partial class FeatureServerEndpointTests
         await response.AssertGeoServicesErrorAsync(400);
     }
 
-    // ArcGIS API for Python POSTs generateRenderer (form body).
+    // GSR API for Python POSTs generateRenderer (form body).
     // The POST companion must accept the body payload instead of returning 405.
     [IntegrationTest]
     [Operation(Operations.Query)]
@@ -1655,7 +1655,7 @@ public sealed partial class FeatureServerEndpointTests
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query?returnAdvancedSymbols=true")]
     public async Task QueryFeatures_WithReturnAdvancedSymbols_ReturnsOk()
     {
-        // The Esri .NET Runtime SDK (ServiceFeatureTable.LoadAsync)
+        // The GSR .NET Runtime SDK (ServiceFeatureTable.LoadAsync)
         // sends returnAdvancedSymbols=true on every layer query. It must be accepted and
         // ignored (HTTP 200) rather than rejected with 400, which would block the entire
         // .NET FeatureServer client.
@@ -2195,8 +2195,8 @@ public sealed partial class FeatureServerEndpointTests
         queryResponse.ExceededTransferLimit.Should().BeFalse("because all available features were returned");
 
         using var jsonDoc = JsonDocument.Parse(content);
-        // Esri's query contract always emits exceededTransferLimit; the false case must be
-        // present in the wire payload (the ArcGIS API for Python paginator reads it
+        // the GSR query contract always emits exceededTransferLimit; the false case must be
+        // present in the wire payload (the GSR API for Python paginator reads it
         // unconditionally — a missing value caused a fetched >= None TypeError).
         jsonDoc.RootElement.TryGetProperty("exceededTransferLimit", out var allResultsExceeded).Should().BeTrue();
         allResultsExceeded.GetBoolean().Should().BeFalse();
@@ -2868,7 +2868,7 @@ public sealed partial class FeatureServerEndpointTests
 
         response.Be200Ok();
         var responseContent = await response.Content.ReadAsStringAsync();
-        // Esri's service-level applyEdits contract is a top-level array with
+        // the GSR service-level applyEdits contract is a top-level array with
         // assigned IDs in the per-layer results.
         using var document = JsonDocument.Parse(responseContent);
         document.RootElement.ValueKind.Should().Be(JsonValueKind.Array);
@@ -2885,7 +2885,7 @@ public sealed partial class FeatureServerEndpointTests
     public async Task ApplyEdits_ServiceLevel_AddsOnly_IncludesEmptyUpdateAndDeleteResults()
     {
         await UseIsolatedApplicationAsync();
-        // A real Esri FeatureServer always includes per-layer
+        // A real GSR FeatureServer always includes per-layer
         // updateResults and deleteResults (empty arrays when none). The desktop scripting cursor
         // raises without them. An adds-only payload must still emit all three arrays.
         var request = """
@@ -2940,7 +2940,7 @@ public sealed partial class FeatureServerEndpointTests
     public async Task ApplyEdits_LayerLevel_AddsOnly_IncludesEmptyUpdateAndDeleteResults()
     {
         await UseIsolatedApplicationAsync();
-        // Esri clients expect all three result arrays even when the
+        // GSR clients expect all three result arrays even when the
         // request contains only one edit kind.
         var request = """
             {
@@ -3102,7 +3102,7 @@ public sealed partial class FeatureServerEndpointTests
         applyEditsResponse.DeleteResults.Should().NotBeNull().And.BeEmpty();
     }
 
-    // Esri client controls that have no effect on this server are accepted wherever the client
+    // GSR client controls that have no effect on this server are accepted wherever the client
     // puts them (query string or form body) and the edit still applies.
     [IntegrationTheory]
     [InlineData("sessionID", "{5D2E0F54-6A4B-4A5B-9C8E-1F2A3B4C5D6E}", true)]
@@ -3177,7 +3177,7 @@ public sealed partial class FeatureServerEndpointTests
     public async Task ApplyEdits_ReturnEditMomentTrue_ReportsWhenEditsWereApplied(bool onQueryString)
     {
         await UseIsolatedApplicationAsync();
-        // The ArcGIS Maps SDK for JavaScript sends returnEditMoment=true whenever it holds an
+        // The GSR client SDKs sends returnEditMoment=true whenever it holds an
         // edit session; the server reports its own clock after committing, so the moment lies between
         // wall-clock readings taken before and after the request.
         var name = $"moment-{Guid.NewGuid():N}";
@@ -3576,7 +3576,7 @@ public sealed partial class FeatureServerEndpointTests
         // anonymous-type payload built with Results.Conflict(new { ... }) cannot be serialized once
         // reflection-based serialization is off (Honua.Server sets
         // JsonSerializerIsReflectionEnabledByDefault=false), so it would be neither AOT-safe nor
-        // Esri-shaped.
+        // GSR-shaped.
         var idempotencyKey = Guid.NewGuid().ToString("n");
         var store = _fixture.Services.GetRequiredService<IApplyEditsIdempotencyStore>();
         // Resolve the caller from the fixture's real credentials and tenant middleware, so the held
@@ -3627,7 +3627,7 @@ public sealed partial class FeatureServerEndpointTests
 
         var response = await PostApplyEditsWithIdempotencyKeyAsync(json, idempotencyKey);
 
-        // GeoServices REST signals errors Esri-style: HTTP 200 with an {"error":{"code":...}} body.
+        // GeoServices REST signals errors GSR-style: HTTP 200 with an {"error":{"code":...}} body.
         var body = await response.Content.ReadAsStringAsync();
         using var document = JsonDocument.Parse(body);
         document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(

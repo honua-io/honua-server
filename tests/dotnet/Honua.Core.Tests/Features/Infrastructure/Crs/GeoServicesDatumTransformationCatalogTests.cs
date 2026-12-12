@@ -18,7 +18,7 @@ public sealed class GeoServicesDatumTransformationCatalogTests
     private readonly IDatumTransformationCatalog _catalog = GeoServicesDatumTransformationCatalog.Create();
 
     [UnitTest]
-    public void TryGetDefault_Nad83ToWgs84_ReturnsEsriDefaultWkidAndPipeline()
+    public void TryGetDefault_Nad83ToWgs84_ReturnsGsrDefaultWkidAndPipeline()
     {
         var found = _catalog.TryGetDefault(Nad83, Wgs84, out var selection);
 

@@ -31,7 +31,7 @@
     <PackageReference Include="Microsoft.Extensions.ObjectPool" />
     <PackageReference Include="Polly" />
 
-    <!-- ArcGIS source protocol client for import discovery/query/attachments. -->
+    <!-- GSR source protocol client for import discovery/query/attachments. -->
     <PackageReference Include="Honua.Sdk.GeoServices" />
     <PackageReference Include="Honua.Sdk.Field" />
 
@@ -51,7 +51,7 @@
     <EmbeddedResource Include="../../../eng/schema/remove-unused-feature-indexes.sql" LogicalName="Honua.Core.RemoveUnusedFeatureIndexes.sql" />
     <!-- Reporting feature: HTML renderer reads inline CSS via GetManifestResourceStream. -->
     <EmbeddedResource Include="Features/Reporting/Templates/Resources/report.css" />
-    <!-- CRS feature: Esri default datum-transformation parity table. -->
+    <!-- CRS feature: GSR default datum-transformation parity table. -->
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/esri-default-datum-transformations.json" />
     <!-- CRS feature: authoritative PROJJSON catalog for GeoParquet non-4326 output CRS metadata. -->
     <EmbeddedResource Include="Features/Infrastructure/Crs/Resources/geoparquet-crs-projjson.json" />

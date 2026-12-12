@@ -217,7 +217,7 @@ public sealed class FlatGeobufPreviewTests
     [Fact]
     public void ResolveSrid_NonEpsgNumericAuthority_ReturnsNull()
     {
-        // ESRI:102100 is Esri's Web Mercator — not an EPSG code.
+        // GSR:102100 is the GSR Web Mercator — not an EPSG code.
         // The numeric code must not be blindly returned as an SRID.
         var header = BuildHeaderWithCrs(code: 102100, org: "ESRI");
         FlatGeobufFormatReader.ResolveSrid(header).Should().BeNull();

@@ -14,7 +14,7 @@ internal static class MapServerServiceCollectionExtensions
 
         // MapServer uses core services (IFeatureReader, ILayerStyleCatalog) which are already registered.
         // Rendering is handled by static utility classes (SkiaMapRenderer, StyleTranslator, etc.).
-        // Query endpoints reuse FeatureServer query handling for ArcGIS REST parity.
+        // Query endpoints reuse FeatureServer query handling for GeoServices REST parity.
         services.AddSingleton<Honua.Infrastructure.Rendering.RasterRenderCapacityLimiter>();
         services.AddExportTilesArtifactBudget(configuration);
 

@@ -154,7 +154,7 @@ public sealed class VerticalSliceIsolationTests
                                 // CQL2 filter, and the portal-token cursor check, so
                                 // neither the protocol assembly nor Server owns the lookup.
             "Tiles",            // Hosting-resident shared tile-format writer
-                                // (TilePackageWriter: Esri exploded-cache TPK packaging)
+                                // (TilePackageWriter: GSR exploded-cache TPK packaging)
                                 // shared by the GeoServices MapServer + ImageServer
                                 // exportTiles adapters so neither owns the format logic.
             "Validation",       // Lives in Honua.Hosting under the preserved namespace.

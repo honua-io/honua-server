@@ -17,7 +17,6 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 
 namespace Honua.Protocols.GeoServices.MapServer;
@@ -69,7 +68,7 @@ internal static partial class MapServerEndpoints
             }
 
             var visibleLayers = await WithoutRefusedLayersAsync(context, accessibleLayers, cancellationToken).ConfigureAwait(false);
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limitsOptions = EffectiveLimits.For(context.RequestServices);
             var maxRecordCount = limitsOptions.Query.MaxRecordCount;
 
             var layerResponses = new List<MapServerLayerResponse>();
@@ -131,7 +130,7 @@ internal static partial class MapServerEndpoints
     {
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
 
-        // Esri services accept BOTH GET and POST for queryDomains; clients POST large
+        // GSR services accept BOTH GET and POST for queryDomains; clients POST large
         // layers arrays that exceed URL limits. Merge the form body
         // over the query string so both methods share this read-only handler.
         var (values, readError) = await TryReadMapServerRequestValuesAsync(context);
@@ -185,7 +184,7 @@ internal static partial class MapServerEndpoints
                 return accessError;
             }
 
-            // Esri MapServer queryDomains returns each distinct domain once across
+            // GSR MapServer queryDomains returns each distinct domain once across
             // the requested layers; de-duplicate by (domain name, field name).
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var domains = new List<MapServerDomainInfo>();

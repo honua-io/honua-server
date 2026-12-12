@@ -59,7 +59,7 @@ public sealed class MySqlProviderSmokeTests : PrimaryProviderSmokeTestsBase, ICl
         request.Headers.Add("X-API-Key", "provider-smoke-admin");
         var response = await Client.SendAsync(request);
 
-        // GeoServices REST errors are signalled Esri-style: HTTP 200 with an
+        // GeoServices REST errors are signalled GSR-style: HTTP 200 with an
         // {"error":{"code":...}} body. The read-only provider's
         // NotSupportedException maps through the shared exception mapping to the 405
         // MethodNotAllowed body code — the documented rejection — never the generic 500
@@ -99,7 +99,7 @@ public sealed class MySqlProviderSmokeTests : PrimaryProviderSmokeTestsBase, ICl
         // and produce the documented 405. Regression guard for the topology-validator
         // placeholder — when it threw, the shared GeometryValidator converted the exception
         // into a per-feature geometry validation error, ExecuteEdits finished with an empty
-        // write set, and the request returned an Esri validation response instead of the
+        // write set, and the request returned a GSR validation response instead of the
         // read-only rejection. The mixed batch above missed this because its update/delete
         // operations reached the writer regardless.
         var payload = /*lang=json,strict*/ """
@@ -170,7 +170,7 @@ public sealed class MySqlProviderSmokeTests : PrimaryProviderSmokeTestsBase, ICl
         retry.StatusCode.Should().Be(HttpStatusCode.OK, retryBody);
         using (var retryDocument = JsonDocument.Parse(retryBody))
         {
-            // GeoServices reports errors Esri-style (HTTP 200 + error envelope), so the conflict
+            // GeoServices reports errors GSR-style (HTTP 200 + error envelope), so the conflict
             // this guards against is body code 409, not an HTTP 409.
             var retryCode = retryDocument.RootElement.GetProperty("error").GetProperty("code").GetInt32();
             retryCode.Should().NotBe(409,

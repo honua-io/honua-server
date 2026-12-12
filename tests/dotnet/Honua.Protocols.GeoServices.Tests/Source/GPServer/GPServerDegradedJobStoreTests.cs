@@ -47,7 +47,7 @@ public sealed class GPServerDegradedJobStoreTests : IAsyncLifetime
             $"/rest/services/{ServiceId}/GPServer/geometry.buffer/submitJob",
             content);
 
-        // Esri GeoServices signals errors in the body, not the HTTP status.
+        // GSR GeoServices signals errors in the body, not the HTTP status.
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());

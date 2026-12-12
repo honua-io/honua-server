@@ -165,7 +165,7 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         SupportedTravelModes = [DrivingTravelMode],
 
         // Objectives implemented over the bounded canonical cost matrix. Other
-        // Esri objectives require contract inputs we do not model and remain gated.
+        // GSR objectives require contract inputs we do not model and remain gated.
         SupportedLocationAllocationProblemTypes =
         [
             LocationAllocationProblemType.MinimizeImpedance,

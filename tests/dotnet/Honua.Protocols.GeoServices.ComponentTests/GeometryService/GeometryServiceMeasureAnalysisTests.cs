@@ -80,7 +80,7 @@ public sealed class GeometryServiceMeasureAnalysisTests
         await response.AssertGeoServicesErrorAsync(400);
     }
 
-    // ArcGIS clients wrap geometry1/geometry2 as
+    // GSR clients wrap geometry1/geometry2 as
     // {"geometryType":"...","geometry":{...}}. The parser must unwrap them.
     [IntegrationTest]
     [Operation(Operations.Distance)]
@@ -370,7 +370,7 @@ public sealed class GeometryServiceMeasureAnalysisTests
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/densify")]
     public async Task Densify_FiveElementArc_AcceptsIssueReproduction()
     {
-        // Preserve the exact five-element payload. Esri documents four elements for a
+        // Preserve the exact five-element payload. GSR documents four elements for a
         // center-form circle and seven for an ellipse, but clients in the probe sent a
         // fifth trailing rotation value; treating it as the circular form is compatible
         // with that probe shape while the documented seven-element ellipse stays covered.

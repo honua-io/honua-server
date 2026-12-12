@@ -534,7 +534,7 @@ public sealed class GeoservicesImportServiceScanTests
         private string CountResponse(HttpRequestMessage request)
         {
             request.Method.Should().Be(HttpMethod.Get);
-            // Query parameter order is not part of the ArcGIS protocol contract.
+            // Query parameter order is not part of the GSR protocol contract.
             var parameters = request.RequestUri!.Query.TrimStart('?')
                 .Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(static parameter => parameter.Split('=', 2))

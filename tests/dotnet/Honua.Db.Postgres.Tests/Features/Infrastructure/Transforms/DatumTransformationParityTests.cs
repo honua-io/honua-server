@@ -127,7 +127,7 @@ public sealed class DatumTransformationParityTests : IAsyncLifetime
         restored.Value.Y.Should().BeApproximately(latitude, 1e-8);
     }
 
-    // Independent PROJ 9.8.1 ESRI:108574 output for longitude -96, latitude 41,
+    // Independent PROJ 9.8.1 GSR:108574 output for longitude -96, latitude 41,
     // ellipsoidal height zero. Angular tolerances bound horizontal error below 1 cm.
     public sealed record TimedOperationReference
     {

@@ -365,6 +365,13 @@
       "description": "Convert coordinates to a nearest-address match using configured providers."
     },
     {
+      "key": "gp.gpu-packs",
+      "displayName": "Managed GPU Geoprocessing Packs",
+      "category": "Analytics",
+      "edition": "Pro",
+      "description": "Run release-pinned Earth Observation and GeoAI GPU packs (such as NVIDIA GeoNeMo) across MCP, OGC API Processes, and GeoServices GPServer on scale-to-zero GPU compute."
+    },
+    {
       "key": "identity.claims-mapping",
       "displayName": "Claims Mapping",
       "category": "Identity",
@@ -753,7 +760,7 @@
       "displayName": "Vector Tiles (MVT/TileJSON/PMTiles)",
       "category": "Serve",
       "edition": "Community",
-      "description": "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."
+      "description": "Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives."
     },
     {
       "key": "serve.wcs",

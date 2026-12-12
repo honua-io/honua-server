@@ -58,4 +58,8 @@ public sealed record ConsoleSessionContext
 
     [JsonPropertyName("persistence")]
     public ConsolePersistenceNotice Persistence { get; init; } = ConsolePersistenceNotice.InMemory;
+
+    // The server's tile route for the default basemap, as a {z}/{x}/{y} template; the provider token stays on the server.
+    [JsonPropertyName("defaultBasemapTileUrl")]
+    public string? DefaultBasemapTileUrl { get; init; }
 }

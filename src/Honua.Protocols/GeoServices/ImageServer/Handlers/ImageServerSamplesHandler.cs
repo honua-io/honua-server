@@ -334,7 +334,7 @@ internal sealed class ImageServerSamplesHandler
             y[i] = points[i].Y;
         }
 
-        // All vertices of an Esri geometry share its spatial reference.
+        // All vertices of a GSR geometry share its spatial reference.
         return new RasterSampleCoordinates(points[0].Srid ?? requestSrid ?? 4326, x, y);
     }
 

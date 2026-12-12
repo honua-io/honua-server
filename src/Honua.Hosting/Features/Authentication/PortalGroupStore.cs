@@ -166,7 +166,7 @@ internal sealed class InMemoryPortalGroupStore(TimeProvider? timeProvider = null
         }
         else
         {
-            // The owner cannot be removed from their own group (ArcGIS semantics).
+            // The owner cannot be removed from their own group (GSR semantics).
             members.RemoveAll(m =>
                 !string.Equals(m, record.Owner, StringComparison.OrdinalIgnoreCase) &&
                 requested.Contains(m, StringComparer.OrdinalIgnoreCase));

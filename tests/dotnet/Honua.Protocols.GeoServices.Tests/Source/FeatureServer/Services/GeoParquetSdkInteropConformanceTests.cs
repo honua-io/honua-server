@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Services;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Tests.ParquetUnitSupport;
 using NetTopologySuite.Geometries;
@@ -26,19 +27,19 @@ public sealed class GeoParquetSdkInteropConformanceTests
     // ---------------------------------------------------------------------
 
     [Fact]
-    public void GeoParquet_Wgs84Output_GeoMetadataValidatesAgainstGeoParquet11Schema()
+    public async Task GeoParquet_Wgs84Output_GeoMetadataValidatesAgainstGeoParquet11Schema()
     {
-        var geo = ExtractGeoMetadata(WritePoint(-157.8583, 21.3069, srid: 4326, outputSrid: 4326));
+        var geo = ExtractGeoMetadata(await WritePointAsync(-157.8583, 21.3069, srid: 4326, outputSrid: 4326));
 
         AssertValidGeoParquetMetadata(geo);
     }
 
     [Fact]
-    public void GeoParquet_Non4326Output_GeoMetadataAndProjJsonCrsValidateAgainstSchema()
+    public async Task GeoParquet_Non4326Output_GeoMetadataAndProjJsonCrsValidateAgainstSchema()
     {
         // Web Mercator easting/northing; the emitted geo.crs carries authoritative PROJJSON that
         // must validate against the PROJJSON v0.7 schema referenced by the GeoParquet crs field.
-        var geo = ExtractGeoMetadata(WritePoint(-14000.0, 6711000.0, srid: 3857, outputSrid: 3857));
+        var geo = ExtractGeoMetadata(await WritePointAsync(-14000.0, 6711000.0, srid: 3857, outputSrid: 3857));
 
         AssertValidGeoParquetMetadata(geo);
 
@@ -50,12 +51,12 @@ public sealed class GeoParquetSdkInteropConformanceTests
     }
 
     [Fact]
-    public void GeoParquet_EmptyResult_GeoMetadataValidatesAgainstSchema()
+    public async Task GeoParquet_EmptyResult_GeoMetadataValidatesAgainstSchema()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Empty(), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: false, returnM: false, new GeometryLimits());
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Empty(), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
 
         var geo = ExtractGeoMetadata(payload);
         AssertValidGeoParquetMetadata(geo);
@@ -67,7 +68,7 @@ public sealed class GeoParquetSdkInteropConformanceTests
     }
 
     [Fact]
-    public void GeoParquet_XyzOutput_GeoMetadataValidatesAndAdvertisesZ()
+    public async Task GeoParquet_XyzOutput_GeoMetadataValidatesAndAdvertisesZ()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
         var feature = Feature.Create(
@@ -76,9 +77,9 @@ public sealed class GeoParquetSdkInteropConformanceTests
                 .Write(new Point(new CoordinateZ(1.0, 2.0, 3.0)) { SRID = 4326 }),
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: true, returnM: false, new GeometryLimits());
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true });
 
         var geo = ExtractGeoMetadata(payload);
         AssertValidGeoParquetMetadata(geo);
@@ -94,9 +95,9 @@ public sealed class GeoParquetSdkInteropConformanceTests
     // ---------------------------------------------------------------------
 
     [Fact]
-    public void GeoParquet_SdkReliedFields_ArePresentAndPinned()
+    public async Task GeoParquet_SdkReliedFields_ArePresentAndPinned()
     {
-        var geo = ExtractGeoMetadata(WritePoint(-157.8583, 21.3069, srid: 4326, outputSrid: 4326));
+        var geo = ExtractGeoMetadata(await WritePointAsync(-157.8583, 21.3069, srid: 4326, outputSrid: 4326));
 
         using var doc = JsonDocument.Parse(geo);
         var root = doc.RootElement;
@@ -127,7 +128,7 @@ public sealed class GeoParquetSdkInteropConformanceTests
     // ---------------------------------------------------------------------
 
     [Fact]
-    public void GeoParquet_ReturnM_IsRejectedSoTheXyXyzConstraintFailsLoudly()
+    public async Task GeoParquet_ReturnM_IsRejectedSoTheXyXyzConstraintFailsLoudly()
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
         var feature = Feature.Create(
@@ -136,11 +137,11 @@ public sealed class GeoParquetSdkInteropConformanceTests
                 .Write(new Point(new CoordinateZM(1.0, 2.0, 3.0, 4.0)) { SRID = 4326 }),
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
-        var act = () => GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: true, returnM: true, new GeometryLimits());
+        var act = () => GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true, ReturnM = true });
 
-        act.Should().Throw<InvalidOperationException>()
+        await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("*GeoParquet*returnM=true*XY and XYZ*");
     }
 
@@ -155,9 +156,9 @@ public sealed class GeoParquetSdkInteropConformanceTests
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
         // returnZ=true, returnM=false: Z retained, M dropped.
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: true, returnM: false, new GeometryLimits());
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326, ReturnZ = true });
 
         var point = (Point)await ReadFirstGeometryAsync(payload);
         point.Coordinate.Z.Should().Be(3.0);
@@ -174,7 +175,7 @@ public sealed class GeoParquetSdkInteropConformanceTests
         const double easting = -14000.0;
         const double northing = 6711000.0;
 
-        var payload = WritePoint(easting, northing, srid: 3857, outputSrid: 3857);
+        var payload = await WritePointAsync(easting, northing, srid: 3857, outputSrid: 3857);
         var point = (Point)await ReadFirstGeometryAsync(payload);
 
         // The GeoParquet spec stores coordinates in (x, y) order, overriding the CRS axis order,
@@ -192,9 +193,9 @@ public sealed class GeoParquetSdkInteropConformanceTests
             1, new WKBWriter().Write(line),
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: false, returnM: false, new GeometryLimits());
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
 
         using var stream = new MemoryStream(payload);
         using var reader = ArrowParquetTestReader.Open(stream);
@@ -228,9 +229,9 @@ public sealed class GeoParquetSdkInteropConformanceTests
                 ["area"] = 12.5
             }.ToImmutableDictionary());
 
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: 4326, returnZ: false, returnM: false, new GeometryLimits());
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = 4326 });
 
         using var stream = new MemoryStream(payload);
         using var reader = ArrowParquetTestReader.Open(stream);
@@ -247,7 +248,7 @@ public sealed class GeoParquetSdkInteropConformanceTests
     // Helpers
     // ---------------------------------------------------------------------
 
-    private static byte[] WritePoint(double x, double y, int srid, int outputSrid)
+    private static async Task<byte[]> WritePointAsync(double x, double y, int srid, int outputSrid)
     {
         var layer = CreateLayer(Field("objectid", MetadataV2FieldType.BigInteger, nullable: false));
         var feature = Feature.Create(
@@ -255,9 +256,9 @@ public sealed class GeoParquetSdkInteropConformanceTests
             new WKBWriter().Write(new Point(x, y) { SRID = srid }),
             new Dictionary<string, object?> { ["objectid"] = 1L }.ToImmutableDictionary());
 
-        var (payload, _) = GeoParquetQueryFormatter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(1, [feature]), layer,
-            returnGeometry: true, outputSrid: outputSrid, returnZ: false, returnM: false, new GeometryLimits());
+        var (payload, _) = await GeoParquetQueryFormatter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(1, [feature]), layer),
+            new GeoParquetStreamEncodingOptions { ReturnGeometry = true, OutputSrid = outputSrid });
         return payload;
     }
 

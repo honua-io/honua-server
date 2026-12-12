@@ -1,7 +1,7 @@
 /**
  * Geometry generator for comprehensive spatial testing.
  *
- * Supports all GeoJSON geometry types with conversion to Esri JSON format.
+ * Supports all GeoJSON geometry types with conversion to GSR JSON format.
  * Mirrors the Python GeometryGenerator for test consistency.
  */
 
@@ -14,7 +14,7 @@ import type { Geometry, Point, MultiPoint, LineString, MultiLineString, Position
 // Types
 // =============================================================================
 
-/** Esri JSON geometry types */
+/** GSR JSON geometry types */
 export interface EsriPoint {
   x: number;
   y: number;
@@ -78,11 +78,11 @@ const fixturesPath = resolve(
 const geometryFixtures = JSON.parse(readFileSync(fixturesPath, 'utf8')) as GeometryFixtures;
 
 // =============================================================================
-// GeoJSON to Esri JSON Conversion
+// GeoJSON to GSR JSON Conversion
 // =============================================================================
 
 /**
- * Convert GeoJSON geometry to Esri JSON format.
+ * Convert GeoJSON geometry to GSR JSON format.
  */
 export function geojsonToEsri(geojson: Geometry | null): EsriGeometry {
   if (!geojson) return null;
@@ -133,7 +133,7 @@ export function geojsonToEsri(geojson: Geometry | null): EsriGeometry {
       };
 
     case 'GeometryCollection':
-      // Esri doesn't support GeometryCollection directly
+      // GSR doesn't support GeometryCollection directly
       // Return the first geometry or null
       if (geojson.geometries.length > 0) {
         return geojsonToEsri(geojson.geometries[0] as Geometry);
@@ -404,7 +404,7 @@ export class GeometryGenerator {
   }
 
   /**
-   * Get an Esri envelope from a bounding box.
+   * Get a GSR envelope from a bounding box.
    */
   envelope(
     minLon?: number,

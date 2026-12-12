@@ -15,7 +15,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices.MapServer;
 
@@ -126,7 +125,7 @@ internal static partial class MapServerEndpoints
                 }
             }
 
-            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limitsOptions = EffectiveLimits.For(context.RequestServices);
             var readableLayerIds = await ResolveReadableLayerIdsAsync(
                 context, new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context)), cancellationToken).ConfigureAwait(false);
             var schemaResource = await ResolveCallerLayerSchemaAsync(

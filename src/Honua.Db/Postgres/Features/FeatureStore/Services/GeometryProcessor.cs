@@ -65,7 +65,7 @@ internal sealed class GeometryProcessor : IGeometryProcessor
             $"'geom.' || {DatabaseSchema.LayerIdColumn}::text || '.' || {DatabaseSchema.ObjectIdColumn}::text";
 
         // GML 3.2 surface patches follow the ISO 19107 right-hand rule (exterior ring CCW, holes
-        // CW). Stored data is frequently CW-exterior (Esri applyEdits, shapefile imports), so
+        // CW). Stored data is frequently CW-exterior (GSR applyEdits, shapefile imports), so
         // enforce the orientation to match the GeoJSON path; ST_ForcePolygonCCW is a no-op for
         // non-polygonal geometry. The geometric surface orientation is preserved through the GML
         // axis-flip option: option 16 relabels axes into srsName (lat/lon) order without reversing
@@ -84,7 +84,7 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         }
 
         // RFC 7946 §3.1.6 requires right-hand-rule winding (exterior CCW, holes CW).
-        // Stored data is frequently CW-exterior (Esri applyEdits, shapefile imports), and
+        // Stored data is frequently CW-exterior (GSR applyEdits, shapefile imports), and
         // the preformatted fast paths pass this text through verbatim, so enforce the
         // orientation here to match the NTS slow path (which already enforces RFC 7946).
         // ST_ForcePolygonCCW returns non-polygonal geometries unchanged.

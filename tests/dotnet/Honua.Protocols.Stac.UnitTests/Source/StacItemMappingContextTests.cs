@@ -39,6 +39,25 @@ public sealed class StacItemMappingContextTests
         Assert.Same(item1.Links.Value[3], item2.Links.Value[3]);
     }
 
+    [UnitTest]
+    public void MapFeatureToItem_WithNullValues_ReturnsNullExceptForTypedCommonMetadata()
+    {
+        var resource = new MetadataV2Object { Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "parks" } };
+        var feature = new Feature
+        {
+            Id = 1,
+            ObjectId = 1,
+            Geometry = null,
+            Attributes = ImmutableDictionary<string, object?>.Empty.Add("name", null).Add("description", null),
+        };
+
+        var item = StacMappingService.MapFeatureToItem(feature, resource, new MetadataV2Layer(), 0, "https://example.test");
+
+        Assert.True(item.Properties!.TryGetValue("name", out var name));
+        Assert.Null(name);
+        Assert.False(item.Properties.ContainsKey("description"));
+    }
+
     private static Feature NewFeature(int id, string name, int area) => new()
     {
         Id = id,

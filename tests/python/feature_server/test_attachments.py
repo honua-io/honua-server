@@ -38,7 +38,7 @@ def _get_existing_object_id(
 
 
 def _add_feature(http_client: httpx.Client, layer_path: str, point: TestGeometry) -> int:
-    adds = [{"geometry": point.to_esri_json(), "attributes": {"name": point.name}}]
+    adds = [{"geometry": point.to_gsr_json(), "attributes": {"name": point.name}}]
     response = http_client.post(f"{layer_path}/applyEdits", data={"adds": json.dumps(adds), "f": "json"})
     assert response.status_code == 200, response.text
     add_result = response.json()["addResults"][0]
@@ -246,7 +246,7 @@ class TestDownloadAttachment:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/999999999/attachments/999999999"
         )
         # PA-070/PA-117 (#2418): a missing attachment now yields HTTP 200 +
-        # {"error": {"code": 404}} per the Esri GeoServices convention.
+        # {"error": {"code": 404}} per the GSR GeoServices convention.
         assert_geoservices_error(response, body_codes={404})
 
 

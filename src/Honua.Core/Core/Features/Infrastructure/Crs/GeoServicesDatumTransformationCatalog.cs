@@ -32,7 +32,7 @@ public sealed class GeoServicesDatumTransformationCatalog : IDatumTransformation
             var forward = ToSelection(entry, forward: true);
             byName.Add(entry.Name, forward);
 
-            // The first entry listed for a pair is its Esri default; later entries for the
+            // The first entry listed for a pair is its GSR default; later entries for the
             // same pair are area alternatives, selected by envelope and area priority.
             byPair.TryAdd((entry.FromSrid, entry.ToSrid), forward);
             if (entry.Wkid is { } wkid)

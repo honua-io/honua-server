@@ -1041,7 +1041,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         {
             SpatialRelationship.Intersects =>
                 $"ST_Intersects({geomCol}, {filterGeomParam})",
-            // Esri semantics: esriSpatialRelWithin = filter geometry is within feature geometry;
+            // GSR semantics: esriSpatialRelWithin = filter geometry is within feature geometry;
             // esriSpatialRelContains = filter geometry contains feature geometry. Lead with the
             // filter geometry to match the canonical PostGIS reference. Reversing the
             // operands inverts the relationship (ST_Within(A,B) == ST_Contains(B,A)) and returns

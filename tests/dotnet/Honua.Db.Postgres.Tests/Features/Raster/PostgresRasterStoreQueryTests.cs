@@ -681,7 +681,7 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
 
             // esriMosaicAttribute over a non-date attribute: sort by the catalog "id"
             // column. west and overlap-newest are inserted first/second so overlap-newest has the
-            // higher id. Descending (Esri default, highest value wins) keeps overlap-newest (5) in
+            // higher id. Descending (GSR default, highest value wins) keeps overlap-newest (5) in
             // the x[1,2] overlap pixel.
             var winner = await ExportAndSampleOverlapPixelAsync(
                 store, [ids.West, ids.OverlapNewest, ids.East],
@@ -1142,7 +1142,7 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
         }
     }
 
-    // Esri clients paint exportImage pixels across the requested bbox, so a bbox reaching past
+    // GSR clients paint exportImage pixels across the requested bbox, so a bbox reaching past
     // the raster must return an image covering the whole bbox with NoData outside the data.
     // Fixture: a 2x2 8BUI raster over x[0,10] y[0,10] (5-degree pixels, NoData 255) holding 1 2 / 3 4.
     // bbox [-10,10] at 40x40 gives 0.5-degree output pixels whose grid lines land on 0, so the data is
@@ -1428,7 +1428,7 @@ public sealed partial class PostgresRasterStoreQueryTests(PostgresFixture fixtur
         }
     }
 
-    // An Esri start,end time extent selects the newest acquisition batch inside the window.
+    // A GSR start,end time extent selects the newest acquisition batch inside the window.
     [IntegrationTest]
     public async Task QueryRastersAsync_WithTimeExtent_SelectsNewestBatchInsideWindow()
     {

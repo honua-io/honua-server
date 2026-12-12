@@ -17,7 +17,8 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 
 public sealed partial class McpSkillsTests
 {
-    private static readonly string?[] DeploymentNeutralSkills = ["honua-exports", "honua-services", "honua-studio-maps"];
+    private static readonly string?[] DeploymentNeutralSkills =
+        ["honua-exports", "honua-services", "honua-studio-maps", "honua-wildfire-burn-impact"];
 
     private static readonly string[] ComposeOnlyMarkers = ["docker compose", "quickstart.py", "18082", ".env", "AGENTS.md"];
 
@@ -38,7 +39,7 @@ public sealed partial class McpSkillsTests
                 Assert.True(names.Add(skill.GetProperty("uri").GetString()!));
             cursor = result.TryGetProperty("nextCursor", out var next) ? next.GetString() : null;
         } while (cursor is not null);
-        Assert.Equal(3, names.Count);
+        Assert.Equal(DeploymentNeutralSkills.Length, names.Count);
         var invalid = await DispatchAsync("skills/list", "{\"cursor\":\"garbage\"}");
         Assert.Equal(-32602, invalid.Error!.Code);
     }

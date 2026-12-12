@@ -154,6 +154,13 @@
       "edition": "Pro"
     },
     {
+      "capability": "gp.gpu-packs",
+      "reasonCode": "cross-cutting-gate",
+      "reason": "Managed GPU geoprocessing packs and built-in GPU raster routing are gated across existing MCP, OGC API Processes, and GeoServices GPServer routes via Features:GpuPacks configuration and gp.gpu-packs entitlement rather than a distinct HTTP route of their own.",
+      "category": "Analytics",
+      "edition": "Pro"
+    },
+    {
       "capability": "identity.claims-mapping",
       "reasonCode": "config-flag",
       "reason": "Claims-to-role mapping is an OIDC configuration setting under identity.oidc admin routes, not a distinct route.",

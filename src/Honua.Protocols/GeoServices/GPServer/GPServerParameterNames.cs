@@ -8,7 +8,7 @@ namespace Honua.Protocols.GeoServices.GPServer;
 
 internal static class GPServerParameterNames
 {
-    // Python keywords plus the arguments appended by ArcGIS API for Python.
+    // Python keywords plus the arguments appended by GSR API for Python.
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",

@@ -136,6 +136,11 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(IReadOnlyList<McpValidationViolation>))]
 [JsonSerializable(typeof(PackageReviewRequest))]
 [JsonSerializable(typeof(PackageReviewResponse))]
+[JsonSerializable(typeof(McpStartProcessArgument))]
+[JsonSerializable(typeof(McpStartProcessOutput))]
+[JsonSerializable(typeof(McpSearchStacArgument))]
+[JsonSerializable(typeof(McpStacItemSummary))]
+[JsonSerializable(typeof(McpSearchStacOutput))]
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

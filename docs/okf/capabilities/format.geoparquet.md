@@ -1,7 +1,7 @@
 ---
 type: capability
 title: "GeoParquet Format"
-description: "Import, export, and query features as GeoParquet 1.1.0 with WKB geometry and spatial covering metadata through the shared provider-neutral writer."
+description: "Import GeoParquet 1.0, 1.1, and 2.0 (including native Parquet GEOMETRY columns); export features as GeoParquet 2.0 with a native Parquet GEOMETRY column, its CRS, geospatial statistics and a bbox covering column (GeoParquet 1.1.0 selectable for older readers); return query results as GeoParquet 1.1.0 with WKB geometry and spatial covering metadata through the shared provider-neutral writer."
 resource: "honua://capability/format.geoparquet"
 tags: [capability, format, community]
 ---
@@ -9,7 +9,7 @@ tags: [capability, format, community]
 
 # GeoParquet Format
 
-Import, export, and query features as GeoParquet 1.1.0 with WKB geometry and spatial covering metadata through the shared provider-neutral writer.
+Import GeoParquet 1.0, 1.1, and 2.0 (including native Parquet GEOMETRY columns); export features as GeoParquet 2.0 with a native Parquet GEOMETRY column, its CRS, geospatial statistics and a bbox covering column (GeoParquet 1.1.0 selectable for older readers); return query results as GeoParquet 1.1.0 with WKB geometry and spatial covering metadata through the shared provider-neutral writer.
 
 | | |
 | --- | --- |

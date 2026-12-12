@@ -50,7 +50,7 @@ public sealed class TileOutcomeOutputCacheTests
             "an empty tile is a pure function of the cache key, so the second request must not re-run the encode");
     }
 
-    // The GeoServices tile routes carry the refusal in an Esri error envelope over HTTP 200, so
+    // The GeoServices tile routes carry the refusal in a GSR error envelope over HTTP 200, so
     // only the OGC routes answer a 413 the default output-cache policy would refuse to store.
     [Theory]
     [InlineData("OgcTilesTile", OgcTilePath, StatusCodes.Status413PayloadTooLarge)]

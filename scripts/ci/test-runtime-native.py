@@ -47,8 +47,8 @@ class NativeRuntimeGateTests(unittest.TestCase):
         source = self.base / 'reader.c'
         source.write_text('#include <stdio.h>\nint reader(void){return puts("reader");}\n')
         subprocess.run(['cc', '-shared', '-fPIC', str(source), '-o',
-                        str(self.app / 'ParquetSharpNative.so')], check=True)
-        shutil.copy2(self.app / 'ParquetSharpNative.so', self.app / 'libSkiaSharp.so')
+                        str(self.app / 'libnativefixture.so')], check=True)
+        shutil.copy2(self.app / 'libnativefixture.so', self.app / 'libSkiaSharp.so')
 
     def verify(self):
         script = Path(__file__).resolve().parents[2] / 'docker/runtime/verify-native.sh'
@@ -73,7 +73,7 @@ class NativeRuntimeGateTests(unittest.TestCase):
         self.assertNotIn(str(self.runtime), result.stdout)
 
     def test_dependency_available_only_on_build_host_fails(self):
-        self.host_only_dependency(self.app / 'ParquetSharpNative.so')
+        self.host_only_dependency(self.app / 'libnativefixture.so')
         result = self.verify()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('libhostonlyfixture.so', result.stderr)
@@ -82,13 +82,13 @@ class NativeRuntimeGateTests(unittest.TestCase):
         source = self.base / 'unresolved.c'
         source.write_text('#include <stdio.h>\nextern int unavailable(void);int reader(void){puts("reader");return unavailable();}\n')
         subprocess.run(['cc', '-shared', '-fPIC', str(source), '-o',
-                        str(self.app / 'ParquetSharpNative.so')], check=True)
+                        str(self.app / 'libnativefixture.so')], check=True)
         result = self.verify()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('undefined symbol', result.stdout + result.stderr)
 
     def test_alternate_native_variant_is_left_to_runtime_selection(self):
-        shutil.copy2(self.app / 'ParquetSharpNative.so', self.app / 'librdkafka.so')
+        shutil.copy2(self.app / 'libnativefixture.so', self.app / 'librdkafka.so')
         self.host_only_dependency(self.app / 'centos8-librdkafka.so')
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -104,7 +104,7 @@ class NativeRuntimeGateTests(unittest.TestCase):
         self.assertNotEqual(self.verify().returncode, 0)
 
     def test_compatible_prefixed_client_variant_is_accepted(self):
-        shutil.copy2(self.app / 'ParquetSharpNative.so', self.app / 'centos8-librdkafka.so')
+        shutil.copy2(self.app / 'libnativefixture.so', self.app / 'centos8-librdkafka.so')
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

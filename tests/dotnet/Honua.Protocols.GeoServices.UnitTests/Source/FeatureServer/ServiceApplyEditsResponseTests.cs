@@ -47,7 +47,7 @@ public sealed class ServiceApplyEditsResponseTests
     }
 
     [UnitTest]
-    public void ServiceApplyEditsLayerFailure_WithHttpOrEditCode_MapsSpecificEsriEditErrorCodes()
+    public void ServiceApplyEditsLayerFailure_WithHttpOrEditCode_MapsSpecificGsrEditErrorCodes()
     {
         FeatureServerEndpoints.ResolveLayerFailureErrorCode(StatusCodes.Status403Forbidden, objectId: 10, isAdd: false, isDelete: false)
             .Should().Be(GeoServicesEditErrorCodes.NotPermitted);

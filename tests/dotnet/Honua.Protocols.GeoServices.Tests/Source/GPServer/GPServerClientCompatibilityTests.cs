@@ -41,7 +41,7 @@ public sealed class GPServerClientCompatibilityTests : IClassFixture<WebAppFixtu
         var service = await client.GetServiceInfoAsync();
         var task = await client.GetTaskInfoAsync("geometry.buffer");
 
-        // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+        // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
         service.HasCurrentVersion.Should().BeFalse();
         service.ExecutionType.Should().Be("esriExecutionTypeAsynchronous");
         service.Tasks.Should().Contain("Honua_67656F6D657472792E627566666572");
@@ -111,7 +111,7 @@ public sealed class GPServerClientCompatibilityTests : IClassFixture<WebAppFixtu
 
         // submitJob honors env:outSR/env:workspace/env:overwriteOutput; processSR overrides are refused
         // (see GPServerEndpointTests' env:workspace/overwriteOutput coverage); any
-        // other env:* control still yields a clear Esri 400 instead of being
+        // other env:* control still yields a clear GSR 400 instead of being
         // silently stripped.
         var error = await client.SubmitBufferJobExpectingErrorAsync(
             PointWkbBase64,

@@ -68,8 +68,8 @@ internal static partial class SearchEndpoints
 
     private static async Task<IResult> HandleSearchGet(
         HttpContext context,
-        [FromQuery] int? limit,
-        [FromQuery] int? offset,
+        [FromQuery(Name = "limit")] string? limitText,
+        [FromQuery(Name = "offset")] string? offsetText,
         [FromQuery] string? token,
         [FromQuery(Name = "next")] string? next,
         [FromQuery] string? bbox,
@@ -97,6 +97,13 @@ internal static partial class SearchEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
         }
 
+        var (limit, offset, pagingError) = StacPagingParameters.Parse(limitText, offsetText);
+        if (pagingError is not null)
+        {
+            StacTelemetry.SetFailed(activity, "invalid_paging_parameters");
+            return StandardErrorHelpers.CreateBadRequest(context, pagingError);
+        }
+
         if (!TryBuildSearchRequestFromGet(
                 limit,
                 datetime,
@@ -117,7 +124,7 @@ internal static partial class SearchEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, requestError ?? "Invalid search parameters.");
         }
 
-        // GET pages with "next=offset:N". A query "token" is an ArcGIS portal
+        // GET pages with "next=offset:N". A query "token" is a GSR portal
         // credential unless it is exactly that cursor, in which case it is still
         // accepted. Any other token value is ignored here so it can authenticate.
         int effectiveOffset;
@@ -131,7 +138,7 @@ internal static partial class SearchEndpoints
         }
         else if (!StacContinuationTokens.TryParse(token, out effectiveOffset))
         {
-            effectiveOffset = Math.Max(offset ?? 0, 0);
+            effectiveOffset = offset ?? 0;
         }
 
         return await ExecuteSearchAsync(

@@ -286,7 +286,7 @@ internal static class NAServerEndpoints
 
         // Capability gate: read from the SAME provider instance we solve with so the
         // guard reflects the engine that would run. If route solves are not advertised,
-        // emit the standard Esri 400 error rather than attempting the solve.
+        // emit the standard GSR 400 error rather than attempting the solve.
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
         if (!capabilities.SupportsRoute)
         {
@@ -358,7 +358,7 @@ internal static class NAServerEndpoints
         }
 
         // Capability gate: read from the SAME provider instance we solve with. If
-        // service-area solves are not advertised, emit the standard Esri 400 error.
+        // service-area solves are not advertised, emit the standard GSR 400 error.
         var capabilities = await routing.GetCapabilitiesAsync(ct).ConfigureAwait(false);
         if (!capabilities.SupportsServiceArea)
         {

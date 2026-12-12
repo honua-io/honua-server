@@ -70,7 +70,7 @@ internal static partial class ImageServerSoapEndpoints
         return (computed.Statistics, new ServiceInfoExtras(false, null, null, null, histograms, null));
     }
 
-    // GetImage returns Esri pixel blocks, which only raster_data rasters supply.
+    // GetImage returns GSR pixel blocks, which only raster_data rasters supply.
     private static async Task<IResult> CreateNoRastersFaultAsync(
         SoapRasterRequestContext request, CancellationToken cancellationToken)
     {

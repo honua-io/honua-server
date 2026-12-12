@@ -27,7 +27,7 @@ using Moq;
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
-// An Esri subtype set (subtypeField plus subtypes with per-subtype labels, default values and
+// A GSR subtype set (subtypeField plus subtypes with per-subtype labels, default values and
 // value domains) captured on import must persist through publish into the Metadata v2 graph and
 // survive the compat-compile, so FeatureServer layer metadata can serve subtypeField, subtypes
 // and defaultSubtypeCode.
@@ -351,7 +351,7 @@ public sealed partial class GeoservicesImportSubtypePersistenceTests(PostgresFix
         });
     }
 
-    // Minimal ArcGIS FeatureServer mock that advertises an integer subtype field
+    // Minimal GSR FeatureServer mock that advertises an integer subtype field
     // 'buildingtype' with two subtypes; the 'Residential' subtype carries a per-subtype
     // default value and a coded-value domain on 'status'.
     private sealed class SubtypeFeatureServerHandler(bool featureTypes, bool hasZ, bool hasM, bool nonSpatial, bool temporalFields,

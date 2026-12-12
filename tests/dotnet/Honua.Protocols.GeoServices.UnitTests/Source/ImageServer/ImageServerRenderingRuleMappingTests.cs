@@ -150,7 +150,7 @@ public sealed class ImageServerRenderingRuleMappingTests
         mapping.Terrain.Should().NotBeNull();
         var terrain = mapping.Terrain!.Value;
         terrain.Method.Should().Be(RasterTerrainMethod.Hillshade);
-        // Esri defaults: azimuth 315, altitude 45, z-factor 1, band 1.
+        // GSR defaults: azimuth 315, altitude 45, z-factor 1, band 1.
         terrain.AzimuthDegrees.Should().Be(315.0);
         terrain.AltitudeDegrees.Should().Be(45.0);
         terrain.Band.Should().Be(1);
@@ -258,7 +258,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     [UnitTest]
     public void MapRenderingRule_StretchWithoutStretchType_DefaultsToMinMax()
     {
-        // ArcGIS applies a default (min-max / DRA) display stretch when a Stretch function
+        // GSR applies a default (min-max / DRA) display stretch when a Stretch function
         // carries no explicit StretchType, so a bare Stretch renders instead of 400-ing.
         var document = Parse("""{"rasterFunction":"Stretch","rasterFunctionArguments":{}}""");
 
@@ -273,7 +273,7 @@ public sealed class ImageServerRenderingRuleMappingTests
     [UnitTest]
     public void MapRenderingRule_BareStretchNoArguments_DefaultsToMinMax()
     {
-        // The Esri SDK certification harness sends exactly this renderingRule; it must render
+        // The GSR SDK certification harness sends exactly this renderingRule; it must render
         // (a supported MinMax stretch) rather than be rejected as a malformed chain.
         var document = Parse("""{"rasterFunction":"Stretch"}""");
 

@@ -74,7 +74,7 @@ public sealed class StandaloneStyleDescriptorTests
     }
 
     [UnitTest]
-    public void FromMapLibre_OutlinePromotion_SelectsMatchingFillForEsriProjection()
+    public void FromMapLibre_OutlinePromotion_SelectsMatchingFillForGsrProjection()
     {
         const string style =
             """

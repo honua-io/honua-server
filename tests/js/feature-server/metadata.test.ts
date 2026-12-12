@@ -146,7 +146,7 @@ describe('Layer Metadata', () => {
       expect(response.status).toBe(200);
       expect(response.data).toHaveProperty('geometryType');
 
-      // Should be a valid Esri geometry type or null
+      // Should be a valid GSR geometry type or null
       const geomType = response.data.geometryType;
       if (geomType !== null) {
         expect(VALID_ESRI_GEOMETRY_TYPES).toContain(geomType);

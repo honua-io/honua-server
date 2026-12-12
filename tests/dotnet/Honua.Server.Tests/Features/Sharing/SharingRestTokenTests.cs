@@ -186,7 +186,7 @@ public sealed partial class SharingRestTokenTests : IClassFixture<SharingRestTok
     [Endpoint("POST /sharing/rest/generateToken")]
     public async Task GenerateToken_WithClientRequestIp_ReturnsToken()
     {
-        // ArcGIS clients request an IP-bound token with client=requestip (the
+        // GSR clients request an IP-bound token with client=requestip (the
         // default for many SDKs). It must be accepted and IP-bind the token,
         // not be rejected with the misleading "referer required" error.
         using var client = _fixture.CreateClient();
@@ -249,7 +249,7 @@ public sealed partial class SharingRestTokenTests : IClassFixture<SharingRestTok
     [IntegrationTest]
     [Operation(Operations.Security)]
     [Endpoint("OPTIONS /rest/services")]
-    public async Task CorsPreflight_AllowsEsriAuthorizationHeader()
+    public async Task CorsPreflight_AllowsGsrAuthorizationHeader()
     {
         using var request = new HttpRequestMessage(HttpMethod.Options, "/rest/services");
         request.Headers.TryAddWithoutValidation("Origin", "http://localhost:3000");

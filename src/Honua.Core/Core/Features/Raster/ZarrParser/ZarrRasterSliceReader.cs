@@ -326,7 +326,7 @@ public sealed class ZarrRasterSliceReader : IZarrRasterSliceReader
     }
 
     // Derives an explicit display range from a rendering-rule stretch. Explicit per-band
-    // statistics (Esri Statistics on the first selected band) are honoured directly; other
+    // statistics (GSR Statistics on the first selected band) are honoured directly; other
     // stretch types fall back to the renderer's auto min/max ramp (null), which equals the
     // MinMax stretch over the slice.
     private static (double Min, double Max)? ResolveStretchRange(RasterStretch? stretch)

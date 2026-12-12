@@ -270,7 +270,7 @@ public sealed class PMTilesArchiveEndpointTests(PMTilesArchiveEndpointTests.Tile
             var tileBytes = PMTilesDirectory.Decompress(slice, header.TileCompression);
             MvtTileDecoder.TryDecode(tileBytes, out var decoded).Should().BeTrue(
                 $"the tile at directory entry {entry.TileId} (offset {entry.Offset}, length " +
-                $"{entry.Length}) must be a decodable Mapbox Vector Tile, since the header declares " +
+                $"{entry.Length}) must be a decodable MVT vector tile, since the header declares " +
                 "tile type 1 (MVT)");
             decoded!.Layers.Should().NotBeEmpty();
             decoded.FeatureCount.Should().BeGreaterThan(

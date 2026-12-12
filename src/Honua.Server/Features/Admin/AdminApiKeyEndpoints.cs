@@ -101,17 +101,17 @@ internal static partial class AdminApiKeyEndpoints
             restrictions,
             context.RequestAborted);
 
-        if (IsSupportSessionKey(kind.Permissions))
+        if (AuditedGrantOf(kind.Permissions) is { } grant)
         {
-            var audited = await TryAuditSupportSessionKeyAsync(
+            var audited = await TryAuditKeyGrantAsync(
                 context,
-                "ops.support_session.granted",
+                grant with { Action = grant.Action + ".granted" },
                 result.Record,
                 context.RequestAborted).ConfigureAwait(false);
             if (!audited)
             {
                 await store.RevokeAsync(result.Record.Id, context.RequestAborted).ConfigureAwait(false);
-                throw new InvalidOperationException("Support session grant aborted: tamper-evident audit log write failed.");
+                throw new InvalidOperationException("API key grant aborted: tamper-evident audit log write failed.");
             }
         }
 
@@ -149,6 +149,14 @@ internal static partial class AdminApiKeyEndpoints
             return TypedResults.NotFound(ApiResponse<object>.Failure("API key not found, expired, or revoked"));
         }
 
+        if (AuditedGrantOf(result.Record.Permissions) is { } grant
+            && !await TryAuditKeyGrantAsync(
+                context, grant with { Action = grant.Action + ".rotated" }, result.Record, context.RequestAborted).ConfigureAwait(false))
+        {
+            await store.RevokeAsync(result.Record.Id, context.RequestAborted).ConfigureAwait(false);
+            throw new InvalidOperationException("API key rotation aborted: tamper-evident audit log write failed.");
+        }
+
         LogApiKeyRotated(logger, id);
         var response = new AdminApiKeySecretResponse
         {
@@ -171,16 +179,16 @@ internal static partial class AdminApiKeyEndpoints
             return TypedResults.NotFound(ApiResponse<object>.Failure("API key not found"));
         }
 
-        if (IsSupportSessionKey(record.Permissions))
+        if (AuditedGrantOf(record.Permissions) is { } grant)
         {
-            var audited = await TryAuditSupportSessionKeyAsync(
+            var audited = await TryAuditKeyGrantAsync(
                 context,
-                "ops.support_session.revoked",
+                grant with { Action = grant.Action + ".revoked" },
                 record,
                 context.RequestAborted).ConfigureAwait(false);
             if (!audited)
             {
-                throw new InvalidOperationException("Support session revocation audit failed: tamper-evident audit log write failed.");
+                throw new InvalidOperationException("API key revocation audit failed: tamper-evident audit log write failed.");
             }
         }
 
@@ -255,14 +263,27 @@ internal static partial class AdminApiKeyEndpoints
         return TypedResults.Ok(ApiResponse<AdminApiKeyEffectivePermissionsResponse>.CreateSuccess(response));
     }
 
-    private static bool IsSupportSessionKey(IReadOnlyList<string> permissions)
-        => permissions.Any(static permission =>
-            string.Equals(permission?.Trim(), AdminApiKeyPermission.OpsPropose, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(permission?.Trim(), AdminApiKeyPermission.OpsRead, StringComparison.OrdinalIgnoreCase));
+    // Agent keys are audited as keys issued to an agent. A standard key with the ops grants is a support
+    // session a person opened for someone helping operate the server.
+    internal static AuditedKeyGrant? AuditedGrantOf(IReadOnlyList<string> permissions)
+    {
+        if (AdminApiKeyKind.Of(permissions) == AdminApiKeyKind.Agent)
+        {
+            return new AuditedKeyGrant("admin.api_key.agent", "api_key");
+        }
 
-    private static async Task<bool> TryAuditSupportSessionKeyAsync(
+        return permissions.Any(static permission =>
+            string.Equals(permission?.Trim(), AdminApiKeyPermission.OpsPropose, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(permission?.Trim(), AdminApiKeyPermission.OpsRead, StringComparison.OrdinalIgnoreCase))
+            ? new AuditedKeyGrant("ops.support_session", "ops_support_session")
+            : null;
+    }
+
+    internal sealed record AuditedKeyGrant(string Action, string ResourceType);
+
+    private static async Task<bool> TryAuditKeyGrantAsync(
         HttpContext context,
-        string action,
+        AuditedKeyGrant grant,
         AdminApiKeyRecord record,
         CancellationToken cancellationToken)
     {
@@ -285,9 +306,9 @@ internal static partial class AdminApiKeyEndpoints
                 EventType = AuditEventType.AdminAction,
                 Actor = actor,
                 ActorType = actor == AuditEvent.AnonymousActor ? AuditActorType.Anonymous : AuditActorType.UserId,
-                ResourceType = "ops_support_session",
+                ResourceType = grant.ResourceType,
                 ResourceId = record.Id.ToString("D"),
-                Action = action,
+                Action = grant.Action,
                 Outcome = AuditOutcome.Success,
                 CorrelationId = context.TraceIdentifier ?? record.Id.ToString("D"),
                 Details = details,

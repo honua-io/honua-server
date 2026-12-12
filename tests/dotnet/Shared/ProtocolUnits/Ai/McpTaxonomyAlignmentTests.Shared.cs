@@ -7,8 +7,10 @@ using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.Ai.Protocols.Mcp.Tools;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Deployment.Abstractions;
+using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -35,6 +37,10 @@ public sealed partial class McpTaxonomyAlignmentTests
     internal static IMcpTool[] BuildTools()
     {
         var jobService = Substitute.For<IGeoprocessingJobService>();
+        var processCatalog = Substitute.For<IProcessCatalog>();
+        var gpuPacksOptions = Substitute.For<IOptionsMonitor<GpuPacksOptions>>();
+        gpuPacksOptions.CurrentValue.Returns(new GpuPacksOptions());
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
         var groundingService = Substitute.For<IGroundingService>();
         var reviewService = Substitute.For<Honua.Core.Features.PackageReview.Abstractions.IPackageReviewService>();
         return
@@ -44,6 +50,8 @@ public sealed partial class McpTaxonomyAlignmentTests
             new ValidatePackageTool(reviewService, jobService, NullLogger<ValidatePackageTool>.Instance),
             new PreviewPackageTool(reviewService, jobService, NullLogger<PreviewPackageTool>.Instance),
             new ExecutePlanTool(jobService, NullLogger<ExecutePlanTool>.Instance),
+            new StartProcessTool(jobService, processCatalog, NullLogger<StartProcessTool>.Instance),
+            new SearchStacCatalogTool(jobService, gpuPacksOptions, httpClientFactory, NullLogger<SearchStacCatalogTool>.Instance),
             new CancelJobTool(jobService, NullLogger<CancelJobTool>.Instance),
             new PublishServiceTool(NullLogger<PublishServiceTool>.Instance),
             new PublishResultTool(jobService, NullLogger<PublishResultTool>.Instance),

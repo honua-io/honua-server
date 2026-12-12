@@ -14,18 +14,19 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.OperationsPublishing;
 
-// An agent's publication proposal is pinned to the metadata write base it was proposed against;
-// the approved replay publishes only onto that base. Direct publishes keep their retry semantics.
+// An agent's publication proposal is pinned to the service and folder it publishes into;
+// the approved replay publishes only while they are unchanged. Direct publishes keep their retry semantics.
 public sealed class ServicePublishMetadataPinTests
 {
     private readonly ILayerPublishingService _publishing =
-        Substitute.For<ILayerPublishingService, ILayerPublicationBaseReader>();
+        Substitute.For<ILayerPublishingService, ILayerPublicationScopeReader>();
     private readonly ServicePublishExecutor _executor;
 
     public ServicePublishMetadataPinTests()
     {
-        ((ILayerPublicationBaseReader)_publishing).ReadPublicationBaseAsync(Arg.Any<CancellationToken>())
-            .Returns(new LayerPublicationBase(7, "\"etag-7\""));
+        ((ILayerPublicationScopeReader)_publishing).ReadPublicationScopeAsync(
+                new LayerPublicationTarget("parcels", "folder-1"), Arg.Any<CancellationToken>())
+            .Returns("scope-7");
         _publishing.PublishLayerAsync(Arg.Any<string>(), Arg.Any<LayerPublishRequest>(), Arg.Any<CancellationToken>())
             .Returns(new PublishedLayerSummary
             {
@@ -44,18 +45,17 @@ public sealed class ServicePublishMetadataPinTests
     }
 
     [UnitTest]
-    public async Task PrepareAsync_Proposal_PinsTheServerReadWriteBase()
+    public async Task PrepareAsync_Proposal_PinsTheServerReadPublicationScope()
     {
         var prepared = await _executor.PrepareAsync(Request(), Context(), CancellationToken.None);
 
-        prepared.Parameters[ServicePublishMetadataPin.RevisionKey].Should().Be("7");
-        prepared.Parameters[ServicePublishMetadataPin.EtagKey].Should().Be("\"etag-7\"");
+        prepared.Parameters[ServicePublishMetadataPin.ScopeKey].Should().Be("scope-7");
     }
 
     [UnitTest]
     public async Task PrepareAsync_CallerSuppliedPin_IsRefused()
     {
-        var forged = Request((ServicePublishMetadataPin.RevisionKey, "1"), (ServicePublishMetadataPin.EtagKey, "\"old\""));
+        var forged = Request((ServicePublishMetadataPin.ScopeKey, "forged"));
 
         var act = () => _executor.PrepareAsync(forged, Context(), CancellationToken.None);
 
@@ -68,19 +68,16 @@ public sealed class ServicePublishMetadataPinTests
         var act = () => _executor.PrepareAsync(Request(), Context() with { ApprovedProposalId = "proposal-1" },
             CancellationToken.None);
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*approved metadata base*");
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*approved publication scope*");
     }
 
     [UnitTest]
-    public async Task SubmitAsync_ApprovedReplay_PublishesOnlyOntoThePinnedBase()
+    public async Task SubmitAsync_ApprovedReplay_PublishesOnlyOntoThePinnedScope()
     {
-        var replay = Request((ServicePublishMetadataPin.RevisionKey, "7"), (ServicePublishMetadataPin.EtagKey, "\"etag-7\""));
-
-        await _executor.SubmitAsync(replay, Context() with { ApprovedProposalId = "proposal-1" }, CancellationToken.None);
+        await _executor.SubmitAsync(PinnedReplay(), Context() with { ApprovedProposalId = "proposal-1" }, CancellationToken.None);
 
         await _publishing.Received(1).PublishLayerAsync(Arg.Any<string>(),
-            Arg.Is<LayerPublishRequest>(request => request.ExpectedMetadataRevision == 7
-                && request.ExpectedMetadataEtag == "\"etag-7\""),
+            Arg.Is<LayerPublishRequest>(request => request.ExpectedPublicationScope == "scope-7"),
             Arg.Any<CancellationToken>());
     }
 
@@ -92,8 +89,7 @@ public sealed class ServicePublishMetadataPinTests
         await _executor.SubmitAsync(prepared, Context(), CancellationToken.None);
 
         await _publishing.Received(1).PublishLayerAsync(Arg.Any<string>(),
-            Arg.Is<LayerPublishRequest>(request => request.ExpectedMetadataRevision == null
-                && request.ExpectedMetadataEtag == null),
+            Arg.Is<LayerPublishRequest>(request => request.ExpectedPublicationScope == null),
             Arg.Any<CancellationToken>());
     }
 
@@ -164,16 +160,14 @@ public sealed class ServicePublishMetadataPinTests
                 Table = "parcels",
                 LayerName = "Parcels",
             },
-            ExpectedMetadataRevision = 7,
-            ExpectedMetadataEtag = "\"etag-7\"",
+            ExpectedPublicationScope = "scope-7",
         };
 
         LayerPublishJobPayload.TryParse(
             new Dictionary<string, string> { [LayerPublishJobPayload.ParameterName] = payload.ToJson() },
             out var parsed, out _).Should().BeTrue();
 
-        parsed!.ExpectedMetadataRevision.Should().Be(7);
-        parsed.ExpectedMetadataEtag.Should().Be("\"etag-7\"");
+        parsed!.ExpectedPublicationScope.Should().Be("scope-7");
     }
 
     [UnitTest]
@@ -208,6 +202,7 @@ public sealed class ServicePublishMetadataPinTests
             ["schema"] = "public",
             ["table"] = "parcels",
             ["layerName"] = "Parcels",
+            ["folderId"] = "folder-1",
         };
         foreach (var (key, value) in extra)
         {
@@ -224,7 +219,7 @@ public sealed class ServicePublishMetadataPinTests
     }
 
     private static OperationRequest PinnedReplay()
-        => Request((ServicePublishMetadataPin.RevisionKey, "7"), (ServicePublishMetadataPin.EtagKey, "\"etag-7\""));
+        => Request((ServicePublishMetadataPin.ScopeKey, "scope-7"));
 
     private void PublishThrows(LayerPublishingException exception)
         => _publishing.PublishLayerAsync(Arg.Any<string>(), Arg.Any<LayerPublishRequest>(), Arg.Any<CancellationToken>())

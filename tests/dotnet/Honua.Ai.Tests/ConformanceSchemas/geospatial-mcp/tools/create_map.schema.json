@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://geospatial-mcp.honua.io/spec/schemas/tools/create_map.schema.json",
   "title": "create_map inputSchema",
-  "description": "Argument shape for create_map (Analyze, Build App map-composition family; returns a Map). Responsibility-level: the concrete Map authoring field set is finalizing upstream (honua-server#731), so this schema pins the stable composition inputs (source bindings, style/theme selection, template, initial view) and permits additional properties. See taxonomy.md §Map composition and resources.md §honua://maps/{mapId}.",
+  "description": "Argument shape for create_map (Analyze, Build App map-composition family; returns a Map). Responsibility-level: the concrete Map authoring field set is finalizing upstream (honua-server#731), so this schema pins the stable composition inputs (source bindings, style/theme selection, template, initial view) and refuses undeclared top-level properties. See taxonomy.md §Map composition and resources.md §honua://maps/{mapId}.",
   "type": "object",
-  "additionalProperties": true,
+  "additionalProperties": false,
   "properties": {
     "templateId": {
       "type": "string",

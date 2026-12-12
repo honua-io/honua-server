@@ -24,7 +24,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
@@ -156,7 +155,7 @@ internal static partial class MapServerEndpoints
                 documentName = "Map";
             }
 
-            var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value;
+            var limits = EffectiveLimits.For(context.RequestServices);
             var maxFeaturesPerLayer = Math.Clamp(
                 service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer,
                 1,
@@ -769,7 +768,7 @@ internal static partial class MapServerEndpoints
         WriteExtendedData(feature.Attributes, hiddenFields, writer);
 
         // KML polygons follow the right-hand rule (exterior CCW, holes CW). This in-memory writer
-        // emits rings as stored, and stored data is frequently CW-exterior (Esri applyEdits,
+        // emits rings as stored, and stored data is frequently CW-exterior (GSR applyEdits,
         // shapefile imports), so normalize before serializing to match the PostGIS ST_AsKML path.
         // Normalization is a no-op for non-polygonal geometry.
         var wroteGeometry = TryWriteKmlGeometry(writer, RingWindingNormalizer.NormalizeToRightHandRule(geometry));

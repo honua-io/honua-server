@@ -72,7 +72,7 @@ internal sealed class ServicePublishExecutor
     private async Task<OperationRequest> PinMetadataBaseAsync(
         OperationRequest request, OperationPolicyContext context, CancellationToken cancellationToken)
     {
-        if (_publishingService is not ILayerPublicationBaseReader baseReader)
+        if (_publishingService is not ILayerPublicationScopeReader scopeReader)
         {
             return request;
         }
@@ -88,8 +88,9 @@ internal sealed class ServicePublishExecutor
             throw new InvalidOperationException("The metadata pin is server-set; do not supply it.");
         }
 
-        var publicationBase = await baseReader.ReadPublicationBaseAsync(cancellationToken).ConfigureAwait(false);
-        return request with { Parameters = ServicePublishMetadataPin.With(request.Parameters, publicationBase) };
+        var scope = await scopeReader.ReadPublicationScopeAsync(ServicePublishMetadataPin.TargetOf(request), cancellationToken)
+            .ConfigureAwait(false);
+        return request with { Parameters = ServicePublishMetadataPin.With(request.Parameters, scope) };
     }
 
     private async Task<OperationRequest> PrepareSourceAsync(
@@ -273,8 +274,7 @@ internal sealed class ServicePublishExecutor
         // Only an approved proposal enforces its pin; a direct publish keeps conflict retries.
         if (context.ApprovedProposalId is not null && ServicePublishMetadataPin.TryRead(request) is { } pin)
         {
-            publishRequest.ExpectedMetadataRevision = pin.Revision;
-            publishRequest.ExpectedMetadataEtag = pin.Etag;
+            publishRequest.ExpectedPublicationScope = pin;
         }
 
         PublishedLayerSummary summary;

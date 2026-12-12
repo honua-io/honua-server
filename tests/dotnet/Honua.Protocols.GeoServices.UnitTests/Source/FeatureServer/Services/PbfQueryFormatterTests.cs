@@ -104,7 +104,7 @@ public sealed partial class PbfQueryFormatterTests
         var fieldIndex = declared ? 0 : 1;
         var field = GetFirstLengthDelimitedField(result, 13, fieldIndex);
         System.Text.Encoding.UTF8.GetString(GetFirstLengthDelimitedField(field, 1)).Should().Be("large_int");
-        // Esri FeatureCollection.proto FieldType.esriFieldTypeBigInteger = 13.
+        // GSR FeatureCollection.proto FieldType.esriFieldTypeBigInteger = 13.
         GetFirstVarintField(field, 2).Should().Be(13);
         var objectIdField = GetFirstLengthDelimitedField(result, 13, declared ? 1 : 0);
         System.Text.Encoding.UTF8.GetString(GetFirstLengthDelimitedField(objectIdField, 1)).Should().Be("objectid");

@@ -28,7 +28,7 @@ internal sealed partial class FeatureServerQueryHandler
     // break boundaries remain a close approximation.
     private const int MaxNaturalBreaksInputCount = 2_500;
 
-    // Categorical color ramp (Esri-style RGBA, alpha 255). The renderer varies
+    // Categorical color ramp (GSR-style RGBA, alpha 255). The renderer varies
     // the symbol color across this ramp; fills are emitted with a reduced alpha
     // so polygon outlines remain visible.
     private static readonly int[][] RendererColorRamp =

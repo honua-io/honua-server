@@ -90,7 +90,7 @@ internal static partial class MapServerEndpoints
         var cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
 
         // Explicit Compact Cache V2 / TPKX negotiation submits a durable asynchronous job and
-        // returns an ArcGIS { jobId, jobStatus } envelope when the shared tile-export lifecycle
+        // returns a GSR { jobId, jobStatus } envelope when the shared tile-export lifecycle
         // service is registered. The request values are read once here and threaded into the
         // synchronous plan builder so a JSON POST body is never read twice; every non-CompactV2
         // request keeps the existing flat-ZIP / exploded-TPK behavior byte-for-byte.
@@ -145,7 +145,7 @@ internal static partial class MapServerEndpoints
         try
         {
             // Render each tile once; either flatten into a {z}/{x}/{y}.png ZIP or
-            // package into the Esri exploded-cache TPK layout via the shared writer.
+            // package into the GSR exploded-cache TPK layout via the shared writer.
             async IAsyncEnumerable<TilePackageWriter.PackagedTile> RenderTilesAsync(
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {
@@ -350,7 +350,7 @@ internal static partial class MapServerEndpoints
                 $"Output format '{outputFormat}' is not supported."));
         }
 
-        // Esri exportTiles selects the package format via tilePackage=true (TPK)
+        // GSR exportTiles selects the package format via tilePackage=true (TPK)
         // or storageFormat=tpk/compact/zip. compact/tpkx is not implemented; see
         // the parity matrix for the documented deferral.
         if (!ExportTilesRequestParser.TryResolveExportTilesPackage(

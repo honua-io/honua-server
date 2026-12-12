@@ -142,7 +142,7 @@ public sealed class MigrationAcceptanceApplyStageTests
     {
         var report = await BuildReportAsync();
 
-        // The ArcGIS MapServer-MixedRenderers fixture intentionally exercises an unsupported
+        // The GSR MapServer-MixedRenderers fixture intentionally exercises an unsupported
         // renderer (heatmap). The apply stage must classify the offending source item as
         // manual-review or unsupported instead of silently auto-staging it.
         var arcgisEntry = report.Sources.Single(entry => entry.FixtureId == "arcgis-mapserver-mixed-renderers");

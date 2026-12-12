@@ -83,7 +83,7 @@ Honua serves per-layer vector tiles and metadata:
 
 ## Verify
 
-Open `/tiles/{layerId}/tile.json` and verify the returned `tiles` template. Then load the page and confirm in browser developer tools that a request such as `/tiles/{layerId}/0/0/0.mvt` returns `200` with a Mapbox vector-tile content type.
+Open `/tiles/{layerId}/tile.json` and verify the returned `tiles` template. Then load the page and confirm in browser developer tools that a request such as `/tiles/{layerId}/0/0/0.mvt` returns `200` with the MVT content type.
 
 The page should render features over an empty background; the browser dev-tools network tab should show `.mvt` requests returning 200.
 

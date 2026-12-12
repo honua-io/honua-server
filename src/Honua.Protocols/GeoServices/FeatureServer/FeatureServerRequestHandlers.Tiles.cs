@@ -57,7 +57,7 @@ internal static partial class FeatureServerEndpoints
                 $"Invalid tile coordinates: x={x}, y={y}, z={z}");
         }
 
-        // /tiles is not an Esri protocol surface: unlike GeoServices /rest, layer-not-found
+        // /tiles is not a GSR protocol surface: unlike GeoServices /rest, layer-not-found
         // must be a real HTTP 404 with a problem+json body, not a 200-wrapped GeoServices
         // error envelope.
         var layerValidation = await LayerValidationHelpers.ValidateLayerWithAccessV2Async(
@@ -85,7 +85,7 @@ internal static partial class FeatureServerEndpoints
             ?? publication.LayerIndex;
         if (storageLayerId is null)
         {
-            // /tiles is not an Esri protocol surface: a real 404, not
+            // /tiles is not a GSR protocol surface: a real 404, not
             // the GeoServices 200-envelope that path-based classification would otherwise apply.
             return ProblemDetailsHelpers.CreateProblem(
                 context,

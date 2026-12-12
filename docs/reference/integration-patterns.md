@@ -52,7 +52,7 @@ Startup validation rejects a webhook URL that is not HTTPS, that embeds credenti
 
 ## ETL and idempotent loads
 
-Extract with OData or OGC API Features, then load through FeatureServer `addFeatures`. That endpoint reads GeoServices features (`attributes` plus Esri JSON `geometry`). A GeoJSON Feature, or a feature that uses `properties` and GeoJSON `coordinates`, is not accepted.
+Extract with OData or OGC API Features, then load through FeatureServer `addFeatures`. That endpoint reads GeoServices features (`attributes` plus GSR JSON `geometry`). A GeoJSON Feature, or a feature that uses `properties` and GeoJSON `coordinates`, is not accepted.
 
 ```python
 import requests

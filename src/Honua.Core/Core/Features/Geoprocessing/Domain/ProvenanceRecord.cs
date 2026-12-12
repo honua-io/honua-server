@@ -18,6 +18,14 @@ public sealed record ProvenanceRecord
     public DateTimeOffset? ExecutedAt { get; init; }
 
     public IReadOnlyList<string> GeneratedArtifactIds { get; init; } = [];
+
+    public string? ReleaseLockDigest { get; init; }
+
+    public string? RuntimeImageDigest { get; init; }
+
+    public string? WeightsSha256 { get; init; }
+
+    public string? ComputeDevice { get; init; }
 }
 
 public sealed record ProvenanceSource

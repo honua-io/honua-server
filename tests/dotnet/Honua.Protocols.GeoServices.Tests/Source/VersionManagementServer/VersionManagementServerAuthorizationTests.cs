@@ -378,8 +378,8 @@ public sealed class VersionManagementServerAuthorizationTests : IAsyncLifetime
             ("accessPermission", "public"),
             ("f", "json")))
         {
-            // 499 is Esri's TokenRequired code, which this server emits for an unauthenticated
-            // GeoServices caller; 401/403 are the equivalents on the non-Esri error shapes. All
+            // 499 is the GSR TokenRequired code, which this server emits for an unauthenticated
+            // GeoServices caller; 401/403 are the equivalents on the non-GSR error shapes. All
             // three are denials — the assertion still rejects any success-shaped body.
             await create.AssertGeoServicesErrorAsync(
                 (int)HttpStatusCode.Unauthorized,

@@ -41,6 +41,9 @@ internal sealed class McpListLayersOutput
 
     [JsonPropertyName("layers")]
     public IReadOnlyList<McpLayerSummary> Layers { get; set; } = [];
+
+    [JsonPropertyName("accessNote")]
+    public string? AccessNote { get; set; }
 }
 
 internal class McpLayerSummary

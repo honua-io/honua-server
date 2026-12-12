@@ -20,6 +20,6 @@ Intended use:
   `gdal.Relationship`) specifically to exercise `FileGdbAdvancedConstructs.DetectWarnings`
   (honua-server#4422) with real advanced constructs. `testopenfilegdb.gdb.zip` and `sparse.gdb.zip`
   contain none of these constructs (verified by grepping their raw `GDB_Items` table for the
-  Esri type names), so they exercise the "no warnings" path instead.
+  GSR type names), so they exercise the "no warnings" path instead.
 
 Advanced FileGDB constructs such as domains, relationships, and attachments are tracked separately in `honua-server#451`.

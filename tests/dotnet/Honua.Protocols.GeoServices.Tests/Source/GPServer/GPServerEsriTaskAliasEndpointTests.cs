@@ -195,7 +195,7 @@ public sealed class GPServerEsriTaskAliasEndpointTests(WebAppFixture fixture, GP
         tasks.Should().Contain("Honua_67656F6D657472792E627566666572");
         tasks.Should().Contain("Buffer");
         // ...including a native job process, published under both its encoded id and
-        // its Esri-conventional alias because it declares the job entry point GPServer is.
+        // its GSR-conventional alias because it declares the job entry point GPServer is.
         tasks.Count(name => name == "Honua_7261737465722E696E746572706F6C6174652D6B726967696E67").Should().Be(1);
         tasks.Count(name => name == "Kriging").Should().Be(1);
         // ...a non-aliased Honua-specific job process has an encoded name...
@@ -244,8 +244,8 @@ public sealed class GPServerEsriTaskAliasEndpointTests(WebAppFixture fixture, GP
         root.GetProperty("description").GetString().Should().Contain("Creates a polygon");
 
         // CONTRACT HONESTY: the alias renames the task, it does not adapt the
-        // wire contract to Esri Buffer's. Task-info must publish the canonical Honua
-        // inputs (base64 WKB + SRID + distance) — not Esri Buffer's feature-record-set
+        // wire contract to GSR Buffer's. Task-info must publish the canonical Honua
+        // inputs (base64 WKB + SRID + distance) — not GSR Buffer's feature-record-set
         // input or linear-unit distance — so a client driving invocation from this
         // metadata sends the inputs the engine actually expects.
         var inputs = root.GetProperty("parameters").EnumerateArray()
@@ -270,7 +270,7 @@ public sealed class GPServerEsriTaskAliasEndpointTests(WebAppFixture fixture, GP
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}")]
     public async Task TaskInfo_ByAliasCaseVariant_ResolvesCaseInsensitively()
     {
-        // DELIBERATE: alias resolution is case-insensitive (ArcGIS client tooling is
+        // DELIBERATE: alias resolution is case-insensitive (GSR client tooling is
         // inconsistent about task-name casing). This pins that behavior; the echoed
         // name mirrors the exact address the caller used.
         var response = await _client.GetAsync($"/rest/services/{ServiceId}/GPServer/BUFFER");

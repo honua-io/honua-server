@@ -222,7 +222,7 @@ public sealed class LayoutTemplateRegistryTests
     [Fact]
     public void ResolveExtentSrid_PrefersLatestWkidOverWkid()
     {
-        // Esri alias 102645 → EPSG 2229 (NAD83 California zone 5 ftUS)
+        // GSR alias 102645 → EPSG 2229 (NAD83 California zone 5 ftUS)
         var sr = new WebMapSpatialReference { Wkid = 102645, LatestWkid = 2229 };
 
         var srid = PrintingToolsRequestHandlers.ResolveExtentSrid(sr);
