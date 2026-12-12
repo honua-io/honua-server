@@ -15,9 +15,15 @@ namespace Honua.Db.Postgres.Features.Admin;
 // The marks are cleared once the layers have the fields; a column keeps the comment that followed its mark.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private sealed record AddedField(int LayerId, string FieldName, MetadataV2FieldType Type, string? SourceTitle);
+    private sealed record AddedField(int LayerId, string FieldName, MetadataV2FieldType Type)
+    {
+        public string? SourceTitle { get; init; }
+    }
 
-    private sealed record MarkedColumn(string Schema, string Table, string Column, string? KeptComment);
+    private sealed record MarkedColumn(string Schema, string Table, string Column)
+    {
+        public string? KeptComment { get; init; }
+    }
 
     private sealed record MarkedColumns(List<AddedField> Unpublished, List<MarkedColumn> Marks);
 
@@ -76,8 +82,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var added = selection.Columns
-            .Select(column => new AddedField(
-                layer.LayerId, column.Name, PublishFieldTypePolicy.MapPostgresType(column.DataType), column.SourceName))
+            .Select(column => new AddedField(layer.LayerId, column.Name, PublishFieldTypePolicy.MapPostgresType(column.DataType))
+            {
+                SourceTitle = column.SourceName,
+            })
             .ToList();
         await CommitAddedFieldsAsync(transaction, new AddedFields(refresh, added), cancellationToken).ConfigureAwait(false);
     }
@@ -175,14 +183,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             var keptComment = reader.IsDBNull(6) ? null : reader.GetString(6);
-            marked.Marks.Add(new MarkedColumn(reader.GetString(1), reader.GetString(2), reader.GetString(3), keptComment));
+            marked.Marks.Add(new MarkedColumn(reader.GetString(1), reader.GetString(2), reader.GetString(3)) { KeptComment = keptComment });
             if (!reader.GetBoolean(5))
             {
-                marked.Unpublished.Add(new AddedField(
-                    reader.GetInt32(0),
-                    reader.GetString(3),
-                    PublishFieldTypePolicy.MapPostgresType(reader.GetString(4)),
-                    SourceTitleIn(keptComment)));
+                marked.Unpublished.Add(new AddedField(reader.GetInt32(0), reader.GetString(3), PublishFieldTypePolicy.MapPostgresType(reader.GetString(4)))
+                {
+                    SourceTitle = SourceTitleIn(keptComment),
+                });
             }
         }
 
