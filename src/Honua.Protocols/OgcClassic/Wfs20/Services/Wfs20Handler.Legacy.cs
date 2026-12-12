@@ -595,9 +595,15 @@ internal sealed partial class Wfs20Handler
 
             foreach (var queryResult in queryResults)
             {
+                if (queryResult.Features.IsEmpty)
+                {
+                    continue;
+                }
+
+                var projection = new GmlProjection(queryResult.Plan, version);
                 foreach (var feature in queryResult.Features)
                 {
-                    WriteLegacyFeatureMember(writer, version, queryResult.Plan, feature);
+                    WriteLegacyFeatureMember(writer, projection, feature);
                 }
             }
 
@@ -646,8 +652,10 @@ internal sealed partial class Wfs20Handler
             ? "text/xml;subtype=gml/2.1.2"
             : "text/xml;subtype=gml/3.1.1";
 
-    private static void WriteLegacyFeatureMember(XmlWriter writer, string version, LayerQueryPlan plan, Feature feature)
+    private static void WriteLegacyFeatureMember(XmlWriter writer, GmlProjection projection, Feature feature)
     {
+        var version = projection.Version;
+        var plan = projection.Plan;
         writer.WriteStartElement("gml", "featureMember", GmlLegacyNamespace);
         writer.WriteStartElement(plan.Descriptor.NamespacePrefix, plan.Descriptor.LocalName, plan.Descriptor.NamespaceUri);
         if (IsWfs10(version))
@@ -668,10 +676,10 @@ internal sealed partial class Wfs20Handler
 
         if (!writeGeometryAfterAttributes)
         {
-            WriteLegacyGeometryField(writer, version, plan, feature);
+            WriteLegacyGeometryField(writer, projection, feature);
         }
 
-        foreach (var field in GetLegacyProjectedAttributeFields(plan.Descriptor, plan.Query))
+        foreach (var (field, localName) in projection.Attributes)
         {
             var hasValue = feature.Attributes.TryGetValue(field.Name, out var value) && value is not null;
             if (!hasValue && field.Nullable && declared.OmitNullProperties)
@@ -681,7 +689,7 @@ internal sealed partial class Wfs20Handler
 
             writer.WriteStartElement(
                 GetFieldNamespacePrefix(plan.Descriptor, field),
-                XmlConvert.EncodeLocalName(field.Name),
+                localName,
                 GetFieldNamespaceUri(plan.Descriptor, field));
             if (!hasValue)
             {
@@ -700,17 +708,19 @@ internal sealed partial class Wfs20Handler
 
         if (writeGeometryAfterAttributes)
         {
-            WriteLegacyGeometryField(writer, version, plan, feature);
+            WriteLegacyGeometryField(writer, projection, feature);
         }
 
         writer.WriteEndElement();
         writer.WriteEndElement();
     }
 
-    private static void WriteLegacyGeometryField(XmlWriter writer, string version, LayerQueryPlan plan, Feature feature)
+    private static void WriteLegacyGeometryField(XmlWriter writer, GmlProjection projection, Feature feature)
     {
-        var geometryPropertyName = ResolveGeometryPropertyName(plan.Descriptor.Resource);
-        if (!plan.IncludeGeometry || geometryPropertyName is null || feature.Geometry is null)
+        var geometryPropertyName = projection.GeometryName;
+        var version = projection.Version;
+        var plan = projection.Plan;
+        if (geometryPropertyName is null || feature.Geometry is null)
         {
             return;
         }
@@ -725,7 +735,7 @@ internal sealed partial class Wfs20Handler
         var geometryField = plan.Descriptor.Resource.FindPrimaryGeometryField();
         writer.WriteStartElement(
             geometryField is null ? plan.Descriptor.NamespacePrefix : GetFieldNamespacePrefix(plan.Descriptor, geometryField),
-            XmlConvert.EncodeLocalName(geometryPropertyName),
+            geometryPropertyName,
             geometryField is null ? plan.Descriptor.NamespaceUri : GetFieldNamespaceUri(plan.Descriptor, geometryField));
         WriteLegacyGeometry(writer, version, plan, geometry);
         writer.WriteEndElement();

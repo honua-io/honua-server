@@ -1037,9 +1037,15 @@ internal sealed partial class Wfs20Handler
 
             foreach (var queryResult in queryResults)
             {
+                if (queryResult.Features.IsEmpty)
+                {
+                    continue;
+                }
+
+                var projection = new GmlProjection(queryResult.Plan);
                 foreach (var feature in queryResult.Features)
                 {
-                    WriteFeature(writer, queryResult.Plan, feature, includeMemberWrapper: true);
+                    WriteFeature(writer, projection, feature);
                 }
             }
             writer.WriteEndElement();
@@ -1164,14 +1170,13 @@ internal sealed partial class Wfs20Handler
             var result = await pagedFeatureReader.QueryPageAsync(descriptor.StorageLayerId, query, cancellationToken);
             var attributeFields = GetProjectedAttributeFields(descriptor.Resource, query).ToArray();
             var includeGeometry = HasGeometry(descriptor.Resource);
-            var rows = result.Items
-                .Select(feature => BuildCsvRow(new WfsCsvShape(descriptor, attributeFields) { IncludeGeometry = includeGeometry }, feature))
-                .ToList();
-            var csv = WriteCsv(new WfsCsvColumns([.. attributeFields.Select(static field => field.Name)]) { IncludeGeometry = includeGeometry }, rows);
+            var shape = new WfsCsvShape(descriptor, attributeFields) { IncludeGeometry = includeGeometry };
+            var csv = WriteCsvHeader(new WfsCsvColumns([.. attributeFields.Select(static field => field.Name)]) { IncludeGeometry = includeGeometry });
+            AppendCsvRows(csv, shape, result.Items);
 
             return new PagedGetFeatureResult(
-                Results.Content(csv, MediaTypes.Csv, Encoding.UTF8),
-                rows.Count,
+                Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8),
+                result.Items.Length,
                 FormatNumberMatched(result.TotalCount));
         }
 
@@ -1238,61 +1243,62 @@ internal sealed partial class Wfs20Handler
         LayerQueryPlanSet planSet,
         CancellationToken cancellationToken)
     {
-        var rows = new List<WfsCsvRow>();
-        var attributeHeaders = new List<string>();
-        var geometryRequested = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
-
-        foreach (var plan in planSet.Plans)
+        var fields = planSet.Plans
+            .Select(plan => GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query).ToArray())
+            .ToArray();
+        var headers = fields.SelectMany(static group => group).Select(static field => field.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var includeGeometry = planSet.Plans.Any(plan => HasGeometry(plan.Descriptor.Resource));
+        var csv = WriteCsvHeader(new WfsCsvColumns(headers) { IncludeGeometry = includeGeometry });
+        var count = 0;
+        for (var i = 0; i < planSet.Plans.Length; i++)
         {
-            var attributeFields = GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query).ToArray();
-            attributeHeaders.AddRange(attributeFields
-                .Select(static field => field.Name)
-                .Where(name => !attributeHeaders.Contains(name, StringComparer.OrdinalIgnoreCase)));
+            var plan = planSet.Plans[i];
+            // Align each projection to the combined header once. Null leaves a blank cell for absent fields.
+            var byName = new Dictionary<string, MetadataV2Field>(fields[i].Length, StringComparer.OrdinalIgnoreCase);
+            foreach (var field in fields[i])
+            {
+                byName[field.Name] = field;
+            }
 
+            var alignedFields = headers.Select(header => byName.GetValueOrDefault(header)).ToArray();
+            var shape = new WfsCsvShape(plan.Descriptor, alignedFields) { IncludeGeometry = includeGeometry };
             var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
-            var shape = new WfsCsvShape(plan.Descriptor, attributeFields) { IncludeGeometry = geometryRequested };
-            rows.AddRange(result.Items.Select(feature => BuildCsvRow(shape, feature)));
+            AppendCsvRows(csv, shape, result.Items);
+            count += result.Items.Length;
         }
 
-        var csv = WriteCsv(new WfsCsvColumns(attributeHeaders) { IncludeGeometry = geometryRequested }, rows);
-        return (Results.Content(csv, MediaTypes.Csv, Encoding.UTF8), rows.Count);
+        return (Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), count);
     }
 
-    private sealed record WfsCsvRow
-    {
-        public required string TypeName { get; init; }
-
-        public required string Id { get; init; }
-
-        public required Dictionary<string, string?> Attributes { get; init; }
-
-        public string? Geometry { get; init; }
-    }
-
-    private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, IReadOnlyList<MetadataV2Field> AttributeFields)
+    private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, MetadataV2Field?[] AttributeFields)
     {
         public bool IncludeGeometry { get; init; }
     }
 
-    private WfsCsvRow BuildCsvRow(WfsCsvShape shape, Feature feature)
+    private void AppendCsvRows(StringBuilder csv, WfsCsvShape shape, ImmutableArray<Feature> features)
     {
-        var attributes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in shape.AttributeFields)
+        var typeName = EscapeCsv(shape.Descriptor.QualifiedName);
+        foreach (var feature in features)
         {
-            attributes[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
-                ? ConvertFieldValueToInvariantString(value, field)
-                : null;
-        }
+            csv.Append(typeName).Append(',').Append(EscapeCsv(BuildFeatureId(shape.Descriptor, feature.Id)));
+            foreach (var field in shape.AttributeFields)
+            {
+                csv.Append(',');
+                if (field is not null && feature.Attributes.TryGetValue(field.Name, out var value))
+                {
+                    csv.Append(EscapeCsv(ConvertFieldValueToInvariantString(value, field)));
+                }
+            }
 
-        // The CSV geometry column is GeoJSON, which is always longitude,latitude
-        // (RFC 7946 §3.1.1); OutputAxisOrder applies only to GML serialization.
-        return new WfsCsvRow
-        {
-            TypeName = shape.Descriptor.QualifiedName,
-            Id = BuildFeatureId(shape.Descriptor, feature.Id),
-            Attributes = attributes,
-            Geometry = shape.IncludeGeometry ? SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth) : null,
-        };
+            if (shape.IncludeGeometry)
+            {
+                // The CSV geometry column is GeoJSON, always longitude,latitude per RFC 7946 §3.1.1.
+                csv.Append(',').Append(EscapeCsv(SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth)));
+            }
+
+            csv.AppendLine();
+        }
     }
 
     // The type name, feature id and geometry columns take the first free name, so an attribute named
@@ -1302,7 +1308,7 @@ internal sealed partial class Wfs20Handler
         public bool IncludeGeometry { get; init; }
     }
 
-    private static string WriteCsv(WfsCsvColumns columns, IEnumerable<WfsCsvRow> rows)
+    private static StringBuilder WriteCsvHeader(WfsCsvColumns columns)
     {
         var (attributeHeaders, includeGeometry) = (columns.AttributeHeaders, columns.IncludeGeometry);
         var usedNames = new HashSet<string>(attributeHeaders, StringComparer.OrdinalIgnoreCase);
@@ -1317,21 +1323,7 @@ internal sealed partial class Wfs20Handler
             headers.Add(ColumnNameReservation.Reserve("geometry", usedNames));
         }
 
-        var csv = new StringBuilder();
-        csv.AppendLine(string.Join(",", headers.Select(EscapeCsv)));
-        foreach (var row in rows)
-        {
-            var cells = new List<string?> { row.TypeName, row.Id };
-            cells.AddRange(attributeHeaders.Select(header => row.Attributes.TryGetValue(header, out var value) ? value : null));
-            if (includeGeometry)
-            {
-                cells.Add(row.Geometry);
-            }
-
-            csv.AppendLine(string.Join(",", cells.Select(EscapeCsv)));
-        }
-
-        return csv.ToString();
+        return new StringBuilder().AppendLine(string.Join(",", headers.Select(EscapeCsv)));
     }
 
     // PostGIS ST_AsGML can only emit the EPSG URN, so a CRS84 request is relabelled here or a conforming reader treats longitude as latitude.
@@ -1354,8 +1346,33 @@ internal sealed partial class Wfs20Handler
             StringComparison.Ordinal);
     }
 
-    private static void WriteFeature(XmlWriter writer, LayerQueryPlan plan, GmlFeature feature, bool includeMemberWrapper)
+    // Each query group can select different properties, even for the same feature type.
+    private sealed class GmlProjection
     {
+        public GmlProjection(LayerQueryPlan plan, string version = Wfs20Utilities.Version)
+        {
+            Plan = plan;
+            Version = version;
+            var descriptor = plan.Descriptor;
+            var fields = version == Wfs20Utilities.Version
+                ? GetProjectedAttributeFields(descriptor.Resource, plan.Query)
+                : GetLegacyProjectedAttributeFields(descriptor, plan.Query);
+            var geometryName = plan.IncludeGeometry ? ResolveGeometryPropertyName(descriptor.Resource) : null;
+            GeometryName = geometryName is null ? null : EncodeFieldLocalName(geometryName);
+            Attributes = fields.Select(static field => (field, EncodeFieldLocalName(field.Name))).ToArray();
+        }
+
+        public LayerQueryPlan Plan { get; }
+        public string Version { get; }
+        public string? GeometryName { get; }
+        public (MetadataV2Field Field, string LocalName)[] Attributes { get; }
+        public bool Standalone { get; init; }
+    }
+
+    private static void WriteFeature(XmlWriter writer, GmlProjection projection, GmlFeature feature)
+    {
+        var plan = projection.Plan;
+        var includeMemberWrapper = !projection.Standalone;
         if (includeMemberWrapper)
         {
             writer.WriteStartElement("wfs", "member", Wfs20Utilities.WfsNamespace);
@@ -1398,19 +1415,17 @@ internal sealed partial class Wfs20Handler
             writer.WriteElementString("gml", "name", Wfs20Utilities.GmlNamespace, gmlName);
         }
 
-        var geometryPropertyName = ResolveGeometryPropertyName(plan.Descriptor.Resource);
-        if (plan.IncludeGeometry && geometryPropertyName is not null &&
-            !string.IsNullOrWhiteSpace(feature.GeometryGml))
+        if (projection.GeometryName is { } geometryPropertyName && !string.IsNullOrWhiteSpace(feature.GeometryGml))
         {
             writer.WriteStartElement(
                 plan.Descriptor.NamespacePrefix,
-                EncodeFieldLocalName(geometryPropertyName),
+                geometryPropertyName,
                 plan.Descriptor.NamespaceUri);
             writer.WriteRaw(RelabelCrs84SrsName(feature.GeometryGml, plan.Query, plan.RequestedSrsName));
             writer.WriteEndElement();
         }
 
-        foreach (var field in GetProjectedAttributeFields(plan.Descriptor.Resource, plan.Query))
+        foreach (var (field, localName) in projection.Attributes)
         {
             if (!feature.Attributes.TryGetValue(field.Name, out var value) || IsNullValue(value))
             {
@@ -1418,7 +1433,7 @@ internal sealed partial class Wfs20Handler
                 {
                     writer.WriteStartElement(
                         plan.Descriptor.NamespacePrefix,
-                        EncodeFieldLocalName(field.Name),
+                        localName,
                         plan.Descriptor.NamespaceUri);
                     writer.WriteAttributeString("xsi", "nil", Wfs20Utilities.XsiNamespace, XmlConvert.ToString(true));
                     writer.WriteEndElement();
@@ -1429,7 +1444,7 @@ internal sealed partial class Wfs20Handler
 
             writer.WriteStartElement(
                 plan.Descriptor.NamespacePrefix,
-                EncodeFieldLocalName(field.Name),
+                localName,
                 plan.Descriptor.NamespaceUri);
             writer.WriteString(ConvertFieldValueToInvariantString(value, field));
             writer.WriteEndElement();
@@ -1818,8 +1833,8 @@ internal sealed partial class Wfs20Handler
             return Array.Empty<MetadataV2Field>();
         }
 
-        return fields.Where(field =>
-            outFields.Any(candidate => candidate.Equals(field.Name, StringComparison.OrdinalIgnoreCase)));
+        var requested = outFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return fields.Where(field => requested.Contains(field.Name));
     }
 
     private static IEnumerable<MetadataV2Field> GetVisibleAttributeFields(MetadataV2Object resource)

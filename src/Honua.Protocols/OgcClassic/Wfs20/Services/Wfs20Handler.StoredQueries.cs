@@ -463,7 +463,7 @@ internal sealed partial class Wfs20Handler
         var xml = WriteXmlDocument(writer =>
         {
             writer.WriteStartDocument();
-            WriteFeature(writer, plan, items[0], includeMemberWrapper: false);
+            WriteFeature(writer, new GmlProjection(plan) { Standalone = true }, items[0]);
             writer.WriteEndDocument();
         });
 
