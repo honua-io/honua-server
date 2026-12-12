@@ -148,7 +148,7 @@ internal sealed partial class SqlServerFeatureStore
                 {
                     await transaction.RollbackAsync(CancellationToken.None);
                 }
-                catch (SqlException ex) when (IsUncommittableSavepointError(ex.Number))
+                catch (SqlException ex) when (ex.Number == 3903)
                 {
                     // Transaction was already rolled back by SQL Server (XACT_STATE() == 0).
                 }
@@ -186,10 +186,11 @@ internal sealed partial class SqlServerFeatureStore
         {
             if (!_finished)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 _finished = true;
                 try
                 {
-                    await transaction.RollbackAsync(cancellationToken);
+                    await transaction.RollbackAsync(CancellationToken.None);
                 }
                 catch (DbException)
                 {
@@ -228,7 +229,7 @@ internal sealed partial class SqlServerFeatureStore
         6522 or
         8114 or 8115 or 8152;
 
-    internal static bool IsUncommittableSavepointError(int number) => number is 3930 or 3903 or 6401;
+    internal static bool IsUncommittableSavepointError(int number) => number is 3930 or 3931 or 3903 or 6401;
 
     internal static async Task<FeatureEditResult> ExecuteBatchAsync(
         ISqlServerEditSession session, FeatureEditBatch editBatch, CancellationToken cancellationToken)

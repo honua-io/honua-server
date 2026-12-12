@@ -55,7 +55,7 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
                 : UpdateStatement(columns, output);
         }
 
-        command.CommandText = $"DECLARE @edited TABLE (id bigint); {sql}; SELECT id FROM @edited;";
+        command.CommandText = $"DECLARE @edited TABLE (id bigint); {sql}; SET @editedId = (SELECT id FROM @edited);";
         return await ExecuteCheckedAsync(command, operation, ct);
     }
 
@@ -101,12 +101,15 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
 
     private async Task<EditOperationResult> ExecuteCheckedAsync(SqlCommand command, FeatureEditOperation operation, CancellationToken ct)
     {
-        var result = await command.ExecuteScalarAsync(ct);
-        if (result is null or DBNull)
+        // A trigger can emit a result set before our batch completes. Only OUTPUT INTO
+        // identifies the row affected by this operation.
+        var idParameter = command.Parameters.Add("@editedId", SqlDbType.BigInt);
+        idParameter.Direction = ParameterDirection.Output;
+        await command.ExecuteNonQueryAsync(ct);
+        if (idParameter.Value is not long editedId)
         {
             return Unavailable(GetObjectId(operation));
         }
-        var editedId = Convert.ToInt64(result, CultureInfo.InvariantCulture);
         if (operation.Kind != FeatureEditOperationKind.Delete && layer.Policy != null)
         {
             command.Parameters["@id"].Value = editedId;

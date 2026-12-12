@@ -21,28 +21,21 @@ internal static partial class SqlServerFeatureQueryBuilder
         ArgumentNullException.ThrowIfNull(attributeColumns);
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
         GuardUnsupportedTemporalFilter(query);
-        GuardUnsupportedOutputSrid(mapping, query);
+        var includeGeometry = !query.Distinct && !query.ExcludeGeometry && !string.IsNullOrWhiteSpace(mapping.GeometryColumn);
+        if (includeGeometry)
+        {
+            GuardUnsupportedOutputSrid(mapping, query);
+        }
 
         var sb = new StringBuilder();
         var parameters = new List<object>();
 
         var projectedAttributes = ResolveProjectedAttributeColumns(query, attributeColumns);
-        if (query.Distinct)
-        {
-            // Distinct values are attribute tuples. A real primary key or geometry would
-            // make every row unique, so the reader still sees a non-null id (literal 0)
-            // and a null geometry while DISTINCT applies only to the projected attributes.
-            sb.Append("SELECT DISTINCT 0 AS [__objectid], CAST(NULL AS varbinary(max)) AS [__geometry]");
-            AppendQuotedAttributeColumns(sb, projectedAttributes);
-        }
-        else
-        {
-            sb.Append("SELECT ").Append(mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid]");
-
-            var geometryExpr = BuildGeometryWkbExpression(mapping);
-            sb.Append(", ").Append(geometryExpr).Append(" AS [__geometry]");
-            AppendQuotedAttributeColumns(sb, projectedAttributes);
-        }
+        // DISTINCT applies to attribute tuples. The reader still expects the ID and geometry slots.
+        AppendSelect(sb, query, query.Distinct);
+        sb.Append(query.Distinct ? "0" : mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid], ");
+        sb.Append(includeGeometry ? BuildGeometryWkbExpression(mapping) : "CAST(NULL AS varbinary(max))").Append(" AS [__geometry]");
+        AppendQuotedAttributeColumns(sb, projectedAttributes);
 
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
         sb.Append(" WHERE 1=1");
@@ -52,7 +45,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         AppendSpatialFilter(sb, mapping, query, parameters);
         if (query.Distinct)
         {
-            if (IsPaging(query))
+            if (IsPaging(query) || query.OrderBy is { IsDefaultOrEmpty: false })
             {
                 AppendDistinctOrderBy(sb, query, projectedAttributes);
             }
@@ -62,7 +55,7 @@ internal static partial class SqlServerFeatureQueryBuilder
             AppendOrderByClause(sb, mapping, attributeColumns, query);
         }
 
-        AppendPagination(sb, mapping, query, parameters, suppressPrimaryKeyTiebreaker: query.Distinct);
+        AppendPagination(sb, query, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
@@ -101,7 +94,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         sb.Append("SELECT COUNT_BIG(*) FROM (SELECT DISTINCT ");
         if (projectedAttributes.Count == 0)
         {
-            sb.Append('1');
+            sb.Append("1 AS [__constant]");
         }
         else
         {
@@ -132,7 +125,8 @@ internal static partial class SqlServerFeatureQueryBuilder
         var sb = new StringBuilder();
         var parameters = new List<object>();
 
-        sb.Append("SELECT ").Append(mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid]");
+        AppendSelect(sb, query, distinct: false);
+        sb.Append(mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid]");
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
         sb.Append(" WHERE 1=1");
 
@@ -140,7 +134,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         AppendObjectIdsFilter(sb, mapping, query, parameters);
         AppendSpatialFilter(sb, mapping, query, parameters);
         AppendOrderByClause(sb, mapping, declaredAttributes, query);
-        AppendPagination(sb, mapping, query, parameters);
+        AppendPagination(sb, query, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
@@ -223,11 +217,6 @@ internal static partial class SqlServerFeatureQueryBuilder
 
     private static string BuildGeometryWkbExpression(SqlServerLayerMapping mapping)
     {
-        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
-        {
-            return "CAST(NULL AS varbinary(max))";
-        }
-
         // STAsBinary() emits OGC 2D WKB; any Z/M ordinates on the source geometry are dropped
         // (documented limitation matching other providers — see OracleFeatureQueryBuilder.cs).
         // Use AsBinaryZM() instead if 3D/measured geometry support is required in a future slice.
@@ -440,7 +429,14 @@ internal static partial class SqlServerFeatureQueryBuilder
                 $"Spatial relationship '{filter.SpatialRelationship}' is not supported by the SQL Server provider in this slice.")
         };
 
-        sb.Append(" AND ").Append(clause);
+        if (query.IncludeNullGeometry)
+        {
+            sb.Append(" AND (").Append(clause).Append(" OR ").Append(geomCol).Append(" IS NULL)");
+        }
+        else
+        {
+            sb.Append(" AND ").Append(clause);
+        }
     }
 
     private static string BuildFilterGeometryExpression(SpatialFilter filter, SqlServerLayerMapping mapping, List<object> parameters)
@@ -506,27 +502,48 @@ internal static partial class SqlServerFeatureQueryBuilder
             : $"geometry::STGeomFromWKB({wkbParam}, {sridLiteral})";
     }
 
+    private static void AppendSelect(StringBuilder sb, FeatureQuery query, bool distinct)
+    {
+        sb.Append(distinct ? "SELECT DISTINCT " : "SELECT ");
+        // FETCH NEXT requires a positive row count. TOP (0) also works without an offset.
+        if (query.Limit == 0)
+        {
+            sb.Append("TOP (0) ");
+        }
+    }
+
     private static void AppendOrderByClause(
         StringBuilder sb,
         SqlServerLayerMapping mapping,
         IReadOnlyList<string> attributeColumns,
         FeatureQuery query)
     {
-        if (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty)
+        if (query.OrderBy is not { IsDefaultOrEmpty: false } order)
         {
+            if (IsPaging(query))
+            {
+                sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
+            }
             return;
         }
 
-        var clauses = new List<string>(query.OrderBy.Value.Length);
-        foreach (var orderBy in query.OrderBy.Value)
+        var clauses = new List<string>(order.Length + 1);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var orderBy in order)
         {
-            var direction = orderBy.Ascending ? "ASC" : "DESC";
-            // Syntax first, so unsafe names keep their identifier error; then the layer allow-list.
             _ = SqlServerIdentifier.QuoteAttribute(orderBy.Field);
             var field = ResolveDeclaredField(mapping, attributeColumns, orderBy.Field, "ORDER BY");
-            clauses.Add($"{SqlServerIdentifier.QuoteAttribute(field)} {direction}");
+            if (seen.Add(field))
+            {
+                var direction = orderBy.Ascending ? "ASC" : "DESC";
+                clauses.Add($"{SqlServerIdentifier.QuoteAttribute(field)} {direction}");
+            }
         }
 
+        if (IsPaging(query) && !seen.Contains(mapping.PrimaryKeyColumn))
+        {
+            clauses.Add($"{mapping.QuotedPrimaryKeyColumn} ASC");
+        }
         sb.Append(" ORDER BY ").Append(string.Join(", ", clauses));
     }
 
@@ -562,27 +579,11 @@ internal static partial class SqlServerFeatureQueryBuilder
         sb.Append(clauses.Count == 0 ? "[__objectid]" : string.Join(", ", clauses));
     }
 
-    private static void AppendPagination(
-        StringBuilder sb,
-        SqlServerLayerMapping mapping,
-        FeatureQuery query,
-        List<object> parameters,
-        bool suppressPrimaryKeyTiebreaker = false)
+    private static void AppendPagination(StringBuilder sb, FeatureQuery query, List<object> parameters)
     {
-        if (!IsPaging(query))
+        if (!IsPaging(query) || query.Limit == 0)
         {
             return;
-        }
-
-        // SQL Server requires ORDER BY before OFFSET / FETCH NEXT. When the caller did not
-        // supply one, fall back to the primary key. A caller ORDER BY is left unchanged:
-        // appending the key would change tie-breaking the caller did not request.
-        // Distinct projections order their selected columns and suppress this fallback
-        // because the key is not in that select list.
-        if (!suppressPrimaryKeyTiebreaker
-            && (!query.OrderBy.HasValue || query.OrderBy.Value.IsDefaultOrEmpty))
-        {
-            sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
         }
 
         var offset = query.Offset.GetValueOrDefault(0);

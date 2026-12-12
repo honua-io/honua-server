@@ -25,7 +25,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Db.SqlServer.Tests;
 
 [Trait("Category", "SqlServerIntegration")]
-public sealed class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
+public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifetime
 {
     internal const string ConnectionEnvVar = "HONUA_SQLSERVER_TEST_CONNECTION";
     private const int LayerId = 1;

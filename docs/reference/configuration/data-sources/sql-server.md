@@ -168,13 +168,14 @@ PostgreSQL translator, so `SqlFilter` fragments cannot be assumed to be valid T-
 
 ### Pagination
 
-Pagination uses `OFFSET … ROWS FETCH NEXT … ROWS ONLY` (T-SQL standard since SQL Server
-2012). When no `OrderBy` is provided, the provider falls back to ordering by the layer's
-configured primary key column so paging is deterministic across requests. To detect
-`HasMoreResults` without a separate `COUNT` round-trip, the provider over-fetches one
-extra row beyond the requested limit, trims it, and reports `HasMoreResults` based on
-whether the probe row arrived. `TotalCount` reflects the size of the returned page only;
-callers that need the absolute total should use `CountAsync`.
+Pagination uses `OFFSET … ROWS FETCH NEXT … ROWS ONLY`. The provider orders pages by
+the requested fields and breaks ties with the configured primary key. With no requested
+order, it sorts by the primary key alone. Distinct queries use the projected attributes
+to break ties. Ordering stays stable across requests while the underlying data is unchanged.
+
+For a limited feature query, the provider checks one extra row to determine
+`HasMoreResults`. It runs a separate count when another page exists or the offset
+is positive, so `TotalCount` includes all matching rows.
 
 ## Observability
 

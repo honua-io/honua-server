@@ -155,7 +155,7 @@ public class SqlServerFeatureQueryBuilderTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildSelectQuery_OrderByCustom_UsesProvidedColumns()
+    public void BuildSelectQuery_OrderByCustom_UsesProvidedColumnsWithStablePaging()
     {
         var mapping = BuildMapping();
         var query = new FeatureQuery
@@ -166,10 +166,28 @@ public class SqlServerFeatureQueryBuilderTests
 
         var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
 
-        Assert.Contains("ORDER BY [name] DESC, [area] ASC", result.Sql, StringComparison.Ordinal);
-        Assert.DoesNotContain("[objectid] ASC", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ORDER BY [name] DESC, [area] ASC, [objectid] ASC OFFSET", result.Sql, StringComparison.Ordinal);
         Assert.DoesNotContain("(SELECT 1)", result.Sql, StringComparison.Ordinal);
         Assert.Contains("FETCH NEXT @p1 ROWS ONLY", result.Sql, StringComparison.Ordinal);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void PagedQueries_RepeatedSortColumn_OrderOnceThenBreakTiesByMappedKey()
+    {
+        var mapping = BuildMapping(primaryKeyColumn: "parcel_id");
+        var query = new FeatureQuery
+        {
+            OrderBy = [OrderByClause.Desc("name"), OrderByClause.Asc("NAME")],
+            Limit = 1
+        };
+
+        var features = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
+        var ids = SqlServerFeatureQueryBuilder.BuildObjectIdsQuery(mapping, query, _attributeColumns);
+
+        const string expected = "ORDER BY [name] DESC, [parcel_id] ASC OFFSET";
+        Assert.Contains(expected, features.Sql, StringComparison.Ordinal);
+        Assert.Contains(expected, ids.Sql, StringComparison.Ordinal);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
@@ -565,6 +583,24 @@ public class SqlServerFeatureQueryBuilderTests
         Assert.DoesNotContain("@p1", result.Sql, StringComparison.Ordinal);
         Assert.Single(result.WhereParameters);
         Assert.StartsWith("[1,", (string)result.WhereParameters[0], StringComparison.Ordinal);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_AttributesOnly_SkipsGeometryConversionAndKeepsSpatialPredicate()
+    {
+        var query = new FeatureQuery
+        {
+            ExcludeGeometry = true,
+            IncludeNullGeometry = true,
+            SpatialFilter = SpatialFilter.Create([0x01], SpatialRelationship.Intersects, srid: 4326)
+        };
+
+        var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns);
+
+        Assert.DoesNotContain(".STAsBinary()", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("CAST(NULL AS varbinary(max)) AS [__geometry]", result.Sql, StringComparison.Ordinal);
+        Assert.Contains(" AND ([shape].STIntersects(geometry::STGeomFromWKB(@p0, 4326)) = 1 OR [shape] IS NULL)", result.Sql, StringComparison.Ordinal);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

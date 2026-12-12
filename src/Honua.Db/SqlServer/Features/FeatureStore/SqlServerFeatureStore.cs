@@ -177,6 +177,10 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query ?? new FeatureQuery(), mapping);
+        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            return null;
+        }
         var sql = SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query, attributeColumns);
         return await _dataAccess.ExecuteExtentAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
     }
@@ -192,11 +196,17 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
-        var (mapping, _) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
         var emptyQuery = PrepareQuery(new FeatureQuery(), mapping);
-        var countTask = _dataAccess.ExecuteCountAsync(mapping, SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery), _boundConnection, cancellationToken);
-        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery), _boundConnection, cancellationToken);
+        var countSql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery, attributeColumns);
+        var extentSql = string.IsNullOrWhiteSpace(mapping.GeometryColumn)
+            ? null
+            : SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery, attributeColumns);
+        var countTask = _dataAccess.ExecuteCountAsync(mapping, countSql, _boundConnection, cancellationToken);
+        var extentTask = extentSql == null
+            ? Task.FromResult<FeatureExtent?>(null)
+            : _dataAccess.ExecuteExtentAsync(mapping, extentSql, _boundConnection, cancellationToken);
         await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
 
         return new EstimateResult

@@ -257,6 +257,7 @@ public sealed class SqlServerRowEditorTests
 
     [Theory]
     [InlineData(3930)]
+    [InlineData(3931)]
     [InlineData(3903)]
     public Task ExecuteBatchAsync_UncommittableTransactionInPartialBatch_FallsBackToFullRollbackWithout500(int rollbackError)
         => AssertUncommittableRollbackAsync(rollbackError, FeatureEditBatch.Create(
@@ -265,6 +266,7 @@ public sealed class SqlServerRowEditorTests
 
     [Theory]
     [InlineData(3930)]
+    [InlineData(3931)]
     [InlineData(3903)]
     public Task ExecuteBatchAsync_UncommittableTransactionWithRollbackOnFailure_FallsBackToFullRollbackWithout500(int rollbackError)
         => AssertUncommittableRollbackAsync(rollbackError, FeatureEditBatch.Create(
