@@ -27,14 +27,21 @@ public sealed partial class ProposalEndpointsTests
     {
         var ceiling = NewAuthorityCeiling() with { TenantId = tenantId };
         var query = $"?principalId={ceiling.PrincipalId}" + (tenantId is null ? string.Empty : $"&tenantId={tenantId}");
-        using var set = await _client.PutAsJsonAsync(AuthorityUrl, ceiling);
-        set.StatusCode.Should().Be(HttpStatusCode.NoContent, await set.Content.ReadAsStringAsync());
-        var stored = await _client.GetFromJsonAsync<AgentAuthorityCeiling>(AuthorityUrl + query);
-        stored.Should().BeEquivalentTo(ceiling);
-        using var deleted = await _client.DeleteAsync(AuthorityUrl + query);
-        deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        using var missing = await _client.GetAsync(AuthorityUrl + query);
-        missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        try
+        {
+            using var set = await _client.PutAsJsonAsync(AuthorityUrl, ceiling);
+            set.StatusCode.Should().Be(HttpStatusCode.NoContent, await set.Content.ReadAsStringAsync());
+            var stored = await _client.GetFromJsonAsync<AgentAuthorityCeiling>(AuthorityUrl + query);
+            stored.Should().BeEquivalentTo(ceiling);
+            using var deleted = await _client.DeleteAsync(AuthorityUrl + query);
+            deleted.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            using var missing = await _client.GetAsync(AuthorityUrl + query);
+            missing.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+        finally
+        {
+            await RemoveCeilingAsync(query);
+        }
     }
 
     [IntegrationTest]
@@ -44,10 +51,10 @@ public sealed partial class ProposalEndpointsTests
     {
         var ceiling = NewAuthorityCeiling();
         var ceilingQuery = $"?principalId={ceiling.PrincipalId}&tenantId=public";
-        using var seeded = await _client.PutAsJsonAsync(AuthorityUrl, ceiling);
-        seeded.StatusCode.Should().Be(HttpStatusCode.NoContent);
         try
         {
+            using var seeded = await _client.PutAsJsonAsync(AuthorityUrl, ceiling);
+            seeded.StatusCode.Should().Be(HttpStatusCode.NoContent);
             using var agent = await CreateKeyClientAsync("authority-agent", AgentKeyPermissions);
             using var changed = await agent.PutAsJsonAsync(AuthorityUrl, ceiling with { Enabled = false });
             await AssertAgentApprovalRefusalAsync(changed, AdminRouteGuidance, AdminRoutePolicyRef);
@@ -60,9 +67,7 @@ public sealed partial class ProposalEndpointsTests
         }
         finally
         {
-            // Ceilings are protected under this host's keys in the shared system schema; a host with
-            // its own key ring cannot read the collection while this one remains.
-            using var cleanup = await _client.DeleteAsync(AuthorityUrl + ceilingQuery);
+            await RemoveCeilingAsync(ceilingQuery);
         }
     }
 
@@ -73,6 +78,14 @@ public sealed partial class ProposalEndpointsTests
         using var response = await _client.PutAsJsonAsync(AuthorityUrl,
             NewAuthorityCeiling() with { AllowedOperationIds = ["*"] });
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    // Ceilings are protected under this host's keys in the shared system schema, and a read decrypts
+    // the whole collection, so a ceiling left behind fails every host with its own key ring.
+    private async Task RemoveCeilingAsync(string ceilingQuery)
+    {
+        using var removed = await _client.DeleteAsync(AuthorityUrl + ceilingQuery);
+        removed.StatusCode.Should().BeOneOf(HttpStatusCode.NoContent, HttpStatusCode.NotFound);
     }
 
     private static AgentAuthorityCeiling NewAuthorityCeiling() => new()
