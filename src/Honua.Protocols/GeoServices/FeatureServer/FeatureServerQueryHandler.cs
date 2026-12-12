@@ -882,41 +882,17 @@ internal sealed partial class FeatureServerQueryHandler(
                 }
 
                 var stopwatch = Stopwatch.StartNew();
-                long[] objectIds;
-                var idsExceededTransferLimit = false;
-
-                // A provider reader that cannot stream (federated GeoServices REST) answers ids from
-                // QueryObjectIdsAsync under a hard ceiling instead of materialising every full
-                // feature with geometry. Other readers also use their ids-only path.
-                var boundedIds = await _queryExecutor.TryQueryNonStreamingObjectIdsAsync(
-                    queryLayer.Service,
-                    queryLayer.Resource,
-                    queryLayer.Publication,
-                    queryLayer.StorageLayerId,
+                var boundedIds = await _queryExecutor.QueryBufferedObjectIdsAsync(
+                    queryLayer.Target,
                     query,
                     cancellationToken).ConfigureAwait(false);
-                if (boundedIds is { } bounded)
-                {
-                    objectIds = bounded.ObjectIds.ToArray();
-                    idsExceededTransferLimit = bounded.ExceededTransferLimit;
-                }
-                else
-                {
-                    var probed = await _queryExecutor.QueryObjectIdsWithLimitProbeAsync(
-                        queryLayer.Target,
-                        query,
-                        cancellationToken).ConfigureAwait(false);
-                    objectIds = probed.ObjectIds.IsDefault ? [] : probed.ObjectIds.ToArray();
-                    idsExceededTransferLimit = probed.ExceededTransferLimit;
-                }
-
                 stopwatch.Stop();
                 FeatureServerLog.QueryExecuted(_logger, "ids", serviceId, layerId, stopwatch.Elapsed.TotalMilliseconds);
-                HonuaTelemetry.SetSuccess(featureActivity, objectIds.Length);
+                HonuaTelemetry.SetSuccess(featureActivity, boundedIds.ObjectIds.Length);
 
                 if (idsIsPbf)
                 {
-                    if (idsExceededTransferLimit &&
+                    if (boundedIds.ExceededTransferLimit &&
                         (!validatedParams.ResultRecordCount.HasValue ||
                          validatedParams.ResultRecordCount.Value > FeatureServerQueryExecutor.MaxNonStreamingObjectIds))
                     {
@@ -925,15 +901,15 @@ internal sealed partial class FeatureServerQueryHandler(
                             $"returnIdsOnly with f=pbf exceeds the maximum non-streaming object ID limit ({FeatureServerQueryExecutor.MaxNonStreamingObjectIds}). Narrow the query, set resultRecordCount, or use f=json.");
                     }
 
-                    var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(objectIdFieldName, objectIds);
+                    var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(objectIdFieldName, boundedIds.ObjectIds.AsSpan());
                     return await CreateCachedBytesResultAsync(idsPayload, idsContentType);
                 }
 
                 var response = new QueryResponse
                 {
                     ObjectIdFieldName = objectIdFieldName,
-                    ObjectIds = objectIds,
-                    ExceededTransferLimit = idsExceededTransferLimit,
+                    ObjectIds = boundedIds.ObjectIds.ToArray(),
+                    ExceededTransferLimit = boundedIds.ExceededTransferLimit,
                     Features = null
                 };
 
