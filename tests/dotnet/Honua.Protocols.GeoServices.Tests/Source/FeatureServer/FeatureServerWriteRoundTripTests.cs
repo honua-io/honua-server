@@ -30,7 +30,6 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    [InterfaceOperation(TestProtocols.FeatureServer, "applyEdits")]
     public async Task LayerApplyEdits_InsertUpdateDelete_ReadsBackAndRecordsTheCatalogLayerId()
     {
         var objectIdField = await ObjectIdFieldAsync();
@@ -52,7 +51,6 @@ public sealed class FeatureServerWriteRoundTripTests(EditableLayerRoundTrip roun
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/applyEdits")]
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
-    [InterfaceOperation(TestProtocols.FeatureServer, "applyEdits")]
     public async Task ServiceApplyEdits_InsertUpdateDelete_ReadsBackAndRecordsTheCatalogLayerId()
     {
         var objectIdField = await ObjectIdFieldAsync();
