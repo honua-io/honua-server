@@ -154,6 +154,12 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     private const string ReaderRole = "named-layer-reader";
     private const string ReadableCategory = "open";
 
+    // The policy stores live in the shared system schema, so policies left on the seeded layer
+    // would fail closed every later non-admin read of it in the same database.
+    private readonly Guid _readerRoleId = Guid.NewGuid();
+    private readonly Guid _rowPolicyId = Guid.NewGuid();
+    private readonly Guid _fieldMaskPolicyId = Guid.NewGuid();
+
     public WebAppFixture App { get; } = new WebAppFixture()
         .ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"))
         .ConfigureServices(services =>
@@ -184,12 +190,13 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await using var scope = App.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IRoleStore>().CreateRoleAsync(new RoleDefinition
         {
+            RoleId = _readerRoleId,
             Name = ReaderRole,
             Permissions = [new PermissionGrant { Service = WebAppFixture.TestServiceId, Layer = GrantedLayer, Operation = "query" }],
         });
         await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
         {
-            PolicyId = Guid.NewGuid(),
+            PolicyId = _rowPolicyId,
             Role = ReaderRole,
             Service = "*",
             Layer = GrantedLayer,
@@ -198,7 +205,7 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         });
         await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
         {
-            PolicyId = Guid.NewGuid(),
+            PolicyId = _fieldMaskPolicyId,
             Role = ReaderRole,
             Service = "*",
             Layer = GrantedLayer,
@@ -208,7 +215,17 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await InsertAsync(-122.25, $$"""{"name":"{{FilteredName}}","category":"closed","notes":"{{MaskedValue}}"}""");
     }
 
-    public Task DisposeAsync() => App.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        await using (var scope = App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(_rowPolicyId);
+            await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(_fieldMaskPolicyId);
+            await scope.ServiceProvider.GetRequiredService<IRoleStore>().DeleteRoleAsync(_readerRoleId);
+        }
+
+        await App.DisposeAsync();
+    }
 
     private async Task InsertAsync(double longitude, string attributes)
     {
