@@ -117,11 +117,12 @@ The `geometryType` option accepts:
 - `"geography"` — geodetic SQL Server `geography` column. Distances are in meters on the
   reference spheroid; lat/lon datasets should explicitly opt in to this mode.
 
-Table, schema, catalog, primary key, and geometry column identifiers must match
-`[A-Za-z_][A-Za-z0-9_]*`. For scalar attributes, set the schema field's `sourceColumn`
-to map the published field name to a physical column. A field named `status` can
-map to `Inspection Status`, for example. The provider quotes the physical name as
-one identifier of up to 128 characters and escapes each `]` as `]]`.
+Use names matching `[A-Za-z_][A-Za-z0-9_]*` for the table, schema, catalog,
+and published key and geometry fields. Set a schema field's `sourceColumn` to map
+a published name to a physical column. This works for the primary key, geometry
+and scalar attributes. For example, `objectid` can map to `Record ID` and `status`
+can map to `Inspection Status`. The provider quotes each physical name as one
+identifier of up to 128 characters and escapes each `]` as `]]`.
 Use published field names for filters, ordering, and edits. The provider returns
 those names on reads, including locked reads during edits.
 
