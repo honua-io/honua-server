@@ -63,10 +63,15 @@ CREATE TABLE IF NOT EXISTS honua.features (
 -- A real install logs every edit to the change log, which the edit's outbox row joins.
 DO $$
 BEGIN
-    IF to_regprocedure('honua.track_feature_changes()') IS NOT NULL THEN
-        DROP TRIGGER IF EXISTS trigger_track_feature_changes ON honua.features;
-        CREATE TRIGGER trigger_track_feature_changes AFTER INSERT OR UPDATE OR DELETE ON honua.features
-            FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
+    IF to_regprocedure('honua.track_feature_changes()') IS NOT NULL
+       AND NOT EXISTS (
+           SELECT 1 FROM pg_trigger
+           WHERE tgrelid = 'honua.features'::regclass AND tgname = 'trigger_track_feature_changes') THEN
+        CREATE TRIGGER trigger_track_feature_changes
+            AFTER INSERT OR UPDATE OR DELETE ON honua.features
+            FOR EACH ROW
+            WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
+            EXECUTE FUNCTION honua.track_feature_changes();
     END IF;
 END $$;
 

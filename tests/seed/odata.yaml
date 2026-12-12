@@ -103,10 +103,15 @@ sql:
   - |
       DO $$
       BEGIN
-          IF to_regprocedure('honua.track_feature_changes()') IS NOT NULL THEN
-              DROP TRIGGER IF EXISTS trigger_track_feature_changes ON features;
-              CREATE TRIGGER trigger_track_feature_changes AFTER INSERT OR UPDATE OR DELETE ON features
-                  FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
+          IF to_regprocedure('honua.track_feature_changes()') IS NOT NULL
+             AND NOT EXISTS (
+                 SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'features'::regclass AND tgname = 'trigger_track_feature_changes') THEN
+              CREATE TRIGGER trigger_track_feature_changes
+                  AFTER INSERT OR UPDATE OR DELETE ON features
+                  FOR EACH ROW
+                  WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
+                  EXECUTE FUNCTION honua.track_feature_changes();
           END IF;
       END $$;
   # honua-server#1568 follow-up (#2020): the honua.* catalog is process-global and not scoped by
