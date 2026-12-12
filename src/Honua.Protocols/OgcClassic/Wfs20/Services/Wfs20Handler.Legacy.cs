@@ -789,11 +789,40 @@ internal sealed partial class Wfs20Handler
         }
         else
         {
-            WriteGml31Geometry(writer, geometry, srsName, axisOrder, includeSrsName: true);
+            WriteGml31Geometry(writer, geometry, new Gml3Format(srsName, axisOrder, GmlLegacyNamespace));
         }
     }
 
-    private static string? BuildGeometryGmlFragment(byte[]? geometryWkb, LayerQueryPlan plan, string gmlNamespace)
+    private readonly record struct Gml3Format(string? SrsName, AxisOrder AxisOrder, string Namespace)
+    {
+        public static Gml3Format ForSource(LayerQueryPlan plan)
+        {
+            var outputSrid = plan.Query.OutputSrid ??
+                plan.Query.SpatialReferenceSrid ??
+                plan.Descriptor.Resource.ReadSrid() ??
+                SpatialReference.WGS84.Wkid;
+            var axisOrder = plan.Query.OutputAxisOrder ?? AxisOrder.EastNorth;
+            return new Gml3Format(FormatCrs(outputSrid, axisOrder), axisOrder, Wfs20Utilities.GmlNamespace);
+        }
+
+        public void WriteStart(XmlWriter writer, string elementName)
+        {
+            writer.WriteStartElement("gml", elementName, Namespace);
+            if (SrsName is null)
+            {
+                return;
+            }
+
+            writer.WriteAttributeString("srsName", SrsName);
+            if (Namespace == Wfs20Utilities.GmlNamespace)
+            {
+                // GML 3.2 properties retain the standalone fragment's namespace on the outer geometry.
+                writer.WriteAttributeString("xmlns", "gml", null, Namespace);
+            }
+        }
+    }
+
+    private static string? BuildGeometryGmlFragment(byte[]? geometryWkb, LayerQueryPlan plan)
     {
         if (geometryWkb is null || geometryWkb.Length == 0)
         {
@@ -807,12 +836,6 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var outputSrid = plan.Query.OutputSrid ??
-            plan.Query.SpatialReferenceSrid ??
-            plan.Descriptor.Resource.ReadSrid() ??
-            SpatialReference.WGS84.Wkid;
-        var axisOrder = plan.Query.OutputAxisOrder ?? AxisOrder.EastNorth;
-        var srsName = FormatCrs(outputSrid, axisOrder);
         var settings = new XmlWriterSettings
         {
             OmitXmlDeclaration = true,
@@ -822,38 +845,30 @@ internal sealed partial class Wfs20Handler
         var builder = new StringBuilder();
         using (var writer = OutputXmlWriter.Open(builder, settings))
         {
-            WriteGml31Geometry(writer, geometry, srsName, axisOrder, includeSrsName: true, gmlNamespace);
+            WriteGml31Geometry(writer, geometry, Gml3Format.ForSource(plan));
             writer.Flush();
         }
 
         return builder.ToString();
     }
 
-    private static void WriteGml31Geometry(
-        XmlWriter writer,
-        Geometry geometry,
-        string srsName,
-        AxisOrder axisOrder,
-        bool includeSrsName,
-        string gmlNamespace = GmlLegacyNamespace)
+    private static void WriteGml31Geometry(XmlWriter writer, Geometry geometry, Gml3Format format)
     {
+        var (_, axisOrder, gmlNamespace) = format;
         switch (geometry)
         {
             case Point point:
-                writer.WriteStartElement("gml", "Point", gmlNamespace);
-                WriteSrsName(writer, srsName, includeSrsName);
+                format.WriteStart(writer, "Point");
                 WriteGml3Positions(writer, new GmlPositions("pos", [point.Coordinate], axisOrder), gmlNamespace);
                 writer.WriteEndElement();
                 break;
             case LineString line:
-                writer.WriteStartElement("gml", "LineString", gmlNamespace);
-                WriteSrsName(writer, srsName, includeSrsName);
+                format.WriteStart(writer, "LineString");
                 WriteGml3Positions(writer, new GmlPositions("posList", line.Coordinates, axisOrder), gmlNamespace);
                 writer.WriteEndElement();
                 break;
             case Polygon polygon:
-                writer.WriteStartElement("gml", "Polygon", gmlNamespace);
-                WriteSrsName(writer, srsName, includeSrsName);
+                format.WriteStart(writer, "Polygon");
                 writer.WriteStartElement("gml", "exterior", gmlNamespace);
                 writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
                 WriteGml3Positions(writer, new GmlPositions("posList", polygon.ExteriorRing.Coordinates, axisOrder), gmlNamespace);
@@ -878,40 +893,32 @@ internal sealed partial class Wfs20Handler
             // and MultiSurface, which is also what MapGeometryPropertyType advertises for
             // these geometry types; the GML 2 writer below keeps the older spellings.
             case MultiPoint multiPoint:
-                WriteGml31Aggregate(writer, multiPoint, "MultiPoint", "pointMember", srsName, axisOrder, includeSrsName, gmlNamespace);
+                WriteAggregate(multiPoint, "MultiPoint", "pointMember");
                 break;
             case MultiLineString multiLineString:
-                WriteGml31Aggregate(writer, multiLineString, "MultiCurve", "curveMember", srsName, axisOrder, includeSrsName, gmlNamespace);
+                WriteAggregate(multiLineString, "MultiCurve", "curveMember");
                 break;
             case MultiPolygon multiPolygon:
-                WriteGml31Aggregate(writer, multiPolygon, "MultiSurface", "surfaceMember", srsName, axisOrder, includeSrsName, gmlNamespace);
+                WriteAggregate(multiPolygon, "MultiSurface", "surfaceMember");
                 break;
             case GeometryCollection collection:
-                WriteGml31Aggregate(writer, collection, "MultiGeometry", "geometryMember", srsName, axisOrder, includeSrsName, gmlNamespace);
+                WriteAggregate(collection, "MultiGeometry", "geometryMember");
                 break;
         }
-    }
 
-    private static void WriteGml31Aggregate(
-        XmlWriter writer,
-        GeometryCollection aggregate,
-        string elementName,
-        string memberElementName,
-        string srsName,
-        AxisOrder axisOrder,
-        bool includeSrsName,
-        string gmlNamespace = GmlLegacyNamespace)
-    {
-        writer.WriteStartElement("gml", elementName, gmlNamespace);
-        WriteSrsName(writer, srsName, includeSrsName);
-        for (var i = 0; i < aggregate.NumGeometries; i++)
+        void WriteAggregate(GeometryCollection aggregate, string elementName, string memberElementName)
         {
-            writer.WriteStartElement("gml", memberElementName, gmlNamespace);
-            WriteGml31Geometry(writer, aggregate.GetGeometryN(i), srsName, axisOrder, includeSrsName: false, gmlNamespace);
+            format.WriteStart(writer, elementName);
+            var nested = format with { SrsName = null };
+            for (var i = 0; i < aggregate.NumGeometries; i++)
+            {
+                writer.WriteStartElement("gml", memberElementName, gmlNamespace);
+                WriteGml31Geometry(writer, aggregate.GetGeometryN(i), nested);
+                writer.WriteEndElement();
+            }
+
             writer.WriteEndElement();
         }
-
-        writer.WriteEndElement();
     }
 
     private static void WriteGml2Geometry(XmlWriter writer, Geometry geometry, string srsName, AxisOrder axisOrder, bool includeSrsName)

@@ -1008,15 +1008,15 @@ internal sealed partial class Wfs20Handler
         string? previous,
         CancellationToken cancellationToken)
     {
-        var queryResults = new List<(LayerQueryPlan Plan, ImmutableArray<GmlFeature> Features)>(planSet.Plans.Length);
-
+        var pages = new List<GmlPage>(planSet.Plans.Length);
         foreach (var plan in planSet.Plans)
         {
-            var features = await QueryGmlFeaturesAsync(plan, cancellationToken).ConfigureAwait(false);
-            queryResults.Add((plan, features));
+            pages.Add(ReaderFor(plan) is IGmlFeatureStore
+                ? new GmlPage(plan, await QueryGmlFeaturesAsync(plan, cancellationToken).ConfigureAwait(false), [])
+                : new GmlPage(plan, [], await QuerySourceRowsAsync(plan, plan.GmlQuery, cancellationToken).ConfigureAwait(false)));
         }
 
-        var returnedCount = queryResults.Sum(entry => entry.Features.Length);
+        var returnedCount = pages.Sum(static page => page.Features.Length + page.SourceRows.Length);
         var result = WriteGmlDocumentResult(writer =>
         {
             writer.WriteStartDocument();
@@ -1035,19 +1035,7 @@ internal sealed partial class Wfs20Handler
 
             WritePagingAttributes(writer, next, previous);
 
-            foreach (var queryResult in queryResults)
-            {
-                if (queryResult.Features.IsEmpty)
-                {
-                    continue;
-                }
-
-                var projection = new GmlProjection(queryResult.Plan);
-                foreach (var feature in queryResult.Features)
-                {
-                    WriteFeature(writer, projection, feature);
-                }
-            }
+            WriteGmlPages(writer, pages);
             writer.WriteEndElement();
             writer.WriteEndDocument();
         });
@@ -1346,6 +1334,39 @@ internal sealed partial class Wfs20Handler
             StringComparison.Ordinal);
     }
 
+    private readonly record struct GmlPage(
+        LayerQueryPlan Plan, ImmutableArray<GmlFeature> Features, ImmutableArray<Feature> SourceRows);
+
+    private readonly record struct GmlMember(GmlFeature Feature, Geometry? SourceGeometry);
+
+    private static void WriteGmlPages(XmlWriter writer, List<GmlPage> pages)
+    {
+        // WKBReader is mutable. Only the current response can reuse it.
+        WKBReader? reader = null;
+        foreach (var page in pages)
+        {
+            if (page.Features.IsEmpty && page.SourceRows.IsEmpty)
+            {
+                continue;
+            }
+
+            var projection = new GmlProjection(page.Plan);
+            foreach (var feature in page.Features)
+            {
+                WriteFeature(writer, projection, feature);
+            }
+
+            foreach (var row in page.SourceRows)
+            {
+                var geometry = projection.GeometryName is not null && row.Geometry is { Length: > 0 } bytes
+                    ? (reader ??= new WKBReader()).Read(bytes)
+                    : null;
+                var feature = GmlFeature.Create(row.Id, null, row.Attributes);
+                WriteFeature(writer, projection, new GmlMember(feature, geometry));
+            }
+        }
+    }
+
     // Each query group can select different properties, even for the same feature type.
     private sealed class GmlProjection
     {
@@ -1362,6 +1383,8 @@ internal sealed partial class Wfs20Handler
             Attributes = fields.Select(static field => (field, EncodeFieldLocalName(field.Name))).ToArray();
         }
 
+        private Gml3Format? _sourceFormat;
+        public Gml3Format SourceFormat => _sourceFormat ??= Gml3Format.ForSource(Plan);
         public LayerQueryPlan Plan { get; }
         public string Version { get; }
         public string? GeometryName { get; }
@@ -1369,8 +1392,36 @@ internal sealed partial class Wfs20Handler
         public bool Standalone { get; init; }
     }
 
-    private static void WriteFeature(XmlWriter writer, GmlProjection projection, GmlFeature feature)
+    private static void WriteMemberGeometry(XmlWriter writer, GmlProjection projection, GmlMember member)
     {
+        var plan = projection.Plan;
+        if (projection.GeometryName is not { } name)
+        {
+            return;
+        }
+
+        if (member.SourceGeometry is { IsEmpty: false } geometry)
+        {
+            writer.WriteStartElement(plan.Descriptor.NamespacePrefix, name, plan.Descriptor.NamespaceUri);
+            // Treat the property as mixed content to keep the inline geometry compact.
+            writer.WriteString(string.Empty);
+            WriteGml31Geometry(writer, geometry, projection.SourceFormat);
+            writer.WriteEndElement();
+        }
+        else if (!string.IsNullOrWhiteSpace(member.Feature.GeometryGml))
+        {
+            writer.WriteStartElement(plan.Descriptor.NamespacePrefix, name, plan.Descriptor.NamespaceUri);
+            writer.WriteRaw(RelabelCrs84SrsName(member.Feature.GeometryGml, plan.Query, plan.RequestedSrsName));
+            writer.WriteEndElement();
+        }
+    }
+
+    private static void WriteFeature(XmlWriter writer, GmlProjection projection, GmlFeature feature)
+        => WriteFeature(writer, projection, new GmlMember(feature, null));
+
+    private static void WriteFeature(XmlWriter writer, GmlProjection projection, GmlMember member)
+    {
+        var feature = member.Feature;
         var plan = projection.Plan;
         var includeMemberWrapper = !projection.Standalone;
         if (includeMemberWrapper)
@@ -1415,15 +1466,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteElementString("gml", "name", Wfs20Utilities.GmlNamespace, gmlName);
         }
 
-        if (projection.GeometryName is { } geometryPropertyName && !string.IsNullOrWhiteSpace(feature.GeometryGml))
-        {
-            writer.WriteStartElement(
-                plan.Descriptor.NamespacePrefix,
-                geometryPropertyName,
-                plan.Descriptor.NamespaceUri);
-            writer.WriteRaw(RelabelCrs84SrsName(feature.GeometryGml, plan.Query, plan.RequestedSrsName));
-            writer.WriteEndElement();
-        }
+        WriteMemberGeometry(writer, projection, member);
 
         foreach (var (field, localName) in projection.Attributes)
         {
@@ -2184,7 +2227,7 @@ internal sealed partial class Wfs20Handler
         {
             builder.Add(GmlFeature.Create(
                 feature.Id,
-                plan.IncludeGeometry ? BuildGeometryGmlFragment(feature.Geometry, plan, Wfs20Utilities.GmlNamespace) : null,
+                plan.IncludeGeometry ? BuildGeometryGmlFragment(feature.Geometry, plan) : null,
                 feature.Attributes));
         }
 

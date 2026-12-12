@@ -186,6 +186,35 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         counts.Should().Be(1, "the plan already includes the exact total");
     }
 
+    [IntegrationTheory]
+    [InlineData("urn:ogc:def:crs:EPSG::4326", "20 10", "-20 -10")]
+    [InlineData("urn:ogc:def:crs:OGC:1.3:CRS84", "10 20", "-10 -20")]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_SourceGeometries_KeepCompactGmlAndOmitEmptyPoints(
+        string crs, string firstPosition, string secondPosition)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
+        await using var insert = connection.CreateCommand();
+        insert.CommandText = $"""
+            INSERT INTO {SourceTable} (objectid, name, geom)
+            VALUES (3, 'empty', ST_GeomFromText('POINT EMPTY', 4326));
+            """;
+        await insert.ExecuteNonQueryAsync();
+
+        var body = await ReadAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&SRSNAME={crs}");
+        var collection = XDocument.Parse(body).Root!;
+        ((string?)collection.Attribute("numberReturned")).Should().Be("3");
+        XNamespace ns = $"http://honua.io/wfs/{ServiceName}";
+        collection.Descendants(ns + "geom").Should().HaveCount(2);
+        body.Should().Contain(PointProperty(firstPosition)).And.Contain(PointProperty(secondPosition));
+
+        string PointProperty(string position)
+            => $"""<{ServiceName}:geom><gml:Point srsName="{crs}" xmlns:gml="http://www.opengis.net/gml/3.2"><gml:pos>{position}</gml:pos></gml:Point></{ServiceName}:geom>""";
+    }
+
     private async Task<string> ReadAsync(string url)
     {
         var response = await _fixture.Client.GetAsync(url);
