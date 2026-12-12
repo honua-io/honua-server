@@ -151,11 +151,12 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     public const string ReadableName = "readable-row";
     public const string FilteredName = "filtered-row";
     public const string GrantedLayer = "Test Layer";
-    private const string ReaderRole = "named-layer-reader";
     private const string ReadableCategory = "open";
 
     // The policy stores live in the shared system schema, so policies left on the seeded layer
     // would fail closed every later non-admin read of it in the same database.
+    // Deleted roles keep their name reserved, so each fixture takes a name of its own.
+    private readonly string _readerRole = $"named-layer-reader-{Guid.NewGuid():N}";
     private readonly Guid _readerRoleId = Guid.NewGuid();
     private readonly Guid _rowPolicyId = Guid.NewGuid();
     private readonly Guid _fieldMaskPolicyId = Guid.NewGuid();
@@ -177,7 +178,7 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     public HttpClient CreateReaderClient() => App.CreateClient(client =>
     {
         client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.UserHeader, "named-layer-user");
-        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, ReaderRole);
+        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, _readerRole);
         client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.CategoryHeader, ReadableCategory);
     });
 
@@ -191,13 +192,13 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await scope.ServiceProvider.GetRequiredService<IRoleStore>().CreateRoleAsync(new RoleDefinition
         {
             RoleId = _readerRoleId,
-            Name = ReaderRole,
+            Name = _readerRole,
             Permissions = [new PermissionGrant { Service = WebAppFixture.TestServiceId, Layer = GrantedLayer, Operation = "query" }],
         });
         await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
         {
             PolicyId = _rowPolicyId,
-            Role = ReaderRole,
+            Role = _readerRole,
             Service = "*",
             Layer = GrantedLayer,
             Attribute = "category",
@@ -206,7 +207,7 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
         {
             PolicyId = _fieldMaskPolicyId,
-            Role = ReaderRole,
+            Role = _readerRole,
             Service = "*",
             Layer = GrantedLayer,
             Attribute = MaskedField,
@@ -217,14 +218,30 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
-        await using (var scope = App.Services.CreateAsyncScope())
+        try
         {
-            await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(_rowPolicyId);
-            await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(_fieldMaskPolicyId);
-            await scope.ServiceProvider.GetRequiredService<IRoleStore>().DeleteRoleAsync(_readerRoleId);
+            await using var scope = App.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            try
+            {
+                await services.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(_rowPolicyId);
+            }
+            finally
+            {
+                try
+                {
+                    await services.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(_fieldMaskPolicyId);
+                }
+                finally
+                {
+                    await services.GetRequiredService<IRoleStore>().DeleteRoleAsync(_readerRoleId);
+                }
+            }
         }
-
-        await App.DisposeAsync();
+        finally
+        {
+            await App.DisposeAsync();
+        }
     }
 
     private async Task InsertAsync(double longitude, string attributes)
