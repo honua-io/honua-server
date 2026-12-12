@@ -81,7 +81,7 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests
         string[] rows = [
             """{"observed_at":"1970-01-01T00:00:01Z","extra":1}""",
             """{"observed_at":"1970-01-01T00:00:02Z","extra":2}""",
-            """{"extra":3,"observed_at":"1970-01-01T00:00:03Z"}""",
+            """{"extra":[{"observed_at":"hidden"}],"observed_at":"1970-01-01T00:00:03Z"}""",
             """{"__internal":4,"observed_at":"1970-01-01T00:00:04Z"}""",
             """{"objectid":99,"observed_at":"1970-01-01T00:00:05Z"}""",
             """{"\u006fbserved_at":"1970-01-01T00:00:06Z"}""",

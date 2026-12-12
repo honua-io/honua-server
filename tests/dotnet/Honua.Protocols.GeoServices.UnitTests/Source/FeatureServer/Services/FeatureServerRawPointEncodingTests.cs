@@ -1,0 +1,116 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Text.Json;
+using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.GeoServices.FeatureServer.Services;
+using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
+
+namespace Honua.Protocols.GeoServices.UnitTests.Source.FeatureServer.Services;
+
+[Protocol(TestProtocols.FeatureServer)]
+[Operation(Operations.Query)]
+public sealed class FeatureServerRawPointEncodingTests
+{
+    private static readonly MetadataV2Object Points = new()
+    {
+        Metadata = new MetadataV2ObjectMetadata { Id = "res-points", Name = "points" },
+        Spatial = new MetadataV2ObjectSpatial
+        {
+            GeometryType = MetadataV2GeometryType.Point,
+            SpatialReference = MetadataV2SpatialReference.Wgs84
+        },
+        SchemaFields =
+        [
+            new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false },
+            new MetadataV2Field { Name = "n", Type = MetadataV2FieldType.Double },
+            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String }
+        ]
+    };
+
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_FlatRows_AvoidsPerRowDocumentAllocations()
+    {
+        const string json = """{"n":-17.59,"label":"sample"}""";
+        var features = Page(json);
+        var control = Page(new string(' ', json.Length));
+        _ = Encode(features);
+        _ = Encode(control);
+
+        var withoutAttributes = AllocatedBytes(control);
+        var withAttributes = AllocatedBytes(features);
+
+        // Equal input lengths reserve the same payload buffer. Allow one page of scratch space.
+        (withAttributes - withoutAttributes).Should().BeLessThan(16 * 1024);
+    }
+
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_RepeatedEscapedAndDuplicateKeys_PreservesExactJson()
+    {
+        const string json = """
+            {"label":"a<&é","LABEL":"\u003C\"","n":-0.000E+17,"N":1234567890123456789012,
+             "extra":[{"n":3}],"l\u0061bel":null,"__hidden":true,"objectID":7,"n":false,"n":true}
+            """;
+        const string expected = """
+            {"label":"a\u003C\u0026\u00E9","LABEL":"\u003C\u0022","n":-0.000E+17,"N":1234567890123456789012,"label":null,"n":0,"n":1,"objectid":37}
+            """;
+        using var payload = JsonDocument.Parse(Encode(Page(json)));
+        payload.RootElement.GetProperty("features")[999].GetProperty("attributes").GetRawText().Should().Be(expected);
+    }
+
+    [UnitTheory]
+    [InlineData("""{"n":1} true""")]
+    [InlineData("""[{"n":3}""")]
+    [InlineData("""{"extra":[1,{"n":2]}""")]
+    [InlineData("""{"n":3""")]
+    public void CreateRawGeoServicesPointPayload_InvalidRow_RejectsEntirePayload(string json)
+    {
+        var encode = () => Encode(Page(json));
+        encode.Should().Throw<JsonException>();
+    }
+
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_VariedRows_PreservesPublicIdsAndFallsBackForNonScalars()
+    {
+        var longLabel = new string('a', 1024);
+        var page = PagedQueryResult<RawGeoServicesFeature>.Create(
+        [
+            RawGeoServicesFeature.Create(1, " 9.87e+06 ", "[]", 1.5, 2.5),
+            RawGeoServicesFeature.Create(2, "\"a\\u003c&\"", $$"""{"label":"{{longLabel}}"}""", 1.5, 2.5),
+            RawGeoServicesFeature.Create(3, """{"id":4}""", """{"n":5}""", 1.5, 2.5)
+        ]);
+
+        using var payload = JsonDocument.Parse(Encode(page));
+        var rows = payload.RootElement.GetProperty("features");
+        rows[0].GetProperty("attributes").GetRawText().Should().Be("""{"objectid":9.87e+06}""");
+        rows[1].GetProperty("attributes").GetProperty("label").GetString().Should().Be(longLabel);
+        rows[1].GetProperty("attributes").GetProperty("objectid").GetRawText().Should().Be("\"a\\u003C\\u0026\"");
+        rows[2].GetProperty("attributes").GetRawText().Should().Be("""{"n":5,"objectid":3}""");
+    }
+
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_InvalidPublicId_RejectsEntirePayload()
+    {
+        var page = PagedQueryResult<RawGeoServicesFeature>.Create(
+            [RawGeoServicesFeature.Create(1, "17 []", "{}", 1.5, 2.5)]);
+        var encode = () => Encode(page);
+        encode.Should().Throw<JsonException>();
+    }
+
+    private static long AllocatedBytes(PagedQueryResult<RawGeoServicesFeature> page)
+    {
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        _ = Encode(page);
+        return GC.GetAllocatedBytesForCurrentThread() - start;
+    }
+
+    private static PagedQueryResult<RawGeoServicesFeature> Page(string json)
+        => PagedQueryResult<RawGeoServicesFeature>.Create(
+            [.. Enumerable.Repeat(RawGeoServicesFeature.Create(37, json, 1.5, 2.5), 1000)]);
+
+    private static ReadOnlyMemory<byte> Encode(PagedQueryResult<RawGeoServicesFeature> page)
+        => FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, returnGeometry: true, outputSrid: 4326);
+}
