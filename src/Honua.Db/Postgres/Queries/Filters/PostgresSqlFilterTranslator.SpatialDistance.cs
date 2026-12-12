@@ -54,7 +54,7 @@ internal partial class PostgresSqlFilterTranslator
             : $"ST_Transform({baseLiteralGeom}, {wgs84Srid})::geography";
         var storageFilterGeom = operands.Geometry.Srid == context.Wkid
             ? baseLiteralGeom
-            : DatumTransformSql.BuildFilterTransformExpression(baseLiteralGeom, context.Wkid, selection: null, fromSrid: operands.Geometry.Srid);
+            : DatumTransformSql.BuildTransformExpression(baseLiteralGeom, context.Wkid, selection: null, fromSrid: operands.Geometry.Srid);
 
         // Pair the exact geodesic ST_DWithin with a storage-CRS && envelope pre-filter
         // (matching FeatureQueryBuilder.Spatial) so the GiST index prunes candidates first.

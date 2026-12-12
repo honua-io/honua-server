@@ -154,9 +154,11 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         {
             geometryExpression = DatumTransformSql.BuildFilterTransformExpression(
                 geometryExpression,
-                query.SpatialReferenceSrid.Value,
-                query.SpatialFilterDatumTransformation,
-                filter.Srid.Value);
+                new DatumTransformSql.FilterTransform(
+                    filter.Srid.Value, query.SpatialReferenceSrid.Value, query.SpatialFilterDatumTransformation)
+                {
+                    Relationship = filter.SpatialRelationship,
+                });
         }
 
         return geometryExpression;

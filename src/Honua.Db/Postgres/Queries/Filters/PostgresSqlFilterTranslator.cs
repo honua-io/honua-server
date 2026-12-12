@@ -359,9 +359,7 @@ internal partial class PostgresSqlFilterTranslator : SqlFilterExpressionVisitorB
                         // the Web Mercator polar band and clips to a projected CRS area of use.
                         geometryExpression = DatumTransformSql.BuildFilterTransformExpression(
                             geometryExpression,
-                            context.Wkid,
-                            selection: null,
-                            fromSrid: geometry.Srid);
+                            new DatumTransformSql.FilterTransform(geometry.Srid, context.Wkid, Selection: null));
                     }
 
                     return geometryExpression;

@@ -70,23 +70,29 @@ internal static class DatumTransformSql
     internal const double FilterDensifyDegrees = 0.5;
     internal const double PolarLatitudeLimit = 89.5;
 
-    public static string BuildFilterTransformExpression(
-        string operand,
-        int toSrid,
-        DatumTransformationSelection? selection,
-        int fromSrid)
+    internal sealed record FilterTransform(int FromSrid, int ToSrid, DatumTransformationSelection? Selection)
     {
-        var bounded = NeedsAreaOfUseClip(fromSrid, toSrid)
-            ? ClipToAreaOfUse(operand, fromSrid, toSrid)
-            : operand;
-        return BuildTransformExpression(bounded, toSrid, selection, fromSrid);
+        public SpatialRelationship? Relationship { get; init; }
     }
 
-    private static bool NeedsAreaOfUseClip(int fromSrid, int toSrid)
-        => fromSrid != toSrid
-           && toSrid > 0
-           && !GeographicSridClassifier.IsGeographicSrid(toSrid)
-           && !SpatialReferenceExtensions.IsWebMercatorSrid(toSrid);
+    public static string BuildFilterTransformExpression(string operand, FilterTransform transform)
+    {
+        var bounded = NeedsAreaOfUseClip(transform)
+            ? ClipToAreaOfUse(operand, transform.FromSrid, transform.ToSrid)
+            : operand;
+        return BuildTransformExpression(bounded, transform.ToSrid, transform.Selection, transform.FromSrid);
+    }
+
+    // Distance and nearest-neighbour filters measure from the whole geometry, so a clip would move or
+    // empty their anchor; they keep the plain transform.
+    private static bool NeedsAreaOfUseClip(FilterTransform transform)
+        => transform.FromSrid != transform.ToSrid
+           && transform.ToSrid > 0
+           && !GeographicSridClassifier.IsGeographicSrid(transform.ToSrid)
+           && !SpatialReferenceExtensions.IsWebMercatorSrid(transform.ToSrid)
+           && transform.Relationship is not (SpatialRelationship.WithinDistance
+               or SpatialRelationship.BeyondDistance
+               or SpatialRelationship.NearestNeighbor);
 
     private static string ClipToAreaOfUse(string operand, int fromSrid, int toSrid)
     {
@@ -108,22 +114,29 @@ internal static class DatumTransformSql
             + $"FROM (SELECT {operand} AS g) f LEFT JOIN LATERAL ({AreaOfUseBoxSql(toSrid)}) a ON true)";
     }
 
-    // PostGIS 3.4 and later read the area of use from the PROJ database. The box widens by the margin,
-    // stays inside the poles unless the area of use itself reaches one, and spans every longitude when
-    // the area of use crosses the antimeridian.
+    // PostGIS 3.4 and later read the area of use from the PROJ database through postgis_srs. Older
+    // PostGIS lacks the function, and a direct call would fail the whole statement while it is parsed, so
+    // the lookup runs as a dynamic query only when the function exists; otherwise the box is null and the
+    // plain transform applies. The box widens by the margin, stays inside the poles unless the area of
+    // use itself reaches one, and spans every longitude when the area of use crosses the antimeridian.
     private static string AreaOfUseBoxSql(int srid)
     {
         var margin = AreaOfUseMarginDegrees.ToString(CultureInfo.InvariantCulture);
         var polar = PolarLatitudeLimit.ToString(CultureInfo.InvariantCulture);
+        var lookup = "SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
+            + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
+            + $"WHERE r.srid = {srid.ToString(CultureInfo.InvariantCulture)} AND r.auth_name IS NOT NULL "
+            + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1";
         return "SELECT ST_MakeEnvelope("
             + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN -180 ELSE GREATEST(u.w - {margin}, -180) END, "
             + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
             + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN 180 ELSE LEAST(u.e + {margin}, 180) END, "
             + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
-            + "FROM (SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
-            + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
-            + $"WHERE r.srid = {srid.ToString(CultureInfo.InvariantCulture)} AND r.auth_name IS NOT NULL "
-            + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1) u";
+            + "FROM (SELECT " + string.Join(", ", new[] { "w", "s", "e", "n" }.Select(static ordinate =>
+                $"(xpath('/table/row/{ordinate}/text()', x.doc))[1]::text::float8 AS {ordinate}"))
+            + $" FROM (SELECT query_to_xml('{lookup}', false, false, '') AS doc "
+            + "WHERE to_regproc('postgis_srs') IS NOT NULL) x) u "
+            + "WHERE u.w IS NOT NULL";
     }
 
     // Tile and feature statements rebuild the same transform for every request. Without a catalog

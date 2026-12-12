@@ -1167,7 +1167,7 @@ internal sealed partial class Wfs20Handler
             var rows = result.Items
                 .Select(feature => BuildCsvRow(new WfsCsvShape(descriptor, attributeFields, includeGeometry), feature))
                 .ToList();
-            var csv = WriteCsv([.. attributeFields.Select(static field => field.Name)], includeGeometry, rows);
+            var csv = WriteCsv(new WfsCsvColumns([.. attributeFields.Select(static field => field.Name)], includeGeometry), rows);
 
             return new PagedGetFeatureResult(
                 Results.Content(csv, MediaTypes.Csv, Encoding.UTF8),
@@ -1254,7 +1254,7 @@ internal sealed partial class Wfs20Handler
             rows.AddRange(result.Items.Select(feature => BuildCsvRow(shape, feature)));
         }
 
-        var csv = WriteCsv(attributeHeaders, geometryRequested, rows);
+        var csv = WriteCsv(new WfsCsvColumns(attributeHeaders, geometryRequested), rows);
         return (Results.Content(csv, MediaTypes.Csv, Encoding.UTF8), rows.Count);
     }
 
@@ -1284,8 +1284,11 @@ internal sealed partial class Wfs20Handler
 
     // The type name, feature id and geometry columns take the first free name, so an attribute named
     // id or geometry keeps its own column and every header stays unique.
-    private static string WriteCsv(IReadOnlyList<string> attributeHeaders, bool includeGeometry, IEnumerable<WfsCsvRow> rows)
+    private sealed record WfsCsvColumns(IReadOnlyList<string> AttributeHeaders, bool IncludeGeometry);
+
+    private static string WriteCsv(WfsCsvColumns columns, IEnumerable<WfsCsvRow> rows)
     {
+        var (attributeHeaders, includeGeometry) = columns;
         var usedNames = new HashSet<string>(attributeHeaders, StringComparer.OrdinalIgnoreCase);
         var headers = new List<string>
         {

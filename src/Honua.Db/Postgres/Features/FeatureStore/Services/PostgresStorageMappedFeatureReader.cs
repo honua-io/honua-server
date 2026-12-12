@@ -1475,26 +1475,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 envelope = $"ST_Envelope({envelope})";
             }
 
-            return TransformFilterGeometryIfNeeded(envelope, srid, query.SpatialFilterDatumTransformation);
+            return TransformFilterGeometryIfNeeded(envelope, new DatumTransformSql.FilterTransform(srid, _storageSrid, query.SpatialFilterDatumTransformation)
+            {
+                Relationship = filter.SpatialRelationship,
+            });
         }
 
         var geometryParameter = sql.AddParameter(filter.Geometry);
         var sourceSrid = filter.Srid ?? _advertisedSrid;
         var rawGeometry = $"ST_GeomFromEWKB({geometryParameter})";
         var geometry = $"ST_SetSRID({rawGeometry}, COALESCE(NULLIF(ST_SRID({rawGeometry}), 0), {sourceSrid}))";
-        return TransformFilterGeometryIfNeeded(geometry, sourceSrid, query.SpatialFilterDatumTransformation);
+        return TransformFilterGeometryIfNeeded(geometry, new DatumTransformSql.FilterTransform(sourceSrid, _storageSrid, query.SpatialFilterDatumTransformation)
+        {
+            Relationship = filter.SpatialRelationship,
+        });
     }
 
-    private string TransformFilterGeometryIfNeeded(
-        string geometryExpression,
-        int sourceSrid,
-        DatumTransformationSelection? selection)
-    {
-        var targetSrid = _storageSrid;
-        return sourceSrid == targetSrid
+    private static string TransformFilterGeometryIfNeeded(string geometryExpression, DatumTransformSql.FilterTransform transform)
+        => transform.FromSrid == transform.ToSrid
             ? geometryExpression
-            : DatumTransformSql.BuildFilterTransformExpression(geometryExpression, targetSrid, selection, sourceSrid);
-    }
+            : DatumTransformSql.BuildFilterTransformExpression(geometryExpression, transform);
 
     private string BuildDistancePredicate(
         string geometryColumn,

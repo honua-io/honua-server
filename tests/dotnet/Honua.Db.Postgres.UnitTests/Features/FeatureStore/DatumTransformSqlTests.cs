@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
@@ -41,7 +42,7 @@ public sealed class DatumTransformSqlTests
     [InlineData(3857, 4326)]
     [InlineData(2264, 2264)]
     public void BuildFilterTransformExpression_GeographicMercatorOrSameTarget_IsThePlainTransform(int toSrid, int fromSrid)
-        => DatumTransformSql.BuildFilterTransformExpression("g", toSrid, selection: null, fromSrid)
+        => DatumTransformSql.BuildFilterTransformExpression("g", new DatumTransformSql.FilterTransform(fromSrid, toSrid, Selection: null))
             .Should().Be(DatumTransformSql.BuildTransformExpression("g", toSrid, selection: null, fromSrid));
 
     [UnitTheory]
@@ -50,13 +51,31 @@ public sealed class DatumTransformSqlTests
     [InlineData(3857, 2264)]
     public void BuildFilterTransformExpression_ProjectedTarget_ClipsToTheAreaOfUseAndDensifies(int fromSrid, int toSrid)
     {
-        var sql = DatumTransformSql.BuildFilterTransformExpression("g", toSrid, selection: null, fromSrid);
+        var sql = DatumTransformSql.BuildFilterTransformExpression("g", new DatumTransformSql.FilterTransform(fromSrid, toSrid, Selection: null));
 
         sql.Should().StartWith("ST_Transform((SELECT CASE WHEN a.box IS NULL THEN f.g ELSE ");
         sql.Should().EndWith($", {toSrid})");
         sql.Should().Contain("ST_ClipByBox2D(").And.Contain("ST_Segmentize(").And.Contain("postgis_srs(");
         sql.Should().Contain($"WHERE r.srid = {toSrid} ");
     }
+
+    [UnitTest]
+    public void BuildFilterTransformExpression_AreaOfUseLookup_RunsOnlyWhenPostgisHasTheFunction()
+    {
+        var sql = DatumTransformSql.BuildFilterTransformExpression("g", new DatumTransformSql.FilterTransform(4326, 2264, Selection: null));
+
+        sql.Should().Contain("WHERE to_regproc('postgis_srs') IS NOT NULL");
+        sql.Should().Contain("query_to_xml('SELECT ");
+    }
+
+    [UnitTheory]
+    [InlineData(SpatialRelationship.WithinDistance)]
+    [InlineData(SpatialRelationship.BeyondDistance)]
+    [InlineData(SpatialRelationship.NearestNeighbor)]
+    public void BuildFilterTransformExpression_DistanceOrNearestFilter_KeepsTheWholeGeometry(SpatialRelationship relationship)
+        => DatumTransformSql.BuildFilterTransformExpression(
+                "g", new DatumTransformSql.FilterTransform(4326, 2264, Selection: null) { Relationship = relationship })
+            .Should().Be(DatumTransformSql.BuildTransformExpression("g", 2264, selection: null, 4326));
 
     [UnitTest]
     public void BuildTransformExpression_NoSelection_EmitsTwoArgumentForm()
