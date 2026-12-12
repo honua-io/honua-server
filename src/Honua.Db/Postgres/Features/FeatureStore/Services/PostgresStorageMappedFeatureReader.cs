@@ -898,6 +898,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private void AppendFilter(SqlBuilder sql, FeatureQuery query, string prefix = "WHERE")
+        => AppendConditions(sql, BuildFilterConditions(sql, query), prefix);
+
+    private List<string> BuildFilterConditions(SqlBuilder sql, FeatureQuery query)
     {
         var conditions = new List<string>();
         if (sql.SmallintComparison is { } smallint)
@@ -914,7 +917,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         // Constrain shared-table reads to the bound layer's rows. The discriminator
         // (e.g. 'layer_id' on the shared 'features' table) is applied to every read path
-        // because they all funnel through AppendFilter, preventing cross-layer leakage.
+        // because they all build the same filter conditions, preventing cross-layer leakage.
         if (_layerDiscriminatorColumn is not null && _layerDiscriminatorValue is int discriminator)
         {
             conditions.Add($"{_layerDiscriminatorColumn} = {sql.AddParameter(discriminator)}");
@@ -951,6 +954,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             conditions.Add(BuildTemporalFilter(query.TemporalFilter.Value, sql));
         }
 
+        return conditions;
+    }
+
+    private static void AppendConditions(SqlBuilder sql, List<string> conditions, string prefix)
+    {
         if (conditions.Count == 0)
         {
             return;

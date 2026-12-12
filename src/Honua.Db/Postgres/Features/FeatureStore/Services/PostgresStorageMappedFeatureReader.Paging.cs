@@ -3,11 +3,16 @@
 
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
+    // Only pay for the catalog check and a second index descent on deep, bounded pages.
+    private const int MinKeySeekOffset = 10_000;
+    private const int MaxKeySeekPageSize = 1_000;
+
     private void AppendPagedFeatureSource(SqlBuilder sql, FeatureQuery query, bool probeLimit)
     {
         // Encode geometry and construct attribute JSON only for the page, not for
@@ -52,9 +57,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         // parsing is needed, including for KNN and datum transformation literals.
         var innerOrder = new List<string>();
         var outerOrder = new List<string>();
+        var ordersByKey = true;
         var aliasIndex = 0;
         foreach (var (expression, suffix) in BuildOrderExpressions(sql, query))
         {
+            ordersByKey &= expression == _primaryKeyColumn && suffix is "" or " ASC";
             string alias;
             do
             {
@@ -72,13 +79,64 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return;
         }
 
-        sql.Append(CultureInfo.InvariantCulture,
-            $" FROM (SELECT {string.Join(", ", columns)} FROM {BuildFeatureSource(query, sql)}");
         // All user, layer, branch and security filters must precede pagination.
-        AppendFilter(sql, query);
+        var source = BuildFeatureSource(query, sql);
+        var conditions = BuildFilterConditions(sql, query);
+        if (query.Offset is >= MinKeySeekOffset && query.Limit is > 0 and <= MaxKeySeekPageSize &&
+            ordersByKey && innerOrder.Count == 1 && conditions is [] or ["TRUE"] &&
+            _mapping.IsSourceBacked && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
+            query.VersionContext is not { IsDefault: false } &&
+            TryResolveFieldType(_primaryIdFieldName) is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            var limit = query.Limit.Value + (probeLimit ? 1 : 0);
+            AppendKeySeekPage(sql, query.Offset.Value, limit, new PagedSourceColumns(columns, outerOrder));
+            return;
+        }
+
+        sql.Append(CultureInfo.InvariantCulture, $" FROM (SELECT {string.Join(", ", columns)} FROM {source}");
+        AppendConditions(sql, conditions, "WHERE");
         sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", innerOrder)}");
         AppendPagination(sql, query, probeLimit);
         sql.Append(CultureInfo.InvariantCulture,
             $") AS page_source ORDER BY {string.Join(", ", outerOrder)}");
+    }
+
+    private void AppendKeySeekPage(SqlBuilder sql, int offset, int limit, PagedSourceColumns page)
+    {
+        var skip = sql.AddParameter(offset);
+        var take = sql.AddParameter(limit);
+        var table = sql.AddParameter(_qualifiedTableName);
+        var keyName = sql.AddParameter(_mapping.PrimaryKeyColumn);
+        var key = _primaryKeyColumn;
+        var projection = string.Join(", ", page.Columns);
+
+        // Skip over index entries alone, then fetch just this page by range. Check the live
+        // primary key in the same statement: a stale uniqueness check can repeat rows when
+        // the page starts inside a run of equal keys. No CTE row means ordinary OFFSET;
+        // a row with a null start key means an eligible page past the end of the table.
+        sql.Append(CultureInfo.InvariantCulture, $"""
+             FROM (
+                WITH key_seek AS MATERIALIZED (
+                    SELECT (SELECT {key} FROM {_qualifiedTableName} ORDER BY {key} LIMIT 1 OFFSET {skip}) AS start_key
+                    WHERE EXISTS (
+                        SELECT FROM pg_catalog.pg_index i
+                        JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+                        JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+                        WHERE i.indrelid = pg_catalog.to_regclass({table})
+                          AND i.indisprimary AND i.indisvalid AND i.indisready AND i.indimmediate
+                          AND i.indnkeyatts = 1 AND a.attname = {keyName}
+                          AND a.atttypid IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype)
+                          AND r.relkind = 'r' AND NOT r.relhassubclass AND NOT r.relrowsecurity
+                    )
+                )
+                (SELECT {projection} FROM {_qualifiedTableName}
+                 WHERE EXISTS (SELECT FROM key_seek) AND {key} OPERATOR(pg_catalog.>=) (SELECT start_key FROM key_seek)
+                 ORDER BY {key} LIMIT {take})
+                UNION ALL
+                (SELECT {projection} FROM {_qualifiedTableName}
+                 WHERE NOT EXISTS (SELECT FROM key_seek)
+                 ORDER BY {key} LIMIT {take} OFFSET {skip})
+            ) AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}
+            """);
     }
 }

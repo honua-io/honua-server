@@ -119,18 +119,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
 
     private string BuildRawPointAttributesExpression(FeatureQuery query, SqlBuilder sql)
     {
-        if (!query.PreferRecordPointAttributes || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
+        if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
         {
             return BuildAttributesJsonbExpression(query, sql);
         }
 
         var fields = ResolveAttributeFields(query);
+        if (fields.Length == 0)
+        {
+            return "'{}'::jsonb";
+        }
+
+        // For wide rows, converting one record avoids repeatedly merging chunks of jsonb.
         // A record cannot preserve an overlong alias or more than 1600 attributes.
         // The key/value builder can also handle duplicate field names without ambiguity.
-        if (fields.Length is 0 or > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
+        if ((!query.PreferRecordPointAttributes && fields.Length <= MaxJsonbBuildObjectPairs) ||
+            fields.Length > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
             fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
         {
-            return BuildAttributesJsonbExpression(query, sql);
+            return BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter);
         }
 
         var columns = string.Join(", ", fields.Select(field =>
