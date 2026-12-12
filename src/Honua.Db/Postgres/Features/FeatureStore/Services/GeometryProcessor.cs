@@ -152,11 +152,13 @@ internal sealed class GeometryProcessor : IGeometryProcessor
         if (filter.Srid.HasValue && query.SpatialReferenceSrid.HasValue &&
             filter.Srid.Value != query.SpatialReferenceSrid.Value)
         {
-            geometryExpression = DatumTransformSql.BuildTransformExpression(
+            geometryExpression = DatumTransformSql.BuildFilterTransformExpression(
                 geometryExpression,
-                query.SpatialReferenceSrid.Value,
-                query.SpatialFilterDatumTransformation,
-                filter.Srid);
+                new DatumTransformSql.FilterTransform(
+                    filter.Srid.Value, query.SpatialReferenceSrid.Value, query.SpatialFilterDatumTransformation)
+                {
+                    Relationship = filter.SpatialRelationship,
+                });
         }
 
         return geometryExpression;
