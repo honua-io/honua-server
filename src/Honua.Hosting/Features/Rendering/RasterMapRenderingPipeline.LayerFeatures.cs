@@ -100,7 +100,9 @@ internal static partial class RasterMapRenderingPipeline
     {
         // Point generalization is local to a draw batch, so keep the same page boundaries.
         var pageSize = Math.Max(1, source.Query.Limit ?? MaxFeaturesPerLayer);
-        var points = stream.StreamFeaturesAsync(source.LayerId, source.Query with { Limit = null }, cancellationToken);
+        // An explicit offset keeps the paged reader's primary-key tie-breaker for equal sort values.
+        var query = source.Query with { Limit = null, Offset = source.Query.Offset ?? 0 };
+        var points = stream.StreamFeaturesAsync(source.LayerId, query, cancellationToken);
         await foreach (var page in points.Chunk(pageSize).WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             yield return ApplyRasterFieldMasks(source.Query, ImmutableCollectionsMarshal.AsImmutableArray(page));

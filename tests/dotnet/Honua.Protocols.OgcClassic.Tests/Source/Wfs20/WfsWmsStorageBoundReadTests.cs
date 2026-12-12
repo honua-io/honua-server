@@ -95,7 +95,9 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
         var reads = _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal) &&
             sql.Contains("ST_AsBinary", StringComparison.OrdinalIgnoreCase));
-        reads.Should().ContainSingle().Which.Should().ContainEquivalentOf("ORDER BY");
+        reads.Should().ContainSingle().Which.Should().ContainEquivalentOf("ORDER BY")
+            .And.ContainEquivalentOf("OFFSET", "an explicit zero offset retains the primary-key tie-breaker")
+            .And.NotContainEquivalentOf("LIMIT");
     }
 
     [IntegrationTest]
