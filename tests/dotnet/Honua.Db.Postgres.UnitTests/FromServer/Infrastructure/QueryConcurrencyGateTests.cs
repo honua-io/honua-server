@@ -586,6 +586,94 @@ public sealed class QueryConcurrencyGateTests
         gate.GetPressure().WindowedAcquisitionTimeouts.Should().Be(0);
     }
 
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(0)]
+    [InlineData(9)]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Release_MixedIntervalUnderLoad_UsesEveryLeaseRegardlessOfCompletionOrder(int slowIndex)
+    {
+        var clock = new ManualTimeProvider();
+        using var gate = CreateIntervalGate(clock);
+        for (var i = 0; i < 4; i++)
+        {
+            (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        }
+
+        // The same ten completions average 14 ms, just below the fast threshold of 15 ms.
+        for (var i = 0; i < 10; i++)
+        {
+            gate.CurrentLimit.Should().Be(4);
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+            gate.Release(TimeSpan.FromMilliseconds(i == slowIndex ? 95 : 5));
+            (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        }
+
+        gate.CurrentLimit.Should().Be(6);
+        gate.Release(4);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Release_OnTargetWithWaitingWork_ProbesOneSlotThenBacksOffOnSlowInterval()
+    {
+        var clock = new ManualTimeProvider();
+        using var gate = CreateIntervalGate(clock);
+        for (var i = 0; i < 4; i++)
+        {
+            (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        }
+
+        var queued = Enumerable.Range(0, 7).Select(_ => gate.WaitAsync(CancellationToken.None)).ToArray();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.Release(TimeSpan.FromMilliseconds(18));
+        gate.CurrentLimit.Should().Be(5);
+        gate.GetSnapshot().InFlight.Should().Be(5);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.Release(TimeSpan.FromMilliseconds(70));
+        gate.CurrentLimit.Should().Be(4);
+        gate.Release(4);
+        gate.Release();
+        (await Task.WhenAll(queued)).Should().OnlyContain(admitted => admitted);
+        gate.Release(4);
+    }
+
+    [UnitTest]
+    [Operation(Operations.TestInfrastructure)]
+    public async Task Release_OnTargetWithOnlyCanceledWaiter_DoesNotProbe()
+    {
+        var clock = new ManualTimeProvider();
+        using var gate = CreateIntervalGate(clock);
+        for (var i = 0; i < 4; i++)
+        {
+            (await gate.WaitAsync(CancellationToken.None)).Should().BeTrue();
+        }
+
+        using var cancel = new CancellationTokenSource();
+        var queued = gate.WaitAsync(cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        gate.Release(TimeSpan.FromMilliseconds(18));
+        gate.CurrentLimit.Should().Be(4);
+        gate.GetSnapshot().QueuedWaiters.Should().Be(0);
+        gate.Release(3);
+    }
+
+    private static QueryConcurrencyGate CreateIntervalGate(ManualTimeProvider clock) =>
+        new(new ConnectionLimits
+        {
+            MaxConcurrentQueries = 10,
+            MaxConnectionPoolSize = 6,
+            ConnectionAcquisitionTimeoutSeconds = 5,
+            AdaptiveConcurrencyEnabled = true,
+            AdaptiveConcurrencyMinQueries = 2,
+            AdaptiveConcurrencyInitialQueries = 4,
+            AdaptiveConcurrencyTargetDurationMs = 20,
+            AdaptiveConcurrencyUpdateIntervalMs = 1000
+        }, clock);
+
     private sealed class ManualTimeProvider : TimeProvider
     {
         private long _timestamp;

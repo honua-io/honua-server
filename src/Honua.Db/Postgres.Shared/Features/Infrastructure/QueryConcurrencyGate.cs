@@ -40,6 +40,8 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     private int _inFlight;
     private long _lastAdjustmentTimestamp;
     private double _durationEwmaMs;
+    private double _intervalLeaseMs;
+    private long _intervalCompletions;
     private double _queueWaitEwmaMs;
     private bool _hasQueueWaitSample;
     private long _adjustmentCount;
@@ -319,9 +321,22 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             : (_durationEwmaMs * 0.8) + (durationMs * 0.2);
 
         var now = _timeProvider.GetTimestamp();
-        if (_updateIntervalTicks > 0 && now - _lastAdjustmentTimestamp < _updateIntervalTicks)
+        // Keep reporting the EWMA and use it for per-release tuning. For timed
+        // updates give every completion equal weight, including long queries
+        // finishing near the beginning of the interval.
+        var observedMs = _durationEwmaMs;
+        if (_updateIntervalTicks > 0)
         {
-            return;
+            _intervalLeaseMs += durationMs;
+            _intervalCompletions++;
+            if (now - _lastAdjustmentTimestamp < _updateIntervalTicks)
+            {
+                return;
+            }
+
+            observedMs = _intervalLeaseMs / _intervalCompletions;
+            _intervalLeaseMs = 0;
+            _intervalCompletions = 0;
         }
 
         _lastAdjustmentTimestamp = now;
@@ -331,8 +346,8 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         var severeHighWatermark = _targetDurationMs * 3.0;
         var queuedWaiters = _waiters.Count;
         var queuePressureDominates = queuedWaiters >= _targetLimit || _queueWaitEwmaMs > queuePressureWatermark;
-        var databaseLeaseIsSevere = _durationEwmaMs > severeHighWatermark;
-        if (_durationEwmaMs > highWatermark &&
+        var databaseLeaseIsSevere = observedMs > severeHighWatermark;
+        if (observedMs > highWatermark &&
             _targetLimit > _minLimit &&
             (!queuePressureDominates || databaseLeaseIsSevere))
         {
@@ -340,10 +355,21 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
             return;
         }
 
-        var lowWatermark = _targetDurationMs * 0.75;
-        if (wasSaturated && _durationEwmaMs < lowWatermark && _targetLimit < _maxLimit)
+        if (!wasSaturated || _targetLimit >= _maxLimit)
+        {
+            return;
+        }
+
+        if (observedMs < _targetDurationMs * 0.75)
         {
             SetTargetLimitLocked(_targetLimit + Math.Max(1, (int)Math.Sqrt(_targetLimit)));
+        }
+        else if (_updateIntervalTicks > 0 && observedMs <= _targetDurationMs &&
+                 _waiters.TryPeek(out var head) && !head.Completion.Task.IsCompleted &&
+                 (now - head.EnqueuedAtTimestamp) * 1000d / _timestampFrequency >= queuePressureWatermark)
+        {
+            // Probe one more slot only while a live caller is still waiting.
+            SetTargetLimitLocked(_targetLimit + 1);
         }
     }
 
