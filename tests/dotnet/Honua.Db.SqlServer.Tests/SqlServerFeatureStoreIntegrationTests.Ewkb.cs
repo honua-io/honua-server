@@ -109,7 +109,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
     public async Task ApplyEditsAsync_WebMercatorAlias_WritesStorageSrid()
     {
-        var writer = FilteredWriter(srids: new(3857, 102100));
+        var writer = FilteredWriter(edit: new(Srids: new(3857, 102100)));
         var edit = Row(4, "Alpha") with { Geometry = PointEwkb(102100, includeZm: false) };
         var result = await writer.ApplyEditsAsync(LayerId, FeatureEditBatch.Create(creates: [edit]));
         Assert.True(result.IsSuccess);

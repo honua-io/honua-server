@@ -70,7 +70,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
     public async Task ApplyEditsAsync_DifferentAdvertisedSrid_DoesNotRelabelGeometry()
     {
-        var writer = FilteredWriter(srids: new(3857));
+        var writer = FilteredWriter(edit: new(Srids: new(3857)));
         var point = new WKBWriter().Write(new WKTReader().Read("POINT (10 20)"));
         var edit = Row(4, "Alpha") with { Geometry = point };
         var batch = FeatureEditBatch.Create(creates: [edit, Row(5, "Charlie")]);

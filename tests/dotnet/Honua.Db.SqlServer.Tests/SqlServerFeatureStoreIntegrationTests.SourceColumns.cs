@@ -34,7 +34,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
             ObjectId = 1,
             ExpectedStateToken = FeatureStateToken.FromReadSnapshot(original.Value)
         };
-        var edited = await FilteredWriter("name IN ('Zebra','Zulu')", "Actual Name").ApplyEditsAsync(
+        var edited = await FilteredWriter("name IN ('Zebra','Zulu')", new(NameColumn: "Actual Name")).ApplyEditsAsync(
             LayerId, FeatureEditBatch.Create(updates: [Row(1, "Zulu")], preconditions: [condition]));
         Assert.True(edited.IsSuccess);
         Assert.Equal("Zulu", (await reader.GetAsync(LayerId, 1))!.Value.Attributes["name"]);

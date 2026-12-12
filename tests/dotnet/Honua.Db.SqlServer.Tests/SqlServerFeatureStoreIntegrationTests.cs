@@ -307,21 +307,27 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
 
     private sealed record LayerSrids(int Storage, int? Advertised = null);
 
-    private IFeatureWriter FilteredWriter(
-        string expression = "name IN ('Alpha','Charlie')", string? nameColumn = null, LayerSrids? srids = null)
+    private sealed record EditOptions(string? NameColumn = null, LayerSrids? Srids = null, string? SessionSql = null);
+
+    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')", EditOptions? edit = null)
     {
         var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
         var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
         var resolver = Substitute.For<ISecureConnectionResolver>();
         resolver.ResolvePrivateSqlServerSecretAsync(connection, Arg.Any<CancellationToken>()).Returns(_connectionString!);
-        var access = new SqlServerFeatureDataAccess(new SqlServerConnectionFactory(options, resolver), options,
+        ISqlServerConnectionFactory factory = new SqlServerConnectionFactory(options, resolver);
+        if (edit?.SessionSql is { } sql)
+        {
+            factory = new EditSessionFactory(factory, sql);
+        }
+        var access = new SqlServerFeatureDataAccess(factory, options,
             NullLogger<SqlServerFeatureDataAccess>.Instance)
         {
             HasPrivateSecretsEndpoint = () => true
         };
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
-        var binding = CreateBinding(provider, nameColumn, srids);
+        var binding = CreateBinding(provider, edit?.NameColumn, edit?.Srids);
         var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } };
         return Assert.IsAssignableFrom<IFeatureWriter>(provider.CreateWriterForBinding(binding with { Connection = connection, Resource = resource }));
     }
