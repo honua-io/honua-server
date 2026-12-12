@@ -362,3 +362,21 @@ test('the owner map names real workflow files for honua-server and lanes for eve
     }
   }
 });
+
+test('orchestrated CITE certification runs are swept whoever dispatched them; other manual runs are not', async () => {
+  const rule = realConfig.dispatchWorkflows['honua-server']['cite-certification.yml'];
+  const citeConfig = { ...config, dispatchWorkflows: { app: { 'cite-certification.yml': rule } } };
+  const nightly = { event: 'workflow_dispatch', actor: { login: 'founder' },
+    head_branch: 'nightly-candidate/3beff0adb3a753057091ae524a0095ad01303d4d',
+    display_title: 'CITE Certification [nightly-certification-48504262732-1]' };
+  const github = fakeGithub({
+    dispatchRuns: [withRun(run(1, 'cite-certification.yml', 'failure'), nightly),
+      withRun(run(2, 'cite-certification.yml', 'failure'), { ...nightly, display_title: 'CITE Certification [manual]' }),
+      withRun(run(3, 'cite-certification.yml', 'failure'), { ...nightly, head_branch: 'feature' })],
+    jobs: { 1: [job('Build CITE Evidence Bundle', 'failure', 1)] },
+  });
+  const report = await sweep({ github, core, config: citeConfig, owner: 'honua-io', now: NOW });
+  assert.deepEqual(report.opened, ['app#100']);
+  assert.equal(github.issues[0].title, 'Scheduled run failing: cite-certification / Build CITE Evidence Bundle');
+  assert.match(github.issues[0].body, /runs\/1 /);
+});

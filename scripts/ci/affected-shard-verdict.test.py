@@ -604,11 +604,31 @@ class AffectedShardVerdictTests(unittest.TestCase):
                        "FAST_SERVER_RESULT": "success",
                        "FORMAT_RESULT": "success", "CI_ROUTER_RESULT": "success",
                        "SERVER_PRODUCER_RESULT": "success", "AFFECTED_SHARDS_RESULT": result,
-                       "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped"}
+                       "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped",
+                       "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped"}
                 run = subprocess.run(["bash", "-c", command], env=env, capture_output=True)
                 self.assertEqual(run.returncode == 0, result == "success")
         env.update(GITHUB_EVENT_NAME="workflow_dispatch", AFFECTED_SHARDS_RESULT="skipped")
         self.assertEqual(subprocess.run(["bash", "-c", command], env=env).returncode, 0)
+
+    def test_required_gate_holds_path_gated_lanes_to_success_or_skipped(self) -> None:
+        import yaml
+
+        workflow = yaml.safe_load((ROOT / ".github/workflows/pr-gate.yml").read_text())
+        required = workflow["jobs"]["required"]
+        command = next(step for step in required["steps"] if step.get("name") == "Require build, tests, format, CI router validation, and affected shards")["run"]
+        base = {**os.environ, "GITHUB_EVENT_NAME": "pull_request",
+                **{name: "success" for name in ("BUILD_AND_TEST_RESULT", "FAST_RESULT", "FAST_SERVER_RESULT",
+                                                "FORMAT_RESULT", "CI_ROUTER_RESULT", "SERVER_PRODUCER_RESULT",
+                                                "AFFECTED_SHARDS_RESULT")},
+                "PROTOCOL_CLIENT_RESULT": "skipped", "SERVING_SMOKE_RESULT": "skipped",
+                "POSTGRES_COMPAT_RESULT": "skipped", "AOT_PUBLISH_SMOKE_RESULT": "skipped"}
+        for job, variable in (("postgres-compat", "POSTGRES_COMPAT_RESULT"), ("aot-publish-smoke", "AOT_PUBLISH_SMOKE_RESULT")):
+            self.assertIn(job, required["needs"])
+            for result in ("success", "skipped", "failure", "cancelled", ""):
+                with self.subTest(job=job, result=result):
+                    run = subprocess.run(["bash", "-c", command], env={**base, variable: result}, capture_output=True)
+                    self.assertEqual(run.returncode == 0, result in ("success", "skipped"))
 
 
 if __name__ == "__main__":

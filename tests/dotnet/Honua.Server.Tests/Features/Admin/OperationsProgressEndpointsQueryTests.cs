@@ -115,11 +115,13 @@ public sealed partial class OperationsProgressEndpointsTests
         var content = await response.Content.ReadAsStringAsync();
         using var json = JsonDocument.Parse(content);
 
-        var operations = GetOperationsArray(json.RootElement);
-        operations.GetArrayLength().Should().Be(1);
-        GetPropertyCaseInsensitive(operations[0], "operationId").GetString().Should().Be(importId);
-        GetPropertyCaseInsensitive(operations[0], "type").GetInt32().Should().Be((int)OperationType.Import);
-        GetPropertyCaseInsensitive(operations[0], "jobId").GetString().Should().Be(importId);
+        // Progress is shared system state, so other imports in the same database are listed too.
+        var operations = GetOperationsArray(json.RootElement).EnumerateArray().ToArray();
+        operations.Should().OnlyContain(operation =>
+            GetPropertyCaseInsensitive(operation, "type").GetInt32() == (int)OperationType.Import);
+        var created = operations.Should().ContainSingle(operation =>
+            GetPropertyCaseInsensitive(operation, "operationId").GetString() == importId).Subject;
+        GetPropertyCaseInsensitive(created, "jobId").GetString().Should().Be(importId);
     }
 
     [IntegrationTest]

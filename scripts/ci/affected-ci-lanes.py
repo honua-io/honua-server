@@ -18,7 +18,7 @@ MIN_ACTION_PATH_PARTS = 2
 LANES = {
     'aot': r'(^src/|Aot|AOT|[.]rd[.]xml$|scene[-_]fixture[-_]publication)',
     'docker': r'(^src/|^docker/|(^|/)Dockerfile|^scripts/.*docker)',
-    'postgres': r'(Postgres|PostgreSql|PostGIS|Postgis|Migrations?/|^src/Honua[.]Db/|^tests/dotnet/Honua[.]Db[.])',
+    'postgres': r'(Postgres|PostgreSql|PostGIS|Postgis|Migrations?/|^src/Honua[.]Db/|^tests/dotnet/Honua[.]Db[.]|^scripts/ci/run-postgres-compat-tests[.]sh$)',
     'browser': r'(^tests/(js|js-browser|shared)/|^src/Honua[.]Server/Features/(Protocols/|FeatureServer|MapServer|Ogc|Styles|Styling|Tiles)|^src/Honua[.]Protocols/|^src/Honua[.]Server/wwwroot/)',
     'python': r'(^tests/python/|^src/Honua[.]Protocols/|^src/Honua[.]Server/Features/(Protocols/|FeatureServer|Ogc))',
     'mcp': r'(^src/|^tests/mcp-certification/|Mcp|MCP|(^|/)mcp/)',
@@ -50,6 +50,27 @@ LANE_JOBS = {
     'mcp': ('mcp-certification',),
     'quickstart': ('quickstart-console-smoke',),
     'runtime': ('runtime-proofs',),
+}
+
+# PR Gate runs a lane only for the inputs that most often break it after merge, so an ordinary pull
+# request pays nothing. Unlike the trailing lanes there is no fail-open escalation: the trunk run
+# keeps the complete compatibility suite.
+PR_GATE_LANES = {
+    # The PostGIS 16 baseline leg: seeds, migrations, the Postgres provider and SQL.
+    'postgres': (
+        r'(^tests/seed/|Migrations?/|^src/Honua[.]Db/Postgres([.]Shared)?/'
+        r'|^tests/dotnet/Honua[.]Db[.]Postgres[.]Tests/|^(src|tests)/.*[.]sql$'
+        r'|^scripts/ci/run-postgres-compat-tests[.]sh$)'
+    ),
+    # The native AOT publish of the server: project graph, package versions, source-generated
+    # JSON contexts, the host entry point, and the image's SDK pin, lock file and warning allow-list.
+    'aot': (
+        r'(^src/.*[.]csproj$|(^|/)Directory[.]Packages[.]props$|^src/.*JsonContext[^/]*$'
+        r'|^src/Honua[.]Server/Program[.]cs$|^src/Honua[.]Server/aot-package-trim-warning-allowlist[.]txt$'
+        r'|^docker/Dockerfile[.]aot$|^eng/nuget-locks/honua-server[.]aot-postgis[.]'
+        r'|^scripts/docker/(server-lock-args|check-aot-package-trim-warnings)[.]sh$'
+        r'|^scripts/ci/aot-publish-smoke[.]sh$)'
+    ),
 }
 
 # Changes to common runtime/contracts/build inputs or shared seeds invalidate
@@ -181,11 +202,29 @@ def select(paths, repo_root=ROOT):
     return result
 
 
+def select_pr_gate(paths):
+    return {lane: any(re.search(pattern, p) for p in paths) for lane, pattern in PR_GATE_LANES.items()}
+
+
+def pr_gate_main(diff_range):
+    try:
+        paths = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', diff_range], text=True).splitlines()
+        result = select_pr_gate(paths)
+    except subprocess.CalledProcessError:
+        result = dict.fromkeys(PR_GATE_LANES, True)  # Missing diff evidence runs every PR Gate lane.
+    print('pr_gate_lanes=' + json.dumps(result, separators=(',', ':')))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--range', required=True)
-    parser.add_argument('--selective', choices=['true', 'false'], required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--selective', choices=['true', 'false'])
+    mode.add_argument('--pr-gate', action='store_true', help='select the path-gated PR Gate lanes')
     args = parser.parse_args()
+    if args.pr_gate:
+        pr_gate_main(args.range)
+        return
     result = dict.fromkeys(LANES, True)
     if args.selective == 'true':
         try:

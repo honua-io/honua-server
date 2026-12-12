@@ -45,6 +45,7 @@ namespace Honua.Server.Tests.Features.Geoprocessing;
 [Trait("Category", "Live")]
 public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
 {
+    private const string PacksRootVariable = "HONUA_NVIDIA_PACKS_ROOT";
     private const string ReleaseProcessName = "wildfire-burn-impact";
     private const string ProcessId = "nvidia.geonemo.wildfire_burn_impact";
     private const string GpServerTaskName = "WildfireBurnImpact";
@@ -56,17 +57,12 @@ public sealed class ManagedGpuPackLivePipelineTests(ITestOutputHelper output)
     private const string LahainaAoiJson =
         """{"type":"Polygon","coordinates":[[[-156.685,20.872],[-156.675,20.872],[-156.675,20.882],[-156.685,20.882],[-156.685,20.872]]]}""";
 
-    [ExternalServiceTest]
+    // Runs only where the packs checkout and its venv are provisioned and named.
+    [ExternalServiceTest(PacksRootVariable)]
     public async Task LahainaWildfireScenario_ExecutesEndToEnd_AcrossMcpOgcGpServerAndBakedHarness()
     {
         var repoRoot = Path.GetFullPath(Path.Join(AppContext.BaseDirectory, "../../../../../.."));
-        var packsRoot = Environment.GetEnvironmentVariable("HONUA_NVIDIA_PACKS_ROOT");
-        if (string.IsNullOrWhiteSpace(packsRoot))
-        {
-            var siblingPacks = Path.GetFullPath(Path.Join(repoRoot, "..", "honua-nvidia-packs"));
-            var worktreeParentPacks = Path.GetFullPath(Path.Join(repoRoot, "..", "..", "honua-nvidia-packs"));
-            packsRoot = Directory.Exists(siblingPacks) ? siblingPacks : worktreeParentPacks;
-        }
+        var packsRoot = Environment.GetEnvironmentVariable(PacksRootVariable)!;
         var pythonBin = Environment.GetEnvironmentVariable("HONUA_NVIDIA_PACKS_PYTHON")
             ?? Path.Join(packsRoot, ".venv", "bin", "python");
         var harnessRoot = Path.Join(repoRoot, "docker", "worker-customcode-python", "harness");
