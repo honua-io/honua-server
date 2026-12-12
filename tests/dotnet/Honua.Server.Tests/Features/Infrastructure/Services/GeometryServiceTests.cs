@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
@@ -71,7 +72,7 @@ public sealed class GeometryServiceTests
         Orientation.IsCCW(readBack.ExteriorRing.CoordinateSequence).Should().BeTrue();
     }
 
-    [Fact]
+    [UnitTest]
     public void ConvertWkbToGeoJson_WithPointZ_KeepsTheHeight()
     {
         var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: false)
