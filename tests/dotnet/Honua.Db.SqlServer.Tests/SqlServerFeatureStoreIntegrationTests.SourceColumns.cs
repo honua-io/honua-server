@@ -21,7 +21,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
             SET [Actual Name] = CASE [objectid] WHEN 1 THEN N'Zebra' WHEN 2 THEN N'Yak' ELSE N'Alpha' END
             """);
 
-        var reader = _provider.CreateReaderForBinding(CreateBinding(_provider, _tableName, "Actual Name"));
+        var reader = _provider.CreateReaderForBinding(CreateBinding(_provider, "Actual Name"));
         var result = await reader.QueryAsync(LayerId, new FeatureQuery { OrderBy = [OrderByClause.Asc("name")], Limit = 2 });
         Assert.Equal(new long[] { 3, 2 }, result.Items.Select(f => f.Id));
         Assert.Equal("Alpha", result.Items[0].Attributes["name"]);
@@ -51,7 +51,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
             UPDATE [dbo].[{_tableName}]
             SET [Actual Id] = [objectid] + 10, [Point]] Value] = [shape], [shape] = NULL
             """);
-        var binding = CreateBinding(_provider, _tableName);
+        var binding = CreateBinding(_provider);
         var resource = binding.Resource with
         {
             SchemaFields = binding.Resource.SchemaFields.Select(field => field.Name switch
@@ -81,7 +81,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
             UPDATE [dbo].[{_tableName}]
             SET [label] = CASE [objectid] WHEN 1 THEN N'Zebra' WHEN 2 THEN N'Yak' ELSE N'Alpha' END
             """);
-        var binding = CreateBinding(_provider, _tableName, "label");
+        var binding = CreateBinding(_provider, "label");
         var resource = binding.Resource with
         {
             SchemaFields = [.. binding.Resource.SchemaFields,

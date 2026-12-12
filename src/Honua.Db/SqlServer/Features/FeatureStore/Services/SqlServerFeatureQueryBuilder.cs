@@ -194,11 +194,12 @@ internal static partial class SqlServerFeatureQueryBuilder
 
     private static void GuardUnsupportedOutputSrid(SqlServerLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid is > 0 && mapping.Srid is > 0 && query.OutputSrid.Value != mapping.Srid.Value)
+        // Without an explicit output CRS the response is labelled with the layer's advertised CRS.
+        var requested = query.OutputSrid is > 0 ? query.OutputSrid : mapping.AdvertisedSrid ?? query.SpatialReferenceSrid;
+        if (requested is > 0 && !mapping.MatchesStorageSrid(requested.Value))
         {
             throw new NotSupportedException(
-                $"Output SRID transforms are not supported by the SQL Server provider " +
-                $"(layer SRID is {mapping.Srid.Value}, requested {query.OutputSrid.Value}). " +
+                $"Output SRID {requested.Value} does not match the SQL Server layer's storage SRID. " +
                 "Request features in the layer's storage SRID or use a PostGIS-backed layer.");
         }
     }
@@ -413,6 +414,10 @@ internal static partial class SqlServerFeatureQueryBuilder
         {
             SpatialRelationship.Intersects =>
                 $"{geomCol}.STIntersects({filterExpr}) = 1",
+            // A single envelope around both halves would also cover the gap across Greenwich.
+            SpatialRelationship.EnvelopeIntersects when filter.AntimeridianSplit =>
+                $"({geomCol}.STEnvelope().STIntersects({filterExpr}.STGeometryN(1).STEnvelope()) = 1 OR " +
+                $"{geomCol}.STEnvelope().STIntersects({filterExpr}.STGeometryN(2).STEnvelope()) = 1)",
             SpatialRelationship.EnvelopeIntersects =>
                 $"{geomCol}.STEnvelope().STIntersects({filterExpr}.STEnvelope()) = 1",
             // Keep the indexed table column as the method receiver so SQL Server utilizes its
@@ -474,27 +479,11 @@ internal static partial class SqlServerFeatureQueryBuilder
 
         var isGeography = mapping.GeometryColumnType == SqlServerGeometryColumnType.Geography;
 
-        // SQL Server's geography type uses the left-hand rule: a polygon's interior lies to the
-        // left of each ring's traversal direction, i.e. exterior rings must be counter-clockwise
-        // (and holes clockwise). GSR clients commonly emit clockwise-exterior polygons, which the
-        // geography parser interprets as the polygon's complement (the "everything but this" ring)
-        // and rejects with error 24205 when that complement spans more than a hemisphere. Normalize
-        // polygon/multipolygon winding to CCW-exterior before serialization so every geography
-        // predicate sees the intended region. The geometry (planar) type is orientation-insensitive,
-        // so it skips winding normalization, but both STGeomFromWKB overloads still need their
-        // Z/M dimension flags translated from Honua's canonical EWKB high-bit flavor to the
-        // ISO/OGC type-code offset SQL Server expects (see SqlServerGeographyWinding's doc
-        // comments); WkbSridNormalizer only strips the SRID word and otherwise byte-preserves
-        // dimension flags as given, so it runs after the ISO-flavor translation as a final,
-        // idempotent SRID-removal pass.
-        var wkb = isGeography
-            ? WkbSridNormalizer.RemoveEmbeddedSrid(SqlServerGeographyWinding.NormalizeToCcwExterior(filter.Geometry))
-            : WkbSridNormalizer.RemoveEmbeddedSrid(SqlServerGeographyWinding.NormalizeToPlainWkb(filter.Geometry));
-
+        var srid = mapping.Srid.GetValueOrDefault();
+        var wkb = SqlServerGeographyWinding.NormalizeFilterWkb(filter.Geometry, mapping.GeometryColumnType, srid);
         var wkbParam = "@p" + parameters.Count.ToString(CultureInfo.InvariantCulture);
         parameters.Add(wkb);
 
-        var srid = filter.Srid is > 0 ? filter.Srid.Value : mapping.Srid ?? 0;
         var sridLiteral = srid.ToString(CultureInfo.InvariantCulture);
 
         return isGeography

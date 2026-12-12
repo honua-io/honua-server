@@ -83,7 +83,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
     public async Task GetEstimatesAsync_NoGeometryColumn_ReturnsCountAndNullExtent()
     {
-        var binding = CreateBinding(_provider, _tableName);
+        var binding = CreateBinding(_provider);
         var reader = _provider.CreateReaderForBinding(binding with
         {
             StorageMapping = binding.StorageMapping with { GeometryColumn = null }

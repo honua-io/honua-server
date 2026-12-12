@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Exceptions;
-using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Honua.Db.SqlServer.Features.FeatureStore.Services;
@@ -139,10 +138,9 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         {
             throw new NotSupportedException("SQL Server spatial filters require a geometry in the layer's coordinate reference system.");
         }
-        var geography = mapping?.GeometryColumnType == SqlServerGeometryColumnType.Geography;
-        var binary = geography ? SqlServerGeographyWinding.NormalizeToCcwExterior(geometry.Wkb)
-            : SqlServerGeographyWinding.NormalizeToPlainWkb(geometry.Wkb);
-        var value = AddParameter(WkbSridNormalizer.RemoveEmbeddedSrid(binary));
+        var columnType = mapping?.GeometryColumnType ?? SqlServerGeometryColumnType.Geometry;
+        var value = AddParameter(SqlServerGeographyWinding.NormalizeFilterWkb(geometry.Wkb, columnType, srid));
+        var geography = columnType == SqlServerGeometryColumnType.Geography;
         return $"{(geography ? "geography" : "geometry")}::STGeomFromWKB({value}, {AddParameter(srid)})";
     }
 

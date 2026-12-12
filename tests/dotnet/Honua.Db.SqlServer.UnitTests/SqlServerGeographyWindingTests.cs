@@ -31,57 +31,57 @@ public class SqlServerGeographyWindingTests
     ];
 
     [Fact]
-    public void NormalizeToCcwExterior_ClockwiseExterior_ProducesCcwExterior()
+    public void NormalizeFilterWkb_ClockwiseExterior_ProducesCcwExterior()
     {
         var cwWkb = WritePolygonWkb(reverseShell: true);
 
-        var normalized = SqlServerGeographyWinding.NormalizeToCcwExterior(cwWkb);
+        var normalized = SqlServerGeographyWinding.NormalizeFilterWkb(cwWkb, SqlServerGeometryColumnType.Geography, 4326);
 
         var polygon = (Polygon)new WKBReader().Read(normalized);
         Assert.True(Orientation.IsCCW(polygon.ExteriorRing.CoordinateSequence));
     }
 
     [Fact]
-    public void NormalizeToCcwExterior_ClockwiseAndCounterClockwise_ProduceIdenticalWkb()
+    public void NormalizeFilterWkb_ClockwiseAndCounterClockwise_ProduceIdenticalWkb()
     {
         var cwWkb = WritePolygonWkb(reverseShell: true);
         var ccwWkb = WritePolygonWkb(reverseShell: false);
 
         // The two inputs describe the same region with opposite winding; after normalization the
         // serialized WKB must be byte-for-byte identical.
-        var normalizedCw = SqlServerGeographyWinding.NormalizeToCcwExterior(cwWkb);
-        var normalizedCcw = SqlServerGeographyWinding.NormalizeToCcwExterior(ccwWkb);
+        var normalizedCw = SqlServerGeographyWinding.NormalizeFilterWkb(cwWkb, SqlServerGeometryColumnType.Geography, 4326);
+        var normalizedCcw = SqlServerGeographyWinding.NormalizeFilterWkb(ccwWkb, SqlServerGeometryColumnType.Geography, 4326);
 
         Assert.Equal(normalizedCcw, normalizedCw);
     }
 
     [Fact]
-    public void NormalizeToCcwExterior_AlreadyCcwExterior_ReturnsUnchangedBytes()
+    public void NormalizeFilterWkb_AlreadyCcwExterior_ReturnsUnchangedBytes()
     {
         var ccwWkb = WritePolygonWkb(reverseShell: false);
 
-        var normalized = SqlServerGeographyWinding.NormalizeToCcwExterior(ccwWkb);
+        var normalized = SqlServerGeographyWinding.NormalizeFilterWkb(ccwWkb, SqlServerGeometryColumnType.Geography, 4326);
 
         Assert.Equal(ccwWkb, normalized);
     }
 
     [Fact]
-    public void NormalizeToCcwExterior_NonPolygonalGeometry_ReturnsUnchangedBytes()
+    public void NormalizeFilterWkb_NonPolygonalGeometry_ReturnsUnchangedBytes()
     {
         var point = _factory.CreatePoint(new Coordinate(3, 4));
         var pointWkb = new WKBWriter().Write(point);
 
-        var normalized = SqlServerGeographyWinding.NormalizeToCcwExterior(pointWkb);
+        var normalized = SqlServerGeographyWinding.NormalizeFilterWkb(pointWkb, SqlServerGeometryColumnType.Geography, 4326);
 
         Assert.Equal(pointWkb, normalized);
     }
 
     [Fact]
-    public void NormalizeToCcwExterior_UnparseableWkb_ReturnsInputUnchanged()
+    public void NormalizeFilterWkb_UnparseableWkb_ReturnsInputUnchanged()
     {
         var malformed = new byte[] { 0xFF };
 
-        var normalized = SqlServerGeographyWinding.NormalizeToCcwExterior(malformed);
+        var normalized = SqlServerGeographyWinding.NormalizeFilterWkb(malformed, SqlServerGeometryColumnType.Geography, 4326);
 
         Assert.Same(malformed, normalized);
     }

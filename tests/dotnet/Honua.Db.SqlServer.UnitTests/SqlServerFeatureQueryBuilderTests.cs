@@ -620,10 +620,12 @@ public class SqlServerFeatureQueryBuilderTests
     }
 
     [global::Xunit.Trait("Tier", "Fast")]
-    [Fact]
-    public void BuildSelectQuery_GeoServicesEwkb_BindsIsoFlavoredPlainWkbWithZmPreserved()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BuildSelectQuery_GeoServicesEwkb_BindsIsoFlavoredPlainWkbWithZmPreserved(bool geography)
     {
-        var mapping = BuildMapping();
+        var mapping = BuildMapping(geography ? SqlServerGeometryColumnType.Geography : SqlServerGeometryColumnType.Geometry);
         var ewkb = CreateEwkbPointZm();
         var query = new FeatureQuery
         {
@@ -637,10 +639,30 @@ public class SqlServerFeatureQueryBuilderTests
         // The bound WKB must carry no embedded SRID (no high SRID bit, and no separate SRID
         // word) and must be in the ISO/OGC type-code flavor STGeomFromWKB expects for Z/M
         // (3001 = PointZM), not Honua's canonical PostGIS-style EWKB high-bit flavor
-        // (0xC0000001) the input carried. See SqlServerGeographyWinding.NormalizeToPlainWkb.
+        // (0xC0000001) the input carried.
         Assert.Equal(0u, typeWord & 0x20000000u);
         Assert.Equal(3001u, typeWord);
         Assert.Equal(ewkb.AsSpan(9).ToArray(), boundWkb.AsSpan(5).ToArray());
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Theory]
+    [InlineData(null)]
+    [InlineData(4326)]
+    public void BuildSelectQuery_MismatchedEmbeddedSrid_RejectsRelabeling(int? filterSrid)
+    {
+        var ewkb = CreateEwkbPointZm();
+        BinaryPrimitives.WriteUInt32LittleEndian(ewkb.AsSpan(5), 3857u);
+        var query = new FeatureQuery
+        {
+            SpatialFilter = SpatialFilter.Create(ewkb, SpatialRelationship.Intersects, srid: filterSrid)
+        };
+
+        var error = Assert.Throws<NotSupportedException>(() =>
+            SqlServerFeatureQueryBuilder.BuildSelectQuery(BuildMapping(), query, _attributeColumns));
+
+        Assert.Contains("3857", error.Message, StringComparison.Ordinal);
+        Assert.Contains("4326", error.Message, StringComparison.Ordinal);
     }
 
     private static byte[] CreateEwkbPointZm()
@@ -823,6 +845,29 @@ public class SqlServerFeatureQueryBuilderTests
             () => SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns));
         Assert.Contains("Output SRID", ex.Message, StringComparison.Ordinal);
         Assert.Throws<NotSupportedException>(() => SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query));
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildGeometryQueries_UnknownStorageSrid_RejectsRequestedOutput()
+    {
+        var mapping = BuildMapping(srid: null);
+        var query = new FeatureQuery { OutputSrid = 3857 };
+
+        Assert.Throws<NotSupportedException>(() => SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns));
+        Assert.Throws<NotSupportedException>(() => SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query));
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_WebMercatorAlias_UsesStorageCoordinates()
+    {
+        var mapping = BuildMapping(srid: 3857);
+        var query = new FeatureQuery { OutputSrid = 102100 };
+
+        var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
+
+        Assert.Contains("[shape].STAsBinary()", result.Sql, StringComparison.Ordinal);
     }
 
     [global::Xunit.Trait("Tier", "Fast")]

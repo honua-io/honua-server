@@ -72,7 +72,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
 
         _provider = new SqlServerFeatureStore(dataAccess, v2Provider: null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
-        _store = _provider.CreateReaderForBinding(CreateBinding(_provider, _tableName));
+        _store = _provider.CreateReaderForBinding(CreateBinding(_provider));
     }
 
     public async Task DisposeAsync()
@@ -177,7 +177,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
     [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
     public async Task ReadOperations_BoundPermanentFilter_OnlyObserveVisibleRows()
     {
-        var binding = CreateBinding(_provider, _tableName);
+        var binding = CreateBinding(_provider);
         var resource = binding.Resource with
         {
             PermanentFilter = new MetadataV2PermanentFilter { Expression = "name IN ('Alpha', 'Charlie') AND objectid < 3" }
@@ -295,7 +295,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
 
     private IFeatureReader FilteredReader(string expression)
     {
-        var binding = CreateBinding(_provider, _tableName);
+        var binding = CreateBinding(_provider);
         return _provider.CreateReaderForBinding(binding with
         {
             Resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } }
@@ -305,7 +305,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
     private static Feature Row(long id, string name)
         => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", name));
 
-    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')", string? nameColumn = null)
+    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')", string? nameColumn = null, int? storageSrid = null)
     {
         var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
         var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
@@ -318,7 +318,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
         };
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
-        var binding = CreateBinding(provider, _tableName, nameColumn);
+        var binding = CreateBinding(provider, nameColumn, storageSrid);
         var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } };
         return Assert.IsAssignableFrom<IFeatureWriter>(provider.CreateWriterForBinding(binding with { Connection = connection, Resource = resource }));
     }
@@ -330,7 +330,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
         await command.ExecuteNonQueryAsync();
     }
 
-    private static FeatureProviderBinding CreateBinding(SqlServerFeatureStore provider, string tableName, string? nameColumn = null)
+    private FeatureProviderBinding CreateBinding(SqlServerFeatureStore provider, string? nameColumn = null, int? storageSrid = null)
     {
         var service = new MetadataV2Service
         {
@@ -363,6 +363,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
             Spatial = new MetadataV2ObjectSpatial
             {
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
+                StorageCrs = storageSrid is null ? null : new MetadataV2SpatialReference { Srid = storageSrid },
                 GeometryType = MetadataV2GeometryType.Point,
                 PrimaryGeometryField = "shape"
             }
@@ -372,7 +373,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
             Metadata = new MetadataV2ObjectMetadata { Id = "binding-test", Name = "binding-test" },
             ResourceId = resource.Metadata.Id,
             StorageType = MetadataV2StorageType.RelationalTable,
-            Locator = $"dbo.{tableName}",
+            Locator = $"dbo.{_tableName}",
             StorageLayerId = LayerId
         };
         var publication = new MetadataV2Layer

@@ -4,6 +4,7 @@
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.SqlServer.Features.FeatureStore.Services;
 
@@ -22,6 +23,8 @@ internal sealed record SqlServerLayerMapping
     public string? GeometryColumn { get; init; }
 
     public int? Srid { get; init; }
+
+    public int? AdvertisedSrid { get; init; }
 
     public required SqlServerGeometryColumnType GeometryColumnType { get; init; }
 
@@ -78,7 +81,7 @@ internal sealed record SqlServerLayerMapping
 
         if (columns is null)
         {
-            return FromStorage(layerId, storage);
+            return FromStorage(layerId, storage, resource.ReadSrid());
         }
 
         // A binding can specify the physical key or geometry, while inferred storage
@@ -92,7 +95,7 @@ internal sealed record SqlServerLayerMapping
             GeometryColumn = geometry?.SourceColumn is { } shape && shape.Equals(storage.GeometryColumn, StringComparison.OrdinalIgnoreCase)
                 ? geometry.Name : storage.GeometryColumn
         };
-        var mapping = FromStorage(layerId, logical) with { SourceColumns = columns };
+        var mapping = FromStorage(layerId, logical, resource.ReadSrid()) with { SourceColumns = columns };
         var keyColumn = mapping.QuotedPrimaryKeyColumn;
         var geometryColumn = mapping.QuotedGeometryColumn;
         foreach (var field in resource.SchemaFields)
@@ -114,13 +117,17 @@ internal sealed record SqlServerLayerMapping
         return mapping;
     }
 
+    public bool MatchesStorageSrid(int srid)
+        => Srid is int storageSrid && SpatialReferenceExtensions.NormalizeWebMercatorSrid(storageSrid)
+            == SpatialReferenceExtensions.NormalizeWebMercatorSrid(srid);
+
     public static SqlServerLayerMapping FromStorage(int layerId, LayerStorageMapping storage)
     {
         ArgumentNullException.ThrowIfNull(storage);
         return FromStorage(layerId, storage.ToFeatureStorageMapping());
     }
 
-    public static SqlServerLayerMapping FromStorage(int layerId, FeatureStorageMapping storage)
+    public static SqlServerLayerMapping FromStorage(int layerId, FeatureStorageMapping storage, int? advertisedSrid = null)
     {
         ArgumentNullException.ThrowIfNull(storage);
 
@@ -165,6 +172,7 @@ internal sealed record SqlServerLayerMapping
             PrimaryKeyColumn = storage.PrimaryKeyColumn,
             GeometryColumn = storage.GeometryColumn,
             Srid = storage.StorageSrid,
+            AdvertisedSrid = advertisedSrid,
             GeometryColumnType = columnType
         };
     }
