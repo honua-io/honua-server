@@ -8,7 +8,6 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Infrastructure.Events;
 using Honua.Protocols.OData.Models;
 using Honua.TestKit;
 using Honua.TestKit.Helpers;
@@ -685,13 +684,13 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
     [Endpoint("POST /odata/$batch")]
     public async Task Batch_WithNonAtomicCreate_PublishesSingleMutationEvent()
     {
-        var publisher = new RecordingFeatureChangeEventPublisher();
         // All segments are relative literal path fragments (not user input), so none can be
         // rooted and silently drop earlier arguments.
         await using var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Pro)
-            .UseSeed(Path.Join("tests", "seed", "odata.yaml"))
-            .ReplaceService<IFeatureChangeEventPublisher>(publisher);
+            .UseSeed(Path.Join("tests", "seed", "odata.yaml"));
         await fixture.InitializeAsync();
+        var since = DateTimeOffset.UtcNow;
+        var name = $"Batch Single Event City {Guid.NewGuid():N}";
 
         var batchRequest = new ODataBatchRequest
         {
@@ -704,7 +703,7 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
                 {
                     ["Attributes"] = new Dictionary<string, object?>
                     {
-                        ["name"] = "Batch Single Event City"
+                        ["name"] = name
                     }
                 }
             })
@@ -714,11 +713,35 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
         using var content = new StringContent(json, Encoding.UTF8, "application/json");
         var response = await fixture.Client.PostAsync("/odata/$batch", content);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        publisher.Requests.Should().ContainSingle(request =>
-            request.LayerId == TestLayerId &&
-            string.Equals(request.Operation, "create", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(request.Protocol, "OData", StringComparison.OrdinalIgnoreCase));
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var changes = await ReadCommittedChangesForFeatureNamedAsync(fixture, name, since);
+        changes.Should().Equal(("create", "OData"));
+    }
+
+    // The outbox is shared by every test host in the database and object ids repeat across fixture
+    // schemas, so the change is matched on the created feature's unique name in the event payload.
+    private static async Task<IReadOnlyList<(string Operation, string Protocol)>> ReadCommittedChangesForFeatureNamedAsync(
+        WebAppFixture fixture, string name, DateTimeOffset since)
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT operation, protocol
+            FROM honua.feature_change_outbox
+            WHERE layer_id = @layerId AND created_at >= @since AND strpos(event_payload::text, @name) > 0
+            ORDER BY created_at, outbox_id
+            """;
+        command.Parameters.AddWithValue("layerId", TestLayerId);
+        command.Parameters.AddWithValue("since", since);
+        command.Parameters.AddWithValue("name", name);
+        var changes = new List<(string Operation, string Protocol)>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            changes.Add((reader.GetString(0), reader.GetString(1)));
+        }
+
+        return changes;
     }
 
     private static async Task<long> CountFeaturesAsync(WebAppFixture fixture)
@@ -731,29 +754,6 @@ public sealed class ODataAdvancedFeaturesTests : IClassFixture<ODataProHost>, IA
 
         var result = await command.ExecuteScalarAsync();
         return Convert.ToInt64(result, CultureInfo.InvariantCulture);
-    }
-
-    private sealed class RecordingFeatureChangeEventPublisher : IFeatureChangeEventPublisher
-    {
-        private readonly object _lock = new();
-
-        public List<FeatureChangeEventRequest> Requests { get; } = [];
-
-        public Task PublishAsync(FeatureChangeEventRequest request, CancellationToken cancellationToken = default)
-            => Record(request);
-
-        public Task PublishStrictAsync(FeatureChangeEventRequest request, CancellationToken cancellationToken = default)
-            => Record(request);
-
-        private Task Record(FeatureChangeEventRequest request)
-        {
-            lock (_lock)
-            {
-                Requests.Add(request);
-            }
-
-            return Task.CompletedTask;
-        }
     }
 
     #endregion
