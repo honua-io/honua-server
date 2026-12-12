@@ -1,31 +1,29 @@
 ---
 type: reference
 title: "SQL Server provider"
-description: "Serve SQL Server geometry and geography tables as read-only feature layers in place, including Azure SQL and managed instances."
+description: "Serve SQL Server geometry and geography tables in place and configure opt-in transactional editing on AWS RDS."
 ---
 # SQL Server provider
 
-Honua exposes SQL Server (`geometry` and `geography`) tables as read-only feature layers
-through the shared `IFeatureDataProvider` seam. SQL Server is the Tier 1 enterprise backend
-for organizations standardized on Microsoft data platforms.
+Honua serves SQL Server `geometry` and `geography` tables as feature layers through
+`IFeatureDataProvider`. Layers are read-only by default. External AWS RDS SQL Server
+publications can opt into [transactional editing](#transactional-editing).
 
 The default Honua image includes only the PostGIS store. To serve from this provider, use the JIT
 full variant (`nightly-jit-full`, `nightly-jit-<sha7>-full` or a release's `-ecs-jit-full` tag) or
 build with `HONUA_STORE_PROFILE=full`. The default image refuses this provider's configuration and
-connections and names the full variant; see
-[data-store variants](../../../guides/operate/nightly-images.md#data-store-variants).
-
-This page describes the **read/query slice**. Edits, native MVT, native
-FlatGeobuf/Geobuf/GML, statistics aggregates, and admin UI integration are deliberately
-out of scope.
+connections and names the full variant. See
+[data-store variants](../../../guides/operate/nightly-images.md#data-store-variants)
+for packaging options and the [RDS runbook](../../../internal/ci/rds-sqlserver-qualification.md)
+for the separate ARM64 Native AOT build used to qualify editing.
 
 ## Protocol routing
 
 OData collection queries, counts, and streaming responses resolve this provider per layer from the
 Metadata v2 storage binding. Providers without native streaming use the same routed reader through
-a bounded, materialized page; Honua never falls back to the primary provider for that layer.
-This provider is read-only, so OData create/update/delete requests (including `$batch` mutations)
-return `501 ProviderWriteNotSupported` instead of dispatching to the primary provider.
+a bounded, materialized page. Read-only bindings return `501 ProviderWriteNotSupported`
+for OData create, update, and delete requests, including `$batch` mutations. These
+requests stay on the provider selected for the layer.
 
 OGC API Tiles raster (`f=png`) tile requests resolve this provider per collection the same way,
 through the provider router; Honua never falls back to the primary provider for a routed
@@ -37,7 +35,7 @@ capability that only the PostGIS provider implements today.
 
 | SQL Server | Status | Notes |
 |---|---|---|
-| 2016 and newer | Supported | Reference target. Uses `geometry::EnvelopeAggregate` / `geography::EnvelopeAggregate` for extent. |
+| 2016 and newer | Supported | Reference target. Uses `geometry::EnvelopeAggregate` for extents. |
 | 2012, 2014 | Best-effort | `EnvelopeAggregate` is available since 2012, but the provider has not been validated on these versions. File a bug if you observe a regression. |
 | 2008 R2 and earlier | Not supported | Missing required spatial functions. |
 | Azure SQL Database / Managed Instance | Supported | Treat as 2016+ in this matrix. |
@@ -53,7 +51,7 @@ default spatial features that ship with SQL Server.
 
 The provider is **not** suitable for:
 
-- Editable feature layers (use the PostgreSQL provider).
+- Editable feature layers outside the qualified RDS configuration.
 - Native MVT, FlatGeobuf, Geobuf, or GML emission (the in-process formatter handles these).
 - Statistics, top-features, date bins, value bins, H3 aggregations, temporal extents,
   spatial analytics, or KNN/distance filters — these throw `NotSupportedException` and are
@@ -81,16 +79,30 @@ DuckDB) and is selected per-layer based on the layer's `DataConnection` provider
 | `SqlServer:Enabled` | `true` | Set to `false` to skip provider registration even if the assembly is referenced. |
 | `SqlServer:ConnectionString` | _none_ | Default connection string used when a layer's secure connection is unavailable. Prefer secret-store references in production. |
 | `SqlServer:CommandTimeoutSeconds` | `60` | Per-command timeout in seconds. Must be positive. |
+| `SqlServer:EnableTransactionalEditing` | `false` | Opt into transactional edits for eligible RDS bindings. |
 
-Connection pooling is handled by `Microsoft.Data.SqlClient` internally; the provider opens
-a fresh `SqlConnection` per operation and lets the client library pool transparently.
+`Microsoft.Data.SqlClient` handles connection pooling. Each edit transaction uses
+one connection for the duration of the transaction.
+
+### Transactional editing
+
+Before enabling edits for an external RDS SQL Server publication, qualify the
+release candidate using the [RDS SQL Server edit qualification runbook](../../../internal/ci/rds-sqlserver-qualification.md).
+The runbook covers GeoServices, OGC API Features, and WFS transactions.
+
+Set `SqlServer:EnableTransactionalEditing` to `true` and configure the private Secrets
+Manager endpoint through `HONUA_AWS_SECRETS_VPCE_DNS`. A writer is available only
+for an active SQL Server connection with a nonempty connection ID, secret type `aws`,
+an `aws:secretsmanager:` reference, and no inline encrypted connection string.
+The provider creates the writer for that binding. The unbound
+`IFeatureDataProvider.Writer` remains `null`.
 
 ### Per-Layer Storage Mapping
 
 There is no top-level `Layers` configuration section. Declare a SQL Server layer in the Metadata v2
-catalog: a data connection whose provider name resolves to `sqlserver` (alias `mssql`), and a
-relational-table storage binding that references that connection and names the table and schema.
-The binding's `options` map the columns:
+catalog. Use a data connection whose provider name resolves to `sqlserver` (alias `mssql`)
+and a relational-table storage binding that references that connection and names the table
+and schema. The binding's `options` map the columns.
 
 | Option | Value |
 |---|---|
@@ -105,11 +117,17 @@ The `geometryType` option accepts:
 - `"geography"` — geodetic SQL Server `geography` column. Distances are in meters on the
   reference spheroid; lat/lon datasets should explicitly opt in to this mode.
 
-All identifiers configured on a layer (`TableName`, `SchemaName`, `CatalogName`,
-`PrimaryKeyColumn`, `GeometryColumn`, plus any field referenced in WHERE/`OutFields`/
-`OrderBy`) must match the regular SQL identifier pattern `[A-Za-z_][A-Za-z0-9_]*`. The
-provider rejects any input that fails the allow-list and emits a problem-details response
-through the shared exception pipeline.
+Table, schema, catalog, primary key, and geometry column identifiers must match
+`[A-Za-z_][A-Za-z0-9_]*`. For scalar attributes, set the schema field's `sourceColumn`
+to map the published field name to a physical column. A field named `status` can
+map to `Inspection Status`, for example. The provider quotes the physical name as
+one identifier of up to 128 characters and escapes each `]` as `]]`.
+Use published field names for filters, ordering, and edits. The provider returns
+those names on reads, including locked reads during edits.
+
+Use one table per layer with a column per scalar attribute. The provider rejects
+shared-table mappings with `layerDiscriminatorColumn` and JSON attribute mappings
+with `attributesColumn`.
 
 ## Supported Operations
 
@@ -119,14 +137,14 @@ through the shared exception pipeline.
 | `IFeatureReader.QueryAsync` | Supported | SELECT with attribute/`ObjectIds`/spatial filters and OFFSET/FETCH paging. |
 | `IFeatureReader.QueryObjectIdsAsync` | Supported | SELECT primary key only. |
 | `IFeatureReader.CountAsync` | Supported | `SELECT COUNT_BIG(*)`. |
-| `IFeatureReader.GetExtentAsync` | Supported | `geometry::EnvelopeAggregate` / `geography::EnvelopeAggregate`. |
+| `IFeatureReader.GetExtentAsync` | Supported | `geometry::EnvelopeAggregate`, or `null` for a nonspatial layer. |
 | `IFeatureReader.GetEstimatesAsync` | Supported | Combines `CountAsync` + `GetExtentAsync`. |
 | `IFeatureReader.QueryFlatGeobufAsync` | Returns `null` (fallback) | Server falls back to the in-process formatter. |
 | `IFeatureReader.QueryStatisticsAsync` | Not supported | Throws `NotSupportedException`. |
 | `IFeatureReader.GetTemporalExtentAsync` | Not supported | Throws `NotSupportedException`. |
 | `IFeatureReader.QueryTopFeaturesAsync` | Not supported | Throws `NotSupportedException`. |
 | `IFeatureReader.QueryDateBinsAsync` / `QueryBinsAsync` / `QueryH3Async` | Not supported | Throws `NotSupportedException`. |
-| Edits (Create/Update/Delete) | Not supported | `IFeatureDataProvider.Writer` is `null`. |
+| Create, update, delete, and batch edits | Opt-in | [Binding-specific transactions on RDS](#transactional-editing). |
 
 ### Spatial Filters
 
@@ -134,37 +152,45 @@ through the shared exception pipeline.
 |---|---|---|
 | `Intersects` | `geom.STIntersects(@filter) = 1` | `geom.STIntersects(@filter) = 1` |
 | `EnvelopeIntersects` | `geom.STEnvelope().STIntersects(@filter.STEnvelope()) = 1` | **Not supported** — `STEnvelope` is geometry-only. Use `Intersects` instead, or convert the layer to `geometry`. |
-| `Within` | `geom.STWithin(@filter) = 1` | `geom.STWithin(@filter) = 1` |
-| `Contains` | `geom.STContains(@filter) = 1` | `geom.STContains(@filter) = 1` |
+| `Within` | `geom.STContains(@filter) = 1` | `geom.STContains(@filter) = 1` |
+| `Contains` | `geom.STWithin(@filter) = 1` | `geom.STWithin(@filter) = 1` |
 | `Disjoint` | `geom.STDisjoint(@filter) = 1` | `geom.STDisjoint(@filter) = 1` |
 | `Crosses`, `Touches`, `Overlaps`, `Equals`, `WithinDistance`, `BeyondDistance`, `NearestNeighbor` | Not supported in this slice — request a follow-up if needed. | _(same)_ |
 
-Filter geometries are parsed with `geometry::STGeomFromWKB(@wkb, @srid)` (or
-`geography::STGeomFromWKB`). When the spatial filter does not specify an SRID, the
-provider falls back to the layer's `StorageSrid` so the comparison is in a single CRS.
+`Within` and `Contains` describe the filter geometry relative to the feature.
+For a planar `EnvelopeIntersects` request marked as a split antimeridian box,
+the provider checks each half separately. With `IncludeNullGeometry`, rows
+with SQL `NULL` geometry also qualify if they satisfy the other filters.
+An empty spatial value is distinct from SQL `NULL`.
 
-`GetExtentAsync` uses `geometry::EnvelopeAggregate` for planar layers and
-`geography::EnvelopeAggregate` for geodetic layers. Corner extraction reads
-`STPointN(n).STX` / `.STY` for `geometry` and `STPointN(n).Long` / `.Lat` for `geography`,
-since SQL Server exposes a different point-coordinate API per spatial type.
+The provider passes plain WKB and an SRID to `geometry::STGeomFromWKB` or
+`geography::STGeomFromWKB`. Filters without an SRID inherit the storage SRID.
+A conflicting explicit SRID or positive SRID embedded in EWKB is rejected.
+Filter conversion preserves Z and M values using ISO WKB type codes. Edits
+and returned feature geometries use two-dimensional WKB.
+
+`GetExtentAsync` uses `geometry::EnvelopeAggregate` for both spatial types.
+For `geography`, it first reads the coordinates into a planar `geometry` value.
+A layer without a geometry column has a null extent and still supports row counts.
 
 ### WHERE Clause
 
-Simple WHERE expressions are parsed and parameterized in-process. Supported tokens:
+The provider parses and parameterizes these simple WHERE expressions in-process.
 
 - `field = literal`, `field <> literal`, `field != literal`
 - `field <`, `<=`, `>`, `>=` `literal`
 - `field LIKE 'pattern'`, `field NOT LIKE 'pattern'`
+- `field IN (literal, literal)`
 - `field IS [NOT] NULL`
 - Any number of the above joined with `AND`
 
-Anything outside this grammar is rejected with `ArgumentException`; full-CQL2 / OData /
-GeoServices REST expression translation is not part of this slice.
+The parser rejects unsupported expressions with `ArgumentException`.
 
-When a request supplies both `Where` and a translated `SqlFilter`, the provider always
-re-parses the canonical `Where` text with its own SQL Server parser and ignores the
-`SqlFilter`. The shared `ISqlFilterTranslator` pipeline currently only registers a
-PostgreSQL translator, so `SqlFilter` fragments cannot be assumed to be valid T-SQL.
+When a request supplies both `Where` and a translated `SqlFilter`, the provider
+checks that the translation matches the canonical expression. It can extract
+a supported object ID list into `ObjectIds`. It rejects unrecognized SQL
+fragments. Saved and enforced filters use the SQL Server translator with the
+source expression.
 
 ### Pagination
 
@@ -200,15 +226,17 @@ protected ARM64 Native AOT qualification gate; see the
 
 ## Limitations and Known Gaps
 
-- **Read-only.** Edits, transactions, and applyEdits are not implemented.
 - **No native output formats.** MVT/FlatGeobuf/Geobuf/GML are produced by the shared
   in-process formatters using the WKB returned by SELECT.
-- **No reprojection on output.** `OutputSrid` is ignored; results are returned in the
-  layer's storage SRID.
+- **No reprojection.** By default, geometry reads and extents require the
+  advertised layer CRS to match storage. A caller can request the native storage
+  SRID explicitly for output. Counts, object IDs, and attribute-only reads
+  do not require an output transformation. Edits with non-null geometry require
+  matching layer and storage SRIDs and reject conflicting embedded SRIDs.
 - **No ad-hoc `bbox`-only fast paths.** The provider does not currently use
   `STEnvelope` indexing tricks beyond the explicit `EnvelopeIntersects` filter.
-- **WHERE grammar is intentionally narrow.** Use the canonical filter pipeline
-  (`SqlFragment`/`Filter`) for complex predicates rather than free-form SQL.
+- **WHERE grammar is limited.** Use the [supported expressions](#where-clause)
+  and supply object IDs separately.
 - **OGC API Tiles vector (MVT) requests do not reach SQL Server-backed layers.** Native MVT
   generation is a per-provider capability (`ITileProvider`) that only the PostGIS provider
   implements; a collection whose storage binding routes to SQL Server returns a
