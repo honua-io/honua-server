@@ -6,6 +6,7 @@ using FluentAssertions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Infrastructure.Middleware;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.TestKit;
@@ -48,6 +49,9 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
 
         var accessor = fixture.GetService<IHttpContextAccessor>();
         var previous = accessor.HttpContext;
+        // Supply the fixture schema normally set by TestSchemaMiddleware for an HTTP request.
+        var previousSchema = SchemaContext.AmbientCurrentSchema;
+        var schema = new SchemaContext { CurrentSchema = fixture.CurrentSchema };
         accessor.HttpContext = context;
         try
         {
@@ -68,6 +72,7 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
         finally
         {
             accessor.HttpContext = previous;
+            schema.CurrentSchema = previousSchema;
         }
     }
 
