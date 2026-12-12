@@ -13,8 +13,6 @@ relations:
     target: /guides/workflows/connect-publish-data.md
   - predicate: continues_with
     target: /guides/operate/README.md
-  - predicate: continues_with
-    target: /guides/workflows/design-studio.md
 ---
 # Get started with AI
 

@@ -16,8 +16,6 @@ relations:
     target: /concepts/domain/workflow-language.md
   - predicate: operates_on
     target: /concepts/domain/deployment.md
-  - predicate: distinguishes
-    target: /concepts/domain/studio-workspace.md
 ---
 # DevOps workflow language
 

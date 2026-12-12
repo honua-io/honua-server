@@ -6,7 +6,7 @@ tags: [gis, domain-language]
 aliases: ["map composition","saved map","map view"]
 sources:
   - id: contract
-    resource: "/studio/mcp-tools.md"
+    resource: "/adr/0081-supersede-studio-skills-primary-agent-sdk.md"
 relations:
   - predicate: relates_to
     target: "/concepts/domain/layer.md"
@@ -24,8 +24,6 @@ relations:
     target: "/guides/workflows/compose-map.md"
   - predicate: relates_to
     target: "/guides/workflows/save-resume-map.md"
-  - predicate: relates_to
-    target: "/studio/README.md"
 ---
 
 # Map

@@ -1,7 +1,6 @@
 {
   "version": 1,
   "exceptions": [
-    {"surface": "mcp", "name": "honua_studio_propose_publication", "rule": "layer", "kind": "pending", "reason": "Retired term; rename together with its Console, Studio, SDK and MCP consumers."},
     {"surface": "mcp", "name": "honua_validate_package", "rule": "studio-kind", "kind": "pending", "reason": "Retired term; rename together with its Console, Studio, SDK and MCP consumers."},
     {"surface": "rest", "name": "/.well-known/oauth-protected-resource/mcp", "rule": "dataset", "kind": "protocol", "reason": "Protocol-defined wire name; clients depend on the spelling."},
     {"surface": "rest", "name": "/api/styles/{publicationId}.json", "rule": "layer", "kind": "pending", "reason": "Retired term; rename together with its Console, Studio, SDK and MCP consumers."},

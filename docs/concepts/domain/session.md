@@ -6,7 +6,7 @@ tags: [gis, domain-language]
 aliases: ["conversation","resume","continue","fresh session","handoff"]
 sources:
   - id: contract
-    resource: "/studio/mcp-tools.md"
+    resource: "/adr/0081-supersede-studio-skills-primary-agent-sdk.md"
 relations:
   - predicate: relates_to
     target: "/concepts/domain/content-version.md"

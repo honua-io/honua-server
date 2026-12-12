@@ -7,8 +7,6 @@ aliases: ["what I mean", "plain language", "synonyms", "clarification", "natural
 relations:
   - predicate: informs
     target: /concepts/domain/workflow-language.md
-  - predicate: uses_context_from
-    target: /concepts/domain/studio-workspace.md
   - predicate: distinguishes
     target: /concepts/domain/map-layer.md
   - predicate: distinguishes

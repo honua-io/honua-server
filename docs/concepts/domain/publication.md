@@ -20,8 +20,6 @@ relations:
     target: "/concepts/domain/sharing.md"
   - predicate: relates_to
     target: "/guides/workflows/publish-share-map.md"
-  - predicate: relates_to
-    target: "/studio/README.md"
 ---
 
 # Go live and activation
