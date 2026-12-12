@@ -561,7 +561,7 @@ public sealed class PrintingToolsEndpointTests : IClassFixture<WebAppFixture>, I
         var templates = results[0].GetProperty("value");
         templates.GetArrayLength().Should().BeGreaterThanOrEqualTo(1);
 
-        // Verify MAP_ONLY template is present with Esri-canonical fields
+        // Verify MAP_ONLY template is present with GSR-canonical fields
         var mapOnly = templates.EnumerateArray()
             .FirstOrDefault(t => t.GetProperty("layoutTemplate").GetString() == "MAP_ONLY");
         mapOnly.ValueKind.Should().NotBe(JsonValueKind.Undefined);

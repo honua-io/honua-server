@@ -23,9 +23,9 @@ public static class ColorPalettes
         }
     };
 
-    public static ColorPalette CartoBold { get; } = new()
+    public static ColorPalette Bold { get; } = new()
     {
-        Name = "CartoBold",
+        Name = "Bold",
         Category = PaletteCategory.Qualitative,
         IsColorblindSafe = true,
         Colors = new Dictionary<int, string[]>
@@ -66,8 +66,8 @@ public static class ColorPalettes
     {
         if (string.Equals(name, Viridis.Name, StringComparison.OrdinalIgnoreCase))
             return Viridis;
-        if (string.Equals(name, CartoBold.Name, StringComparison.OrdinalIgnoreCase))
-            return CartoBold;
+        if (string.Equals(name, Bold.Name, StringComparison.OrdinalIgnoreCase))
+            return Bold;
         if (string.Equals(name, RdBu.Name, StringComparison.OrdinalIgnoreCase))
             return RdBu;
         return null;
@@ -76,7 +76,7 @@ public static class ColorPalettes
     public static ColorPalette SelectPalette(FieldProfile profile, ClassificationMethod method)
     {
         if (method == ClassificationMethod.UniqueValue)
-            return CartoBold;
+            return Bold;
 
         // Check for diverging distribution: high stddev relative to range, mean near center
         if (profile.MinValue.HasValue && profile.MaxValue.HasValue &&

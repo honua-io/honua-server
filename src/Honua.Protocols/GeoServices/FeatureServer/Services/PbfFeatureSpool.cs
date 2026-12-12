@@ -7,7 +7,7 @@ using Honua.Core.Features.Security;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
-// Single-pass bounded spool for encoded Esri PBF Feature entries. Small responses stay in a
+// Single-pass bounded spool for encoded GSR PBF Feature entries. Small responses stay in a
 // pooled memory buffer with zero disk I/O; larger responses spill to a private delete-on-close
 // scratch file so neither the materialized Feature page nor the encoded PBF payload pins
 // managed heap while a slow client drains.

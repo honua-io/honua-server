@@ -12,8 +12,8 @@ internal static class LocalProcessWorkspaceEndpoints
     internal static void MapLocalProcesses(this IEndpointRouteBuilder endpoints, Asp.Versioning.Builder.ApiVersionSet versions)
     {
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/agent/workspaces/{workspaceId}/processes/local")
-            .WithApiVersionSet(versions).HasApiVersion(1, 0).WithTags("Studio")
-            .RequireStudioLifecycleAuthorization();
+            .WithApiVersionSet(versions).HasApiVersion(1, 0).WithTags("AgentWorkspaces")
+            .RequireAuthorization();
         group.AddEndpointFilter(async (invocation, next) =>
         {
             try

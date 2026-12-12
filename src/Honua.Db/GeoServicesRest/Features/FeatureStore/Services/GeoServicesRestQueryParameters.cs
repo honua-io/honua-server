@@ -19,7 +19,7 @@ internal static class GeoServicesRestQueryParameters
         builder.Append(serviceUrl).Append('/').Append(layerId).Append("/query?f=json");
         AppendCommonQueryParameters(builder, query);
         AppendOutFields(builder, query);
-        // Esri warns that geometry is unreliable alongside returnDistinctValues.
+        // GSR warns that geometry is unreliable alongside returnDistinctValues.
         // Distinct federated reads therefore request attribute rows only.
         AppendReturnGeometry(builder, returnGeometry: !query.Distinct);
         AppendOutSr(builder, query);
@@ -66,7 +66,7 @@ internal static class GeoServicesRestQueryParameters
         // Say so explicitly: an ids-only read must never ask the upstream for geometry.
         AppendReturnGeometry(builder, returnGeometry: false);
         AppendOrderBy(builder, query);
-        // ArcGIS honors resultOffset/resultRecordCount on returnIdsOnly requests,
+        // GSR honors resultOffset/resultRecordCount on returnIdsOnly requests,
         // so paging must be applied here to match the feature-query path.
         AppendPaging(builder, query);
         return builder.ToString();
@@ -86,7 +86,7 @@ internal static class GeoServicesRestQueryParameters
     {
         // Unsupported query aspects must fail loudly rather than return over-broad results.
         // The federated provider cannot translate parameterized SQL fragments or temporal
-        // filters into the ArcGIS REST wire format; returning unfiltered data would expose
+        // filters into the GeoServices REST wire format; returning unfiltered data would expose
         // rows the caller expected to be filtered.
         if (query.EnforcedSqlFilter is not null)
         {

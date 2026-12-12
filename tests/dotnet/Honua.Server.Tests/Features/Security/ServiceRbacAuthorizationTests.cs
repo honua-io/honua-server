@@ -270,7 +270,7 @@ public sealed class FeatureServerServiceRbacTests : IClassFixture<FeatureServerS
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/createReplica")]
     public async Task CreateReplica_WithMultipleProtocolPublicationsForLayer_UsesFeaturePublication()
     {
-        // RbacTestLayerCatalog exposes each layer through OData and Esri FeatureServer
+        // RbacTestLayerCatalog exposes each layer through OData and GSR FeatureServer
         // publications with the same public ID. Replication must choose one canonical
         // FeatureServer layer instead of constructing a duplicate-key lookup.
         using var factory = ServiceRbacTestFixture.CreateFactory();

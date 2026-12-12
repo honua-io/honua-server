@@ -286,6 +286,13 @@ internal static class EntitlementProbeRegistry
                 "entitlement is missing, custom mappings are skipped (default normalization " +
                 "still runs) rather than failing the request, so no 402 is ever produced. " +
                 "Verified enforced in code (OidcClaimsMappingEntitlementTests); not a gap."),
+            new(FeatureCatalog.GpuGeoprocessingKey,
+                "Enforced across existing MCP, OGC API Processes, and GeoServices GPServer " +
+                "execution paths via PackReleaseProcessCatalog.IsEnabledAndEntitled and " +
+                "RasterGpuRoutingPolicy.Evaluate; gated behind Features:GpuPacks:Enabled " +
+                "(false by default) and active release-pinned GPU pack bindings with no " +
+                "standalone HTTP route for the sweep's 402/200 probe shape. Verified in " +
+                "ManagedGpuPackTests, ManagedGpuPackAuditRemediationTests, and RasterGpuRoutingTests."),
         }.ToDictionary(e => e.Key, StringComparer.Ordinal);
 
     public static IReadOnlyDictionary<string, EntitlementKnownGapEntry> KnownGaps { get; } =

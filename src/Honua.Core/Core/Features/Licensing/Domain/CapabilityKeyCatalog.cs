@@ -112,7 +112,7 @@ public static class CapabilityKeyCatalog
         new("serve.wps", "WPS 2.0", Categories.Serve,
             HonuaEdition.Community, "Submit and poll processes through OGC WPS 2.0 (GetCapabilities, DescribeProcess, Execute, GetStatus, GetResult).", Status: PreviewStatus),
         new("serve.vector-tiles", "Vector Tiles (MVT/TileJSON/PMTiles)", Categories.Serve,
-            HonuaEdition.Community, "Serve Mapbox Vector Tiles, TileJSON descriptors, and PMTiles archives."),
+            HonuaEdition.Community, "Serve MVT vector tiles, TileJSON descriptors, and PMTiles archives."),
         new("serve.sensorthings", "OGC SensorThings API", Categories.Serve,
             HonuaEdition.Community, "Query sensor observation data through OGC SensorThings API v1.1."),
         new("serve.stac", "STAC API", Categories.Serve,
@@ -138,7 +138,7 @@ public static class CapabilityKeyCatalog
         new("admin.control-plane", "Admin Control Plane", Categories.ControlPlane,
             HonuaEdition.Community, "General administrative CRUD surfaces (connections, metadata, services, users, roles, configuration) with no dedicated entitlement of their own. Isolation between administrative scopes remains mandatory."),
         new("operations.proposals", "Governed Operation Proposals", Categories.ControlPlane,
-            HonuaEdition.Community, "The governed operation proposal and approval control plane behind approval-gated honua_admin_* tools, /api/v1/admin/proposals and Studio drafts. Advertised as operations.proposals on the honua.capability_manifest.v1 wire. The control plane is Community and persists proposals in the PostgreSQL system database; a host without one advertises the governed tools but refuses proposal-requiring calls with a typed capability-unavailable receipt."),
+            HonuaEdition.Community, "The governed operation proposal and approval control plane behind approval-gated honua_admin_* tools and /api/v1/admin/proposals. Advertised as operations.proposals on the honua.capability_manifest.v1 wire. The control plane is Community and persists proposals in the PostgreSQL system database; a host without one advertises the governed tools but refuses proposal-requiring calls with a typed capability-unavailable receipt."),
 
         // Ops
         new("ops.health", "Health Checks", Categories.Ops,

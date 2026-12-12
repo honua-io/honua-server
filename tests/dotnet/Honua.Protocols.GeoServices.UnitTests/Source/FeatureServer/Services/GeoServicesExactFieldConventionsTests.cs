@@ -17,7 +17,7 @@ public sealed class GeoServicesExactFieldConventionsTests
     [UnitTheory]
     [InlineData(MetadataV2FieldType.Decimal, "esriFieldTypeDouble", "sqlTypeNumeric")]
     [InlineData(MetadataV2FieldType.TimestampOffset, "esriFieldTypeDate", "sqlTypeOther")]
-    public void ExactTypes_MapToEsriDoubleAndDate(MetadataV2FieldType type, string fieldType, string sqlType)
+    public void ExactTypes_MapToGsrDoubleAndDate(MetadataV2FieldType type, string fieldType, string sqlType)
     {
         GeoServicesFieldConventions.MapFieldType(type).Should().Be(fieldType);
         GeoServicesFieldConventions.MapSqlType(type).Should().Be(sqlType);

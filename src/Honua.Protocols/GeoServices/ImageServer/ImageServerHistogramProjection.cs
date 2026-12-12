@@ -15,7 +15,7 @@ internal static class ImageServerHistogramProjection
         if (histogram.BinCount == 1 && histogram.Counts.Length == 1 && histogram.Counts[0] > 0 &&
             double.IsFinite(min) && min == max)
         {
-            // PostGIS returns a populated zero-width bin for constant rasters. Esri defines
+            // PostGIS returns a populated zero-width bin for constant rasters. GSR defines
             // width=(max-min)/size and places integer samples at unit-width bin centers.
             // Keep that half-unit width when both reconstructed midpoints are still the
             // source value. A sub-unit center such as 1e-20 is smaller than an ULP at 0.5,

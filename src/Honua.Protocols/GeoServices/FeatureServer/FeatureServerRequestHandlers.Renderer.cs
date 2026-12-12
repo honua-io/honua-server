@@ -21,7 +21,7 @@ internal static partial class FeatureServerEndpoints
     private static async Task<IResult> HandleGenerateRenderer(
         HttpContext context)
     {
-        // ArcGIS API for Python POSTs generateRenderer; accept the form/body payload
+        // GSR API for Python POSTs generateRenderer; accept the form/body payload
         // in addition to the query string so the POST companion behaves like the
         // sibling query operations (which all support GET+POST).
         var cancellationToken = GetTimeoutAwareCancellationToken(context);

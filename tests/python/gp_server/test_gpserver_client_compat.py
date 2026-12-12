@@ -65,7 +65,7 @@ class GPServerClient:
         )
 
 
-def _assert_esri_error(response: httpx.Response, expected_code: int) -> dict[str, Any]:
+def _assert_gsr_error(response: httpx.Response, expected_code: int) -> dict[str, Any]:
     data = response.json()
     assert data["error"]["code"] == expected_code
     assert data["error"]["message"]
@@ -108,7 +108,7 @@ def test_gpserver_python_client_submit_and_poll_workflow(
     # HTTP 200 + {"error":{"code":503}} rather than a 503 status, so branch on
     # the body error member instead of the HTTP status.
     if submit.status_code == 503 or "error" in submit_data:
-        error = _assert_esri_error(submit, 503)
+        error = _assert_gsr_error(submit, 503)
         details = " ".join(error["error"].get("details") or [])
         # Assert the stable machine-readable marker, not prose: the human wording
         # changed once already ("durable storage" -> "job store") and red-failed
@@ -129,7 +129,7 @@ def test_gpserver_python_client_submit_and_poll_workflow(
 
 @pytest.mark.integration
 @pytest.mark.gpserver
-def test_gpserver_python_client_missing_job_uses_esri_error_shape(
+def test_gpserver_python_client_missing_job_uses_gsr_error_shape(
     http_client: httpx.Client, test_service_id: str
 ):
     client = GPServerClient(http_client, test_service_id)

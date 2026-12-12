@@ -14,10 +14,7 @@ public enum DeploymentSourceKind
     Map = 1,
 
     [JsonStringEnumMemberName("app")]
-    App = 2,
-
-    [JsonStringEnumMemberName("studio_published_version")]
-    StudioPublishedVersion = 3
+    App = 2
 }
 
 public enum DeploymentKind
@@ -35,10 +32,7 @@ public enum DeploymentKind
     StaticSite = 3,
 
     [JsonStringEnumMemberName("embedded_app")]
-    EmbeddedApp = 4,
-
-    [JsonStringEnumMemberName("studio_published_route")]
-    StudioPublishedRoute = 5
+    EmbeddedApp = 4
 }
 
 public enum HostingMode

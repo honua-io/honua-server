@@ -177,7 +177,7 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     private async ValueTask<(string? Token, bool HasConflictingValues)> TryReadFormTokenAsync()
     {
-        // Form tokens are an ArcGIS POST transport. Do not parse multipart or
+        // Form tokens are a GSR POST transport. Do not parse multipart or
         // arbitrary request bodies as credentials: those surfaces have their own
         // validation and must not gain an implicit authentication path.
         if (!HasFormUrlEncodedContentType(Request))
@@ -215,7 +215,7 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     private static (string? Token, bool HasConflictingValues) ReadRepeatedToken(StringValues values)
     {
-        // Native Esri SOAP clients can repeat the same token. StringValues.ToString
+        // Native GSR SOAP clients can repeat the same token. StringValues.ToString
         // joins duplicates with commas and can discard empty values; inspect each
         // supplied value so conflicts cannot select an identity or fall back.
         var candidate = values[0]?.Trim();

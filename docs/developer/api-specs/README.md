@@ -112,10 +112,10 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
 >
 > **Control-plane direction**: this API is intended to back a Honua-managed control plane. Honua is not positioning Flux or Argo CD as the primary rollout controller.
 >
-> **Sibling control-plane surfaces**: Console (`/api/v1/console/**`) and Studio
-> (`/api/v1/studio/**`) require the same admin authorization posture but are not
-> part of this `/api/v1/admin` OpenAPI snapshot. The Studio surface is published
-> independently in [studio-api.json](studio-api.json).
+> **Sibling control-plane surfaces**: Console (`/api/v1/console/**`) requires the
+> same admin authorization posture and is not part of this `/api/v1/admin` OpenAPI
+> snapshot. Studio (`/api/v1/studio/**`) was superseded by SDK Skills in
+> [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).
 >
 > **Runtime capability discovery**: `GET /api/v1/capabilities/manifest` is a
 > public, request-scoped discovery contract outside the admin OpenAPI snapshot.
@@ -129,7 +129,7 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
 - Control layer enabling/disabling and protocol settings
 - Manage map styles and layer styling
 - Create Metadata v2 release packages and prevalidate release compatibility against target environments before GitOps promotion
-- Scan GeoServer REST and ArcGIS GeoServices REST FeatureServer/MapServer service roots into deterministic migration inventory artifacts with compatibility rollups
+- Scan GeoServer REST and GSR GeoServices REST FeatureServer/MapServer service roots into deterministic migration inventory artifacts with compatibility rollups
 - Monitor system health and observability
 - Render Console GP/ETL workflow palettes and manage workflow package versions through the sibling `/api/v1/console/workflow-*` surface
 - Inspect durable background jobs, structured logs, artifacts, control actions, and Operate event correlations
@@ -143,29 +143,19 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
 
 {% swagger src="admin-api.json" %}
 
-## Studio API
-
-The [Studio OpenAPI document](studio-api.json) is the canonical, SDK-generation-ready
-contract for every `/api/v1/studio/*` endpoint. Its absolute route inventory is checked
-bidirectionally against `EndpointRegistry.Studio.cs`; adding, removing, or renaming a
-Studio route without updating the document fails the OpenAPI drift gate.
-
-{% swagger src="studio-api.json" %}
-{% endswagger %}
-
 ## GeoServices REST Services
 
 **Protocol**: GeoServices REST
 **Base URL**: `/rest/services`
 **Coverage**: GeoServices REST subset (see coverage matrices for exact operation support)
 
-> **Note**: FeatureServer, MapServer, and ImageServer endpoints follow Esri REST conventions and provide service-specific self-describing metadata. Geometry Service currently exposes operation endpoints only; Honua does not implement the root GeometryServer metadata resource.
+> **Note**: FeatureServer, MapServer, and ImageServer endpoints follow GSR REST conventions and provide service-specific self-describing metadata. Geometry Service currently exposes operation endpoints only; Honua does not implement the root GeometryServer metadata resource.
 >
 > For detailed endpoint reference, start with the [GeoServices REST Parity landing page](../../reference/compatibility/geoservices-parity.md), use the [machine-readable parity JSON](../../gis/data/geoservices-rest-parity.json) when tooling needs the same contract, and then drill into the [FeatureServer](../../reference/compatibility/geoservices-parity.md), [MapServer](../../reference/compatibility/geoservices-parity.md), [ImageServer](../../reference/compatibility/geoservices-parity.md), and [Geometry Service](../../reference/compatibility/geoservices-parity.md) matrices.
 
 ## Vector Tiles (MVT)
 
-**Protocol**: Mapbox Vector Tiles
+**Protocol**: MVT vector tiles
 **Base URL**: `/tiles`
 **Format**: TileJSON metadata + MVT tiles
 

@@ -25,7 +25,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.ServiceArea)]
-    public void ParseTravelDirection_EsriTokensAndNumbers_MapToEnum()
+    public void ParseTravelDirection_GsrTokensAndNumbers_MapToEnum()
     {
         NAServerParameterTranslation.ParseTravelDirection("esriNATravelDirectionToFacility")
             .Should().Be(ServiceAreaTravelDirection.ToFacility);
@@ -51,7 +51,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void ParsePoints_EsriFeatureSet_ReadsGeometryXy()
+    public void ParsePoints_GsrFeatureSet_ReadsGeometryXy()
     {
         const string featureSet = """
         {
@@ -86,7 +86,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void MapRoute_LineStringResult_ProducesEsriPathsAndAttributesInAdvertisedKilometers()
+    public void MapRoute_LineStringResult_ProducesGsrPathsAndAttributesInAdvertisedKilometers()
     {
         var result = new RouteSolveResult(
             "{\"type\":\"LineString\",\"coordinates\":[[-157.85,21.30],[-157.86,21.31]]}",
@@ -144,7 +144,7 @@ public sealed class NAServerTranslationUnitTests
             .Select(static step => step.GetProperty("attributes").GetProperty("text").GetString())
             .Should().Equal("Depart", "Travel");
 
-        // Pair routes and directions the way the ArcGIS Maps SDK for JavaScript does
+        // Pair routes and directions the way the GSR client SDKs does
         // (rest/route: route results keyed by the route feature's attributes.Name, each
         // directions entry attached by its routeName). One solved route must yield exactly
         // one route result carrying both the route and its directions.
@@ -470,7 +470,7 @@ public sealed class NAServerTranslationUnitTests
     [Operation(Operations.Directions)]
     public void BuildRouteSolveRequest_LegacyWkidWithLatestWkid_UsesLatestWkid()
     {
-        // Esri pairs a legacy identifier with its EPSG successor (S-JTSK Krovak East North: 102067 -> 5514);
+        // GSR pairs a legacy identifier with its EPSG successor (S-JTSK Krovak East North: 102067 -> 5514);
         // PostGIS only knows the EPSG code.
         const string krovak = """
             { "spatialReference": { "wkid": 102067, "latestWkid": 5514 }, "features": [ { "geometry": { "x": -742000.0, "y": -1043000.0 } }, { "geometry": { "x": -741000.0, "y": -1042000.0 } } ] }
@@ -485,9 +485,9 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.ServiceArea)]
-    public void MapServiceArea_GeoJsonCcwOuterRing_IsNormalizedToClockwiseForEsri()
+    public void MapServiceArea_GeoJsonCcwOuterRing_IsNormalizedToClockwiseForGsr()
     {
-        // GeoJSON outer rings are CCW (RFC 7946). Esri expects CW outer rings, so
+        // GeoJSON outer rings are CCW (RFC 7946). GSR expects CW outer rings, so
         // the mapper must reverse this ring's winding. The unit square below is
         // wound counter-clockwise (positive signed area).
         const string ccwPolygon =
@@ -526,7 +526,7 @@ public sealed class NAServerTranslationUnitTests
 
     [UnitTest]
     [Operation(Operations.Directions)]
-    public void ParseTravelMode_EsriObject_UsesName()
+    public void ParseTravelMode_GsrObject_UsesName()
     {
         var parameters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {

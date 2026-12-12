@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Honua.Protocols.GeoServices.FeatureServer.Models;
 
-// supportedQueryFormats is written as a comma-delimited string because the ArcGIS Maps SDK for JavaScript calls split on it and fails FeatureLayer.load when the value is an array; reading still accepts either form.
+// supportedQueryFormats is written as a comma-delimited string because the GSR client SDKs calls split on it and fails FeatureLayer.load when the value is an array; reading still accepts either form.
 public sealed class CommaDelimitedStringArrayConverter : JsonConverter<string[]>
 {
     public override string[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

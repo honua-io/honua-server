@@ -3,7 +3,7 @@ name: Release Bundle (Compatibility Train)
 # Foundation-first release-train orchestrator (honua-devops#41 follow-on).
 #
 # Builds ONE PostGIS-only JIT release-candidate image, runs the integration/conformance
-# and Esri-SDK evidence against that exact image digest, cuts every SDK against
+# and GSR-SDK evidence against that exact image digest, cuts every SDK against
 # the same candidate (dry-run by default), then assembles the release-train
 # manifest and runs the honua-devops validator to emit the release-train
 # scoreboard. Actual package/image publication is a separate, gated promote.

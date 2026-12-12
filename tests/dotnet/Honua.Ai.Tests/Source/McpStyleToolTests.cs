@@ -92,9 +92,9 @@ public sealed partial class McpStyleToolTests
 
         var encodings = structured.GetProperty("encodings").EnumerateArray().ToArray();
         encodings.Should().Contain(e => e.GetProperty("encoding").GetString() == "mapbox-style");
-        var mapbox = encodings.Single(e => e.GetProperty("encoding").GetString() == "mapbox-style");
+        var glStyle = encodings.Single(e => e.GetProperty("encoding").GetString() == "mapbox-style");
         // includeStylesheet inlines the canonical MapLibre body for the selected encoding.
-        mapbox.GetProperty("inlineBody").GetString().Should().Contain("\"version\":8");
+        glStyle.GetProperty("inlineBody").GetString().Should().Contain("\"version\":8");
     }
 
     [UnitTest]

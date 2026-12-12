@@ -5,11 +5,11 @@ description: "Translate ArcGIS terms into the Honua vocabulary without assuming 
 tags: [gis, domain-language, migration]
 ---
 
-# Coming from ArcGIS
+# Coming from GSR
 
 Use this table to find familiar concepts in the [Honua vocabulary](README.md). These are conceptual mappings, not a promise that every source feature can be imported. An import should retain the source's words when describing what it reads, then identify the Honua objects it creates.
 
-| ArcGIS term | Honua term | What to check |
+| GSR term | Honua term | What to check |
 | --- | --- | --- |
 | Database connection | [Connection](connection.md) | Registering a database does not expose its data. A Console connection to a server is an Environment. |
 | Feature class | [Dataset](dataset.md), kind **Feature type** | Check geometry, fields, CRS, and identifiers. A Dataset can be exposed through several Layers. |
@@ -18,7 +18,7 @@ Use this table to find familiar concepts in the [Honua vocabulary](README.md). T
 | Feature layer in a service | [Layer](layer.md) | A Layer exposes a Dataset inside a Service; its identifier has Service-local scope. |
 | Feature service, map service, image service | [Service](service.md) | A Honua Service groups Layers and has one protocol list. A name match does not establish equivalent capabilities. Protocol-defined names such as FeatureServer stay unchanged. |
 | Server service folder | [Folder](folder.md) | Groups Services in one Environment. Folders do not nest or grant access. |
-| ArcGIS Server site | [Environment](environment.md) | Selects the Honua server that the Console manages. It does not select a source database. Honua's [Deployment](deployment.md) is the infrastructure behind an Environment. |
+| the reference GSR server site | [Environment](environment.md) | Selects the Honua server that the Console manages. It does not select a source database. Honua's [Deployment](deployment.md) is the infrastructure behind an Environment. |
 | Web map | [Map](map.md) | Drawing layers, references, styles, and view state. Check renderer and dependency support when importing. |
 | Web application | [App](app.md), or the actual named kind | Dashboards, Reports, Forms, and Workflows retain their own names. Do not convert every kind into an App. |
 | Portal item | The actual kind, such as Map, App, Style, or Dataset | There is no one-to-one generic object mapping. Identify the kind before mapping identity, dependencies, or sharing. |

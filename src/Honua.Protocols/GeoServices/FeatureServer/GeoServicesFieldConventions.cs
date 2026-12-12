@@ -20,7 +20,7 @@ internal static class GeoServicesFieldConventions
     internal static int ResolveStringFieldLength(int? declaredLength)
         => declaredLength is int length and > 0 ? length : DefaultStringFieldLength;
 
-    // sqlType is only the portable Esri member, using sqlTypeOther where the logical type is ambiguous, so the layer resource and the query response describe the same field.
+    // sqlType is only the portable GSR member, using sqlTypeOther where the logical type is ambiguous, so the layer resource and the query response describe the same field.
     internal static string MapSqlType(MetadataV2FieldType type)
         => type switch
         {
@@ -165,7 +165,7 @@ internal static class GeoServicesFieldConventions
         return false;
     }
 
-    // Also carries exact Decimal fields: Esri JSON has no exact decimal, so their text becomes a double.
+    // Also carries exact Decimal fields: GSR JSON has no exact decimal, so their text becomes a double.
     internal static Dictionary<string, MetadataV2FieldType> ResolveTemporalFieldTypes(MetadataV2Object resource)
         => resource.SchemaFields
             .Where(static field => field.Type is MetadataV2FieldType.DateTime or MetadataV2FieldType.Date

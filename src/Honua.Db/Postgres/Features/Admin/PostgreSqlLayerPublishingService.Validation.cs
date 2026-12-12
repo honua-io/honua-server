@@ -463,30 +463,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     private async Task AddExistingLayerCheckAsync(
         NpgsqlConnection connection,
-        string schema,
-        string table,
+        SourceTableKey key,
         List<TablePublishValidationCheck> checks,
-        CancellationToken cancellationToken,
-        NpgsqlTransaction? transaction = null)
+        CancellationToken cancellationToken)
     {
         if (!await HonuaTableExistsAsync(connection, "layers", cancellationToken).ConfigureAwait(false))
         {
             return;
         }
 
-        var sql = $"""
-            SELECT layer_id
-            FROM {LayersTable}
-            WHERE table_schema = @schema
-              AND table_name = @table
-            LIMIT 1;
-            """;
-
-        await using var command = new NpgsqlCommand(sql, connection, transaction);
-        command.Parameters.AddWithValue("@schema", schema);
-        command.Parameters.AddWithValue("@table", table);
-        var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        if (result == null || result == DBNull.Value)
+        var result = await FindExistingLayerAsync(connection, null, key, cancellationToken).ConfigureAwait(false);
+        if (result is null)
         {
             checks.Add(Pass("layer-conflict", "No existing layer is mapped to this source table."));
             return;
@@ -616,6 +603,19 @@ internal sealed partial class PostgreSqlLayerPublishingService
             GeometryColumn = validation.GeometryColumn,
             Family = family
         };
+    }
+
+    // One geometry type of a mixed table is published through a view Honua creates beside the table, and a database
+    // Honua only reads gets no new objects.
+    private static void RequireGeometryFamilyViewInServerDatabase(PublicationDatabases databases, GeometryFamilyView view)
+    {
+        if (!databases.SourceIsCatalog)
+        {
+            throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"Table '{view.Schema}.{view.SourceTable}' mixes geometry types, and Honua creates no views in a connected "
+                    + "database. Create a view for each geometry type there and publish the views.");
+        }
     }
 
     // Returns the view to publish as the layer's table and the geometry type it declares.

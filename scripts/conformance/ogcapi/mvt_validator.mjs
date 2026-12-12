@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // MVT + TileMatrixSet conformance gate for Honua Server.
 //
-// honua advertises the OGC API Tiles `mvt` conformance class and serves Mapbox
-// Vector Tiles at /ogc/tiles/.../{z}/{x}/{y}?f=mvt, but there is no TeamEngine
+// honua advertises the OGC API Tiles `mvt` conformance class and serves MVT
+// vector tiles at /ogc/tiles/.../{z}/{x}/{y}?f=mvt, but there is no TeamEngine
 // CITE suite that validates the *tile bytes* against the MVT 2.1 spec, nor the
 // TMS 2.0 tile-metadata JSON. This gate uses the canonical alternatives:
 //

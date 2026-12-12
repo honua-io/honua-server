@@ -23,8 +23,8 @@ submission keep a 10-second bound.
 
 The literal fixture has two area-4 squares overlapping by area 1, a second layer
 with the same squares for joining, and one 1,001-vertex ring. The configured
-`MaxTopologyWork=99` is below both the dissolve admission cost `(5+5)^2=100`
-and the join cost `(5+5)*(5+5)=100`. Buffer intermediates also exceed that work
+`MaxTopologyWork=39` is below both the dissolve admission cost
+`10 x ceil(log2 10) = 40` and the join cost `20 x ceil(log2 20) = 100`. Buffer intermediates also exceed that work
 budget. A passthrough job must return exactly the two original polygon coordinate
 arrays, the original `objectid` attributes and the expected process/count metadata,
 read back over the client-facing contract (`GET /ogc/processes/jobs/{id}/results`).
@@ -41,7 +41,7 @@ FeatureServer count queries must keep returning exactly 2.
 The runner then recreates the server from configuration with budgets that admit a
 spatial join of two 6,000-feature layers of overlapping five-vertex diamonds: 36
 million exact predicate calls, well beyond any deadline below on one CPU, and
-30,000 x 30,000 vertices inside `MaxTopologyWork`.
+its 60,000 vertices inside `MaxTopologyWork`.
 
 - `elapsed-time-limit` (`MaxLayerExecutionSeconds=8`): the job fails naming the
   setting, after one attempt that lasts at most the deadline plus 4 seconds.

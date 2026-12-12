@@ -68,7 +68,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
 
             page++;
 
-            // REUSE: the migration ArcGIS REST client owns the query URL build, retry,
+            // REUSE: the migration GeoServices REST client owns the query URL build, retry,
             // SSRF guard, credential/token handling, and exceededTransferLimit paging.
             var result = await _restClient.QueryFeaturesAsync(
                 request.ServiceUrl,
@@ -119,7 +119,7 @@ internal sealed partial class GeoServicesFeatureServerDagSource : IDagFeatureSou
         // GeoServices query path; the FeatureServer query honours a standard envelope.
         if (!string.IsNullOrWhiteSpace(request.Bbox))
         {
-            // The ArcGIS REST client does not currently surface a geometry= envelope
+            // The GeoServices REST client does not currently surface a geometry= envelope
             // parameter; callers pass an attribute where clause. A spatial bbox push-down
             // is deferred to the streaming-source reconciliation.
         }

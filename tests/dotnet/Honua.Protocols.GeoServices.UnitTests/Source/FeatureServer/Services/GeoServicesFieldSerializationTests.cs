@@ -43,7 +43,7 @@ public sealed class GeoServicesFieldSerializationTests
     [InlineData(MetadataV2FieldType.Integer, "sqlTypeInteger")]
     [InlineData(MetadataV2FieldType.DateTime, "sqlTypeOther")]
     [InlineData(MetadataV2FieldType.Json, "sqlTypeNVarchar")]
-    public void Metadata_UsesEsriSqlTypeEnumeration(MetadataV2FieldType fieldType, string expected)
+    public void Metadata_UsesGsrSqlTypeEnumeration(MetadataV2FieldType fieldType, string expected)
     {
         var field = new MetadataV2Field { Name = "value", Type = fieldType, Nullable = true };
 
@@ -51,7 +51,7 @@ public sealed class GeoServicesFieldSerializationTests
     }
 
     [UnitTest]
-    public void QueryField_JsonColumn_AdvertisesAnEsriStringSqlType()
+    public void QueryField_JsonColumn_AdvertisesAnGsrStringSqlType()
     {
         var mapped = QueryFormatter.MapFieldInfo(
             new MetadataV2Field { Name = "tags", Type = MetadataV2FieldType.Json, SqlType = "JSONB", Nullable = true },
@@ -132,7 +132,7 @@ public sealed class GeoServicesFieldSerializationTests
     [InlineData("string")]
     [InlineData("time")]
     [InlineData("duration")]
-    public async Task Json_RuntimeStringField_ReportsEsriSqlTypeAndPositiveLength(string kind)
+    public async Task Json_RuntimeStringField_ReportsGsrSqlTypeAndPositiveLength(string kind)
     {
         var (formatter, _) = CreateFormatter();
         var resource = CreateResource(

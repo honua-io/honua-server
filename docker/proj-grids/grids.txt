@@ -4,7 +4,7 @@
 # coordinate-operation pipelines (resolved with `projinfo -o PROJ`), fetched from
 # the PROJ CDN (https://cdn.proj.org). The base postgis/postgis:* images ship only
 # the minimal Debian libproj-data subset (legacy NTv1 nad27/nad83 tables), so the
-# canonical NADCON/NTv2/GEOID `.tif` grids that the Esri-default datum
+# canonical NADCON/NTv2/GEOID `.tif` grids that the GSR-default datum
 # transformations depend on are absent — grid-gated pipelines fall back to a
 # lower-accuracy bundled operation or fail. This manifest provisions exactly the
 # grids the catalog's `requiredGrids` reference plus the realization-chain and

@@ -69,7 +69,7 @@ public sealed class CompositeRelationshipSqlReplayTests(PostgresFixture fixture)
         var before = await ReadOriginRowAsync();
         var graphStore = new GraphStore();
         var writer = new PostgresMigrationCatalogWriter(NullLogger<PostgresMigrationCatalogWriter>.Instance);
-        // ArcGIS declares the same relationship id on both resources. Role aliases
+        // GSR declares the same relationship id on both resources. Role aliases
         // must match canonical SQL roles, and one result must not overwrite its peer.
         var requests = new[] { Request(10, 11, "origin"), Request(11, 10, "destination") };
         var first = await writer.EnsureRelationshipsAsync(_connectionString, graphStore, requests);

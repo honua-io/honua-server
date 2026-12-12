@@ -23,10 +23,10 @@ namespace Honua.Protocols.GeoServices.ImageServer.Handlers;
 
 internal sealed class ImageServerMetadataHandler
 {
-    // A minimum pixel size of zero matches ArcGIS Server and means no zoom-in limit; a positive value is in raster units and hides a geographic layer at ordinary map scales.
+    // A minimum pixel size of zero matches the reference GSR server and means no zoom-in limit; a positive value is in raster units and hides a geographic layer at ordinary map scales.
     private const double MinPixelSize = 0;
 
-    // A maximum pixel size of zero matches ArcGIS Server and means no zoom-out limit.
+    // A maximum pixel size of zero matches the reference GSR server and means no zoom-out limit.
     private const double MaxPixelSize = 0;
 
     private const int MaxImageHeight = 4096;
@@ -153,7 +153,7 @@ internal sealed class ImageServerMetadataHandler
             }
 
             // Tiled-consumption advertising is opt-in and defaults OFF. The same
-            // service descriptor is returned from the conf.json route the ArcGIS
+            // service descriptor is returned from the conf.json route the GSR
             // Maps SDK for .NET native runtime reads while loading an
             // ImageServiceRaster; advertising a cache (singleFusedMapCache:true /
             // tileInfo) makes that native parser treat the dynamic service as cached
@@ -173,8 +173,8 @@ internal sealed class ImageServerMetadataHandler
                 ServiceDescription = resolved.Description ?? $"Image service for {resolved.DisplayName}",
                 Name = resolved.DisplayName,
                 Description = resolved.Description,
-                // Emit the standard raster-catalog attribute fields so Esri clients
-                // (notably the ArcGIS Maps SDK for JavaScript, which calls
+                // Emit the standard raster-catalog attribute fields so GSR clients
+                // (notably the GSR client SDKs, which calls
                 // fields.find(...) during ImageryLayer.load) get a non-null fields
                 // array with the OID field they expect.
                 Fields = ImageServerCatalogFields.Schema(),
@@ -185,9 +185,9 @@ internal sealed class ImageServerMetadataHandler
                 // without them it fails "Failed to read configuration data".
                 FullExtent = BuildExtent(extent.Value),
                 InitialExtent = BuildExtent(extent.Value),
-                // A real dynamic (non-fused-cache) Esri ImageServer omits storageInfo
-                // entirely (verified against a public Esri ImageServer). Emitting it
-                // makes the ArcGIS Maps SDK for .NET native runtime treat the service
+                // A real dynamic (non-fused-cache) GSR ImageServer omits storageInfo
+                // entirely (verified against a public GSR ImageServer). Emitting it
+                // makes the GSR client SDKs native runtime treat the service
                 // as cached and reject the config; honua serves dynamic imagery via
                 // exportImage, so omit storageInfo and the root block size.
                 StorageInfo = null,
@@ -320,7 +320,7 @@ internal sealed class ImageServerMetadataHandler
             : (extent.XMax - extent.XMin) / pixelCount;
     }
 
-    // Esri mosaicOperator for the merge strategy that resolves contested pixels. The default
+    // GSR mosaicOperator for the merge strategy that resolves contested pixels. The default
     // ordering is newest acquisition first, so Newest keeps the first raster and Oldest the last.
     private static string MapMosaicOperator(RasterMergeStrategy mergeStrategy) => mergeStrategy switch
     {
@@ -333,7 +333,7 @@ internal sealed class ImageServerMetadataHandler
 
     private static string MapPixelType(string postgisPixelType)
     {
-        // Map PostGIS pixel types to Esri pixel types
+        // Map PostGIS pixel types to GSR pixel types
         return postgisPixelType.ToUpperInvariant() switch
         {
             "8BUI" => "U8",

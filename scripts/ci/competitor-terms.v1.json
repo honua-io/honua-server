@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "policy": "Competitor company and product names stay out of the repository. Wire identifiers a standard requires and imported package names are allowed; write the neutral name in prose (MVT, the GL style specification).",
+  "prescreen": [
+    "carto",
+    "mapbox",
+    "maptiler",
+    "felt",
+    "hexagon",
+    "intergraph",
+    "geomedia",
+    "luciad",
+    "safe software",
+    "fme ",
+    "google maps",
+    "bing maps",
+    "here technologies",
+    "tomtom"
+  ],
+  "terms": [
+    { "id": "carto", "pattern": "\\bcarto(?:db)?\\b|\\bcarto\\w*\\.com\\b|(?-i:\\bCarto[A-Z]\\w*)" },
+    { "id": "mapbox", "pattern": "mapbox" },
+    { "id": "maptiler", "pattern": "maptiler" },
+    { "id": "felt", "pattern": "\\bfelt\\.com\\b|\\bFelt (?:map|maps|platform|app)\\b" },
+    { "id": "hexagon", "pattern": "\\bHexagon (?:AB|Geospatial|Safety)\\b|\\bIntergraph\\b|\\bGeoMedia\\b|\\bLuciad\\w*" },
+    { "id": "safe-software", "pattern": "\\bSafe Software\\b|\\bFME (?:Form|Flow|Desktop|Server|Workbench)\\b" },
+    { "id": "consumer-map-platforms", "pattern": "\\bGoogle Maps\\b|\\bBing Maps\\b|\\bHERE Technologies\\b|\\bTomTom\\b" }
+  ],
+  "allowed": [
+    { "pattern": "(?-i:mapbox-style)", "reason": "OGC API Styles style encoding name" },
+    { "pattern": "vnd\\.mapbox[\\w.+-]*", "reason": "registered media types for the GL style and vector tile formats" },
+    { "pattern": "mapbox[-_]vector[-_]tile", "reason": "vector tile media type and the Python decoder package name" },
+    { "pattern": "mapbox-terrain-rgb", "reason": "Terrain-RGB encoding identifier in TileJSON" },
+    { "pattern": "@mapbox/[\\w.-]+", "reason": "imported npm package names" },
+    { "pattern": "[?&]f=mapbox\\b", "reason": "OGC API Styles format parameter value" },
+    { "pattern": "[\"']mapbox[\"']", "reason": "Terrain-RGB encoding and style format values on the wire" }
+  ],
+  "excludedPaths": [
+    "scripts/ci/check-competitor-terms.py",
+    "scripts/ci/check-competitor-terms.test.py",
+    "scripts/ci/competitor-terms.v1.json"
+  ]
+}

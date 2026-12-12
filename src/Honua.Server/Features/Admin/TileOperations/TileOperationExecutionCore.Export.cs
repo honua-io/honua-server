@@ -77,10 +77,6 @@ internal sealed partial class TileOperationExecutionCore
         {
             return ExportFailure(progress, "The layer exceeds the configured GeoParquet encoding limits.");
         }
-        catch (ParquetRuntimeUnavailableException)
-        {
-            return ExportFailure(progress, "GeoParquet encoding is unavailable on this server.");
-        }
     }
 
     private async Task<TileOperationProgress> PublishExportAsync(

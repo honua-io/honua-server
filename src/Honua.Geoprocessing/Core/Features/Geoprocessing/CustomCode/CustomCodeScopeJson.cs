@@ -19,6 +19,8 @@ internal sealed class DeclaredScopeDto
 
 [JsonSourceGenerationOptions(PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(List<DeclaredScopeDto>))]
+[JsonSerializable(typeof(IReadOnlyDictionary<string, string>))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class CustomCodeScopeJsonContext : JsonSerializerContext
 {
 }

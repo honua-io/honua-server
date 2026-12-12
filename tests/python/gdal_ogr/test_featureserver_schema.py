@@ -13,7 +13,7 @@ import json
 
 import pytest
 
-from .conftest import EvidenceCollector, esrijson_dsn
+from .conftest import EvidenceCollector, gsrjson_dsn
 from .geoservices_helpers import SEEDED_NAMES
 
 
@@ -24,7 +24,7 @@ class TestFeatureServerSchema:
 
     @pytest.fixture
     def layer_summary(self, featureserver_layer_url, ogr_run) -> dict:
-        result = ogr_run(["ogrinfo", "-json", "-so", "-al", esrijson_dsn(featureserver_layer_url)])
+        result = ogr_run(["ogrinfo", "-json", "-so", "-al", gsrjson_dsn(featureserver_layer_url)])
         result.assert_success("ogrinfo could not open the FeatureServer layer through ESRIJSON")
         return json.loads(result.stdout)["layers"][0]
 

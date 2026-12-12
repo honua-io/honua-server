@@ -31,7 +31,7 @@ public readonly record struct InlineColorRampResolution(
 
 public static class InlineColorRamp
 {
-    // Esri authors ramps over the post-stretch 8-bit display range; mirror NamedColorRamp so a
+    // GSR authors ramps over the post-stretch 8-bit display range; mirror NamedColorRamp so a
     // Stretch -> Colormap chain renders the ramp end to end and named/inline ramps stay consistent.
     private const double RangeMin = 0;
     private const double RangeMax = 255;
@@ -100,7 +100,7 @@ public static class InlineColorRamp
         var segments = new List<Segment>(ramps.GetArrayLength());
         foreach (var child in ramps.EnumerateArray())
         {
-            // Esri multipart ramps compose algorithmic parts only; reject nested multipart/random
+            // GSR multipart ramps compose algorithmic parts only; reject nested multipart/random
             // rather than silently flattening an unsupported structure.
             if (!TryGetString(child, "type", out var childType) ||
                 !string.Equals(childType.Trim(), "algorithmic", StringComparison.OrdinalIgnoreCase))

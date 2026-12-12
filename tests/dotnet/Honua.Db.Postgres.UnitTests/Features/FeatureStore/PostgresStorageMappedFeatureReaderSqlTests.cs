@@ -324,7 +324,7 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     public void RewriteAttributeTextAccessExpressions_WithNumericField_KeepsEmptyStringCoercion()
     {
         // Numeric/temporal fields keep NULLIF(..., '') so empty text does not break a
-        // downstream ::numeric/::timestamptz cast and Esri's "empty numeric == null"
+        // downstream ::numeric/::timestamptz cast and the GSR "empty numeric == null"
         // semantics still hold.
         var rewritten = PostgresStorageMappedFeatureReader.RewriteAttributeTextAccessExpressions(
             "\"attributes\" ->> 'shape__length' IS NOT NULL",

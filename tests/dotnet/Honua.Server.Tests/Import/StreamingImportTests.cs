@@ -234,7 +234,7 @@ public partial class StreamingImportTests : IAsyncLifetime
     [Endpoint("POST /api/v1/admin/import/upload")]
     public async Task Import_EsriJsonFeatureSet_AutoDetectsAndImports()
     {
-        // Esri JSON must auto-detect and import (not be silently
+        // GSR JSON must auto-detect and import (not be silently
         // parsed as GeoJSON). Mirrors the e2e format-harness sample.esrijson feature set.
         const string esriJson = """
             {"geometryType":"esriGeometryPoint","spatialReference":{"wkid":4326},"features":[

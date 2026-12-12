@@ -23,7 +23,7 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
 {
     private int _loadedLayer = int.MinValue;
     private MultidimensionalCoverageRegistration[]? _loaded;
-    // Esri standard dimension axis names.
+    // GSR standard dimension axis names.
     private const string StdTimeDimension = "StdTime";
     private const string StdZDimension = "StdZ";
 
@@ -117,7 +117,7 @@ internal sealed class ImageServerMultidimensionalInfoBuilder(
         MultidimensionalCoverageMetadata metadata,
         MultidimensionalCoverageDimension dimension)
     {
-        // Horizontal axes are the raster grid, not slice dimensions. ArcGIS Server
+        // Horizontal axes are the raster grid, not slice dimensions. the reference GSR server
         // advertises only StdTime, StdZ, and other non-spatial axes.
         if (dimension.Axis is MultidimensionalAxisKind.HorizontalX or MultidimensionalAxisKind.HorizontalY)
         {

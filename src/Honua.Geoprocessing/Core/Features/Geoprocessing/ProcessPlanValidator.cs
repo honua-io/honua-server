@@ -103,6 +103,9 @@ internal static partial class ProcessPlanValidator
     private static readonly HashSet<string> RasterZonalStatisticValues =
         new(ProcessValueDomains.RasterZonalStatistic, StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> ComputeTierValues =
+        new(ProcessValueDomains.ComputeTier, StringComparer.OrdinalIgnoreCase);
+
     // Mirrors SpatialAnalyticsRequestHandlers.TryParseStatisticType so the
     // validator rejects the same statisticType values the handler would reject.
     private static readonly HashSet<string> StatisticTypeValues = new(StringComparer.OrdinalIgnoreCase)
@@ -278,6 +281,19 @@ internal static partial class ProcessPlanValidator
         AnalyticsLimits analyticsLimits,
         List<GeoprocessingValidationFailure> violations)
     {
+        if (RasterGpuRoutingPolicy.IsEligible(step.ProcessId)
+            && step.Inputs.TryGetValue(RasterGpuRoutingPolicy.ComputeTierParameterName, out var computeTier)
+            && !string.IsNullOrWhiteSpace(computeTier)
+            && !ComputeTierValues.Contains(computeTier.Trim()))
+        {
+            violations.Add(new GeoprocessingValidationFailure
+            {
+                Code = "INVALID_PARAMETER_VALUE",
+                Message = $"Step '{step.StepId}' supplies invalid computeTier '{computeTier.Trim()}' for process '{step.ProcessId}'. Allowed values: auto, cpu, gpu.",
+                FieldPath = $"steps[{step.StepId}].inputs.{RasterGpuRoutingPolicy.ComputeTierParameterName}"
+            });
+        }
+
         switch (step.ProcessId)
         {
             case "geometry.buffer":

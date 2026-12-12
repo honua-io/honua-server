@@ -2,11 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Security;
-using Honua.Server.Features.Studio;
 
 namespace Honua.Server.Features.AgentWorkspace;
 
@@ -19,8 +20,11 @@ internal static class AgentWorkspaceScopeExtensions
         builder.WithMetadata(new AgentWorkspaceScope(resourceType, operation));
 }
 
-internal sealed class AgentWorkspaceAuthorization(AgentWorkspaceIdentityStore store, IConfiguration configuration, IOperatorScopeAuthorizer scopeAuthorizer)
+internal sealed partial class AgentWorkspaceAuthorization(AgentWorkspaceIdentityStore store, IConfiguration configuration, IOperatorScopeAuthorizer scopeAuthorizer)
 {
+    private const string EnvironmentIdKey = "AgentWorkspace:EnvironmentId";
+    private const string LegacyEnvironmentIdKey = "Studio:Session:EnvironmentId";
+
     public async Task<LocalProcessWorkspaceAccess> AuthorizeAsync(HttpContext context, string workspaceId)
     {
         var current = await ResolveCallerAsync(context).ConfigureAwait(false);
@@ -35,16 +39,35 @@ internal sealed class AgentWorkspaceAuthorization(AgentWorkspaceIdentityStore st
     public async Task<LocalProcessWorkspaceAccess> ResolveCallerAsync(HttpContext context)
     {
         var actor = CanonicalSecurityActor.Resolve(context.User);
-        if (actor is not { IsDurablyRevalidatable: true } || !StudioAiInteractivePrincipal.IsInteractive(context.User))
+        if (actor is not { IsDurablyRevalidatable: true } || !InteractiveSessionPrincipal.IsInteractive(context.User))
             throw new LocalProcessWorkspaceException(403, "An authenticated human with a stable identity is required.");
         await RequireScopeAsync(context).ConfigureAwait(false);
-        var targetId = string.IsNullOrWhiteSpace(configuration[StudioSessionEndpoints.EnvironmentIdKey])
-            ? null : StudioSessionEndpoints.ResolveEnvironmentId(configuration);
+        var targetId = ResolveEnvironmentId(configuration);
         if (targetId is null)
-            throw new LocalProcessWorkspaceException(503, "An explicit Studio environment identity must be configured.");
+            throw new LocalProcessWorkspaceException(503, "An explicit workspace environment identity must be configured.");
+        var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
         return new LocalProcessWorkspaceAccess(actor.ActorId, actor.ActorId, string.Empty, targetId,
-            StudioEndpointAuthorization.ResolveRequestTenantId(context), false);
+            tenantId, false);
     }
+
+    private static string? ResolveEnvironmentId(IConfiguration configuration)
+    {
+        var configured = configuration[EnvironmentIdKey];
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            configured = configuration[LegacyEnvironmentIdKey];
+        }
+
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return null;
+        }
+
+        return EnvironmentIdPattern().IsMatch(configured) ? configured : null;
+    }
+
+    [GeneratedRegex("^[A-Za-z0-9_-]{1,128}$", RegexOptions.CultureInvariant)]
+    private static partial Regex EnvironmentIdPattern();
 
     private async Task RequireScopeAsync(HttpContext context)
     {

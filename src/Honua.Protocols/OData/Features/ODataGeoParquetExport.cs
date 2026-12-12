@@ -12,51 +12,33 @@ namespace Honua.Protocols.OData;
 
 internal static class ODataGeoParquetExport
 {
-    internal static (ReadOnlyMemory<byte> Payload, string ContentType) FormatPage(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        GeometryLimits geometryLimits,
-        string[]? outFields = null,
-        ILogger? logger = null,
-        GeoParquetLimits? encodingLimits = null)
+    internal static async Task<(ReadOnlyMemory<byte> Payload, string ContentType)> FormatPageAsync(
+        GeoParquetPage page, ODataGeoParquetStreamOptions options, CancellationToken cancellationToken = default)
     {
-        var (payload, contentType) = FormatPageStream(result, resource, new ODataGeoParquetStreamOptions
-        {
-            GeometryLimits = geometryLimits,
-            OutFields = outFields,
-            Logger = logger,
-            EncodingLimits = encodingLimits
-        });
-        using (payload)
+        var (payload, contentType) = await FormatPageStreamAsync(page, options, cancellationToken).ConfigureAwait(false);
+        await using (payload.ConfigureAwait(false))
         using (var copy = new MemoryStream())
         {
-            payload.CopyTo(copy);
+            await payload.CopyToAsync(copy, cancellationToken).ConfigureAwait(false);
             return (copy.ToArray(), contentType);
         }
     }
 
-    internal static (Stream Payload, string ContentType) FormatPageStream(
-        QueryResult<Feature> result,
-        MetadataV2Object resource,
-        ODataGeoParquetStreamOptions options)
+    internal static Task<(Stream Payload, string ContentType)> FormatPageStreamAsync(
+        GeoParquetPage page, ODataGeoParquetStreamOptions options, CancellationToken cancellationToken = default)
     {
-        var geometryLimits = options.GeometryLimits;
-        var outFields = options.OutFields;
-        var logger = options.Logger;
-        var encodingLimits = options.EncodingLimits;
-        var objectIdFieldName = resource.FindPrimaryIdField()?.Name ?? FieldNames.ObjectId;
-        var outputSrid = options.OutputSrid ?? resource.ReadSrid() ?? 4326;
-        return GeoParquetFeatureWriter.FormatAsGeoParquetStream(result, resource, new GeoParquetStreamEncodingOptions
+        var resource = page.Resource;
+        return GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(page, new GeoParquetStreamEncodingOptions
         {
-            ObjectIdFieldName = objectIdFieldName,
+            ObjectIdFieldName = resource.FindPrimaryIdField()?.Name ?? FieldNames.ObjectId,
             ReturnGeometry = true,
-            OutputSrid = outputSrid,
+            OutputSrid = options.OutputSrid ?? resource.ReadSrid() ?? 4326,
             ReturnZ = true,
             ReturnM = false,
-            GeometryLimits = geometryLimits,
-            OutFields = outFields,
-            Logger = logger,
-            EncodingLimits = encodingLimits
-        });
+            GeometryLimits = options.GeometryLimits,
+            OutFields = options.OutFields,
+            Logger = options.Logger,
+            EncodingLimits = options.EncodingLimits
+        }, cancellationToken);
     }
 }

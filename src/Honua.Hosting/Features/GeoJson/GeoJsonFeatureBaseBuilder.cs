@@ -158,7 +158,7 @@ internal static partial class GeoJsonFeatureBaseBuilder
         => field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography;
 
     // Normalize date/datetime field values to RFC 3339 for GeoJSON/OGC output.
-    // Stored values arrive as epoch-millisecond longs (Esri applyEdits), numeric
+    // Stored values arrive as epoch-millisecond longs (GSR applyEdits), numeric
     // strings, ISO strings (seeds), or CLR date types depending on the write
     // path; emit one consistent, schema-conformant representation. Non-date
     // fields and unparseable values pass through unchanged.

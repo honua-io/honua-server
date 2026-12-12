@@ -43,11 +43,17 @@ def projected_minutes(selected: Sequence[dict[str, Any]]) -> dict[str, float]:
 
 
 def apply_time_budget(result: dict[str, Any], cap: int, budget: dict[str, float]) -> dict[str, Any]:
-    """Re-spend an uncapped ranking against the cap and the budget, in ranking order."""
+    """Re-spend an uncapped ranking against the cap and the budget, in ranking order.
+
+    Run-all pins are selected outside both: they neither use a cap slot nor spend total minutes.
+    """
+    pinned = [entry for entry in result["selected"] if entry.get("run_all_pinned")]
     selected: list[dict[str, Any]] = []
     dropped: list[str] = []
     deferred: list[dict[str, Any]] = []
     for entry in result["selected"]:
+        if entry.get("run_all_pinned"):
+            continue
         verdict = placement(entry["dispatch_rank"], selected, cap, budget)
         if verdict == "selected":
             selected.append(entry)
@@ -55,6 +61,7 @@ def apply_time_budget(result: dict[str, Any], cap: int, budget: dict[str, float]
             dropped.append(entry["name"])
         else:
             deferred.append({"name": entry["name"], "minutes": entry["dispatch_rank"], "reason": verdict})
+    selected = selected + pinned
     spent = {
         **result,
         **projected_minutes(selected),

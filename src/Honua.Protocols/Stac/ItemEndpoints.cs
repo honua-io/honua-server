@@ -10,8 +10,8 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Stac;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
+using Honua.Infrastructure.Validation;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -51,8 +51,8 @@ internal static class ItemEndpoints
     private static async Task<IResult> HandleGetItems(
         string collectionId,
         HttpContext context,
-        [FromQuery] int? limit,
-        [FromQuery] int? offset,
+        [FromQuery(Name = "limit")] string? limitText,
+        [FromQuery(Name = "offset")] string? offsetText,
         [FromQuery] string? bbox,
         [FromQuery] string? datetime,
         [FromServices] IFeatureReader featureReader,
@@ -64,13 +64,21 @@ internal static class ItemEndpoints
             "/stac/collections/{collectionId}/items",
             HttpMethods.Get,
             collectionId);
-        StacLog.ItemsRequested(logger, collectionId, limit);
-
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Items)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
         }
+
+        var (limit, offset, pagingError) = StacPagingParameters.Parse(limitText, offsetText);
+        if (pagingError is not null)
+        {
+            StacTelemetry.SetFailed(activity, "invalid_paging_parameters");
+            return StandardErrorHelpers.CreateBadRequest(context, pagingError);
+        }
+
+        StacLog.ItemsRequested(logger, collectionId, limit);
 
         try
         {
@@ -120,7 +128,7 @@ internal static class ItemEndpoints
 
             var maxSearchLimit = StacConstants.ResolveMaxSearchLimit(context);
             var effectiveLimit = Math.Clamp(limit ?? StacConstants.DefaultSearchLimit, 1, maxSearchLimit);
-            var effectiveOffset = Math.Max(offset ?? 0, 0);
+            var effectiveOffset = offset ?? 0;
             var maxOffset = context.RequestServices.GetService<IOptions<Honua.Core.Configuration.LimitsOptions>>()?.Value.Query.MaxOffset
                 ?? 1_000_000;
             if (effectiveOffset > maxOffset)
@@ -263,12 +271,6 @@ internal static class ItemEndpoints
         }
     }
 
-    private static IResult? ValidateItemQuery(HttpContext context, IReadOnlySet<string> allowedParameters)
-    {
-        var error = OgcCommonUtilities.ValidateQueryParameters(context.Request, allowedParameters);
-        return error is null ? null : StandardErrorHelpers.CreateBadRequest(context, error.Value ?? "Invalid query parameters.");
-    }
-
     private static async Task<IResult> HandleGetItem(
         string collectionId,
         string itemId,
@@ -285,7 +287,8 @@ internal static class ItemEndpoints
             itemId);
         StacLog.ItemRequested(logger, collectionId, itemId);
 
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Catalog) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;

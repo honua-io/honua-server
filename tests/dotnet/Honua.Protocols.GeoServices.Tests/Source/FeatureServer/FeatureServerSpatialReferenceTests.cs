@@ -203,7 +203,7 @@ public sealed partial class FeatureServerSpatialReferenceTests : IAsyncLifetime
         // Mercator alias of EPSG:3857). The srid-test point layer is stored as 3857, so the query
         // must (1) accept 102100 rather than rejecting it as an invalid outSR, (2) NOT reproject
         // (same CRS after alias normalization — the geometry stays in stored 3857 metres), and
-        // (3) echo {wkid:102100, latestWkid:3857} per Esri convention.
+        // (3) echo {wkid:102100, latestWkid:3857} per GSR convention.
         var requestUri = $"/rest/services/{SpatialReferenceTestLayerCatalog.ServiceId}/FeatureServer/{SpatialReferenceTestLayerCatalog.PointLayerId}/query" +
                          $"?where=objectid%20%3D%20{_pointObjectId}&outSR=102100&f=json";
 

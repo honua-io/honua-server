@@ -55,7 +55,6 @@ public sealed class VerticalSliceIsolationTests
         "SpatialAnalytics",
         "Spec",
         "Reporting",
-        "Studio",
         "Styling", // Relocated out of the Infrastructure grab-bag into its own top-level slice.
         "WorkflowPackages",
         "Operations", // Honua Operations Toolset slice: descriptor/executor split + policy-gated dispatcher over composable operations.
@@ -154,7 +153,7 @@ public sealed class VerticalSliceIsolationTests
                                 // CQL2 filter, and the portal-token cursor check, so
                                 // neither the protocol assembly nor Server owns the lookup.
             "Tiles",            // Hosting-resident shared tile-format writer
-                                // (TilePackageWriter: Esri exploded-cache TPK packaging)
+                                // (TilePackageWriter: GSR exploded-cache TPK packaging)
                                 // shared by the GeoServices MapServer + ImageServer
                                 // exportTiles adapters so neither owns the format logic.
             "Validation",       // Lives in Honua.Hosting under the preserved namespace.
@@ -183,8 +182,6 @@ public sealed class VerticalSliceIsolationTests
             // Admin's transport-neutral folder mutation service, the same path the
             // direct HTTP routes use, instead of a loopback HTTP call.
             ["Operations"] = new[] { "Admin" },
-            // Studio composes the Console authoring surface.
-            ["Studio"] = new[] { "Console" },
             // Asset profiles validate their linked inspection and service forms against the published layer.
             ["Assets"] = new[] { "Forms" },
             // Tasks share the asset command envelope (receipts, actor, access) and pin published forms.

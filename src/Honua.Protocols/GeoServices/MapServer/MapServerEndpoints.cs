@@ -3,7 +3,7 @@
 //
 // Read-only GeoServices REST MapServer surface; anonymous by design. The POST
 // variants of export/generateKml/identify/find/query operations mirror the GET
-// form (the Esri REST API accepts the same parameters in either an URL query
+// form (the GSR REST API accepts the same parameters in either an URL query
 // string or a request body) and perform no server-side mutation. Each POST
 // route opts into AllowAnonymous explicitly so authorization-policy tooling
 // can see the intent rather than treating it as an accidental gap.
@@ -28,7 +28,7 @@ internal static partial class MapServerEndpoints
             .CacheOutput("ServiceMetadata")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
-        // Esri clients hydrate metadata by POSTing {"f":"json"}; mirror the GET
+        // GSR clients hydrate metadata by POSTing {"f":"json"}; mirror the GET
         // form so discovery succeeds. Anonymous by design and without the
         // CacheOutput companion, matching the export/identify POST variants.
         endpoints.MapPost("/rest/services/{serviceId}/MapServer",
@@ -281,8 +281,8 @@ internal static partial class MapServerEndpoints
             .WithTags("MapServer")
             .AllowAnonymous();
 
-        // The ArcGIS Maps SDK for JavaScript and the .NET Runtime SDK hydrate
-        // sublayers via /MapServer/layers (the canonical Esri spelling of the
+        // The GSR client SDKs and the .NET Runtime SDK hydrate
+        // sublayers via /MapServer/layers (the canonical GSR spelling of the
         // allLayersAndTables resource). Return the identical document.
         endpoints.MapGet("/rest/services/{serviceId}/MapServer/layers",
                 static (HttpContext context, CancellationToken cancellationToken) => HandleAllLayersAndTables(context))
@@ -313,7 +313,7 @@ internal static partial class MapServerEndpoints
             .CacheOutput("MapServerQueryDomains")
             .WithSharedCacheClass(ResponseCacheClass.MetadataDocument);
 
-        // Esri services accept BOTH GET and POST for queryDomains; clients POST large
+        // GSR services accept BOTH GET and POST for queryDomains; clients POST large
         // layers arrays that exceed URL limits. The POST companion
         // shares the read-only handler (no CacheOutput, matching the other MapServer POST
         // companions).

@@ -54,7 +54,7 @@ public sealed class SourceBackedLayerEditRefusalTests : IAsyncLifetime
         using var response = await client.PostAsync($"/rest/services/{ServiceName}/FeatureServer/1/applyEdits", content);
         var body = await response.Content.ReadAsStringAsync();
 
-        // GeoServices reports errors in the body of an HTTP 200, as Esri clients expect.
+        // GeoServices reports errors in the body of an HTTP 200, as GSR clients expect.
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         using var json = JsonDocument.Parse(body);
         json.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(405, body);

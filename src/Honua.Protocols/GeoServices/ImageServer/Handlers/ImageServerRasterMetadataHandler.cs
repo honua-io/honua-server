@@ -147,7 +147,7 @@ internal sealed class ImageServerRasterMetadataHandler
     public Task<IResult> GetRasterFunctionInfosAsync(HttpContext context, int layerId, CancellationToken cancellationToken)
         => ExecuteAsync(context, layerId, "raster-function-infos", _ =>
         {
-            // "None" is the ArcGIS-conventional identity entry advertised by every image
+            // "None" is the GSR-conventional identity entry advertised by every image
             // service; the remaining names are the functions the planner walks. Advertising
             // exactly the planner's supported set keeps the resource honest — clients see
             // only functions the service can actually validate/plan.
@@ -246,7 +246,7 @@ internal sealed class ImageServerRasterMetadataHandler
                 }
 
                 // No renderer colormap available. A continuous raster has no intrinsic colormap, so
-                // return the Esri "not available" response rather than fabricating one.
+                // return the GSR "not available" response rather than fabricating one.
                 return Task.FromResult<(IResult, int)>((
                     StandardErrorHelpers.CreateBadRequest(
                         context,

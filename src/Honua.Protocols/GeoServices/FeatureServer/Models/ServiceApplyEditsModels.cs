@@ -20,7 +20,7 @@ public sealed class ServiceLayerEdits
     [JsonPropertyName("deletes")]
     public object[]? Deletes { get; set; }
 
-    // ArcGIS clients may send applyEdits controls in the JSON body when using the
+    // GSR clients may send applyEdits controls in the JSON body when using the
     // service-level form. Keep them nullable so omission remains distinct from false.
     [JsonPropertyName("rollbackOnFailure")]
     public bool? RollbackOnFailure { get; set; }

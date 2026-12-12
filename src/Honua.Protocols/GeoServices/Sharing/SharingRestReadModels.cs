@@ -8,8 +8,8 @@ namespace Honua.Protocols.GeoServices.Sharing;
 
 internal sealed record SharingInfoResponse
 {
-    // No ArcGIS Portal version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS
+    // No GSR Portal version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific GSR
     // Portal/Server release. Do NOT add a currentVersion/fullVersion field
     // (guarded by NoGeoServicesServerVersionTests).
 
@@ -56,8 +56,8 @@ internal sealed record PortalSelfResponse
     [JsonPropertyName("helperServices")]
     public PortalHelperServices HelperServices { get; init; } = new();
 
-    // No ArcGIS Portal version (currentVersion) is advertised — Honua does not impersonate a
-    // specific ArcGIS Portal release (guarded by NoGeoServicesServerVersionTests).
+    // No GSR Portal version (currentVersion) is advertised — Honua does not impersonate a
+    // specific GSR Portal release (guarded by NoGeoServicesServerVersionTests).
 }
 
 internal sealed record PortalHelperServices

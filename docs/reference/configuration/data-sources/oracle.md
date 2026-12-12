@@ -17,7 +17,7 @@ The default PostGIS image refuses this provider's configuration and connections;
 [data-store variants](../../../guides/operate/nightly-images.md#data-store-variants).
 
 This page describes the **read/query slice**. Edits, native MVT, native
-FlatGeobuf/Geobuf/GML, statistics aggregates, and ArcSDE proprietary formats are deliberately
+FlatGeobuf/Geobuf/GML, statistics aggregates, and enterprise geodatabase proprietary formats are deliberately
 out of scope.
 
 ## Protocol routing
@@ -40,8 +40,8 @@ capability that only the PostGIS provider implements today.
 |---|---|---|
 | Oracle Spatial `SDO_GEOMETRY` tables | Supported | Reference target. Standard 2D `SDO_GEOMETRY` columns; `SDO_UTIL.TO_WKBGEOMETRY` returns 2D WKB and any Z/M ordinates are dropped. |
 | Oracle Locator (subset of Spatial) | Supported | Same code path; functions used here (`SDO_RELATE`, `SDO_AGGR_MBR`, `SDO_UTIL.*`) are part of Locator. |
-| ArcSDE `ST_Geometry` (binary or non-`SDO_GEOMETRY`) | **Refused** | The provider detects non-`SDO_GEOMETRY` column types at first execution and throws `NotSupportedException`. ArcSDE bytes are never decoded. |
-| ArcSDE versioned tables (`GDB_FROM_DATE`, `GDB_TO_DATE`, `SDE_STATE_ID`) | **Refused** | Detected from `ALL_TAB_COLUMNS` and rejected with `NotSupportedException`. |
+| enterprise geodatabase `ST_Geometry` (binary or non-`SDO_GEOMETRY`) | **Refused** | The provider detects non-`SDO_GEOMETRY` column types at first execution and throws `NotSupportedException`. enterprise geodatabase bytes are never decoded. |
+| enterprise geodatabase versioned tables (`GDB_FROM_DATE`, `GDB_TO_DATE`, `SDE_STATE_ID`) | **Refused** | Detected from `ALL_TAB_COLUMNS` and rejected with `NotSupportedException`. |
 
 The provider does **not** require any Oracle option beyond Oracle Spatial (or Locator) and
 the `ALL_TAB_COLUMNS` SELECT privilege used by the SDO/versioning detection guard.
@@ -58,15 +58,15 @@ the `ALL_TAB_COLUMNS` SELECT privilege used by the SDO/versioning detection guar
 
 - **Enterprise geodatabase serving** where Oracle holds authoritative `SDO_GEOMETRY` spatial data.
 - **Connect-in-place** read publication of existing Oracle tables/views without copying data into PostGIS.
-- **Co-existence with ArcSDE-managed schemas** where standard Oracle Spatial layers can be
-  served safely while ArcSDE-versioned/`ST_Geometry` layers are intentionally excluded.
+- **Co-existence with enterprise geodatabase-managed schemas** where standard Oracle Spatial layers can be
+  served safely while enterprise geodatabase-versioned/`ST_Geometry` layers are intentionally excluded.
 
 The provider is **not** suitable for:
 
 - Editable feature layers (use the PostgreSQL provider).
-- ArcSDE proprietary formats (`ST_Geometry`, SDE-binary) — these are refused by design
+- enterprise geodatabase proprietary formats (`ST_Geometry`, SDE-binary) — these are refused by design
   for both functional and IP/clean-room compliance reasons.
-- ArcSDE versioned tables — versioned-table delta reconciliation is out of scope.
+- enterprise geodatabase versioned tables — versioned-table delta reconciliation is out of scope.
 - Native MVT, FlatGeobuf, Geobuf, or GML emission (the in-process formatter handles these).
 - Statistics, top-features, date bins, value bins, H3 aggregations, temporal extents,
   KNN/distance filters — these throw `NotSupportedException`.
@@ -125,7 +125,7 @@ emitted SQL, so they are case-preserving (configure them exactly as they exist i
 The provider rejects any input that fails the allow-list and emits a problem-details response
 through the shared exception pipeline.
 
-The ArcSDE / versioning guard (`ALL_TAB_COLUMNS` probe) compares against the configured
+The enterprise geodatabase / versioning guard (`ALL_TAB_COLUMNS` probe) compares against the configured
 identifier values verbatim, so the same case-preserving rule applies to the SDO detection
 path. Conventional unquoted Oracle tables (e.g. `CREATE TABLE parcels (...)`) are stored
 upper-case in the catalog, so configure them as `PARCELS`. Quoted mixed/lower-case tables
@@ -133,7 +133,7 @@ upper-case in the catalog, so configure them as `PARCELS`. Quoted mixed/lower-ca
 `"Parcels"` would appear — `Parcels` here. A case mismatch makes the guard report the
 table as non-`SDO_GEOMETRY` and refuse the read.
 
-## ArcSDE / Versioning Detection
+## enterprise geodatabase / Versioning Detection
 
 At first query execution per binding, the provider probes Oracle's `ALL_TAB_COLUMNS` catalog
 once and caches the result:
@@ -145,7 +145,7 @@ once and caches the result:
    on the same table. Any match causes the read to throw `NotSupportedException` naming the
    detected columns.
 
-The guard is the IP / clean-room enforcement point: ArcSDE proprietary formats must never be
+The guard is the IP / clean-room enforcement point: enterprise geodatabase proprietary formats must never be
 decoded. The cache key is the storage layer id; there is no TTL because schema metadata is
 stable for the lifetime of a deployment. The connecting user must have SELECT on
 `ALL_TAB_COLUMNS` (granted by default).
@@ -248,7 +248,7 @@ reflects the size of the returned page only; callers that need the absolute tota
 
 - **Read-only.** Edits, transactions, and `applyEdits` are not implemented.
 - **No write-through to enterprise geodatabases.** Out of scope (functional and IP).
-- **No ArcSDE format support.** `ST_Geometry`, SDE-binary, and versioned tables are
+- **No enterprise geodatabase format support.** `ST_Geometry`, SDE-binary, and versioned tables are
   detected and refused, never parsed.
 - **2D only.** `SDO_UTIL.TO_WKBGEOMETRY` returns 2D WKB; Z/M ordinates on 3D/4D geometries
   are dropped. Matches the behavior of other relational providers.

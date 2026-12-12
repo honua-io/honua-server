@@ -109,7 +109,7 @@ internal sealed partial class GeoservicesImportService
             ? SpatialReferenceExtensions.NormalizeWebMercatorSrid(wkid.Value)
             : null;
 
-    // True only for the ArcGIS Web Mercator alias codes (not canonical 3857 itself), so callers can
+    // True only for the GSR Web Mercator alias codes (not canonical 3857 itself), so callers can
     // detect that an incoming WKID needs alias normalization. Routed through the canonical
     // classifier: an alias is any Web Mercator SRID other than 3857.
     private static bool IsKnownGeoServicesAlias(int? wkid)

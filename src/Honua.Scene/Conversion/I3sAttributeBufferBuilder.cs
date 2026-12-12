@@ -172,7 +172,7 @@ public static class I3sAttributeBufferBuilder
         {
             var text = TryGetString(features[i], attributeKey);
             // Each value carries a trailing NUL, so the byte-count and the blob
-            // both include the terminator (the layout ArcGIS string files use).
+            // both include the terminator (the layout GSR string files use).
             var encoded = new byte[Encoding.UTF8.GetByteCount(text) + 1];
             Encoding.UTF8.GetBytes(text, encoded);
             utf8[i] = encoded;

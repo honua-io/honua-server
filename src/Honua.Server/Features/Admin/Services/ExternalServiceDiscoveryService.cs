@@ -248,7 +248,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
         CancellationToken cancellationToken)
     {
         // The catalog listing lives at the supplied URL; the services base is the URL with any folder removed,
-        // because ArcGIS service names in a folder listing are folder-qualified (e.g. "Census/Population").
+        // because GSR service names in a folder listing are folder-qualified (e.g. "Census/Population").
         var servicesBaseUri = requestedFolder is null ? catalogUri : RemoveLastSegment(catalogUri);
         var warnings = new List<string>();
 
@@ -1249,7 +1249,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
 
     private static string DeriveGeoServicesTokenUrl(Uri serviceUri)
     {
-        // ArcGIS Server co-locates a token endpoint at /{instance}/tokens/generateToken, where {instance} is the
+        // the reference GSR server co-locates a token endpoint at /{instance}/tokens/generateToken, where {instance} is the
         // first path segment (commonly "arcgis"). Callers can override via Credentials.TokenUrl for portal/AGOL.
         var segments = serviceUri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var instance = segments.Length > 0 ? segments[0] : "arcgis";
@@ -1283,7 +1283,7 @@ internal sealed partial class ExternalServiceDiscoveryService(
         return new Uri($"{uri.AbsoluteUri}{separator}token={Uri.EscapeDataString(auth.Token)}", UriKind.Absolute);
     }
 
-    // ---- ArcGIS catalog enumeration -------------------------------------------------------------------
+    // ---- GSR catalog enumeration -------------------------------------------------------------------
 
     private static bool TryGetGeoServicesCatalogRemainder(Uri uri, out string? folderPath)
     {

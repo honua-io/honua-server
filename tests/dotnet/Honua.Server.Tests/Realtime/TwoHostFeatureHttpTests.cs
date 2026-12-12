@@ -153,6 +153,7 @@ public sealed class TwoHostFeatureHttpTests : IAsyncLifetime
         {
             await listen.ExecuteNonQueryAsync(timeout.Token);
         }
+        await TwoHostFeatureHarness.WarmRelayAsync(_taskB, () => AddAsync(writer, -1, timeout.Token), timeout.Token);
         var reading = ReadChangesAsync(reader, Edits, timeout.Token);
         var relayTimes = TwoHostDeliveryProbes.SampleRelayAsync(TwoHostFeatureHarness.Relay(_taskB), sampling.Token);
         var probing = TwoHostDeliveryProbes.ProbeNotificationsAsync(probe, sampling.Token);

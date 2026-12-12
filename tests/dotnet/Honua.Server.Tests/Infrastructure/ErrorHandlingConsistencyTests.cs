@@ -44,7 +44,7 @@ public class ErrorHandlingConsistencyTests : IAsyncLifetime
 
             // Assert
             // GeoServices REST (/rest/services) signals errors as HTTP 200 +
-            // {"error":{"code":404}}. /tiles is NOT an Esri protocol surface
+            // {"error":{"code":404}}. /tiles is NOT a GSR protocol surface
             // and returns a real HTTP 404 + problem+json. OGC/OData
             // also keep real HTTP status codes.
             if (IsGeoServicesRestEndpoint(endpoint))
@@ -321,7 +321,7 @@ public class ErrorHandlingConsistencyTests : IAsyncLifetime
     [Fact]
     public async Task ErrorResponseFormat_UsesRfc7807ProblemDetails_OnTilesSurface()
     {
-        // /tiles is not an Esri GeoServices protocol surface, so
+        // /tiles is not a GSR GeoServices protocol surface, so
         // (unlike /rest/services) its layer-not-found error DOES use RFC 7807
         // problem+json with a real HTTP status, the opposite of the assertion above.
         var response = await _fixture.Client.GetAsync("/tiles/99999/1/0/0.mvt");

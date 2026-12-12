@@ -9,7 +9,7 @@ public static class FieldDefinitionExtensions
     {
         return esriType.ToUpperInvariant() switch
         {
-            // OIDs can exceed Int32 on modern ArcGIS (64-bit object ids), and the downstream
+            // OIDs can exceed Int32 on modern GSR (64-bit object ids), and the downstream
             // read path materializes them via GetInt64, so map to a 64-bit column to avoid overflow.
             "ESRIFIELDTYPEOID" or "ESRIFIELDTYPEBIGINTEGER" => "BIGINT",
             "ESRIFIELDTYPEINTEGER" or "ESRIFIELDTYPESMALLINTEGER" => "INTEGER",

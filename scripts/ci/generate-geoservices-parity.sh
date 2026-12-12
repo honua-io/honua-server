@@ -7,7 +7,7 @@ set -euo pipefail
 # The matrix is a GENERATED join of two honestly-different halves:
 #
 #   1. WHICH ROUTES EXIST — mechanical, derived from EndpointRegistry.All via the
-#      generated feature catalog and normalized to Esri-relative operation paths by
+#      generated feature catalog and normalized to GSR-relative operation paths by
 #      GeoServicesRouteRoster. Never hand-edited. Nothing can be published here that
 #      is not served.
 #   2. HOW COMPLETELY EACH IS IMPLEMENTED — human judgement, hand-authored in

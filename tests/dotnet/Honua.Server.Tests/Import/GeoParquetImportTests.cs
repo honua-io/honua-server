@@ -432,9 +432,9 @@ public sealed partial class GeoParquetImportTests : IAsyncLifetime
         var features = Enumerable.Range(1, rowCount).Select(id => Feature.Create(id,
             writer.Write(new Point(-120 + id * 0.001, 35 + id * 0.0001)),
             ImmutableDictionary<string, object?>.Empty.Add("name", $"export-{id}"))).ToImmutableArray();
-        var (payload, _) = GeoParquetFeatureWriter.FormatAsGeoParquet(
-            QueryResult<Feature>.Create(rowCount, features), resource, "objectid", true, 4326,
-            false, false, new GeometryLimits());
+        var (payload, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetAsync(
+            new GeoParquetPage(QueryResult<Feature>.Create(rowCount, features), resource),
+            new GeoParquetStreamEncodingOptions { ObjectIdFieldName = "objectid", ReturnGeometry = true, OutputSrid = 4326 });
         using var content = CreateUploadContent(payload.ToArray(), "query-export.parquet", "geoparquet_query_roundtrip");
         using var response = await _client.PostAsync("/api/v1/admin/import/upload", content);
         response.StatusCode.Should().Be(HttpStatusCode.OK);

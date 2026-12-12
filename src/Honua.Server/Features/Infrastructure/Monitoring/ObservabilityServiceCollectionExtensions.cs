@@ -184,7 +184,7 @@ internal static class ObservabilityServiceCollectionExtensions
     private static readonly string[] AdditionalCompressionMimeTypes =
     [
         "application/geo+json",                 // GeoJSON format
-        "application/vnd.mapbox-vector-tile",   // Mapbox Vector Tiles (MVT)
+        "application/vnd.mapbox-vector-tile",   // MVT vector tiles
         "application/x-protobuf",               // Protocol Buffers (PBF / Geobuf)
         "application/gml+xml",                  // Geography Markup Language (GML)
         "application/flatgeobuf",               // FlatGeobuf binary vector format

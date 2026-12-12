@@ -11,23 +11,38 @@ namespace Honua.Core.Features.FileImport.Services;
 internal static class ParquetNetCompatibleFooter
 {
     private const short FileSchema = 2;
+    private const short SchemaElementConvertedType = 6;
     private const short SchemaElementLogicalType = 10;
+    private const short LogicalTypeEnum = 4;
+    private const short LogicalTypeDecimal = 5;
+    private const short LogicalTypeTime = 7;
+    private const short LogicalTypeTimestamp = 8;
     private const short LogicalTypeGeometry = 17;
     private const short LogicalTypeGeography = 18;
     private const short ColumnChunkMetadata = 3;
     private const short ColumnGeospatialStatistics = 17;
+    // ConvertedType ENUM, DECIMAL, TIME_MILLIS, TIME_MICROS, TIMESTAMP_MILLIS and TIMESTAMP_MICROS.
+    private static readonly long[] ValueConvertedTypes = [4, 5, 7, 8, 9, 10];
+    private static readonly short[] ValueLogicalTypes = [LogicalTypeEnum, LogicalTypeDecimal, LogicalTypeTime, LogicalTypeTimestamp];
 
-    internal static Stream WithoutGeospatialAnnotations(Stream parquet)
+    internal static Stream WithoutGeospatialAnnotations(Stream parquet) => Rewrite(parquet, static _ => { });
+
+    // Parquet.Net converts enum, decimal, time and timestamp values to CLR types that drop raw bytes,
+    // decimal digits beyond System.Decimal and sub-tick nanoseconds; without those annotations it
+    // returns the physical bytes and integers, which callers format from the original annotations.
+    internal static Stream WithPhysicalValues(Stream parquet) => Rewrite(parquet, RemoveValueAnnotations);
+
+    private static FooterReplacedStream Rewrite(Stream parquet, Action<ThriftCompactStruct> editSchemaElement)
     {
         var (metadata, footerStart) = ParquetFooter.Read(parquet);
         foreach (ThriftCompactStruct element in metadata.ListField(FileSchema))
         {
-            if (element.Has(SchemaElementLogicalType) &&
-                element.StructField(SchemaElementLogicalType) is var logicalType &&
-                (logicalType.Has(LogicalTypeGeometry) || logicalType.Has(LogicalTypeGeography)))
+            if (HasLogicalType(element, LogicalTypeGeometry) || HasLogicalType(element, LogicalTypeGeography))
             {
                 element.Remove(SchemaElementLogicalType);
             }
+
+            editSchemaElement(element);
         }
 
         foreach (var rowGroup in ParquetFooter.RowGroups(metadata))
@@ -44,6 +59,22 @@ internal static class ParquetNetCompatibleFooter
         parquet.Position = 0;
         return new FooterReplacedStream(parquet, footerStart, ParquetFooter.Encode(metadata));
     }
+
+    private static void RemoveValueAnnotations(ThriftCompactStruct element)
+    {
+        if (Array.Exists(ValueLogicalTypes, member => HasLogicalType(element, member)))
+        {
+            element.Remove(SchemaElementLogicalType);
+        }
+
+        if (element.IntegerField(SchemaElementConvertedType) is { } convertedType && ValueConvertedTypes.Contains(convertedType))
+        {
+            element.Remove(SchemaElementConvertedType);
+        }
+    }
+
+    private static bool HasLogicalType(ThriftCompactStruct element, short member)
+        => element.Has(SchemaElementLogicalType) && element.StructField(SchemaElementLogicalType).Has(member);
 
     // Reads the source up to its original footer, then the replacement footer. The source stays
     // owned by the caller.

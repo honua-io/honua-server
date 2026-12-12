@@ -1,10 +1,10 @@
 # Synthetic I3S 1.7 conformance fixture (#1813)
 
-This directory holds a **Honua-authored** synthetic fixture for the Esri I3S
+This directory holds a **Honua-authored** synthetic fixture for the GSR I3S
 SceneServer serving surface (#1809–#1812). It is the test oracle for the
 node-page / geometry / attribute hard lane.
 
-It is **not** a vendored copy of the Esri `i3s-spec` repository: that
+It is **not** a vendored copy of the GSR `i3s-spec` repository: that
 specification is licensed CC BY-ND and must not be redistributed here. Every
 file in this directory is original Honua content that mirrors the *shapes*
 described by OGC Community Standard 19-008 (I3S 1.7) closely enough to validate
@@ -32,7 +32,7 @@ resources against these structural invariants. The conformance test
 `I3sConformanceFixtureTests` mounts `source-tileset/` as a scene, drives the live
 SceneServer endpoints, and runs the validator over the responses.
 
-## Manual ArcGIS smoke runbook
+## Manual GSR smoke runbook
 
 For SceneServer I3S smoke usage, see the [3D scenes publishing guide](../../../../docs/guides/publish/publish-3d-scenes.md).
 for the manual desktop-client / `@arcgis/core` `SceneLayer` load probe used to

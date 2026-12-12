@@ -4,7 +4,6 @@
 using System.Text.RegularExpressions;
 
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Studio.Domain;
 
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
@@ -129,13 +128,6 @@ public static partial class MetadataV2GraphValidator
                 continue;
             }
 
-            if (entityKind == "service"
-                && !StudioCatalogSourceIdentity.TryCreate(id, int.MaxValue, out _))
-            {
-                errors.Add(
-                    $"service metadata id '{id}' exceeds the Studio catalog key limit of {StudioCatalogSourceIdentity.MaxLength} characters.");
-            }
-
             if (!entityIds.Add(id))
             {
                 errors.Add($"metadata id '{id}' is duplicated.");
@@ -219,7 +211,7 @@ public static partial class MetadataV2GraphValidator
             EnsureFieldDeclared(errors, resource, subtypes.SubtypeField, "subtypes.subtypeField");
         }
 
-        // Per-subtype field overrides must reference declared fields so an Esri client
+        // Per-subtype field overrides must reference declared fields so a GSR client
         // never receives an override for an attribute the layer does not expose.
         foreach (var subtype in subtypes.Subtypes)
         {

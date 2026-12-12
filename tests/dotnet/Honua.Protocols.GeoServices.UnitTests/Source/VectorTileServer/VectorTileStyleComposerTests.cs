@@ -14,7 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer;
 public sealed class VectorTileStyleComposerTests
 {
     private const string ServiceName = "test";
-    private const string SourceId = "esri";
+    private const string SourceId = "service";
     private const string TileUrl = "https://host/rest/services/test/VectorTileServer/tile/{z}/{y}/{x}.pbf";
     private const string SpriteUrl = "https://host/rest/services/test/VectorTileServer/resources/sprites/sprite";
     private const string GlyphsUrl = "https://host/rest/services/test/VectorTileServer/resources/fonts/{fontstack}/{range}.pbf";
@@ -42,13 +42,13 @@ public sealed class VectorTileStyleComposerTests
             {
               "version": 8,
               "sources": {
-                "esri": { "type": "vector", "tiles": ["https://old/tiles/{z}/{y}/{x}.pbf"] }
+                "service": { "type": "vector", "tiles": ["https://old/tiles/{z}/{y}/{x}.pbf"] }
               },
               "layers": [
                 {
                   "id": "labels",
                   "type": "symbol",
-                  "source": "esri",
+                  "source": "service",
                   "source-layer": "layer",
                   "layout": { "text-field": "{name}", "text-font": ["Honua Default"] }
                 }
@@ -65,7 +65,7 @@ public sealed class VectorTileStyleComposerTests
         root.GetProperty("glyphs").GetString().Should().Be(GlyphsUrl);
 
         // The vector source must still be rewritten onto this service's tile route.
-        var tile = root.GetProperty("sources").GetProperty("esri")
+        var tile = root.GetProperty("sources").GetProperty("service")
             .GetProperty("tiles")[0].GetString();
         tile.Should().Be(TileUrl);
     }
@@ -82,9 +82,9 @@ public sealed class VectorTileStyleComposerTests
               "version": 8,
               "sprite": "https://stale/sprite",
               "glyphs": "https://stale/fonts/{fontstack}/{range}.pbf",
-              "sources": { "esri": { "type": "vector", "url": "https://old/tilejson" } },
+              "sources": { "service": { "type": "vector", "url": "https://old/tilejson" } },
               "layers": [
-                { "id": "labels", "type": "symbol", "source": "esri", "source-layer": "layer" }
+                { "id": "labels", "type": "symbol", "source": "service", "source-layer": "layer" }
               ]
             }
             """;
@@ -105,9 +105,9 @@ public sealed class VectorTileStyleComposerTests
         const string storedStyle = """
             {
               "version": 8,
-              "sources": { "esri": { "type": "vector", "tiles": ["https://old/{z}/{y}/{x}.pbf"] } },
+              "sources": { "service": { "type": "vector", "tiles": ["https://old/{z}/{y}/{x}.pbf"] } },
               "layers": [
-                { "id": "fill", "type": "fill", "source": "esri", "source-layer": "layer" }
+                { "id": "fill", "type": "fill", "source": "service", "source-layer": "layer" }
               ]
             }
             """;
@@ -152,11 +152,11 @@ public sealed class VectorTileStyleComposerTests
             {
               "version": 8,
               "sources": {
-                "esri": { "type": "vector", "url": "https://old/tilejson" },
+                "service": { "type": "vector", "url": "https://old/tilejson" },
                 "other": { "type": "vector", "tiles": ["https://old/{z}/{y}/{x}.pbf"] }
               },
               "layers": [
-                { "id": "fill", "type": "fill", "source": "esri", "source-layer": "layer" }
+                { "id": "fill", "type": "fill", "source": "service", "source-layer": "layer" }
               ]
             }
             """;
@@ -188,9 +188,9 @@ public sealed class VectorTileStyleComposerTests
         const string storedStyle = """
             {
               "version": 8,
-              "sources": { "esri": { "type": "vector", "url": "https://old/tilejson" } },
+              "sources": { "service": { "type": "vector", "url": "https://old/tilejson" } },
               "layers": [
-                { "id": "fill", "type": "fill", "source": "esri", "source-layer": "layer" }
+                { "id": "fill", "type": "fill", "source": "service", "source-layer": "layer" }
               ]
             }
             """;
@@ -305,7 +305,7 @@ public sealed class VectorTileStyleComposerTests
         using var document = JsonDocument.Parse(json);
         var layers = document.RootElement.GetProperty("layers").EnumerateArray().ToArray();
         layers.Select(static layer => layer.GetProperty("id").GetString()).Should().Equal(
-            "roads/bg", "roads/roads", "parcels/esri-fill", "parcels/esri-fill-outline");
+            "roads/bg", "roads/roads", "parcels/service-fill", "parcels/service-fill-outline");
         layers.Skip(1).Select(static layer => layer.GetProperty("source-layer").GetString()).Should().Equal(
             "roads", "parcels", "parcels");
         layers.Skip(1).Should().OnlyContain(static layer => layer.GetProperty("source").GetString() == SourceId);

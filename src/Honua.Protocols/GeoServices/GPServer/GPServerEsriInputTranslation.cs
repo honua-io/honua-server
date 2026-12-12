@@ -61,7 +61,7 @@ internal static class GPServerEsriInputTranslation
                 }
 
                 // Canonical GeoJSON has its own discriminator and also contains a features array.
-                // Preserve it for source.geojson's inline reader instead of treating it as Esri JSON.
+                // Preserve it for source.geojson's inline reader instead of treating it as GSR JSON.
                 if (root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String &&
                     type.GetString() == "FeatureCollection")
                 {
@@ -357,7 +357,7 @@ internal static class GPServerEsriInputTranslation
             return false;
         }
 
-        // Esri's Web Mercator aliases (102100/102113/900913) are normalized before they are embedded in the
+        // the GSR Web Mercator aliases (102100/102113/900913) are normalized before they are embedded in the
         // EWKB, not only on the reported spatial reference. The executors read the embedded SRID:
         // geometry.project checks it against fromSrid and raster.clip writes it as the cutline EPSG code,
         // so an un-normalized 102100 rejected a 3857 projection and named a CRS EPSG does not define.

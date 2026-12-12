@@ -90,6 +90,7 @@ public sealed partial class LayerPublishingIntegrationTests
             await ClearMissingSridAsync();
             await ServerTestData.SeedAsync(Host.Postgres, Host.CurrentSchema!);
             await ServerTestData.EnsureFixtureAttachmentsAsync(Host.Postgres, "honua");
+            await MigrateMetadataDatabaseAsync();
             // Reseeding clears honua.data_connections, including the fixture test connection.
             await Host.EnsureTestSecureConnectionAsync();
             using var scope = Host.Services.CreateScope();
@@ -99,6 +100,18 @@ public sealed partial class LayerPublishingIntegrationTests
             // ETags contain the revision, so a reused host must never repeat it.
             _revision = Math.Max(_revision, Math.Max(current.Graph.Revision, baseline.Graph.Revision)) + 1;
             SetGraph(_initialGraph with { Revision = _revision });
+        }
+
+        // The server migrates its metadata database at startup, which the test host skips.
+        private async Task MigrateMetadataDatabaseAsync()
+        {
+            var connectionString = Host.Services.GetRequiredService<IAdoNetDatabaseConnectionProvider>().GetConnectionString();
+            var result = await Host.Services.GetRequiredService<IDatabaseMigrationRunner>()
+                .RunMigrationsAsync(connectionString, typeof(Program).Assembly);
+            if (!result.Successful)
+            {
+                throw new InvalidOperationException($"Migrating the fixture metadata database failed: {result.ErrorMessage}", result.Error);
+            }
         }
 
         public void SetGraph(MetadataV2Graph graph)

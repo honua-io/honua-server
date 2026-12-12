@@ -207,7 +207,6 @@ POST /api/v{version:apiVersion}/admin/jobs/{jobId}/cancel
 POST /api/v{version:apiVersion}/admin/jobs/{jobId}/retry
 POST /api/v{version:apiVersion}/admin/license/
 POST /api/v{version:apiVersion}/admin/license/upload
-POST /api/v{version:apiVersion}/admin/maps/
 POST /api/v{version:apiVersion}/admin/metadata/coordinated-releases/operations
 POST /api/v{version:apiVersion}/admin/metadata/coordinated-releases/operations/{operationId}/approve/{gate}
 POST /api/v{version:apiVersion}/admin/metadata/coordinated-releases/operations/{operationId}/rollback
@@ -291,9 +290,6 @@ POST /api/v{version:apiVersion}/console/content/
 POST /api/v{version:apiVersion}/console/content/{id}/open-data/stac/publish
 POST /api/v{version:apiVersion}/console/content/{id}/share/embed
 POST /api/v{version:apiVersion}/console/content/{id}/share/link
-POST /api/v{version:apiVersion}/console/maps/{mapId}/collab/comments
-POST /api/v{version:apiVersion}/console/maps/{mapId}/collab/comments/{threadId}/replies
-POST /api/v{version:apiVersion}/console/maps/{mapId}/collab/comments/{threadId}/resolve
 POST /api/v{version:apiVersion}/console/publications/
 POST /api/v{version:apiVersion}/console/publications/{publicationId}/republish
 POST /api/v{version:apiVersion}/console/publications/{publicationId}/rollback

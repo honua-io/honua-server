@@ -11,7 +11,7 @@ internal static class GeoServicesRestOutboundGuard
     internal const string DisallowedNetworkAddressMessage =
         "ArcGIS service URL resolves to a disallowed network address.";
 
-    // A slow ArcGIS endpoint must not exhaust the local socket pool.
+    // A slow GSR endpoint must not exhaust the local socket pool.
     private const int MaxConnectionsPerArcGisHost = 32;
 
     private static readonly PinnedDnsFailureMessages PinnedConnectionFailures = new(

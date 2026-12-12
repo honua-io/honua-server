@@ -279,7 +279,7 @@ public class RedshiftFeatureQueryBuilderTests
     }
 
     [Theory]
-    // Esri esriSpatialRelWithin/Contains: filter geometry is within/contains the feature, so the
+    // GSR esriSpatialRelWithin/Contains: filter geometry is within/contains the feature, so the
     // filter geometry must be the FIRST operand (ST_Within(filter, feature)). Disjoint is
     // symmetric. Reversing Within/Contains inverts the relationship and returns the wrong
     // (empty) set.

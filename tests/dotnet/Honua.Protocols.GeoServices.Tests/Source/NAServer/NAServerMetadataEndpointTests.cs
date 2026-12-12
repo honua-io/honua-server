@@ -100,7 +100,7 @@ public sealed class NAServerMetadataEndpointTests : IClassFixture<NAServerEndpoi
         var modes = root.GetProperty("supportedTravelModes").EnumerateArray().ToArray();
         modes.Select(m => m.GetProperty("name").GetString()).Should().Equal(["driving", "walking"],
             "metadata must include every mode supported by the active provider");
-        // As on a real ArcGIS Server layer, the layer's modes carry an ordinal itemId and
+        // As on a real the reference GSR server layer, the layer's modes carry an ordinal itemId and
         // defaultTravelMode names one of them; the 16-character ids live in GetTravelModes.
         var defaultMode = root.GetProperty("defaultTravelMode").GetString();
         modes.Select(m => m.GetProperty("itemId").GetString()).Should().Contain(defaultMode);
@@ -149,7 +149,7 @@ public sealed class NAServerMetadataEndpointTests : IClassFixture<NAServerEndpoi
     {
         using var response = await _fixture.Client.GetAsync("/rest/services/Routing/NAServer/VehicleRouting?f=json");
 
-        // GeoServices REST errors travel as HTTP 200 envelopes carrying the Esri code.
+        // GeoServices REST errors travel as HTTP 200 envelopes carrying the GSR code.
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         document.RootElement.GetProperty("error").GetProperty("code").GetInt32().Should().Be(404);
         document.RootElement.GetProperty("error").GetProperty("message").GetString().Should().NotBeNullOrEmpty();

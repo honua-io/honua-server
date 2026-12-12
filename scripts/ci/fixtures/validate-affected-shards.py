@@ -244,6 +244,52 @@ def check_temporal_source_survives_the_cap(config: dict[str, Any]) -> None:
     raise FixtureError("temporal cap probe accepted copied catch-all source ownership")
 
 
+PIN_PROBE = ["tests/dotnet/Honua.TestKit/Helpers/EditableLayerRoundTrip.cs"]
+
+
+def pin_inputs(config: dict[str, Any], descriptor: dict[str, Any], cap: int):
+    pins = tuple(selector.resolve_run_all_pins(REPO_ROOT, config))
+    hits = selector.count_test_class_hits(REPO_ROOT, config, PIN_PROBE)
+    return selector.SelectionInputs(descriptor, None, cap, hits, (), pins)
+
+
+def check_run_all_pins_survive_the_cap(config: dict[str, Any]) -> None:
+    """The cross-protocol round-trip and parity owners run on every capped run_all, on top of the cap."""
+    descriptor = router(config, PIN_PROBE)
+    if not descriptor.get("run_all"):
+        raise FixtureError("the round-trip helper no longer escalates to run_all; pick a live infrastructure_paths file")
+    pins = set(pin_inputs(config, descriptor, 1).run_all_pins)
+    if not pins:
+        raise FixtureError(f"{selector.run_all_pins.RUN_ALL_PINS_KEY} resolved to no shard")
+    if pins <= set(selector.select(config, PIN_PROBE, pin_inputs(config, descriptor, 1)._replace(run_all_pins=()))["shards"]):
+        raise FixtureError("the pin probe keeps every pinned shard without pins; it proves nothing")
+    for cap in (1, selector.DEFAULT_CAP):
+        result = selector.select(config, PIN_PROBE, pin_inputs(config, descriptor, cap))
+        if len(result["shards"]) != cap + len(pins) or not pins <= set(result["shards"]) - set(result["dropped"]):
+            raise FixtureError(f"cap={cap} selected {result['shards']}; pins {sorted(pins)} must run on top of the cap")
+    uncapped = selector.select(config, PIN_PROBE, pin_inputs(config, descriptor, len(config["shards"])))
+    starved = {"max_shard_minutes": 0.1, "max_total_minutes": 0.1}
+    if set(selector.apply_time_budget(uncapped, 1, starved)["shards"]) != pins:
+        raise FixtureError("the time budget deferred or displaced a pinned shard")
+
+
+def check_run_all_pins_scope(config: dict[str, Any]) -> None:
+    """The CLI passes pins to run_all only, and a pinned class no shard runs stops the selector."""
+    pins = set(selector.resolve_run_all_pins(REPO_ROOT, config))
+    if not pins <= set(run_selector(PIN_PROBE, cap=1)["shards"]):
+        raise FixtureError("the selector CLI does not pass the pins into a run_all selection")
+    owner = next(shard["name"] for shard in config["shards"] if shard["name"] not in pins and not shard.get("advisory"))
+    targeted = {"run_all": False, "reason": "targeted", "shards": [owner]}
+    if pins & set(selector.select(config, PIN_PROBE, pin_inputs(config, targeted, 1))["shards"]):
+        raise FixtureError("pins joined a targeted answer; they belong to run_all only")
+    renamed = {**config, selector.run_all_pins.RUN_ALL_PINS_KEY: ["RenamedAwayWriteRoundTripTests"]}
+    try:
+        selector.resolve_run_all_pins(REPO_ROOT, renamed)
+    except selector.SelectionError:
+        return
+    raise FixtureError("a pinned class that no shard runs resolved silently")
+
+
 def check_cap_is_enforced(config: dict[str, Any]) -> None:
     """A run_all router answer must never fan out past the cap."""
     probe = ["tests/dotnet/Honua.TestKit/AffectedShardsFixtureProbe.cs"]
@@ -968,6 +1014,8 @@ def main() -> int:
     covered = check_feature_namespace_selects_its_shard(config)
     check_cap_is_enforced(config)
     check_temporal_source_survives_the_cap(config)
+    check_run_all_pins_survive_the_cap(config)
+    check_run_all_pins_scope(config)
     check_explicit_source_priority(config)
     check_largest_impact_first(config)
     owned = check_changed_test_file_selects_its_running_shard(config)
@@ -984,6 +1032,8 @@ def main() -> int:
     check_skip_paths()
     check_failure_injections(config)
     subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-shard-time-budget.py")],
+                   check=True, cwd=REPO_ROOT)
+    subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ci/fixtures/validate-full-shard-paths.py")],
                    check=True, cwd=REPO_ROOT)
     print(
         f"affected-shards=ok (namespace routing proven for {covered} and changed-test "

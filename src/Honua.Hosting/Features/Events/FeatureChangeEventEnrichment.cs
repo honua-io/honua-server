@@ -67,7 +67,7 @@ internal static class FeatureChangeEventEnrichment
                 ? geometry.SRID
                 : fallbackSrid is > 0 ? fallbackSrid : null;
             var geometryJson = srid.HasValue
-                ? RingWindingNormalizer.WriteGeoJson(_geoJsonWriter ??= new GeoJsonWriter(), geometry)
+                ? RingWindingNormalizer.WriteGeoJson(_geoJsonWriter ??= GeoJsonWriters.Create(), geometry)
                 : null;
             return ([env.MinX, env.MinY, env.MaxX, env.MaxY], geometryJson, srid);
         }

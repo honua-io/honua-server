@@ -74,7 +74,7 @@ internal sealed partial class PostgresVersionManager
         // By-attribute detection auto-merges disjoint edits and only flags genuinely-overlapping
         // edits (overlapping fields or geometry-vs-geometry). By-object detection flags ANY feature
         // edited on both sides since the merge base as a conflict, with no field-level auto-merge —
-        // this is the documented Esri esriReconcileByObject behavior.
+        // this is the documented GSR esriReconcileByObject behavior.
         var autoMergeable = detection == VersionConflictDetection.ByAttribute
             && overlappingFields.Length == 0
             && !geometryChangedOnBoth;

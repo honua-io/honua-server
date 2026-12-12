@@ -296,14 +296,14 @@ public sealed class FeatureServerAccessFilteringTests
 
         using var layerDocument = JsonDocument.Parse(await layerResponse.Content.ReadAsStringAsync());
         var root = layerDocument.RootElement;
-        // The Esri "Uploads" service capability is intentionally NOT advertised: it promises
+        // The GSR "Uploads" service capability is intentionally NOT advertised: it promises
         // the chunked item-upload protocol (uploads/register, etc.) which is not implemented.
         // Attachment support is signaled via hasAttachments + the supports* flags below.
         root.GetProperty("capabilities").GetString().Should().NotContain("Uploads");
         root.GetProperty("hasAttachments").GetBoolean().Should().BeTrue();
 
         // When a layer exposes attachments it must also advertise
-        // the attachment-capability flags Esri clients inspect. The ArcGIS Maps SDK for
+        // the attachment-capability flags GSR clients inspect. The GSR client SDKs for
         // JavaScript gates queryAttachments(where) on supportsQueryAttachments and refuses
         // to issue the request when it is absent/false.
         root.GetProperty("supportsQueryAttachments").GetBoolean().Should().BeTrue();

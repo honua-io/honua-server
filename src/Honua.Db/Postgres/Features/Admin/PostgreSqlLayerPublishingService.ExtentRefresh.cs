@@ -184,26 +184,28 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // by the driver's 30-second default.
     private const int LayerExtentCommandTimeoutSeconds = 300;
 
+    // A layer whose source is not the one given is left as it is.
     private async Task<(LayerExtentRefreshLayerResult Public, LayerExtentInsert? Extent, LayerExtentRefreshMetadata Source, bool ExtentChanged)?> RefreshLayerExtentAsync(
-        NpgsqlConnection connection,
         NpgsqlTransaction transaction,
+        LayerSource source,
         int layerId,
         CancellationToken cancellationToken)
     {
+        var connection = transaction.Connection!;
         var metadata = await GetLayerExtentRefreshMetadataAsync(
                 connection,
                 transaction,
                 layerId,
                 cancellationToken)
             .ConfigureAwait(false);
-        if (metadata == null)
+        if (metadata == null || !source.Holds(metadata.SourceConnectionId))
         {
             return null;
         }
 
         var extent = await ReadLayerExtentAsync(
-                connection,
-                transaction,
+                source.Connection,
+                source.Transaction,
                 metadata.Schema,
                 metadata.Table,
                 metadata.GeometryColumn,
@@ -248,8 +250,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var resourceExtent = metadata.PublishedSrid == CatalogExtentSrid
             ? extent
             : await ReadLayerExtentAsync(
-                connection,
-                transaction,
+                source.Connection,
+                source.Transaction,
                 metadata.Schema,
                 metadata.Table,
                 metadata.GeometryColumn,
@@ -318,7 +320,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 geometry_column,
                 COALESCE(NULLIF(storage_srid, 0), NULLIF(srid, 0), @catalogSrid) AS source_srid,
                 COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store,
-                COALESCE(NULLIF(srid, 0), @catalogSrid) AS published_srid
+                COALESCE(NULLIF(srid, 0), @catalogSrid) AS published_srid,
+                source_connection_id
             FROM {LayersTable}
             WHERE layer_id = @layerId
             FOR UPDATE;
@@ -348,6 +351,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
             reader.GetString(4),
             reader.GetInt32(5),
             reader.GetBoolean(6),
-            reader.GetInt32(7));
+            reader.GetInt32(7))
+        {
+            SourceConnectionId = reader.IsDBNull(8) ? null : reader.GetGuid(8)
+        };
     }
 }

@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.Hosting;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices.VectorTileServer;
 
-// What a MapLibre client loads after the tiles (style, sprite, glyphs) and what ArcGIS clients load first (tilemap),
+// What a MapLibre client loads after the tiles (style, sprite, glyphs) and what GSR clients load first (tilemap),
 // requested anonymously through production authentication: the path a CDN sees.
 [Collection("Database")]
 [Protocol(TestProtocols.VectorTileServer)]

@@ -440,7 +440,7 @@ internal sealed partial class GeoServicesRestClient
         }
     }
 
-    // ArcGIS never advertises 0 for maxRecordCount or a wkid; the SDK reports an omitted member as 0.
+    // GSR never advertises 0 for maxRecordCount or a wkid; the SDK reports an omitted member as 0.
     private static int? AdvertisedOrNull(int? value) => value is > 0 ? value : null;
 
     private static bool? GetOptionalSourceBoolean(JsonElement? element, string name)

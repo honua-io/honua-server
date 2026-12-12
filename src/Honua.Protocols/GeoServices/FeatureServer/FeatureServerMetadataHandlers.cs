@@ -589,7 +589,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // No author-supplied drawingInfo (extension or saved style): synthesize a
-        // default simple renderer keyed by geometry type. Esri FeatureServers always
+        // default simple renderer keyed by geometry type. GSR FeatureServers always
         // return drawingInfo for renderable layers, and GSR clients (desktop, mobile,
         // Python and browser SDKs) read it to draw
         // features. Omitting it leaves those clients with no server symbology.

@@ -61,7 +61,7 @@ Returns `202 Accepted` with a `jobId`. Optional fields: `whereClause` and `outpu
 Auto-publishing preserves a single source folder by default; a root source stays at root.
 Omit `folderId` to retain that folder, send `null` for root, or supply an existing destination
 folder ID. `publicName`, `namespace`, and a reviewed `plan` also control the publication target;
-see [GeoServices import target rules](../../reference/admin-api/imports-and-jobs.md#geoservices-arcgis-migration-import).
+see [GeoServices import target rules](../../reference/admin-api/imports-and-jobs.md#geoservices-gsr-migration-import).
 
 ### 3. Poll the job
 

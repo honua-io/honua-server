@@ -239,7 +239,7 @@ internal static class GeoServicesToMapLibreConverter
         }
 
         // GeoServices values and vector-tile attributes are not guaranteed to use
-        // the same JSON scalar type. Normalize both sides to strings so an Esri
+        // the same JSON scalar type. Normalize both sides to strings so a GSR
         // numeric category still matches a string-encoded tile attribute.
         var matchExpr = new List<object?> { "match", new object?[] { "to-string", new object?[] { "get", fieldName } } };
         var classEntries = new List<UniqueValueClassEntry>();

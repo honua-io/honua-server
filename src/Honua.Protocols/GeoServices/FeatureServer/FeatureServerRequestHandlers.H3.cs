@@ -299,7 +299,7 @@ internal static partial class FeatureServerEndpoints
             var attributes = new Dictionary<string, object?>(row);
             GeoServicesGeometry? geometry = null;
 
-            // Extract cellGeometry (GeoJSON Polygon) and convert to Esri Rings format.
+            // Extract cellGeometry (GeoJSON Polygon) and convert to GSR Rings format.
             // H3 boundaries are always WGS 84 Polygons, so coordinates map directly.
             if (attributes.Remove("cellGeometry", out var cellGeoJson) && cellGeoJson is string geoJsonStr)
             {
@@ -386,7 +386,7 @@ internal static partial class FeatureServerEndpoints
 
         activity?.SetTag("h3.resolution", resolution);
 
-        // Validate layer access before checking server capabilities. /tiles is not an Esri
+        // Validate layer access before checking server capabilities. /tiles is not a GSR
         // protocol surface: layer-not-found must be a real HTTP 404 with
         // a problem+json body, not the GeoServices 200-envelope path-based classification
         // would otherwise apply to any /tiles/* route.
@@ -601,7 +601,7 @@ internal static partial class FeatureServerEndpoints
                 return null;
             }
 
-            // GeoJSON Polygon coordinates: [[[lng, lat], ...], ...] → Esri Rings: double[][][]
+            // GeoJSON Polygon coordinates: [[[lng, lat], ...], ...] → GSR Rings: double[][][]
             var ringsCount = coordinates.GetArrayLength();
             var rings = new double[ringsCount][][];
             for (var r = 0; r < ringsCount; r++)

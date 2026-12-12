@@ -37,7 +37,7 @@ internal static class Wcs20Endpoints
         //
         // Same shape as the /arcgis site-segment alias: the capability was already
         // there, addressed the way this server names things rather than the way an
-        // Esri client expects to find it. The {id:int} constraint above is the more
+        // GSR client expects to find it. The {id:int} constraint above is the more
         // specific match, so numeric ids keep going to the layer-scoped handler.
         endpoints.MapGet("/rest/services/{serviceId}/ImageServer/WCS",
                 static (HttpContext context, string serviceId, Wcs20Handler handler) =>

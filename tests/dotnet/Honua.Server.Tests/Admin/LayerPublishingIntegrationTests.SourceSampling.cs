@@ -30,6 +30,7 @@ public sealed partial class LayerPublishingIntegrationTests
 
             var validation = await publisher.ValidateTableForPublishAsync(_fixture.Postgres.ConnectionString, new TablePublishValidationRequest
             {
+                ConnectionId = _connectionId,
                 Schema = "public",
                 Table = table,
                 LayerName = table,

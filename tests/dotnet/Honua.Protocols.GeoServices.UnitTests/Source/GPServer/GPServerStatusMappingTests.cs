@@ -15,7 +15,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void Queued_MapsToEsriJobSubmitted()
+    public void Queued_MapsToGsrJobSubmitted()
     {
         GPServerStatusMapping.ToEsriJobStatus(ExecutionJobStatus.Queued)
             .Should().Be("esriJobSubmitted");
@@ -24,7 +24,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void Provisioning_MapsToEsriJobWaiting()
+    public void Provisioning_MapsToGsrJobWaiting()
     {
         GPServerStatusMapping.ToEsriJobStatus(ExecutionJobStatus.Provisioning)
             .Should().Be("esriJobWaiting");
@@ -33,7 +33,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void Running_MapsToEsriJobExecuting()
+    public void Running_MapsToGsrJobExecuting()
     {
         GPServerStatusMapping.ToEsriJobStatus(ExecutionJobStatus.Running)
             .Should().Be("esriJobExecuting");
@@ -42,7 +42,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void Succeeded_MapsToEsriJobSucceeded()
+    public void Succeeded_MapsToGsrJobSucceeded()
     {
         GPServerStatusMapping.ToEsriJobStatus(ExecutionJobStatus.Succeeded)
             .Should().Be("esriJobSucceeded");
@@ -51,7 +51,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void Failed_MapsToEsriJobFailed()
+    public void Failed_MapsToGsrJobFailed()
     {
         GPServerStatusMapping.ToEsriJobStatus(ExecutionJobStatus.Failed)
             .Should().Be("esriJobFailed");
@@ -60,7 +60,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void Cancelled_MapsToEsriJobCancelled()
+    public void Cancelled_MapsToGsrJobCancelled()
     {
         GPServerStatusMapping.ToEsriJobStatus(ExecutionJobStatus.Cancelled)
             .Should().Be("esriJobCancelled");
@@ -69,7 +69,7 @@ public sealed class GPServerStatusMappingTests
     [UnitTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{serviceId}/GPServer/{taskName}/jobs/{jobId}")]
-    public void IsTerminalEsriStatus_IdentifiesTerminalStates()
+    public void IsTerminalGsrStatus_IdentifiesTerminalStates()
     {
         GPServerStatusMapping.IsTerminalEsriStatus("esriJobSucceeded").Should().BeTrue();
         GPServerStatusMapping.IsTerminalEsriStatus("esriJobFailed").Should().BeTrue();

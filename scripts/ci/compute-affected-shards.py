@@ -104,6 +104,17 @@ ORDERING ("largest-impact first")
     `test_ownership: unavailable` and the ranking degrades to `path_hits`,
     while preserving the router's authoritative candidate set.
 
+PINNED SHARDS RUN ON TOP OF A CAPPED RUN_ALL
+    See scripts/ci/shard_run_all_pins.py.
+
+CROSS-CUTTING CODE RUNS EVERY SHARD
+    A changed file under one of the shard map's `full_shard_paths` (auth,
+    the middleware pipeline and the shared serialization contexts) selects every
+    non-advisory shard, with no cap and no time budget. No routing signal
+    can name the shards such a change breaks, and a capped selection of an
+    auth change once passed while five trunk shards went red. The receipt
+    names the triggering files under `full_shard_triggers`.
+
 FAIL-SAFE DIRECTION
     An untrustworthy base cannot produce a trustworthy shard selection. The
     selector emits an explicit untrustworthy_base skip without spending runners
@@ -135,10 +146,13 @@ def _load_sibling(name: str) -> Any:
 shard_projects = _load_sibling("shard_projects").shard_projects
 protocol_proofs = _load_sibling("protocol_change_proofs")
 time_budget = _load_sibling("shard_time_budget")
+run_all_pins = _load_sibling("shard_run_all_pins")
 apply_time_budget = time_budget.apply_time_budget
 
 
 CONTRACT = "honua.pr-gate-affected-shards/v1"
+FULL_SHARDS_REASON = "cross_cutting_full_shards"
+FULL_SHARD_PATHS_KEY = "full_shard_paths"
 DEFAULT_CAP = 6
 SPLIT_CHILD_SUFFIX = re.compile(r" \d+$")
 DEFAULT_CONFIG = ".github/ci-shards.json"
@@ -506,6 +520,17 @@ def count_test_class_hits(
     return hits
 
 
+def resolve_run_all_pins(root: Path, config: dict[str, Any]) -> list[str]:
+    if not config.get(run_all_pins.RUN_ALL_PINS_KEY):
+        return []
+    coverage, classes = load_shard_coverage(root)
+    runner = run_all_pins.ClassRunner(coverage, functools.partial(runnable_methods, root), shard_projects)
+    try:
+        return run_all_pins.resolve(config, classes, runner)
+    except run_all_pins.PinError as error:
+        raise SelectionError(str(error)) from error
+
+
 def count_path_hits(shard: dict[str, Any], changed_files: Sequence[str]) -> int:
     prefixes = tuple(shard.get("paths") or ())
     if not prefixes:
@@ -560,6 +585,7 @@ class SelectionInputs(NamedTuple):
     cap: int
     test_class_hits: dict[str, int] | None = None
     protocol_shards: tuple[str, ...] = ()
+    run_all_pins: tuple[str, ...] = ()
 
 
 def project_scope(projects: list[str] | None) -> str:
@@ -601,6 +627,8 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
     shards = {shard["name"]: shard for shard in config["shards"]}
     candidates, reason = selection_candidates(config, inputs)
     candidates += [name for name in inputs.protocol_shards if name in shards and name not in candidates]
+    pinned = set(inputs.run_all_pins) if inputs.descriptor.get("run_all") else set()
+    candidates += [name for name in sorted(pinned) if name in shards and name not in candidates]
     ranked = []
     for name in candidates:
         shard = shards[name]
@@ -610,6 +638,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
         ranked.append({
             "name": name,
             "protocol_required": name in inputs.protocol_shards,
+            "run_all_pinned": name in pinned,
             "test_class_hits": (inputs.test_class_hits or {}).get(name, 0),
             "path_hits": count_path_hits(shard, changed_files),
             "priority_source_hits": count_priority_source_hits(name, changed_files, config),
@@ -629,8 +658,10 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
 
 def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
                      inputs: SelectionInputs) -> dict[str, Any]:
+    pinned = [entry for entry in ranked if entry["run_all_pinned"]]
+    ranked = [entry for entry in ranked if not entry["run_all_pinned"]]
     limit = selection_limit(ranked, inputs.cap)
-    selected = ranked[:limit]
+    selected = ranked[:limit] + pinned
     return {
         "contract": CONTRACT,
         "skip": not selected,
@@ -645,8 +676,9 @@ def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
         ),
         "cap": inputs.cap,
         "protocol_proofs": list(inputs.protocol_shards),
+        "run_all_pins": [entry["name"] for entry in pinned],
         "changed_file_count": len(changed_files),
-        "candidate_count": len(ranked),
+        "candidate_count": len(pinned) + len(ranked),
         "selected": selected,
         "shards": [entry["name"] for entry in selected],
         "dropped": [entry["name"] for entry in ranked[limit:]],
@@ -671,8 +703,11 @@ def client_lanes_for(config: dict[str, Any], shard_names: Sequence[str]) -> list
 
 
 def selection_limit(ranked: Sequence[dict[str, Any]], cap: int) -> int:
-    """Protocol change proofs run on top of the cap, so they never displace owners of changed tests."""
-    return cap + sum(1 for entry in ranked if entry["protocol_required"])
+    """Protocol change proofs run on top of the cap, so they never displace owners of changed tests.
+
+    Run-all pins are outside the cap altogether and are not counted here.
+    """
+    return cap + sum(1 for entry in ranked if entry["protocol_required"] and not entry.get("run_all_pinned"))
 
 
 def select(config: dict[str, Any], changed_files: Sequence[str],
@@ -682,6 +717,24 @@ def select(config: dict[str, Any], changed_files: Sequence[str],
     result = selection_result(ranked, changed_files, inputs)
     result["client_lanes"] = client_lanes_for(config, [entry["name"] for entry in ranked])
     result["reason"] = reason if result["selected"] else "no_shards_selected"
+    return result
+
+
+def full_shard_triggers(config: dict[str, Any], changed_files: Sequence[str]) -> list[str]:
+    """Changed files under the shard map's cross-cutting prefixes."""
+    prefixes = tuple(config.get(FULL_SHARD_PATHS_KEY) or ())
+    if not prefixes:
+        return []
+    return [path for path in changed_files if path.startswith(prefixes)]
+
+
+def select_full(config: dict[str, Any], changed_files: Sequence[str], inputs: SelectionInputs) -> dict[str, Any]:
+    """Every non-advisory shard: a cross-cutting change gets neither the cap nor project narrowing."""
+    every_shard = {**inputs.descriptor, "run_all": True, "shards": [shard["name"] for shard in config["shards"]]}
+    result = select(config, changed_files,
+                    inputs._replace(descriptor=every_shard, affected_projects=["ALL"], cap=len(config["shards"])))
+    result["reason"] = FULL_SHARDS_REASON
+    result["full_shard_triggers"] = full_shard_triggers(config, changed_files)
     return result
 
 
@@ -787,8 +840,10 @@ def selection_rows(result: dict[str, Any]) -> list[str]:
 
 def candidates_line(result: dict[str, Any]) -> str:
     proofs = ", ".join(f"`{name}`" for name in result.get("protocol_proofs") or []) or "none"
+    pins = ", ".join(f"`{name}`" for name in result.get("run_all_pins") or []) or "none"
     return (f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, selected `{len(result['shards'])}`; "
-            f"protocol change proofs, run on top of the cap: {proofs}")
+            f"protocol change proofs, run on top of the cap: {proofs}; "
+            f"run-all pins, outside the cap and time budget: {pins}")
 
 
 def client_lanes_lines(result: dict[str, Any]) -> list[str]:
@@ -796,6 +851,13 @@ def client_lanes_lines(result: dict[str, Any]) -> list[str]:
         return []
     return ["", "Protocol client lanes (run beside PR Gate): "
             + ", ".join(f"`{entry['lane']}` ({entry['shard']})" for entry in result["client_lanes"])]
+
+
+def full_shard_lines(result: dict[str, Any]) -> list[str]:
+    if not result.get("full_shard_triggers"):
+        return []
+    return ["Cross-cutting code changed, so every shard runs (no cap, no time budget): "
+            + ", ".join(f"`{path}`" for path in result["full_shard_triggers"]), ""]
 
 
 def render_summary(result: dict[str, Any]) -> str:
@@ -812,7 +874,7 @@ def render_summary(result: dict[str, Any]) -> str:
         ]
         return "\n".join(lines) + "\n"
 
-    lines += [
+    lines += full_shard_lines(result) + [
         f"- Router verdict: `{result['router_reason']}` "
         f"(`run_all={str(result['router_run_all']).lower()}`)",
         f"- Selection: `{result['reason']}`, project scope "
@@ -848,7 +910,6 @@ def append_github_output(result: dict[str, Any], include: list[dict[str, Any]]) 
         handle.write(f"skip={str(result['skip']).lower()}\n")
         handle.write(f"reason={result['reason']}\n")
         handle.write(f"selected_count={len(result['shards'])}\n")
-        handle.write(f"matrix_include={json.dumps(include, separators=(',', ':'))}\n")
         early, held = partition_producer_matrices(include)
         handle.write(f"matrix_server={json.dumps(early, separators=(',', ':'))}\n")
         handle.write(f"matrix_other={json.dumps(held, separators=(',', ':'))}\n")
@@ -943,7 +1004,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     inputs = SelectionInputs(descriptor, affected_projects,
                              len(config["shards"]) if budget else args.cap,
                              count_test_class_hits(root, config, changed_files),
-                             tuple(proofs.server_shards))
+                             tuple(proofs.server_shards),
+                             tuple(resolve_run_all_pins(root, config)))
+    if full_shard_triggers(config, changed_files):
+        return emit(select_full(config, changed_files, inputs), config, args)
     result = select(config, changed_files, inputs)
     if budget:
         result = apply_time_budget(result, selection_limit(result["selected"], args.cap), budget)

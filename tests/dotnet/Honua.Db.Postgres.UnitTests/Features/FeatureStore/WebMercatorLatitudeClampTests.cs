@@ -58,7 +58,7 @@ public sealed class WebMercatorLatitudeClampTests
     }
 
     [UnitTest]
-    public void SpatialFilter_GeographicIntoNonMercatorLayer_DoesNotClamp()
+    public void SpatialFilter_GeographicIntoProjectedLayer_ClipsToAreaOfUseInsteadOfMercatorBand()
     {
         var sql = Build("select", new FeatureQuery
         {
@@ -68,7 +68,9 @@ public sealed class WebMercatorLatitudeClampTests
 
         sql.Should().Contain("ST_Transform(");
         sql.Should().Contain("26911");
-        sql.Should().NotContain("ST_ClipByBox2D");
+        sql.Should().Contain("postgis_srs(");
+        sql.Should().Contain("ST_ClipByBox2D(f.g, a.box)");
+        sql.Should().NotContain("85.0511287798066");
     }
 
     [UnitTest]

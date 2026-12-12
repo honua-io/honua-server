@@ -7,15 +7,6 @@ namespace Honua.Core.Features.Operations.Domain;
 
 public sealed record OperationRequest
 {
-    // Populated only by the canonical Studio runtime from the persisted draft.
-    [JsonIgnore]
-    public string? VerifiedStudioDraftOwnerId { get; init; }
-
-    // Set only by the canonical Studio runtime: every owner the call touches (the draft, a requested
-    // owner and the parent item) is the Studio actor bound to the call.
-    [JsonIgnore]
-    public bool VerifiedStudioDraftWithinActor { get; init; }
-
     [JsonIgnore]
     public VerifiedCommittedSinkPublication? VerifiedCommittedSinkPublication { get; init; }
 

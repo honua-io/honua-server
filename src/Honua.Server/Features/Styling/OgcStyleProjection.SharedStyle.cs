@@ -98,7 +98,7 @@ internal sealed partial class OgcStyleProjection
     {
         ArgumentNullException.ThrowIfNull(request);
         var styleId = request.StyleId;
-        var sheet = await GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
+        var sheet = await GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
             .ConfigureAwait(false);
         if (sheet?.CanonicalMapLibreJson is not { Length: > 0 } canonical)
         {
@@ -109,7 +109,7 @@ internal sealed partial class OgcStyleProjection
         var associationsComplete = listed.Count <= MaxImpactAssociations;
         var associations = associationsComplete ? listed : listed.Take(MaxImpactAssociations).ToArray();
         var consumerScan = request.ConsumerIndex is null
-            ? new SharedStyleConsumerScan { Consumers = [], Complete = false }
+            ? new SharedStyleConsumerScan { Consumers = [], Complete = true }
             : await request.ConsumerIndex.ListConsumersAsync(
                 new SharedStyleConsumerQuery { StyleId = styleId, Limit = MaxImpactConsumers, Tenant = request.ConsumerTenant },
                 cancellationToken).ConfigureAwait(false);

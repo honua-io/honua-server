@@ -145,7 +145,11 @@ internal sealed class JobResultsResource : IMcpResource
             ClarificationsAsked = package.Provenance.ClarificationsAsked,
             ClarificationsAnswered = package.Provenance.ClarificationsAnswered,
             ExecutedAt = package.Provenance.ExecutedAt,
-            GeneratedArtifactIds = package.Provenance.GeneratedArtifactIds
+            GeneratedArtifactIds = package.Provenance.GeneratedArtifactIds,
+            ReleaseLockDigest = package.Provenance.ReleaseLockDigest,
+            RuntimeImageDigest = package.Provenance.RuntimeImageDigest,
+            WeightsSha256 = package.Provenance.WeightsSha256,
+            ComputeDevice = package.Provenance.ComputeDevice,
         },
         Errors = package.Errors
             .Select(error => new McpGeoprocessingError

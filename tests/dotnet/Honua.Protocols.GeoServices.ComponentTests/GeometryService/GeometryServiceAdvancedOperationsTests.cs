@@ -135,7 +135,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/clip")]
     public async Task Clip_PostValidRequest_ReturnsGeometry()
     {
-        // Clip clips each input geometry to the Esri `envelope`
+        // Clip clips each input geometry to the GSR `envelope`
         // parameter (not a `geometry` operand). A request that omits envelope must fail,
         // and a request supplying envelope must succeed.
         var body = """
@@ -293,7 +293,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
         await response.AssertGeoServicesErrorAsync(400);
     }
 
-    // ArcGIS clients wrap the single operating geometry as
+    // GSR clients wrap the single operating geometry as
     // {"geometryType":"...","geometry":{...}}. The parser must unwrap it.
 
     [IntegrationTest]
@@ -656,7 +656,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
     public async Task Length_PlanarAt60N_MatchesEquatorialEsriScale()
     {
         // One degree of longitude at 60°N. calculationType=planar keeps today's
-        // Esri number: both axes times the equatorial radius, with no cos(latitude).
+        // GSR number: both axes times the equatorial radius, with no cos(latitude).
         const double equatorialRadiusMeters = 6_371_000d;
         var expected = equatorialRadiusMeters * Math.PI / 180d;
 
@@ -800,9 +800,9 @@ public sealed class GeometryServiceAdvancedOperationsTests
     [Endpoint("POST /rest/services/Utilities/Geometry/GeometryServer/intersect")]
     public async Task Intersect_PointDisjointFromPolygon_Returns200WithEmptyPoint()
     {
-        // Point-vs-polygon is a legal Esri intersect input combination (the "geometry" operand's
+        // Point-vs-polygon is a legal GSR intersect input combination (the "geometry" operand's
         // dimension must be >= the "geometries" elements' dimension), and this point is disjoint
-        // from the polygon, so the result is an empty point of the request type — Esri serializes
+        // from the polygon, so the result is an empty point of the request type — GSR serializes
         // empty points with null ordinates ({"x":null,"y":null}) — not a 400.
         var body = """
         {
@@ -1179,7 +1179,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
     public async Task Intersect_DisjointPolygons_Returns200WithEmptyGeometry()
     {
         // PostGIS returns GEOMETRYCOLLECTION EMPTY for a disjoint intersection. That must render
-        // as an empty Esri polygon ({"rings":[]}), not a 400.
+        // as an empty GSR polygon ({"rings":[]}), not a 400.
         var body = """
         {
             "geometries": {
@@ -1215,7 +1215,7 @@ public sealed class GeometryServiceAdvancedOperationsTests
     public async Task Difference_SubtractCoveringGeometry_Returns200WithEmptyGeometry()
     {
         // Subtracting a geometry that fully covers the input yields an empty result. That must be
-        // 200 + empty Esri polygon rather than a 400.
+        // 200 + empty GSR polygon rather than a 400.
         var body = """
         {
             "geometries": {

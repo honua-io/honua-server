@@ -106,8 +106,9 @@ class ResourceTests(unittest.TestCase):
             flags = {row['shard_name']: row['needs_postgres'] for row in matrix}
             self.assertFalse(flags[free['shard_name']])
             self.assertTrue(flags[database['shard_name']])
-            emitted = next(line.split('=', 1)[1] for line in output.read_text().splitlines() if line.startswith('matrix_include='))
-            self.assertEqual(matrix, json.loads(emitted))
+            outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            emitted = json.loads(outputs['matrix_server']) + json.loads(outputs['matrix_other'])
+            self.assertEqual({row['shard_name']: row for row in matrix}, {row['shard_name']: row for row in emitted})
 
 
 if __name__ == '__main__':

@@ -239,7 +239,7 @@ internal sealed partial class PortalOAuthBroker(PortalOAuthBrokerDependencies de
             return resolved;
         }
 
-        // ArcGIS clients do not send a provider hint; default to the single
+        // GSR clients do not send a provider hint; default to the single
         // configured provider. When several are configured the operator must pass
         // an explicit `provider` hint, otherwise the first valid one is used.
         return providers[0];

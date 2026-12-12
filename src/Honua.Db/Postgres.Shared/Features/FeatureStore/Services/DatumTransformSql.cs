@@ -60,6 +60,87 @@ internal static class DatumTransformSql
         return $"ST_Transform({transformedOperand}, {toSrid})";
     }
 
+    // A projected CRS is defined only near its area of use: PROJ aborts the statement for a point
+    // outside its domain (a state plane zone at the South Pole) and folds far-away points into nonsense
+    // (a UTM zone on the other side of the globe), and a box transformed by its corners alone bends into
+    // the wrong shape. A query geometry headed into a projected storage CRS is therefore first clipped,
+    // in geographic coordinates, to the CRS area of use widened by a margin, and densified so its edges
+    // follow the projection. A storage CRS without a recorded area of use keeps the plain transform.
+    internal const double AreaOfUseMarginDegrees = 10;
+    internal const double FilterDensifyDegrees = 0.5;
+    internal const double PolarLatitudeLimit = 89.5;
+
+    internal sealed record FilterTransform(int FromSrid, int ToSrid, DatumTransformationSelection? Selection)
+    {
+        public SpatialRelationship? Relationship { get; init; }
+    }
+
+    public static string BuildFilterTransformExpression(string operand, FilterTransform transform)
+    {
+        var bounded = NeedsAreaOfUseClip(transform)
+            ? ClipToAreaOfUse(operand, transform.FromSrid, transform.ToSrid)
+            : operand;
+        return BuildTransformExpression(bounded, transform.ToSrid, transform.Selection, transform.FromSrid);
+    }
+
+    // Distance and nearest-neighbour filters measure from the whole geometry, so a clip would move or
+    // empty their anchor; they keep the plain transform.
+    private static bool NeedsAreaOfUseClip(FilterTransform transform)
+        => transform.FromSrid != transform.ToSrid
+           && transform.ToSrid > 0
+           && !GeographicSridClassifier.IsGeographicSrid(transform.ToSrid)
+           && !SpatialReferenceExtensions.IsWebMercatorSrid(transform.ToSrid)
+           && transform.Relationship is not (SpatialRelationship.WithinDistance
+               or SpatialRelationship.BeyondDistance
+               or SpatialRelationship.NearestNeighbor);
+
+    private static string ClipToAreaOfUse(string operand, int fromSrid, int toSrid)
+    {
+        var densify = FilterDensifyDegrees.ToString(CultureInfo.InvariantCulture);
+        string clipped;
+        if (GeographicSridClassifier.IsGeographicSrid(fromSrid))
+        {
+            clipped = $"ST_Segmentize(ST_ClipByBox2D(f.g, a.box), {densify})";
+        }
+        else
+        {
+            var wgs84 = SpatialReference.WGS84.Wkid.ToString(CultureInfo.InvariantCulture);
+            var source = fromSrid.ToString(CultureInfo.InvariantCulture);
+            var sourceEdges = "ST_Segmentize(f.g, GREATEST(ST_XMax(f.g) - ST_XMin(f.g), ST_YMax(f.g) - ST_YMin(f.g), 1e-9) / 32)";
+            clipped = $"ST_Transform(ST_Segmentize(ST_ClipByBox2D(ST_Transform({sourceEdges}, {wgs84}), a.box), {densify}), {source})";
+        }
+
+        return $"(SELECT CASE WHEN a.box IS NULL THEN f.g ELSE {clipped} END "
+            + $"FROM (SELECT {operand} AS g) f LEFT JOIN LATERAL ({AreaOfUseBoxSql(toSrid)}) a ON true)";
+    }
+
+    // PostGIS 3.4 and later read the area of use from the PROJ database through postgis_srs. Older
+    // PostGIS lacks the function, and a direct call would fail the whole statement while it is parsed, so
+    // the lookup runs as a dynamic query only when the function exists; otherwise the box is null and the
+    // plain transform applies. The box widens by the margin, stays inside the poles unless the area of
+    // use itself reaches one, and spans every longitude when the area of use crosses the antimeridian.
+    private static string AreaOfUseBoxSql(int srid)
+    {
+        var margin = AreaOfUseMarginDegrees.ToString(CultureInfo.InvariantCulture);
+        var polar = PolarLatitudeLimit.ToString(CultureInfo.InvariantCulture);
+        var lookup = "SELECT ST_X(p.point_sw) AS w, ST_Y(p.point_sw) AS s, ST_X(p.point_ne) AS e, ST_Y(p.point_ne) AS n "
+            + "FROM spatial_ref_sys r CROSS JOIN LATERAL postgis_srs(r.auth_name::text, r.auth_srid::text) p "
+            + $"WHERE r.srid = {srid.ToString(CultureInfo.InvariantCulture)} AND r.auth_name IS NOT NULL "
+            + "AND p.point_sw IS NOT NULL AND p.point_ne IS NOT NULL LIMIT 1";
+        return "SELECT ST_MakeEnvelope("
+            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN -180 ELSE GREATEST(u.w - {margin}, -180) END, "
+            + $"GREATEST(u.s - {margin}, LEAST(u.s, -{polar})), "
+            + $"CASE WHEN u.w > u.e OR u.e - u.w + 2 * {margin} >= 360 THEN 180 ELSE LEAST(u.e + {margin}, 180) END, "
+            + $"LEAST(u.n + {margin}, GREATEST(u.n, {polar}))) AS box "
+            + $"FROM (SELECT {AreaOfUseOrdinate("w")}, {AreaOfUseOrdinate("s")}, {AreaOfUseOrdinate("e")}, {AreaOfUseOrdinate("n")}"
+            + $" FROM (SELECT query_to_xml('{lookup}', false, false, '') AS doc "
+            + "WHERE to_regproc('postgis_srs') IS NOT NULL) x) u "
+            + "WHERE u.w IS NOT NULL";
+    }
+
+    private static string AreaOfUseOrdinate(string name)
+        => $"(xpath('/table/row/{name}/text()', x.doc))[1]::text::float8 AS {name}";
+
     // Tile and feature statements rebuild the same transform for every request. Without a catalog
     // selection the text depends only on the operand and both SRIDs, so each is built once. Target
     // SRIDs come from requests (outSR, crs), so the cache stops growing at a fixed size and builds

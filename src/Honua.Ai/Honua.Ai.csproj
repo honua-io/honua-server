@@ -54,15 +54,8 @@
          extensions used by AnalysisContent and Spec grounding endpoints.
          Mirrors the Server csproj's existing reference. -->
     <PackageReference Include="Asp.Versioning.Http" />
-    <!-- AWS Bedrock (Claude) SDK for the Studio AI proxy's "bedrock" provider kind. The
-         BedrockChatClientAdapter (Features/StudioAiProxy/Adapters/Bedrock) wraps the Converse
-         API as a Microsoft.Extensions.AI IChatClient so the proxy can stream from cloud AI.
-         Mirrors the honua-devops agent's Bedrock provider. Confined to Honua.Ai so
-         Honua.Core / Honua.Hosting / Honua.Server stay SDK-free (CloudSdkIsolationTests). -->
     <PackageReference Include="AWSSDK.BedrockRuntime" />
     <PackageReference Include="AWSSDK.KeyManagementService" />
-    <!-- Microsoft.Extensions.AI abstractions (IChatClient / ChatMessage / ChatResponseUpdate) are
-         the provider-neutral chat surface the Studio AI proxy's Bedrock adapter bridges onto. -->
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
     <PackageReference Include="BouncyCastle.Cryptography" />

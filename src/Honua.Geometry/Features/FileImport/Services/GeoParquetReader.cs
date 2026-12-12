@@ -75,7 +75,7 @@ internal static class GeoParquetReader
                     attributeFields.Add((i, df));
                 }
             }
-            // Nested attributes are reconstructed through Arrow below; scalar columns retain their declared types.
+            // Nested attributes are reassembled from their leaf columns below; scalar columns retain their declared types.
         }
 
         if (geometryFieldIndex < 0)

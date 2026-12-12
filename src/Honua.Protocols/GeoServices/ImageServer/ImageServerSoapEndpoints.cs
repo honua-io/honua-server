@@ -375,7 +375,7 @@ internal static partial class ImageServerSoapEndpoints
         // Desktop GSR clients request an empty VID during service discovery. Honua has no
         // persisted named views: expose only the authorized service's default
         // raster view, never silently substitute it for an unknown named view.
-        // ImageView's optional fields and order follow the ArcGIS SOAP XSD.
+        // ImageView's optional fields and order follow the GSR SOAP XSD.
         var viewId = operation.Elements().FirstOrDefault(element => element.Name.LocalName == "VID")?.Value;
         if (!string.IsNullOrEmpty(viewId))
         {

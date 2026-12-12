@@ -37,9 +37,8 @@ using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.CloudDemo;
 using Honua.Server.Features.Collaboration;
+using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Console;
-using Honua.Server.Features.Console.Collaboration;
-using Honua.Server.Features.Collaboration.Sessions;
 using Honua.Infrastructure.Logging;
 using Honua.Io.Export;
 #if !HONUA_EXCLUDE_GEOSERVICES
@@ -76,7 +75,6 @@ using Honua.Server.Features.Mobile.Auth;
 using Honua.Server.Features.Mobile.Diagnostics;
 using Honua.Server.Features.Mobile.FieldCollection;
 using Honua.Server.Features.Orchestration;
-using Honua.Server.Features.Studio;
 using Honua.PackageReview;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Operations.Status;
@@ -523,8 +521,6 @@ if (hostHasSystemDatabase)
     builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationGateway,
         Honua.ControlPlane.OperationGateway>();
     builder.Services.AddSingleton<Honua.ControlPlane.OperationProposerApiKeyAuthority>();
-    builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalEvidenceValidator,
-        Honua.ControlPlane.OperationProposalEvidenceValidator>();
     builder.Services.AddPreMigrationRestore(builder.Configuration);
     if (!isTestEnvironment && !Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
     {
@@ -821,7 +817,7 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<Honu
 builder.Services.AddScoped<Honua.Server.Features.Console.Services.ICatalogDiscoveryRegistryStore,
     Honua.Server.Features.Console.Services.ProjectedCatalogDiscoveryRegistryStore>();
 
-// Content publication registry for Studio-generated maps/dashboards/reports/apps.
+// Content publication registry for hosted maps, dashboards, reports, and apps.
 // In-memory store is the default; Postgres registration (AddPostgreSqlServices) overrides
 // it with durable storage when Postgres is active.
 Honua.Core.Features.Publishing.Content.ContentPublishingServiceCollectionExtensions.AddContentPublishingServices(builder.Services);
@@ -994,7 +990,7 @@ builder.Services.AddRealtimeFanout(
     builder.Configuration,
     Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration));
 // ---- End block
-builder.Services.AddCollaborationSessionTransport();
+builder.Services.AddFeatureLockCollaboration();
 
 // Tile-operation job service + warming/background hosted services are registered by
 // AddHonuaImportExportAndTileOperations above.
@@ -1070,7 +1066,7 @@ builder.Services.AddHonuaJsonContexts();
 // RFC 9110 §9.3.2: answer HEAD wherever GET is answered. Registered as a startup
 // filter so the HEAD -> GET rewrite runs ahead of WebApplication's implicit UseRouting;
 // the matching restoration middleware below puts HEAD back once the endpoint is selected.
-// Normalize the optional ArcGIS application prefix before HEAD's endpoint inspection.
+// Normalize the optional GSR application prefix before HEAD's endpoint inspection.
 builder.Services.AddSingleton<IStartupFilter, GeoServicesPathBaseStartupFilter>();
 builder.Services.AddSingleton<IStartupFilter, DoubleSlashPathNormalizationStartupFilter>();
 builder.Services.AddSingleton<IStartupFilter, GeoServicesFolderPathStartupFilter>();
@@ -1291,7 +1287,7 @@ if (serveApiDocs)
     // Protocol-overview document so the explorer represents Honua's FULL protocol
     // surface. Scalar can only list protocols that publish an OpenAPI description
     // (the OGC API family + STAC + Admin); the standards that self-describe through
-    // their own discovery documents (Esri GeoServices, OData, WFS/WMS/WMTS) would
+    // their own discovery documents (GSR GeoServices, OData, WFS/WMS/WMTS) would
     // otherwise be invisible here, making the switcher read as the complete set —
     // which it is not. This default landing lists every supported protocol and
     // links the self-describing ones to their native discovery endpoints.
@@ -1503,10 +1499,6 @@ if (runtimeEnabledProtocols.Contains("geoservices"))
 }
 #endif
 
-// Keep retired two-segment /api/v1/studio/* POST routes returning 404 rather than
-// tripping HttpMethodMatcherPolicy's pre-constraint 405 node for DELETE /{kind}/{id:guid}.
-Honua.Server.Features.Studio.StudioPackageEndpoints.UseStudioArtifactDeleteRouteGuard(app);
-
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
 
@@ -1535,7 +1527,7 @@ app.UseHonuaClientCertificateAuthentication();
 // Authenticate the default scheme before hydrating additional credential types.
 app.UseAuthentication();
 
-// Bridge ArcGIS-style portal tokens (?token=, form POST token, X-Esri-Authorization,
+// Bridge GSR-style portal tokens (?token=, form POST token, X-GSR-Authorization,
 // Authorization: Bearer)
 // for requests that the default scheme did not authenticate. Must run after
 // UseAuthentication and before authorization and tenant resolution
@@ -1600,7 +1592,7 @@ if (mcpSurfaceEnabled)
 }
 #endif
 
-// Invalid Esri portal tokens are metered here, before tenant routing or status checks can end the
+// Invalid GSR portal tokens are metered here, before tenant routing or status checks can end the
 // request; the GeoServices 498 is written later so the response keeps its protocol shape.
 app.UseWhen(PortalTokenAuthenticationExtensions.HasAuthenticationFailure,
     static invalidPortalToken => invalidPortalToken.UseInvalidCredentialThrottle());
@@ -1641,7 +1633,7 @@ app.UseHonuaTenantStatusEnforcement();
 // evaluate it; revocations take effect on the next request across replicas.
 Honua.Server.Features.Portal.Sharing.PortalAudienceHydrationExtensions.UsePortalAudienceHydration(app);
 
-// Reject invalid Esri portal tokens only after the invalid-credential throttle has metered the
+// Reject invalid GSR portal tokens only after the invalid-credential throttle has metered the
 // request, so repeated bad credentials cannot bypass the source-IP bucket.
 app.UsePortalTokenAuthenticationRejection();
 
@@ -1924,13 +1916,8 @@ app.MapConsoleSharePublicEndpoints();
 // Console open-data DCAT + STAC publication API
 app.MapConsoleOpenDataEndpoints();
 app.MapConsoleOpenDataPublicEndpoints();
-app.MapStudioPackageEndpoints();
-app.MapStudioPublishedRouteEndpoints();
-app.MapStudioSessionEndpoints();
 app.MapLocalProcessWorkspaces();
-app.MapStudioMapCollaborationEndpoints();
 app.MapWorkflowPackageEndpoints();
-Honua.Server.Features.Studio.Ai.StudioAiProxyEndpoints.MapStudioAiProxyEndpoints(app);
 app.MapOperationsEndpoints();
 Honua.Server.Features.Console.Publications.ContentPublicationEndpoints.MapContentPublicationEndpoints(app);
 Honua.Server.Features.Console.Publications.PublishedRouteEndpoints.MapPublishedRouteEndpoints(app);
@@ -2020,7 +2007,7 @@ app.MapMigrationRunAdminEndpoints();
 // Configure OGC WMTS tile-cache export endpoints
 app.MapOgcTileCacheExportEndpoints();
 
-// Configure Esri tile/vector-tile cache package import + serving endpoints
+// Configure GSR tile/vector-tile cache package import + serving endpoints
 app.MapTileCachePackageEndpoints();
 
 // Configure temporary file serving endpoints

@@ -109,64 +109,32 @@
     },
     {
       "surfaceId": "saved-map-collaboration",
-      "displayName": "Saved-map collaboration and feature-lock API",
+      "displayName": "Feature-lock collaboration API",
       "surfaceKind": "http-route-family",
       "protocol": "Portal Collaboration HTTP",
-      "canonicalIdentifier": "/api/v1/maps/{mapId}/collaboration/sessions/join",
+      "canonicalIdentifier": "/api/v1/maps/{mapId}/collaboration/feature-locks/claim",
       "parentSurfaceId": null,
       "endpointPrefixes": [],
       "endpointExactMatches": [
-        "/api/v1/maps/{mapId}/collaboration/sessions/join",
-        "/api/v1/maps/{mapId}/collaboration/sessions/leave",
-        "/api/v1/maps/{mapId}/collaboration/sessions/stream",
         "/api/v1/maps/{mapId}/collaboration/feature-locks/claim",
         "/api/v1/maps/{mapId}/collaboration/feature-locks/renew",
-        "/api/v1/maps/{mapId}/collaboration/feature-locks/release",
-        "/api/v1/maps/{mapId}/collaboration/operations",
-        "/api/v1/maps/{mapId}/collaboration/checkpoints"
+        "/api/v1/maps/{mapId}/collaboration/feature-locks/release"
       ],
       "endpointContains": [],
       "operationKeys": [],
       "proofs": [
         {
           "proofClass": "route-coverage",
-          "proofMechanism": "EndpointRegistry coverage plus saved-map collaboration session endpoint tests",
+          "proofMechanism": "EndpointRegistry coverage plus feature-lock endpoint tests",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
             "src/Honua.Server/EndpointRegistry.cs",
             "tests/dotnet/Honua.Architecture.Tests/ApiSurfaceCoverageTests.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/Collaboration/Sessions/CollaborationSessionEndpointsTests.cs",
             "tests/dotnet/Honua.Server.Tests/Features/Collaboration/FeatureLocks/FeatureLockEndpointsTests.cs"
           ],
           "ownerRepo": "honua-server",
           "status": "implemented",
           "linkedTicket": "honua-server#971"
-        },
-        {
-          "proofClass": "route-coverage",
-          "proofMechanism": "Authenticated WebSocket presence/cursor/selection/follow transport with the PostgreSQL realtime cross-node relay; join authorized through the shared fail-closed saved-map collaboration authorizer. Integration tests assert connect+snapshot, cross-participant presence/cursor fan-out, and rejected unauthorized joins.",
-          "executionLane": "ci:test-all+architecture",
-          "evidenceLocations": [
-            "src/Honua.Server/Features/Collaboration/Sessions/CollaborationSessionStreamEndpoint.cs",
-            "src/Honua.Server/Features/Collaboration/Sessions/CollaborationRealtimeRelay.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/Collaboration/Sessions/CollaborationSessionStreamEndpointTests.cs"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "implemented",
-          "linkedTicket": "honua-server#971"
-        },
-        {
-          "proofClass": "route-coverage",
-          "proofMechanism": "Durable collaborative edit op-log: append assigns monotonic server cursors with operation-id/idempotency-key dedupe and typed conflict/resync responses; replay returns operations since a known cursor. Integration tests assert cursor monotonicity, idempotent duplicates, replay, and fail-closed authorization.",
-          "executionLane": "ci:test-all+architecture",
-          "evidenceLocations": [
-            "src/Honua.Server/Features/Collaboration/Operations/SavedMapOperationEndpoints.cs",
-            "src/Honua.Core/Core/Features/Collaboration/Operations/InMemorySavedMapOperationLogRepository.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/Collaboration/OperationLog/SavedMapOperationEndpointsTests.cs"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "implemented",
-          "linkedTicket": "honua-server#972"
         }
       ]
     },
@@ -1016,60 +984,6 @@
       ]
     },
     {
-      "surfaceId": "studio-package-lifecycle",
-      "displayName": "Studio package lifecycle API",
-      "surfaceKind": "http-route-family",
-      "protocol": "Admin API",
-      "canonicalIdentifier": "/api/v1/studio/**",
-      "parentSurfaceId": "control-plane-admin",
-      "endpointPrefixes": [
-        "/api/v1/studio/"
-      ],
-      "endpointExactMatches": [],
-      "endpointContains": [],
-      "operationKeys": [],
-      "proofs": [
-        {
-          "proofClass": "route-coverage",
-          "proofMechanism": "EndpointRegistry coverage plus StudioPackageEndpointsTests integration tests for package family discovery, draft lifecycle, validation, preview plans, immutable versions, publish requests, reopen, compare, rollback, and admin authorization",
-          "executionLane": "ci:test-all+architecture",
-          "evidenceLocations": [
-            "src/Honua.Server/EndpointRegistry.cs",
-            "tests/dotnet/Honua.Architecture.Tests/ApiSurfaceCoverageTests.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/Studio/StudioPackageEndpointsTests.cs"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "implemented",
-          "linkedTicket": "#1180"
-        },
-        {
-          "proofClass": "scenario-depth",
-          "proofMechanism": "Focused service, Postgres store, and endpoint tests assert mutable drafts, immutable content versions, stale generation rejection, format and validation errors, item/version ownership checks, publication request persistence, publication intent override rejection, reopen, rollback pointer transitions, comparison behavior, and lifecycle activity coverage for read/delete/list/get store work",
-          "executionLane": "ci:test-all",
-          "evidenceLocations": [
-            "tests/dotnet/Honua.Core.Tests/Features/Studio/StudioPackageLifecycleServiceTests.cs",
-            "tests/dotnet/Honua.Db.Postgres.Tests/Features/Studio/PostgresStudioPackageStoreTests.cs",
-            "tests/dotnet/Honua.Server.Tests/Features/Studio/StudioPackageEndpointsTests.cs"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "implemented",
-          "linkedTicket": "#1180"
-        },
-        {
-          "proofClass": "contract-governance",
-          "proofMechanism": "Source-generated StudioApiJsonContext and StudioJsonContext preserve AOT-safe wire contracts; the admin API documentation records the response envelope, problem details, package envelope, lifecycle semantics, validation rules, persistence, and SDK projection requirements",
-          "executionLane": "ci:test-all",
-          "evidenceLocations": [
-            "src/Honua.Server/Features/Studio/Models/StudioApiJsonContext.cs",
-            "src/Honua.Core/Core/Features/Studio/Domain/StudioJsonContext.cs"
-          ],
-          "ownerRepo": "honua-server",
-          "status": "implemented",
-          "linkedTicket": "#1180"
-        }
-      ]
-    },
-    {
       "surfaceId": "native-local-process-workspaces",
       "displayName": "Native local process workspaces",
       "surfaceKind": "http-route-family",
@@ -1088,7 +1002,7 @@
           "proofMechanism": "EndpointRegistry and authenticated endpoint integration tests cover workspace identity and all native local process routes",
           "executionLane": "ci:test-all+architecture",
           "evidenceLocations": [
-            "src/Honua.Server/EndpointRegistry.Studio.cs",
+            "src/Honua.Server/EndpointRegistry.AgentWorkspace.cs",
             "tests/dotnet/Honua.Architecture.Tests/ApiSurfaceCoverageTests.cs",
             "tests/dotnet/Honua.Server.Tests/Features/AgentWorkspace/LocalProcessWorkspaceEndpointTests.cs"
           ],

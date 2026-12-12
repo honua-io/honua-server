@@ -20,6 +20,33 @@ public static class WebAppFixtureExtensions
         });
     }
 
+    public static async Task<IReadOnlyList<CommittedFeatureChange>> ReadCommittedFeatureChangesAsync(
+        this WebAppFixture fixture,
+        EditedFeatureWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(fixture);
+
+        await using var connection = await fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT operation, request_id
+            FROM honua.feature_change_outbox
+            WHERE layer_id = @layerId AND object_id = @objectId AND created_at >= @since
+            ORDER BY created_at, outbox_id
+            """;
+        command.Parameters.AddWithValue("layerId", window.LayerId);
+        command.Parameters.AddWithValue("objectId", window.ObjectId);
+        command.Parameters.AddWithValue("since", window.Since);
+        var changes = new List<CommittedFeatureChange>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            changes.Add(new CommittedFeatureChange(reader.GetString(0), reader.GetString(1)));
+        }
+
+        return changes;
+    }
+
     public static async Task<long> InsertFeatureAsync(
         this WebAppFixture fixture,
         int layerId,
@@ -117,3 +144,7 @@ public static class WebAppFixtureExtensions
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }
+
+public sealed record CommittedFeatureChange(string Operation, string RequestId);
+
+public sealed record EditedFeatureWindow(int LayerId, long ObjectId, DateTimeOffset Since);

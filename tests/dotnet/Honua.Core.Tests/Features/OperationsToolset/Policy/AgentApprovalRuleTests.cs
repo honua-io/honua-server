@@ -8,7 +8,6 @@ using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Operations.Services;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Options;
 
@@ -120,10 +119,10 @@ public sealed class AgentApprovalRuleTests
     [InlineData("admin-direct-publication", null, PolicyDecisionKind.RequireApproval)]
     [InlineData("autonomy-authorized", null, PolicyDecisionKind.RequireApproval)]
     [InlineData("authorized", "approved-proposal", PolicyDecisionKind.Allow)]
-    public async Task CanonicalPdp_AgentStudioPublication_RequiresHumanDecision(
+    public async Task CanonicalPdp_AgentServicePublish_RequiresHumanDecision(
         string authorizationOutcome, string? approvedProposalId, PolicyDecisionKind expected)
     {
-        var operationId = StudioDraftMutationContext.PublicationOperationId;
+        const string operationId = "service.publish";
         var pdp = new CanonicalOperationPolicyDecisionPoint(
             new CanonicalOperationPolicyConfiguration(Options.Create(new OperationPolicyOptions { Enabled = false })), new DirectLadder());
         var request = new OperationRequest
@@ -131,8 +130,7 @@ public sealed class AgentApprovalRuleTests
             OperationId = operationId,
             GatewayRequest = new OperationGatewayRequest
             {
-                Kind = OperationClass.StudioDraftMutation,
-                ActionDiscriminator = BuiltInGuardrailActions.StudioPublicationRequest,
+                Kind = OperationClass.ServicePublish,
             },
         };
 
@@ -148,33 +146,9 @@ public sealed class AgentApprovalRuleTests
     }
 
     [UnitTest]
-    public async Task CanonicalPdp_AgentRollback_DirectEdition_RequiresApproval()
+    public async Task CanonicalPdp_AgentOperation_BlockedGuardrail_DeniesInsteadOfProposing()
     {
-        const string operationId = "studio.content.rollback";
-        var pdp = new CanonicalOperationPolicyDecisionPoint(
-            new CanonicalOperationPolicyConfiguration(Options.Create(new OperationPolicyOptions { Enabled = false })), new DirectLadder());
-        var request = new OperationRequest
-        {
-            OperationId = operationId,
-            GatewayRequest = new OperationGatewayRequest
-            {
-                Kind = OperationClass.StudioDraftMutation,
-                ActionDiscriminator = BuiltInGuardrailActions.StudioRollback,
-            },
-        };
-
-        var decision = await pdp.EvaluateAsync(BuildDescriptor(operationId), request,
-            new OperationPolicyContext { Roles = ["admin", "agent"] });
-
-        decision.Kind.Should().Be(PolicyDecisionKind.RequireApproval);
-    }
-
-    [UnitTheory]
-    [InlineData("service.publish", BuiltInGuardrailActions.StudioPublicationRequest)]
-    [InlineData("studio.content.rollback", BuiltInGuardrailActions.StudioRollback)]
-    public async Task CanonicalPdp_AgentOperation_BlockedGuardrail_DeniesInsteadOfProposing(
-        string operationId, string action)
-    {
+        const string operationId = "service.publish";
         var pdp = new CanonicalOperationPolicyDecisionPoint(
             new CanonicalOperationPolicyConfiguration(Options.Create(new OperationPolicyOptions { Enabled = false })), new DirectLadder(GuardrailTier.Blocked));
         var request = new OperationRequest
@@ -182,8 +156,7 @@ public sealed class AgentApprovalRuleTests
             OperationId = operationId,
             GatewayRequest = new OperationGatewayRequest
             {
-                Kind = OperationClass.StudioDraftMutation,
-                ActionDiscriminator = action,
+                Kind = OperationClass.ServicePublish,
             },
         };
 
@@ -201,7 +174,7 @@ public sealed class AgentApprovalRuleTests
         public GuardrailDecision Resolve(OperationClass kind, string? action) => Direct();
         public GuardrailDecision Resolve(OperationClass kind, string? action, HonuaEdition edition) => Direct();
         private GuardrailDecision Direct() => new(
-            tier, OperationClass.StudioDraftMutation, HonuaEdition.Community, "test: direct edition");
+            tier, OperationClass.ServicePublish, HonuaEdition.Community, "test: direct edition");
     }
 
     private static OperationPolicyOptions ProductionOptions() => new()

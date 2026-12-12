@@ -28,10 +28,7 @@ internal sealed partial class OgcFeaturesGeometryServices
 
     // Registered scoped (per-request) and invoked sequentially within a request, so a single
     // reused GeoJsonWriter and WKBReader are safe and avoids allocating one per feature conversion (PA-101).
-    private readonly GeoJsonWriter _geoJsonWriter = new()
-    {
-        RingOrientationOption = RingOrientationOption.DoNotModify
-    };
+    private readonly GeoJsonWriter _geoJsonWriter = GeoJsonWriters.Create(RingOrientationOption.DoNotModify);
     private readonly WKBReader _wkbReader = new();
 
     public OgcFeaturesGeometryServices(

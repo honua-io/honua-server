@@ -30,11 +30,11 @@ internal sealed partial class GeoservicesImportService
         bool? layerHasZ,
         bool? layerHasM)
     {
-        // Esri JSON geometry format is similar to GeoJSON but not identical
+        // GSR JSON geometry format is similar to GeoJSON but not identical
         // This converts common geometry types to GeoJSON
         try
         {
-            // Esri geometries carry explicit hasZ/hasM flags. When hasZ is false (or
+            // GSR geometries carry explicit hasZ/hasM flags. When hasZ is false (or
             // omitted while hasM is true), the third ordinate in each coordinate is M,
             // NOT Z — so we must not promote it to GeoJSON Z. When both flags are absent
             // (older/partial payloads), treat index 2 as Z.
@@ -48,7 +48,7 @@ internal sealed partial class GeoservicesImportService
 
             if (geometry.TryGetProperty("x", out var x) && geometry.TryGetProperty("y", out var y))
             {
-                // Point. Carry the optional Z so elevation-enabled ArcGIS REST
+                // Point. Carry the optional Z so elevation-enabled GeoServices REST
                 // points round-trip instead of being silently flattened to 2D.
                 double? z = geometry.TryGetProperty("z", out var zElement)
                     && zElement.ValueKind == JsonValueKind.Number
@@ -67,7 +67,7 @@ internal sealed partial class GeoservicesImportService
             {
                 // Polygon. Carry the optional Z (coord[2]) through ring extraction,
                 // closing, classification, and orientation so elevation-enabled
-                // ArcGIS REST polygons round-trip instead of flattening to 2-D.
+                // GeoServices REST polygons round-trip instead of flattening to 2-D.
                 // The ring math (signed area, point-in-ring, orientation) reads only
                 // X/Y (indices 0/1), so longer coordinate arrays pass through intact.
                 // GeoJSON consumers interpret a third ordinate as Z, so retain M only
@@ -110,7 +110,7 @@ internal sealed partial class GeoservicesImportService
             if (geometry.TryGetProperty("paths", out var paths))
             {
                 // Polyline. Carry the optional Z (coord[2]) so elevation-enabled
-                // ArcGIS REST lines round-trip instead of flattening to 2D.
+                // GeoServices REST lines round-trip instead of flattening to 2D.
                 var coordinates = paths.EnumerateArray()
                     .Select(path => path.EnumerateArray()
                         .Where(coord => coord.GetArrayLength() >= 2)
@@ -139,7 +139,7 @@ internal sealed partial class GeoservicesImportService
             if (geometry.TryGetProperty("points", out var points))
             {
                 // Multipoint. Carry the optional Z (coord[2]) so elevation-enabled
-                // ArcGIS REST multipoints round-trip instead of flattening to 2D.
+                // GeoServices REST multipoints round-trip instead of flattening to 2D.
                 var coordinates = points.EnumerateArray()
                     .Where(p => p.GetArrayLength() >= 2)
                     .Select(coord => ExtractDimensions(coord, coordsCarryZ, retainArrayM))
@@ -155,7 +155,7 @@ internal sealed partial class GeoservicesImportService
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
         {
-            // Intentionally generic: malformed/unrecognized Esri geometry JSON should return null
+            // Intentionally generic: malformed/unrecognized GSR geometry JSON should return null
             // like the "no recognized shape" path above, not crash the import. The caller
             // (InsertFeaturesAsync) already logs GeometryConversionFailed whenever this returns
             // null, so the failure is surfaced without duplicating it here.
@@ -405,7 +405,7 @@ internal sealed partial class GeoservicesImportService
         writer.WriteEndArray();
     }
 
-    // Esri JSON coordinates round-trip through text/JSON parsing, so the "same" vertex
+    // GSR JSON coordinates round-trip through text/JSON parsing, so the "same" vertex
     // repeated as the ring's first and last point can differ by a few ULPs. Compare
     // within a tight tolerance rather than exact float equality to avoid appending a
     // near-duplicate closing vertex to an already-closed ring.

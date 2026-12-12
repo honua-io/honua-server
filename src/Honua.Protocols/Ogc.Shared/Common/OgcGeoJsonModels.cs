@@ -173,4 +173,28 @@ public sealed record FeatureCollection
     [JsonPropertyName("timeStamp")]
     [JsonConverter(typeof(OgcTimestampJsonConverter))]
     public DateTimeOffset? TimeStamp { get; init; }
+
+    // Named when the coordinates are not WGS 84 longitude/latitude, which RFC 7946 readers otherwise assume.
+    [JsonPropertyName("crs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GeoJsonNamedCrs? Crs { get; init; }
+}
+
+// The GeoJSON 2008 named CRS member: {"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::2264"}}.
+public sealed record GeoJsonNamedCrs
+{
+    [JsonPropertyName("type")]
+    public string Type { get; init; } = "name";
+
+    [JsonPropertyName("properties")]
+    public required GeoJsonNamedCrsProperties Properties { get; init; }
+
+    public static GeoJsonNamedCrs ForEpsg(int srid)
+        => new() { Properties = new GeoJsonNamedCrsProperties { Name = $"urn:ogc:def:crs:EPSG::{srid.ToString(CultureInfo.InvariantCulture)}" } };
+}
+
+public sealed record GeoJsonNamedCrsProperties
+{
+    [JsonPropertyName("name")]
+    public required string Name { get; init; }
 }

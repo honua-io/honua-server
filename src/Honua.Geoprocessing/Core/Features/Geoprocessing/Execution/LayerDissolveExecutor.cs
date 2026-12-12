@@ -59,7 +59,7 @@ internal sealed class LayerDissolveExecutor : LayerSourcedFeatureExecutor
         }
 
         var vertices = LayerComputationBudget.CountVertices(source);
-        LayerComputationBudget.EnsureTopologyWork(vertices, vertices, Options.CurrentValue.MaxTopologyWork);
+        LayerComputationBudget.EnsureTopologyWork(vertices, Options.CurrentValue.MaxTopologyWork);
 
         var groups = new Dictionary<string, GroupState>(StringComparer.Ordinal);
         var order = new List<string>();

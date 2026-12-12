@@ -19,7 +19,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 
 internal sealed partial class PbfQueryFormatter
 {
-    // Esri PBF schema version
+    // GSR PBF schema version
     private const string PbfVersion = "1.0";
 
     // Default quantization precision without a client transform: 6 decimal places in projected
@@ -524,7 +524,7 @@ internal sealed partial class PbfQueryFormatter
                 writer.WriteDoubleAlways(3, (double)d);
                 break;
             case DateTime dt:
-                // Esri PBF encodes dates as int64 milliseconds since epoch. The shared
+                // GSR PBF encodes dates as int64 milliseconds since epoch. The shared
                 // convention handles all DateTimeKind values (the DateTimeOffset(dt, Zero)
                 // constructor throws for Local-kind values).
                 writer.WriteInt64Always(6, GeoServicesFieldConventions.ToEpochMilliseconds(dt));
@@ -640,7 +640,7 @@ internal sealed partial class PbfQueryFormatter
         var stride = 2 + (returnZ ? 1 : 0) + (returnM ? 1 : 0);
         var lengths = new List<uint>();
         var coords = new List<long>(geometry.NumPoints * stride);
-        // The XY scale follows the client transform or the output CRS. Esri's PBF schema
+        // The XY scale follows the client transform or the output CRS. the GSR PBF schema
         // carries independent Z/M scales, which keep the six-decimal ordinate precision.
         var ordinateScale = DefaultQuantizationScale;
         long prevX = 0, prevY = 0, prevZ = 0, prevM = 0;
@@ -707,7 +707,7 @@ internal sealed partial class PbfQueryFormatter
         bool returnM,
         QuantizationTransform? quantizationTransform)
     {
-        // Esri ring convention (mirrors GeoServicesGeometryConverter.BuildRingCoordinates
+        // GSR ring convention (mirrors GeoServicesGeometryConverter.BuildRingCoordinates
         // on the f=json path): exterior rings clockwise, holes counter-clockwise in map
         // space. Decoders classify rings purely by winding, so stored CCW exteriors (the
         // common PostGIS orientation) would otherwise render as holes or be dropped.
@@ -740,7 +740,7 @@ internal sealed partial class PbfQueryFormatter
         }
     }
 
-    // Esri exterior rings are clockwise in map space and holes are the opposite, so a ring is reversed when its orientation disagrees.
+    // GSR exterior rings are clockwise in map space and holes are the opposite, so a ring is reversed when its orientation disagrees.
     private static bool ShouldReverseRing(LineString ring, bool clockwise)
     {
         if (ring.NumPoints < 4)
@@ -889,7 +889,7 @@ internal sealed partial class PbfQueryFormatter
 
         // field 1: quantizeOriginPosition (0 = upperLeft, 1 = lowerLeft).
         // With no client transform, coordinates are encoded as y = round(Y * scale) and
-        // translate 0. Esri decodes upperLeft as translateY - q * scale, which mirrors
+        // translate 0. GSR decodes upperLeft as translateY - q * scale, which mirrors
         // that positive Y. Declare lowerLeft so the same encoding decodes unchanged.
         if (quantizationTransform is null
             || string.Equals(quantizationTransform.OriginPosition, QuantizationTransform.LowerLeft, StringComparison.Ordinal))

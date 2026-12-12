@@ -214,7 +214,7 @@ internal sealed partial class FeatureQueryBuilder
     }
 
     // A date/datetime attribute stored in JSONB may be ISO-8601 text (seeded rows) or
-    // epoch-milliseconds rendered as text (Esri applyEdits). A bare ::timestamptz/::date
+    // epoch-milliseconds rendered as text (GSR applyEdits). A bare ::timestamptz/::date
     // cast on epoch-ms text raises SQLSTATE 22008 (HTTP 500) — the same hazard the
     // CQL2 filter translator already guards via BuildEpochAwareTemporalCast. Detect the
     // numeric form and convert via to_timestamp; otherwise cast the ISO text.

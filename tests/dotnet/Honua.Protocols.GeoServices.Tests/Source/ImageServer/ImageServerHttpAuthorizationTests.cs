@@ -232,8 +232,8 @@ public sealed class ImageServerHttpAuthorizationTests
         var body = SafeText(payload);
 
         // GeoServices answers with HTTP 200 and carries the outcome in the body envelope, so the
-        // denial is asserted on the envelope's error code — 499 is Esri's TokenRequired, 401/403
-        // the equivalents on the non-Esri shapes. A success-shaped body fails this assertion.
+        // denial is asserted on the envelope's error code — 499 is the GSR TokenRequired, 401/403
+        // the equivalents on the non-GSR shapes. A success-shaped body fails this assertion.
         if ((int)response.StatusCode == (int)HttpStatusCode.OK)
         {
             AssertGeoServicesDenialEnvelope(body, who, operation);

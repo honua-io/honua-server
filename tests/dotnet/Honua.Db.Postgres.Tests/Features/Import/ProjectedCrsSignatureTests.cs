@@ -21,7 +21,7 @@ public sealed class ProjectedCrsSignatureTests
         "AUTHORITY[\"EPSG\",\"2263\"]]";
 
     [Fact]
-    public void EsriStatePlane_MatchesItsEpsgDefinition()
+    public void GsrStatePlane_MatchesItsEpsgDefinition()
     {
         var esri = ProjectedCrsSignature.TryCreate(EsriProjectedPrj.NewYorkLongIslandFtUs);
         var epsg = ProjectedCrsSignature.TryCreate(Epsg2263SrText);

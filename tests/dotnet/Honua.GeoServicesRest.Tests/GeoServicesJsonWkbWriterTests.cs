@@ -93,7 +93,7 @@ public class GeoServicesJsonWkbWriterTests
     [Fact]
     public void Write_PolygonTwoShellRings_EmitsMultiPolygonWkb()
     {
-        // An Esri rings[] payload carrying two clockwise
+        // A GSR rings[] payload carrying two clockwise
         // (negative signed-area) exterior shells must classify as two distinct
         // polygons and serialize as a WKB MultiPolygon (type 6), not collapse
         // into a single Polygon (type 3) with the second shell treated as a hole.

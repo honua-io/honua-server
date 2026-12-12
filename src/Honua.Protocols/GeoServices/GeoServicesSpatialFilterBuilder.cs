@@ -9,6 +9,8 @@ namespace Honua.Protocols.GeoServices;
 
 internal static class GeoServicesSpatialFilterBuilder
 {
+    internal const string InvalidSpatialRelMessagePrefix = "Invalid spatialRel value:";
+
     public static SpatialFilter BuildSpatialFilter(
         QueryParameters queryParams,
         GeoServicesGeometry geometry,
@@ -53,7 +55,7 @@ internal static class GeoServicesSpatialFilterBuilder
             };
         }
 
-        // Esri semantics: a `distance` (+ optional `units`) supplied alongside the default
+        // GSR semantics: a `distance` (+ optional `units`) supplied alongside the default
         // intersects relationship buffers the input geometry by that distance before the
         // spatial test, matching every feature within the buffer. Without this, the distance
         // was silently ignored and an exact intersects against a point returned nothing.
@@ -146,7 +148,7 @@ internal static class GeoServicesSpatialFilterBuilder
             "esrispatialrelequals" => SpatialRelationship.Equals,
             "withindistance" => SpatialRelationship.WithinDistance,
             "beyonddistance" => SpatialRelationship.BeyondDistance,
-            _ => throw new ArgumentException($"Unsupported spatial relationship: {spatialRel}")
+            _ => throw new ArgumentException($"{InvalidSpatialRelMessagePrefix} {spatialRel}")
         };
     }
 

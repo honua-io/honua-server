@@ -26,7 +26,7 @@ public sealed class GpProcessReleaseEnvironmentResolver
             foreach (var definition in definitions)
             {
                 if (definition.Kind != ExecutionJobKind.Geoprocessing
-                    || !string.Equals(definition.RuntimeProfile, CustomCodeJobContract.RuntimeProfile, StringComparison.Ordinal))
+                    || !CustomCodeJobContract.UsesBrokeredLane(definition.RuntimeProfile))
                 {
                     continue;
                 }

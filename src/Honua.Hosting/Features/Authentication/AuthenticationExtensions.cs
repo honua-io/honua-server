@@ -40,10 +40,6 @@ public static class AuthenticationExtensions
     // Conformance mutation is a separate policy from admin so the runner credential can be narrowed later, and the per-run ownership token isolates one authorized run from another.
     public const string ConformanceMutatePolicy = "ConformanceMutate";
 
-    public const string StudioLifecyclePolicy = "StudioLifecycle";
-
-    public const string StudioAiProxyPolicy = "StudioAiProxy";
-
     public static IServiceCollection AddApiKeyAuthentication(
         this IServiceCollection services,
         IConfiguration configuration)
@@ -76,10 +72,6 @@ public static class AuthenticationExtensions
         // reads while requiring full admin write for mutating requests routed through OpsReadPolicy.
         services.AddSingleton<IAuthorizationHandler, OpsReadAuthorizationHandler>();
 
-        // Widens the Studio package lifecycle surface from admin-only to ownership-scoped end
-        // users behind a feature flag.
-        services.AddSingleton<IAuthorizationHandler, StudioLifecycleAuthorizationHandler>();
-        services.AddSingleton<IAuthorizationHandler, StudioAiProxyAuthorizationHandler>();
         // Records the 401/403 outcome of every policy the authorization middleware evaluates —
         // those denials short-circuit above the audit middleware and are observable nowhere else.
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, HonuaAuthorizationMiddlewareResultHandler>();
@@ -115,12 +107,6 @@ public static class AuthenticationExtensions
             options.AddPolicy(TemporalDiffReadPolicy, policy => ConfigureAdminPolicy(policy, mtlsCapabilityEnabled));
             options.AddPolicy(TemporalRollbackExecutePolicy, policy => ConfigureAdminPolicy(policy, mtlsCapabilityEnabled));
             options.AddPolicy(ConformanceMutatePolicy, policy => ConfigureAdminPolicy(policy, mtlsCapabilityEnabled));
-            options.AddPolicy(StudioLifecyclePolicy, policy => ConfigureStudioLifecyclePolicy(policy));
-            options.AddPolicy(StudioAiProxyPolicy, policy =>
-            {
-                ConfigureStudioLifecyclePolicy(policy);
-                _ = policy.AddRequirements(new StudioAiProxyRequirement());
-            });
         });
 
         return services;
@@ -176,13 +162,6 @@ public static class AuthenticationExtensions
         }
     }
 
-    private static void ConfigureStudioLifecyclePolicy(AuthorizationPolicyBuilder policy)
-    {
-        _ = policy.RequireAuthenticatedUser();
-        _ = policy.AddRequirements(new StudioLifecycleRequirement());
-        policy.AuthenticationSchemes.Add(OidcAuthenticationExtensions.CompositeScheme);
-    }
-
     public static TBuilder RequireAdminAuthorization<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder => builder.RequireAuthorization(AdminPolicy);
 
@@ -212,12 +191,4 @@ public static class AuthenticationExtensions
 
     public static TBuilder RequireConformanceMutateAuthorization<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder => builder.RequireAuthorization(ConformanceMutatePolicy);
-
-    // With the Studio flag off this policy is the admin policy, and elevated publish or rollback checks stay in the handler.
-    public static TBuilder RequireStudioLifecycleAuthorization<TBuilder>(this TBuilder builder)
-        where TBuilder : IEndpointConventionBuilder => builder.RequireAuthorization(StudioLifecyclePolicy);
-
-    // A non-admin Studio AI caller must be an interactive OIDC or session identity, not an API key.
-    public static TBuilder RequireStudioAiProxyAuthorization<TBuilder>(this TBuilder builder)
-        where TBuilder : IEndpointConventionBuilder => builder.RequireAuthorization(StudioAiProxyPolicy);
 }

@@ -3,7 +3,7 @@
 
 namespace Honua.Routing.Features.Routing.Domain;
 
-// A stop, facility or incident farther than this from the network is unlocated, the way Esri network
+// A stop, facility or incident farther than this from the network is unlocated, the way GSR network
 // analysis treats it; the services advertise the same value as their snap tolerance.
 public static class NetworkLocateTolerance
 {

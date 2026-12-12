@@ -79,7 +79,7 @@ internal static partial class TilesEndpoints
             .WithDisplayName("OGC API Tiles Dataset Tile")
             .WithName("OgcTilesDatasetTile")
             .WithSummary("Get a tile for the dataset")
-            .WithDescription("Returns a Mapbox Vector Tile or PNG tile for the dataset and tile coordinates")
+            .WithDescription("Returns an MVT vector tile or PNG tile for the dataset and tile coordinates")
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesDatasetTile")
             .WithSharedCacheClass(ResponseCacheClass.Tile);
@@ -113,7 +113,7 @@ internal static partial class TilesEndpoints
             .WithDisplayName("OGC API Tiles Collection Tile")
             .WithName("OgcTilesCollectionTile")
             .WithSummary("Get a tile for a collection")
-            .WithDescription("Returns a Mapbox Vector Tile or PNG tile for the specified collection and tile coordinates")
+            .WithDescription("Returns an MVT vector tile or PNG tile for the specified collection and tile coordinates")
             .WithTags("OGC API Tiles")
             .CacheOutput("OgcTilesTile")
             .WithSharedCacheClass(ResponseCacheClass.Tile);

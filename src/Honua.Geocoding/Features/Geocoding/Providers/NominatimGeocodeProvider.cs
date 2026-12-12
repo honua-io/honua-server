@@ -38,7 +38,7 @@ internal sealed class NominatimGeocodeProvider : BaseGeocodeProvider
         SupportsReverseGeocode: true,
         SupportsSuggest: _configuration.EnableSuggestFromSearch,
         // Nominatim has no native batch endpoint, but BaseGeocodeProvider fans the batch out
-        // to sequential forward-geocode calls so the Esri geocodeAddresses operation works.
+        // to sequential forward-geocode calls so the GSR geocodeAddresses operation works.
         SupportsBatch: true,
         SupportsStructuredInput: true,
         SupportsBiasing: true)

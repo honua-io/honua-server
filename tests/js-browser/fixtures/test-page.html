@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Esri Leaflet Compatibility Test</title>
+  <title>Leaflet GSR plugin compatibility test</title>
   <link rel="stylesheet" href="/vendor/leaflet/dist/leaflet.css" />
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; }
@@ -26,7 +26,7 @@
     window.__loadFired = false;
 
     /**
-     * Initialize a Leaflet map with an Esri FeatureLayer.
+     * Initialize a Leaflet map with a GSR FeatureLayer.
      * @param {object} config
      * @param {string} config.baseUrl - Honua server base URL
      * @param {string} config.serviceId - Service ID
@@ -60,7 +60,7 @@
     };
 
     /**
-     * Initialize a Leaflet map with an Esri DynamicMapLayer.
+     * Initialize a Leaflet map with a GSR DynamicMapLayer.
      * @param {object} config
      * @param {string} config.baseUrl - Honua server base URL
      * @param {string} config.serviceId - Service ID

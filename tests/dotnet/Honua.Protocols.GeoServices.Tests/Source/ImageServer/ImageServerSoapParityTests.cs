@@ -952,7 +952,7 @@ public sealed class ImageServerSoapParityTests : IAsyncLifetime
             element.Name.LocalName == "PropertySetProperty"
             && element.Elements().Any(child => child.Name.LocalName == "Key" && child.Value == "BandProperties"));
         var bandValues = Child(bandProperty, "Value");
-        // ArcGIS SOAP serializes IArray values as ArrayOfArgument, including
+        // GSR SOAP serializes IArray values as ArrayOfArgument, including
         // GetKeyPropertiesX in the 10.8 namespace used by desktop GSR clients.
         bandValues.Attribute(XName.Get("type", XsiNamespace))!.Value.Should().Be("tns:ArrayOfArgument");
         bandValues.Elements().Should().HaveCount(bands.Length);

@@ -28,7 +28,7 @@ internal sealed class OgcStylesConformanceHandler
                 // OGC API - Styles Part 1: Core
                 ConformanceBase + "core",
 
-                // Mapbox/MapLibre style encoding (canonical store)
+                // MapLibre style encoding (canonical store)
                 ConformanceBase + "mapbox-styles",
 
                 // SLD 1.0 encoding (derived from the canonical MapLibre style)

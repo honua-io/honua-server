@@ -663,12 +663,9 @@ Console and Server before using Studio as an end user. Stop it with
 
 ## Enable the built-in Studio assistant (optional)
 
-The default quickstart keeps model calls disabled. To use the built-in browser
-assistant on Bedrock, follow [Studio assistant on Bedrock](../guides/deploy/studio-assistant-bedrock.md)
-for the model, region, classification and AWS access settings it reads from
-`honua-server-dev/.env`. The overlay also needs a stable `HONUA_AI_DEPLOYMENT_ID`;
-the first line below records a new one in that `.env` only when none is set. Then
-add the assistant overlay to the same Console profile:
+The default quickstart keeps model calls disabled. The built-in Studio browser
+assistant was superseded in [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md);
+connect an external AI agent over MCP instead (see [Connect AI agents over MCP](../guides/connect/ai-agents-mcp.md)).
 
 <!-- docs-validation:studio.assistant mode=skip reason="Optional Bedrock assistant requires operator disclosure approval and invocation admission" -->
 ```bash

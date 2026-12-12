@@ -105,10 +105,10 @@ public sealed class NetworkAnalysisUtilitiesTaskTests : IClassFixture<NAServerEn
         result.GetProperty("paramName").GetString().Should().Be("toolInfo");
         result.GetProperty("dataType").GetString().Should().Be("GPString");
 
-        // Esri embeds toolInfo as a JSON object, not an encoded string.
+        // GSR embeds toolInfo as a JSON object, not an encoded string.
         var root = result.GetProperty("value");
         root.ValueKind.Should().Be(JsonValueKind.Object);
-        // The shape an ArcGIS Enterprise 11.5 NetworkAnalysisUtilities service answers with.
+        // The shape a GSR portal 11.5 NetworkAnalysisUtilities service answers with.
         root.GetProperty("isPortal").GetBoolean().Should().BeTrue();
         var network = root.GetProperty("networkDataset");
         network.GetProperty("defaultCostAttribute").GetString().Should().Be("TravelTime");

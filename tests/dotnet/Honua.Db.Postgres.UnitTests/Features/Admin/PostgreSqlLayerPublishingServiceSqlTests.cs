@@ -1237,7 +1237,7 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void IndexSourceGovernanceByStorageLayer_WithMixedPublicationsOnFeatureService_UsesEsriResource()
+    public void IndexSourceGovernanceByStorageLayer_WithMixedPublicationsOnFeatureService_UsesGsrResource()
     {
         var featureMetadata = new MetadataV2ObjectMetadata { Id = "resource-feature", License = "CC-BY-4.0" };
         var graph = CreateSharedNameGovernanceGraph(

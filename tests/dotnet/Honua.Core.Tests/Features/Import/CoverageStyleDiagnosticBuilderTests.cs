@@ -72,7 +72,7 @@ public sealed class CoverageStyleDiagnosticBuilderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void Build_VendorMarker_EsriExtension_EmitsManualReviewWithVendorName()
+    public void Build_VendorMarker_GsrExtension_EmitsManualReviewWithVendorName()
     {
         var resource = BuildResource(
             "imagery",

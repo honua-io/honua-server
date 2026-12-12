@@ -9,6 +9,8 @@ public static class RuntimeProfiles
 
     public const string Native = "native";
 
+    public const string GpuPack = "gpu-nvidia";
+
     public static IReadOnlySet<string> DefaultAccepted { get; } =
         new HashSet<string>(StringComparer.Ordinal) { Managed };
 

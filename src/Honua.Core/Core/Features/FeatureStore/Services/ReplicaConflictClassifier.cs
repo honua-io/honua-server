@@ -114,7 +114,7 @@ public static class ReplicaConflictClassifier
             return exact;
         }
 
-        // Esri attribute names are conventionally case-insensitive; fall back to a case-insensitive scan.
+        // GSR attribute names are conventionally case-insensitive; fall back to a case-insensitive scan.
         foreach (var property in container.EnumerateObject().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
             return property.Value;

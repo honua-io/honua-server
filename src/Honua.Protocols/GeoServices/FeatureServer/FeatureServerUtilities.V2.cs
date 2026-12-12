@@ -186,7 +186,7 @@ internal static partial class FeatureServerEndpoints
                 ? null : MapGeometryTypeV2(resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None),
             SpatialReference = resource.Type == MetadataV2ObjectType.Table ? null : spatialReference,
             // Advertise hasZ/hasM from the authored Metadata v2 display flags so 3D/measured
-            // layers self-describe to Esri clients. Both default to false and are
+            // layers self-describe to GSR clients. Both default to false and are
             // omitted from the response when unset to keep 2D documents CITE/byte-stable.
             HasZ = resource.Display?.HasZ ?? false,
             HasM = resource.Display?.HasM ?? false,
@@ -226,7 +226,7 @@ internal static partial class FeatureServerEndpoints
             IsDataBranchVersioned = branchVersioningEnabled,
             HasAttachments = supportsQueryAttachments,
             // When the layer exposes attachments, advertise the attachment-capability
-            // flags Esri clients inspect. The JS SDK gates queryAttachments(where) on
+            // flags GSR clients inspect. The JS SDK gates queryAttachments(where) on
             // supportsQueryAttachments, and the attachment query surface honors the
             // documented keywords/uploadId parameters. The same value is mirrored
             // into advancedQueryCapabilities so the nested operations block stays consistent.
@@ -243,11 +243,11 @@ internal static partial class FeatureServerEndpoints
             AllowGeometryUpdates = supportsEditing,
             EditFieldsInfo = ResolveEditFieldsInfo(resource),
             EditingInfo = supportsEditing ? new EditingInfo() : null,
-            // Esri projects a layer's editing types/templates from its subtypes (one type per
+            // GSR projects a layer's editing types/templates from its subtypes (one type per
             // subtype, each carrying an editing template seeded with the subtype's default
             // values + subtype code). Honua has no separate template authoring on the canonical
             // graph, so the subtype-derived types ARE the layer template surface. The
-            // layer-root `templates` array stays empty because, in the Esri model, when a layer
+            // layer-root `templates` array stays empty because, in the GSR model, when a layer
             // has typed/subtyped templates they live inside each `types[]` entry; it is populated
             // only by layers without subtypes (none authored on the canonical graph today).
             Templates = [],
@@ -256,9 +256,9 @@ internal static partial class FeatureServerEndpoints
                 subtypes,
                 MapGeometryTypeV2(resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None)),
             AdvancedQueryCapabilities = advancedQueryCapabilities,
-            // Esri subtype surface (subtypeField / subtypes / defaultSubtypeCode) carried
+            // GSR subtype surface (subtypeField / subtypes / defaultSubtypeCode) carried
             // from the canonical resource so it survives import → publish → compat-compile
-            // and reaches Esri clients. Omitted when the layer has none.
+            // and reaches GSR clients. Omitted when the layer has none.
             SubtypeField = subtypes?.SubtypeField,
             DefaultSubtypeCode = subtypes?.DefaultSubtypeCode,
             Subtypes = GeoServicesSubtypeMapper.Map(subtypes),
@@ -311,10 +311,10 @@ internal static partial class FeatureServerEndpoints
             Type = geoServicesType,
             SqlType = sqlType,
             Alias = field.Alias ?? field.Title ?? field.Name,
-            // Esri clients require a positive length on string fields (a null length is
+            // GSR clients require a positive length on string fields (a null length is
             // mapped to 0 and breaks inserts/updates). String fields source their length
             // from the canonical field's declared varchar length, falling back to the
-            // Esri-conventional default; non-string fields report their declared length.
+            // GSR-conventional default; non-string fields report their declared length.
             Length = !isObjectId && geoServicesType == "esriFieldTypeString"
                 ? GeoServicesFieldConventions.ResolveStringFieldLength(field.Length)
                 : field.Length,
@@ -423,7 +423,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Advertise "Sync" when the service declares it (syncEnabled). The
-        // createReplica / synchronizeReplica endpoints are served, but Esri SDK
+        // createReplica / synchronizeReplica endpoints are served, but GSR SDK
         // clients only attempt the sync surface when the capabilities string
         // includes "Sync"; omitting it left a working sync backend unreachable.
         if (offlineSyncEnabled && ServiceSupportsSyncV2(service))
@@ -431,7 +431,7 @@ internal static partial class FeatureServerEndpoints
             capabilities.Add("Sync");
         }
 
-        // Intentionally do NOT advertise the Esri "Uploads" capability: that token promises
+        // Intentionally do NOT advertise the GSR "Uploads" capability: that token promises
         // the chunked item-upload protocol (uploads/register, uploads/{itemID}/upload,
         // uploads/{itemID}), which this server does not implement (those routes 404).
         // Attachment editing is served by addAttachment/updateAttachment/deleteAttachments
@@ -466,7 +466,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Advertise "Sync" when the service declares it (syncEnabled). The
-        // createReplica / synchronizeReplica endpoints are served, but Esri SDK
+        // createReplica / synchronizeReplica endpoints are served, but GSR SDK
         // clients only attempt the sync surface when the capabilities string
         // includes "Sync"; omitting it left a working sync backend unreachable.
         if (offlineSyncEnabled && ServiceSupportsSyncV2(service))
@@ -474,7 +474,7 @@ internal static partial class FeatureServerEndpoints
             capabilities.Add("Sync");
         }
 
-        // "Uploads" is intentionally not advertised; the Esri chunked item-upload endpoints
+        // "Uploads" is intentionally not advertised; the GSR chunked item-upload endpoints
         // are not implemented. Attachment support is signaled via hasAttachments and served
         // by the addAttachment/updateAttachment/deleteAttachments routes (bug hunt).
 
@@ -840,7 +840,7 @@ internal static partial class FeatureServerEndpoints
 
     internal static int StableStringHash(string value)
     {
-        // FNV-1a 32-bit hash, then clamped to a non-negative int so the Esri client doesn't
+        // FNV-1a 32-bit hash, then clamped to a non-negative int so the GSR client doesn't
         // refuse a "negative" relationship id.
         if (string.IsNullOrEmpty(value))
         {
@@ -924,7 +924,7 @@ internal static partial class FeatureServerEndpoints
     internal static bool ServiceSupportsOperationV2(MetadataV2Service service, string operation)
         => ServiceSupportsOperationV2(service, operation, publication: null);
 
-    // Delegates to the shared resolver so the Esri edits surface and the OGC API Features
+    // Delegates to the shared resolver so the GSR edits surface and the OGC API Features
     // write surface answer the same question the same way.
     internal static bool ServiceSupportsOperationV2(
         MetadataV2Service service,

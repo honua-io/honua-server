@@ -64,7 +64,7 @@ internal static partial class GPServerSoapExecution
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    // An Esri RecordSet becomes the Esri JSON FeatureSet a REST client submits for the same input.
+    // A GSR RecordSet becomes the GSR JSON FeatureSet a REST client submits for the same input.
     private static string ReadRecordSet(XElement value, string type)
     {
         if (type == "GPRecordSet")
@@ -249,7 +249,7 @@ internal static partial class GPServerSoapExecution
                 writer.WriteStringValue(text);
                 break;
             case "esriFieldTypeDate" when schemaType == "dateTime":
-                // Esri JSON dates are epoch milliseconds, as accepted on the REST path.
+                // GSR JSON dates are epoch milliseconds, as accepted on the REST path.
                 writer.WriteNumberValue(XmlConvert.ToDateTimeOffset(text).ToUnixTimeMilliseconds());
                 break;
             default:
@@ -371,7 +371,7 @@ internal static partial class GPServerSoapExecution
         writer.WriteEndArray();
     }
 
-    // Esri JSON ordinate order: x, y, z (when hasZ), m (when hasM).
+    // GSR JSON ordinate order: x, y, z (when hasZ), m (when hasM).
     private static double[] ReadPoint(XElement point, SoapField shape)
     {
         ValidateChildren(point, "X", "Y", "M", "Z", "ID", "SpatialReference");
@@ -408,7 +408,7 @@ internal static partial class GPServerSoapExecution
             _ => throw Invalid($"SOAP output type '{output.DataType}' is not supported.")
         };
 
-    // Esri GDSData carries a URL for the URL transport, the only result transport accepted.
+    // GSR GDSData carries a URL for the URL transport, the only result transport accepted.
     private static XElement BuildDataReferenceOutput(GPResultResponse output)
     {
         if (output.Value is not JsonElement { ValueKind: JsonValueKind.Object } reference ||
@@ -541,7 +541,7 @@ internal static partial class GPServerSoapExecution
             "esriFieldTypeOID" or "esriFieldTypeInteger" or "esriFieldTypeSingle" => 4,
             "esriFieldTypeDouble" or "esriFieldTypeDate" => 8,
             "esriFieldTypeGUID" or "esriFieldTypeGlobalID" => 38,
-            // Esri string fields declare a maximum length; never declare one shorter than a value.
+            // GSR string fields declare a maximum length; never declare one shorter than a value.
             // An empty record set has no values to measure. Max would throw and turn a valid
             // empty solve into a SOAP 500.
             _ => features.Length == 0 ? 255 : Math.Max(255, features.Max(feature =>
@@ -629,7 +629,7 @@ internal static partial class GPServerSoapExecution
                         new XAttribute(Xsi + "type", "tns:" + partType), BuildPoints(part.EnumerateArray())))));
     }
 
-    // Esri JSON ordinate order is x, y, z (when hasZ), m (when hasM); PointN orders M before Z.
+    // GSR JSON ordinate order is x, y, z (when hasZ), m (when hasM); PointN orders M before Z.
     private static XElement BuildPoint(JsonElement point, bool hasZ, bool hasM)
     {
         var expected = 2 + (hasZ ? 1 : 0) + (hasM ? 1 : 0);

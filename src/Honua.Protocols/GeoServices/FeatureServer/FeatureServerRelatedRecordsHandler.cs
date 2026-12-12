@@ -294,7 +294,7 @@ internal sealed class FeatureServerRelatedRecordsHandler(
 
             var relatedRecordGroups = grouped.Groups;
 
-            // Build response. Per the Esri queryRelatedRecords contract, the field
+            // Build response. Per the GSR queryRelatedRecords contract, the field
             // schema / object-id field / geometry metadata are emitted once at the
             // top level and each group carries a flat relatedRecords array.
             var response = new QueryRelatedRecordsResponse

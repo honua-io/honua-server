@@ -45,8 +45,8 @@ public sealed partial class GeoParquetQueryFormatterTests
             ToAsyncFeatures(features), resource, options);
         await using (stream)
         {
-            var (expected, _) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(
-                QueryResult<Feature>.Create(features.Length, features), resource,
+            var (expected, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
+                new GeoParquetPage(QueryResult<Feature>.Create(features.Length, features), resource),
                 options with { EncodingLimits = new GeoParquetLimits { OrderByBboxHilbert = true, MaxRowsPerBatch = 2 } });
             await using (expected)
             {
@@ -74,8 +74,8 @@ public sealed partial class GeoParquetQueryFormatterTests
             ToAsyncFeatures(features), resource, options);
         await using (stream)
         {
-            var (expected, _) = GeoParquetFeatureWriter.FormatAsGeoParquetStream(
-                QueryResult<Feature>.Create(features.Length, features), resource, options);
+            var (expected, _) = await GeoParquetFeatureWriter.FormatAsGeoParquetStreamAsync(
+                new GeoParquetPage(QueryResult<Feature>.Create(features.Length, features), resource), options);
             await using (expected)
             {
                 var expectedIds = await ReadSpillIdsAsync(expected);

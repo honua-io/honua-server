@@ -6,7 +6,7 @@ using System.Collections.Frozen;
 namespace Honua.Db.Postgres.Features.FileImport;
 
 // The parts of a WKT1 projected CRS that decide where coordinates land: projection family, canonical
-// projection parameters, linear unit, datum and prime meridian. ESRI .prj files (no AUTHORITY node, ESRI
+// projection parameters, linear unit, datum and prime meridian. GSR .prj files (no AUTHORITY node, GSR
 // names) and PostGIS spatial_ref_sys srtext (OGC names) describe the same CRS with different text, so
 // detection compares these values instead of the text.
 internal sealed record ProjectedCrsSignature(ProjectionDefinition Projection, double LinearUnit, CrsDatum Datum)
@@ -107,7 +107,7 @@ internal sealed record ProjectedCrsSignature(ProjectionDefinition Projection, do
 }
 
 // A projection family with canonical parameter values. Standard parallels are an unordered set; a
-// one-standard-parallel Lambert (ESRI writes the parallel, OGC writes only the latitude of origin) normalises to
+// one-standard-parallel Lambert (GSR writes the parallel, OGC writes only the latitude of origin) normalises to
 // the single parallel at the latitude of origin.
 internal sealed record ProjectionDefinition(string Family, FrozenDictionary<string, double> Parameters, double[] StandardParallels)
 {
@@ -131,11 +131,11 @@ internal sealed record ProjectionDefinition(string Family, FrozenDictionary<stri
     }
 }
 
-// The horizontal datum of a WKT1 GEOGCS: its EPSG datum code when the WKT carries one or the ESRI datum name
+// The horizontal datum of a WKT1 GEOGCS: its EPSG datum code when the WKT carries one or the GSR datum name
 // is known, plus the ellipsoid and prime meridian.
 internal sealed record CrsDatum(string? EpsgCode, (double SemiMajorAxis, double InverseFlattening) Ellipsoid, double PrimeMeridian)
 {
-    // ESRI datum names for the national and regional datums most .prj files use, mapped to EPSG datum codes.
+    // GSR datum names for the national and regional datums most .prj files use, mapped to EPSG datum codes.
     private static readonly FrozenDictionary<string, string> _esriDatumCodes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["D_WGS_1984"] = "6326",

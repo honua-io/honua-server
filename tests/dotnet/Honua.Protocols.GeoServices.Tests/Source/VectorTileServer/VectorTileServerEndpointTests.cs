@@ -205,7 +205,7 @@ public sealed class VectorTileServerEndpointTests : IAsyncLifetime
         using var document = JsonDocument.Parse(content);
         var root = document.RootElement;
 
-        // Valid Mapbox GL style v8.
+        // Valid GL style v8.
         root.GetProperty("version").GetInt32().Should().Be(8);
 
         // sprite/glyphs are omitted until the sprite/glyph pipeline lands.

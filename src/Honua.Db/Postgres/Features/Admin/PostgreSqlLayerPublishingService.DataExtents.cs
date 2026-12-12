@@ -10,25 +10,30 @@ namespace Honua.Db.Postgres.Features.Admin;
 // Keeps stored layer and service extents in step with the data after a re-import or snapshot refresh.
 internal sealed partial class PostgreSqlLayerPublishingService
 {
-    private sealed record DataExtentRefresh(NpgsqlTransaction Transaction, IReadOnlySet<int> LayerIds, LayerStorageScope Scope)
+    private sealed record DataExtentRefresh(PublicationTransactions Transactions, IReadOnlySet<int> LayerIds, LayerStorageScope Scope)
     {
+        public NpgsqlTransaction Transaction => Transactions.Catalog;
+
         public NpgsqlConnection Connection => Transaction.Connection!;
     }
 
     private sealed record DataExtentTarget(int LayerId, Guid? ConnectionId);
 
     private async Task RefreshDataExtentsAsync(
-        NpgsqlConnection connection,
+        PublicationDatabases databases,
         DataExtentTarget target,
         CancellationToken cancellationToken)
     {
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var connection = databases.Catalog;
+        await using var transactions = await databases.BeginAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken)
+            .ConfigureAwait(false);
+        var transaction = transactions.Catalog;
         var layerIds = new HashSet<int> { target.LayerId };
         var connectionId = target.ConnectionId
             ?? await ReadPublishedConnectionIdAsync(transaction, target.LayerId, cancellationToken).ConfigureAwait(false);
         var scope = await ResolveLayerStorageScopeAsync(connection, transaction, layerIds, connectionId, cancellationToken)
             .ConfigureAwait(false);
-        var snapshot = await RefreshDataExtentsAsync(new DataExtentRefresh(transaction, layerIds, scope), cancellationToken)
+        var snapshot = await RefreshDataExtentsAsync(new DataExtentRefresh(transactions, layerIds, scope), cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(snapshot, cancellationToken).ConfigureAwait(false);
@@ -67,7 +72,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var refreshedLayers = new Dictionary<int, LayerExtentRefreshMetadata>(refresh.LayerIds.Count);
         foreach (var layerId in refresh.LayerIds)
         {
-            if (await RefreshLayerExtentAsync(refresh.Connection, refresh.Transaction, layerId, cancellationToken)
+            if (await RefreshLayerExtentAsync(refresh.Transaction, refresh.Transactions.Source, layerId, cancellationToken)
                     .ConfigureAwait(false) is { } refreshed)
             {
                 extents[layerId] = refreshed.Extent;
@@ -84,7 +89,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         var sharedMetadataTransaction = await TryResolveSharedMetadataTransactionAsync(refresh.Transaction, cancellationToken)
             .ConfigureAwait(false);
         return await SyncRefreshedExtentsIntoV2GraphAsync(
-                new ExtentRefreshChange(extents, refresh.Scope) { TimeSource = new LayerTimeSource(refresh.Transaction, refreshedLayers) },
+                new ExtentRefreshChange(extents, refresh.Scope) { TimeSource = new LayerTimeSource(refresh.Transactions.Source.Transaction, refreshedLayers) },
                 sharedMetadataTransaction,
                 cancellationToken)
             .ConfigureAwait(false);

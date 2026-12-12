@@ -73,6 +73,7 @@ each page. Some entitlement keys are deliberately not published here at all.
 | [Provider Failover](geocoding.failover.md) | Geocoding | Pro | ga |
 | [Forward Geocoding](geocoding.forward.md) | Geocoding | Community | ga |
 | [Reverse Geocoding](geocoding.reverse.md) | Geocoding | Community | ga |
+| [Managed GPU Geoprocessing Packs](gp.gpu-packs.md) | Analytics | Pro | ga |
 | [Claims Mapping](identity.claims-mapping.md) | Identity | Enterprise | ga |
 | [mTLS Client-Certificate Authentication](identity.mtls-client-certificate.md) | Identity | Enterprise | **experimental** |
 | [OIDC Authentication](identity.oidc.md) | Identity | Pro | ga |
@@ -123,7 +124,7 @@ each page. Some entitlement keys are deliberately not published here at all.
 | [OGC API Maps](serve.ogc-api-maps.md) | Serve | Community | ga |
 | [OGC API Records](serve.ogc-api-records.md) | Serve | Community | ga |
 | [OGC API Tiles](serve.ogc-api-tiles.md) | Serve | Community | ga |
-| [OGC SensorThings API](serve.sensorthings.md) | Serve | Community | **preview** |
+| [OGC SensorThings API](serve.sensorthings.md) | Serve | Community | ga |
 | [STAC API](serve.stac.md) | Serve | Community | ga |
 | [Quantized-Mesh Terrain](serve.terrain-quantized-mesh.md) | Serve | Community | ga |
 | [Vector Tiles (MVT/TileJSON/PMTiles)](serve.vector-tiles.md) | Serve | Community | ga |

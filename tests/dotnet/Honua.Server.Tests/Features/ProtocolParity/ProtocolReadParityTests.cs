@@ -1,0 +1,77 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.TestKit.Attributes;
+
+namespace Honua.Server.Tests.Features.ProtocolParity;
+
+// One logical query, every read protocol: each answer is reduced to canonical ids, attribute values and
+// EPSG:4326 vertices (with Z) and compared with the seed, so a defect repeated across protocols shows up
+// as one row per protocol instead of one live report at a time.
+[Protocol(TestProtocols.OgcApiFeatures, TestProtocols.Wfs20, TestProtocols.ODataV4, TestProtocols.Stac,
+    TestProtocols.FeatureServer, TestProtocols.Admin, TestProtocols.Grpc, TestProtocols.Mcp)]
+public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : IClassFixture<ProtocolParityFixture>
+{
+    public static readonly IReadOnlyList<IParitySurface> Surfaces =
+    [
+        new OgcFeaturesSurface("json"),
+        new OgcFeaturesSurface("csv"),
+        new WfsSurface("application/json"),
+        new WfsSurface("text/csv"),
+        new ODataSurface(),
+        new StacSurface(),
+        new GeoServicesQuerySurface("json"),
+        new GeoServicesQuerySurface("geojson"),
+        new LayerExportCsvSurface(),
+        new GrpcQuerySurface(),
+        new McpQuerySurface(),
+    ];
+
+    public static IEnumerable<ParityCase> Matrix =>
+        from surface in Surfaces
+        from layer in ParityLayers.All
+        from query in ParityQueries.All
+        where surface.Serves(query)
+        select new ParityCase(surface.Name, layer.Key, query);
+
+    public static TheoryData<string, string, ParityQuery> ActiveCases => Rows(issue: null);
+
+    [IntegrationTheory]
+    [MemberData(nameof(ActiveCases))]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
+    [Endpoint("GET /wfs")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    [Endpoint("GET /odata/Layers({layerId})/Features({objectId})")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Endpoint("GET /stac/collections/{collectionId}/items/{itemId}")]
+    [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/query")]
+    [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
+    public async Task Read_SameLogicalQueryOnEveryProtocol_MatchesTheSeededRows(string surface, string layer, ParityQuery query)
+    {
+        var published = fixture[layer];
+
+        var outcome = await Surfaces.Single(candidate => candidate.Name == surface).ReadAsync(fixture, published, query);
+
+        string.Join(Environment.NewLine, ParityComparer.Differences(published.Layer, query, outcome)).Should().BeEmpty(
+            "{0} {1} on layer {2} must match the seed.{3}Request: {4}{3}Response: {5}",
+            surface, query, layer, Environment.NewLine, outcome.Request, outcome.Excerpt);
+    }
+
+    private static TheoryData<string, string, ParityQuery> Rows(int? issue)
+    {
+        var rows = new TheoryData<string, string, ParityQuery>();
+        foreach (var parityCase in Matrix.Where(parityCase => ParityKnownMismatches.IssueFor(parityCase) == issue))
+        {
+            rows.Add(parityCase.Surface, parityCase.Layer, parityCase.Query);
+        }
+
+        return rows;
+    }
+}

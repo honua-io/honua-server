@@ -99,7 +99,7 @@ public class ImageServerExportHandlerTests
     public async Task ExportImageAsync_FramedBboxSelectingNoRasters_ReturnsEmptyImage()
     {
         // A tiling client asks for a grid of adjacent extents, so the tiles beyond the layer's
-        // footprint select no raster. Esri answers those with an empty image; returning an error
+        // footprint select no raster. GSR answers those with an empty image; returning an error
         // body instead fails the tile in the client (QGIS's arcgismapserver provider paints
         // nothing and logs a failure for every off-footprint tile).
         _rasterStore.QueryRastersAsync(default, default, default)
@@ -355,7 +355,7 @@ public class ImageServerExportHandlerTests
     [Operation(Operations.Export)]
     public async Task ExportImageAsync_WithBareStretchRenderingRule_AppliesDefaultMinMaxStretch()
     {
-        // The Esri SDK certification harness sends renderingRule={"rasterFunction":"Stretch"} with no
+        // The GSR SDK certification harness sends renderingRule={"rasterFunction":"Stretch"} with no
         // StretchType. It must render (default MinMax stretch) rather than be rejected as malformed.
         SetupLayerAndRasters();
         RasterQuery? capturedQuery = null;
@@ -383,7 +383,7 @@ public class ImageServerExportHandlerTests
     [Operation(Operations.Export)]
     public async Task ExportImageAsync_WithNullTimeToken_ExportsWithoutTemporalFilter()
     {
-        // Esri clients send time=null to mean "no temporal filter". The handler must treat the literal
+        // GSR clients send time=null to mean "no temporal filter". The handler must treat the literal
         // token as the absence of a time constraint (no timestamp on the raster selection) and export,
         // rather than reject it as an invalid instant with HTTP 400.
         RasterSelectionQuery? capturedSelection = null;
@@ -1093,8 +1093,8 @@ public class ImageServerExportHandlerTests
     [Operation(Operations.Export)]
     public async Task ExportImageAsync_WithJpgPngFormat_MapsToPngAndReturnsOk()
     {
-        // The ArcGIS API for Python ImageryLayer.export_image() defaults to and sends the
-        // Esri "jpgpng" format token (and the PNG bit-depth variants). The handler must
+        // The GSR API for Python ImageryLayer.export_image() defaults to and sends the
+        // GSR "jpgpng" format token (and the PNG bit-depth variants). The handler must
         // accept these aliases instead of rejecting them with HTTP 400.
         SetupLayerAndRasters();
         RasterQuery? capturedQuery = null;
@@ -1240,9 +1240,9 @@ public class ImageServerExportHandlerTests
 
     [UnitTest]
     [Operation(Operations.Export)]
-    public async Task ExportImageAsync_WithEsriJsonBboxSr_PassesParsedSridToRasterStore()
+    public async Task ExportImageAsync_WithGsrJsonBboxSr_PassesParsedSridToRasterStore()
     {
-        // ArcGIS API for Python sends spatial references as Esri JSON ({"wkid":N}).
+        // GSR API for Python sends spatial references as GSR JSON ({"wkid":N}).
         SetupSuccessfulExport();
         RasterQuery? capturedQuery = null;
         _rasterStore.ExportImageAsync(1, 100, Arg.Any<RasterQuery>(), Arg.Any<CancellationToken>())
@@ -1497,7 +1497,7 @@ public class ImageServerExportHandlerTests
             .Returns(new RasterExtent { XMin = -180, YMin = -90, XMax = 180, YMax = 90, Srid = 4326 });
 
         var context = CreateImageServerContext();
-        // Esri sends 0-based indices; the store uses 1-based bands.
+        // GSR sends 0-based indices; the store uses 1-based bands.
         var request = CreateRequest(bandIds: "2,0,1");
         var result = await _handler.ExportImageAsync(context, 1, request);
 

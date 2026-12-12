@@ -352,7 +352,7 @@ Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The ser
 | `RateLimiting__Throttles__SingleSignOnPerMinute` | `300` | Single sign-on start (authorize URL), code exchange and the browser sign-in callback, per source address. |
 | `RateLimiting__Throttles__BearerIssuancePerMinute` | `60` | Console operator bearer issuance, per signed-in user. |
 | `RateLimiting__Throttles__InvalidCredentialPerMinute` | `1000` | Requests carrying an invalid MCP bearer, portal token or job capability, per source address. |
-| `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | ArcGIS portal `generateToken`, per source address. |
+| `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | GSR portal `generateToken`, per source address. |
 | `RateLimiting__Throttles__AiChatPerMinute` | `30` | Studio AI chat, per user. |
 
 Why the general defaults are this high: a desktop GIS paging through a layer asks for one page after another as fast as the server answers, and a web map with ten layers sends a query or tile request per layer on every pan and zoom. Several people behind one office address share an anonymous budget. Limits sized for an API (around 100 queries a minute) refuse that traffic; the defaults above leave room for it while still bounding a single runaway client.
@@ -454,12 +454,9 @@ units. Explicitly configured values now mean bytes; review any existing value
 that was chosen as a pixel dimension. Dense layers may require a higher zoom level when their complete tile cannot fit.
 The database may encode more than one candidate before returning a fitting tile or refusal.
 
-## Studio AI proxy request budget
+## Studio AI proxy request budget (superseded)
 
-For the built-in browser assistant, see [Studio assistant on Bedrock](../../guides/deploy/studio-assistant-bedrock.md).
-That guide covers `Studio__EndUserAuthorization__Enabled`, provider and disclosure settings,
-stable invocation admission configuration and explicit ledger activation. Provider configuration
-alone does not initialize or resume the ledger.
+The built-in Studio AI proxy was superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md); Honua Server no longer hosts an in-server LLM chat proxy.
 
 `StudioAiProxy__MaxPromptCharacters` defaults to `128000` and accepts values
 from `1` to `500000`. It caps the UTF-16 characters in one

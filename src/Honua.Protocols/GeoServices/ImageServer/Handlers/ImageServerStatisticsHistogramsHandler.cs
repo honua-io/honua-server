@@ -94,7 +94,7 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                 return StandardErrorHelpers.CreateBadRequest(context, binError ?? "Invalid histogramParameters.");
             }
 
-            // Per ArcGIS ImageServer spec, rasterIds selects raster catalog object IDs (long).
+            // Per GSR ImageServer spec, rasterIds selects raster catalog object IDs (long).
             // Band selection is done via the optional bandIds extension parameter, 0-based like
             // exportImage bandIds and shifted to the raster store's 1-based bands.
             if (!ImageServerCatalogIdParser.TryParseRasterIds(ImageServerRequestValues.GetString(values, "rasterIds"), out var rasterIds, out var rasterIdsError))
@@ -441,7 +441,7 @@ internal sealed class ImageServerStatisticsHistogramsHandler
             return true;
         }
 
-        // histogramParameters is a JSON document like {"size": 64} per Esri spec.
+        // histogramParameters is a JSON document like {"size": 64} per GSR spec.
         try
         {
             using var document = System.Text.Json.JsonDocument.Parse(raw);
@@ -484,7 +484,7 @@ internal sealed class ImageServerStatisticsHistogramsHandler
            string.Equals(format, "json", StringComparison.OrdinalIgnoreCase) ||
            string.Equals(format, "pjson", StringComparison.OrdinalIgnoreCase);
 
-    // Translates an Esri renderingRule into the canonical RasterIdentifyRendering threaded onto
+    // Translates a GSR renderingRule into the canonical RasterIdentifyRendering threaded onto
     // the statistics/histogram store calls. Reuses the shared raster-function planner so
     // computeStatisticsHistograms honours the exact same Stretch/Colormap/Clip support matrix
     // (and 400/501 error semantics) as exportImage and identify.
@@ -554,7 +554,7 @@ internal sealed class StatisticsRequest
 }
 
 // Whether a statistics request without an AOI geometry is refused (REST computeStatisticsHistograms
-// and computeHistograms, where ArcGIS requires one) or analyses the whole layer (SOAP
+// and computeHistograms, where GSR requires one) or analyses the whole layer (SOAP
 // ComputeHistograms with only a mosaic or rendering rule). A COG-only layer answers either way.
 internal enum StatisticsAoi
 {

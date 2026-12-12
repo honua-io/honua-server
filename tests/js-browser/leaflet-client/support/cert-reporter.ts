@@ -61,7 +61,7 @@ const SLICE_TEST_IDS: ReadonlySet<string> = new Set([
  * The regex accepts any number of uppercase letter segments before the
  * trailing numeric suffix so 3-part IDs (`CERT-CONN-01`) and 4-part slice
  * IDs (`CERT-RNDR-SYM-01`, `CERT-RNDR-URL-01`) both match. A stricter
- * 3-part shape silently dropped the slice IDs from the Esri Leaflet
+ * 3-part shape silently dropped the slice IDs from the Leaflet GSR plugin
  * evidence envelope even though the tests were substantiating them.
  */
 function extractCertIds(title: string): string[] {

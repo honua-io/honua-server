@@ -169,7 +169,7 @@ signed-in user may read is refused. To import the result without publishing it, 
 `honua_ingest_job_artifact` (`kind` `server-job-artifact`, the job and artifact
 identities, and `targetSrid`); that is a proposal too. Do not paste the GeoJSON into
 the prompt, invent a browser or local-run source, or pass a server path.
-`honua_ingest_dataset` is the separate inline CSV/GeoJSON path, capped at 4 MB. See [Honua Studio](../../studio/README.md)
+`honua_ingest_dataset` is the separate inline CSV/GeoJSON path, capped at 4 MB. See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 for the map application path.
 
 For a Python-only agent, the [SDK quickstart](gp-local-dev-quickstart.md#2-submit-and-verify-a-buffer)

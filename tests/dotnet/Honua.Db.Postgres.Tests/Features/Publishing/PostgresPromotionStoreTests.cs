@@ -8,7 +8,6 @@ using Honua.Core.Features.Deployment.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
-using Honua.Core.Features.Studio.Domain;
 using Honua.Db.Postgres.Features.Publishing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -135,19 +134,24 @@ public sealed class PostgresPromotionStoreTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
-    public async Task DeploymentStore_RejectsSameIndexedIdentityWithChangedStudioProvenanceOrRoute()
+    public async Task DeploymentStore_RejectsSameIndexedIdentityWithChangedRouteOrTenant()
     {
         var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresPromotionStoreTests) + "_Immutable");
         try
         {
             await EnsureTablesAsync(schema);
             var store = new PostgresDeploymentStore(fixture.DataSource, schema);
-            var itemId = Guid.NewGuid();
-            var versionId = Guid.NewGuid();
-            var source = DeploymentSource.FromStudioPublishedVersion(
-                itemId, versionId, new string('a', 64), "owner", Guid.NewGuid(), StudioPackageFamily.Map);
+            var source = DeploymentSource.FromPublishedService("service-immutable");
             var deployment = Deployment.CreateDraft(
-                "studio-deployment", source, DeploymentTarget.ForStudioPublishedRoute("/maps/one"),
+                "immutable-deployment",
+                source,
+                new DeploymentTarget
+                {
+                    TargetId = "published:/maps/one",
+                    Kind = DeploymentKind.FeatureService,
+                    HostingMode = HostingMode.ManagedService,
+                    RoutePrefix = "/maps/one"
+                },
                 audit: new OperationAuditInfo { RequestedBy = "owner", TenantId = "tenant-one" })
                 .WithProvisioning()
                 .WithRollingOut()
@@ -157,19 +161,7 @@ public sealed class PostgresPromotionStoreTests(PostgresFixture fixture)
             var next = deployment.WithRetired("replaced") with { Version = 1 };
             (await store.TrySetAsync(next with
             {
-                Source = next.Source with { StudioItemId = Guid.NewGuid() }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Source = next.Source with { StudioContentHash = new string('b', 64) }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Source = next.Source with { StudioPublicationRequestId = Guid.NewGuid() }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Target = next.Target with { RoutePrefix = "/api/v1/studio/published/other" }
+                Target = next.Target with { RoutePrefix = "/maps/other" }
             }, expectedVersion: 0)).Should().BeFalse();
             (await store.TrySetAsync(next with { CreatedAt = next.CreatedAt.AddSeconds(1) }, expectedVersion: 0))
                 .Should().BeFalse();

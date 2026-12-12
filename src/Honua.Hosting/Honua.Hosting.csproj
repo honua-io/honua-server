@@ -61,13 +61,13 @@
          The Linux native asset stays on Server.csproj; consumers that
          actually rasterize already reference Server. -->
     <PackageReference Include="SkiaSharp" />
-    <!-- Apache.Arrow + ParquetSharp back the shared GeoParquet feature writer
+    <!-- Apache.Arrow + Parquet.Net back the shared GeoParquet feature writer
          (GeoParquetFeatureWriter), lifted here so both the GeoServices
          (f=parquet) and OData ($format=parquet) protocol adapters share a single
          cloud-native export encoder instead of maintaining protocol-local
          Parquet paths. -->
     <PackageReference Include="Apache.Arrow" />
-    <PackageReference Include="ParquetSharp" />
+    <PackageReference Include="Parquet.Net" />
     <!-- Confluent.Kafka backs the enterprise event-bus Kafka sink:
          the broker-agnostic IFeatureChangeEventSink Kafka adapter publishes
          committed feature-change events to a configurable topic with an

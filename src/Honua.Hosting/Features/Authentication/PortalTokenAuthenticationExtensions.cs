@@ -153,7 +153,7 @@ public static class PortalTokenAuthenticationExtensions
 
     private static void TryAddPortalOAuthBridge(this IServiceCollection services)
     {
-        // The ArcGIS OAuth2 named-user bridge composes the existing OIDC
+        // The GSR OAuth2 named-user bridge composes the existing OIDC
         // identity core and IPortalTokenIssuer rather than introducing a parallel
         // auth subsystem (ADR-0049). The store/broker/token-service are scoped to
         // the request like the credential verifier; the store is registered as a
@@ -332,7 +332,7 @@ internal sealed class PortalTokenAuthenticationMiddleware(
             return true;
         }
 
-        // Only standard URL-encoded forms carry the ArcGIS POST token transport.
+        // Only standard URL-encoded forms carry the GSR POST token transport.
         // OAuth endpoints use form fields such as RFC 7009's `token` as operation
         // operands, not request credentials, so they must retain anonymous semantics.
         // Multipart and arbitrary request bodies must never trigger credential parsing.

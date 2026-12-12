@@ -65,7 +65,7 @@ public sealed class GeoServicesSqlParser
         "CONCAT", "REPLACE", "LEFT", "RIGHT",
         "CONTAINS", "STARTSWITH", "ENDSWITH",
         // SUBSTRING and POSITION are handled via dedicated SQL-standard keyword forms above,
-        // but ArcGIS clients also emit the comma-delimited form SUBSTRING(field, start, len)
+        // but GSR clients also emit the comma-delimited form SUBSTRING(field, start, len)
         // and POSITION(needle IN haystack) — the comma form doesn't match the keyword-path
         // guard so it falls through here.  Both are safe, well-understood string functions.
         "SUBSTRING", "POSITION",
@@ -522,7 +522,7 @@ public sealed class GeoServicesSqlParser
     {
         if (Match(TokenType.LeftParen))
         {
-            // ArcGIS / SQL-92 standard functions accept keyword-delimited argument
+            // GSR / SQL-92 standard functions accept keyword-delimited argument
             // syntax (e.g. CAST(x AS INTEGER), EXTRACT(YEAR FROM d)) rather than the
             // comma-delimited form. These are translated into the canonical FunctionCall
             // shape the shared SQL translator already understands, so no client SQL is
@@ -842,7 +842,7 @@ public sealed class GeoServicesSqlParser
         // instead of requiring callers to supply an explicit offset.
         if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var timestamp))
         {
-            // Mirror ArcGIS Server behaviour: bare datetime literals without a timezone
+            // Mirror the reference GSR server behaviour: bare datetime literals without a timezone
             // offset (whether in #...# or quoted form, with or without the TIMESTAMP keyword)
             // are accepted and treated as UTC. AssumeUniversal above already applied this.
             // Callers

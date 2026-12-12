@@ -37,7 +37,7 @@ public sealed class ImageServerClientCompatibilityTests
             var catalogCount = await client.QueryCatalogCountAsync();
             var legendCount = await client.GetLegendClassCountAsync();
 
-            // Honua does not advertise an ArcGIS Server version (see NoGeoServicesServerVersionTests).
+            // Honua does not advertise the reference GSR server version (see NoGeoServicesServerVersionTests).
             metadata.HasCurrentVersion.Should().BeFalse();
             metadata.BandCount.Should().Be(1);
             metadata.PixelType.Should().Be("U8");

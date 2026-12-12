@@ -27,7 +27,7 @@ namespace Honua.Server.Tests.Features.Styling;
 [Protocol(TestProtocols.OgcApiStyles)]
 public sealed class OgcStylesGraphSyncFailureTests : IAsyncLifetime
 {
-    private const string MapboxStyleMediaType = "application/vnd.mapbox.style+json";
+    private const string GlStyleMediaType = "application/vnd.mapbox.style+json";
 
     private readonly WebAppFixture _fixture = new();
 
@@ -72,7 +72,7 @@ public sealed class OgcStylesGraphSyncFailureTests : IAsyncLifetime
         using var content = new StringContent(
             BuildStyleJson(MetadataV2GeometryType.LineString),
             Encoding.UTF8,
-            MapboxStyleMediaType);
+            GlStyleMediaType);
         var response = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(styleId)}", content);
 
         response.StatusCode.Should().Be(
@@ -106,7 +106,7 @@ public sealed class OgcStylesGraphSyncFailureTests : IAsyncLifetime
         MetadataV2GeometryType geometryType)
     {
         var styleId = $"sync-failure-{Guid.NewGuid():N}";
-        using var content = new StringContent(BuildStyleJson(geometryType), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildStyleJson(geometryType), Encoding.UTF8, GlStyleMediaType);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/styles") { Content = content };
         request.Headers.TryAddWithoutValidation("X-Style-Id", styleId);
 

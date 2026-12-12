@@ -1302,6 +1302,31 @@
       "unit": null,
       "series": ["honua_license_hot_reloads_total"],
       "source": "src/Honua.Hosting/Features/Licensing/LicenseTelemetry.cs"
+    },
+    {
+      "instrument": "honua.gp.gpu.compute_seconds",
+      "kind": "Histogram",
+      "unit": "s",
+      "series": [
+        "honua_gp_gpu_compute_seconds_bucket",
+        "honua_gp_gpu_compute_seconds_count",
+        "honua_gp_gpu_compute_seconds_sum"
+      ],
+      "source": "src/Honua.Geoprocessing/Core/Features/Geoprocessing/GpuTelemetry.cs"
+    },
+    {
+      "instrument": "honua.gp.gpu.routing_decisions",
+      "kind": "Counter",
+      "unit": "{decision}",
+      "series": ["honua_gp_gpu_routing_decisions_total"],
+      "source": "src/Honua.Geoprocessing/Core/Features/Geoprocessing/GpuTelemetry.cs"
+    },
+    {
+      "instrument": "honua.gp.gpu.fallback_to_cpu_total",
+      "kind": "Counter",
+      "unit": "{fallback}",
+      "series": ["honua_gp_gpu_fallback_to_cpu_total"],
+      "source": "src/Honua.Geoprocessing/Core/Features/Geoprocessing/GpuTelemetry.cs"
     }
   ]
 }

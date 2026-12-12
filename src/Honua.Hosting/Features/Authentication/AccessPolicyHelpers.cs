@@ -58,7 +58,7 @@ internal static partial class AccessPolicyHelpers
         AuthenticationChallenge.AppendCredentialChallenges(context);
     }
 
-    // Portal tokens travel as an Authorization or X-Esri-Authorization bearer, the `token` query
+    // Portal tokens travel as an Authorization or X-GSR-Authorization bearer, the `token` query
     // parameter, or a form field the portal-token handler has already parsed. A caller that tried
     // any of them is told to present a bearer again, not an admin API key.
     private static bool AttemptedBearerCredential(HttpRequest request)

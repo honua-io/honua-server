@@ -11,7 +11,9 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Geoprocessing.Raster;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Geoprocessing;
+using Honua.Geoprocessing.CustomCode;
 using Honua.Geoprocessing.Execution;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
@@ -391,7 +393,8 @@ internal static class JobEndpoints
             return BuildCiteEchoResultsResponse(job, resultPackage, executorOptions.CurrentValue.MaxArtifactBytes);
         }
 
-        if (OgcProcessesExecutionMetadata.UsesValueTransmission(job.Spec.Parameters))
+        if (OgcProcessesExecutionMetadata.UsesValueTransmission(job.Spec.Parameters)
+            && !CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile))
         {
             return await BuildValueResultsResponseAsync(job, context, resultPackage).ConfigureAwait(false);
         }
@@ -750,6 +753,7 @@ internal static class JobEndpoints
     {
         var outputs = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var selectedOutputNames = GetSelectedOutputNames(job);
+        var isBrokeredJob = CustomCodeJobContract.UsesBrokeredLane(job.Spec.RuntimeProfile);
         for (var index = 0; index < resultPackage.Artifacts.Count; index++)
         {
             var artifact = resultPackage.Artifacts[index];
@@ -762,7 +766,10 @@ internal static class JobEndpoints
                 // publish its canonical artifact set without leaking unrequested
                 // outputs into the OGC results document. Canonical/legacy jobs with
                 // no bindings retain their historical all-results behavior.
-                continue;
+                if (!isBrokeredJob || artifact.Metadata.ContainsKey(GeoprocessingProtocolMetadataKeys.GeoServicesOutputParameterMetadataKey))
+                {
+                    continue;
+                }
             }
 
             var (href, contentType) = ResolveArtifactLink(
@@ -795,6 +802,12 @@ internal static class JobEndpoints
         // location leaks. The link appears only when this host's store can serve it;
         // a mismatched staging topology surfaces as unavailable, not a guaranteed 503.
         var href = artifact.Uri;
+        if (!string.IsNullOrWhiteSpace(href)
+            && href.StartsWith('/')
+            && !string.IsNullOrWhiteSpace(link.BaseUrl))
+        {
+            href = $"{link.BaseUrl.TrimEnd('/')}{href}";
+        }
         if (artifact.Metadata.TryGetValue(RasterOutputArtifactMetadata.Staged, out var isStaged)
             && string.Equals(isStaged, "true", StringComparison.OrdinalIgnoreCase))
         {
@@ -876,6 +889,60 @@ internal static class JobEndpoints
                         false)
                     : new MaterializedArtifact(null, artifact.ContentType ?? "application/octet-stream", error,
                         error?.Contains("exceeds", StringComparison.Ordinal) == true);
+        }
+
+        if (artifact.Metadata.TryGetValue("customArtifact", out var isCustomArtifact)
+            && string.Equals(isCustomArtifact, "true", StringComparison.OrdinalIgnoreCase)
+            && artifact.Metadata.TryGetValue("objectKey", out var customObjectKey)
+            && !string.IsNullOrWhiteSpace(customObjectKey))
+        {
+            var cloudStorage = context.RequestServices.GetService<ICloudFileStorage>();
+            if (cloudStorage is null)
+            {
+                return new MaterializedArtifact(
+                    null,
+                    artifact.ContentType ?? "application/octet-stream",
+                    "The durable custom-artifact store is unavailable.",
+                    false);
+            }
+
+            await using var customStream = await cloudStorage
+                .DownloadAsync(customObjectKey, context.RequestAborted)
+                .ConfigureAwait(false);
+            if (customStream is null)
+            {
+                return new MaterializedArtifact(
+                    null,
+                    artifact.ContentType ?? "application/octet-stream",
+                    "The custom artifact no longer exists.",
+                    false);
+            }
+
+            using var customBody = new MemoryStream();
+            var customBuffer = new byte[81920];
+            while (true)
+            {
+                var read = await customStream.ReadAsync(customBuffer, context.RequestAborted).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    return new MaterializedArtifact(
+                        customBody.ToArray(),
+                        artifact.ContentType ?? "application/octet-stream",
+                        null,
+                        false);
+                }
+
+                if (customBody.Length + read > maxArtifactBytes)
+                {
+                    return new MaterializedArtifact(
+                        null,
+                        artifact.ContentType ?? "application/octet-stream",
+                        "The output exceeds the configured artifact response limit.",
+                        true);
+                }
+
+                customBody.Write(customBuffer, 0, read);
+            }
         }
 
         if (!artifact.Metadata.TryGetValue(RasterOutputArtifactMetadata.Staged, out var staged)

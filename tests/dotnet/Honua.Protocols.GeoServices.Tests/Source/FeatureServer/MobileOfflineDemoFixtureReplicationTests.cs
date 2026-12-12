@@ -363,7 +363,7 @@ public sealed class MobileOfflineDemoFixtureReplicationTests : IAsyncLifetime
     {
         // The fixture declares a "Sync" capability, so the FeatureServer service
         // metadata must advertise syncEnabled=true (the replica/extractChanges
-        // surface Esri offline clients discover). Without the Sync capability the
+        // surface GSR offline clients discover). Without the Sync capability the
         // flag stays false.
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{ServiceId}/FeatureServer?f=json");
@@ -382,7 +382,7 @@ public sealed class MobileOfflineDemoFixtureReplicationTests : IAsyncLifetime
     [Endpoint("GET /rest/services/mobile_offline_demo/FeatureServer")]
     public async Task MobileOfflineFixture_ServiceMetadata_AdvertisesSyncCapability()
     {
-        // syncEnabled=true is necessary but not sufficient: Esri SDK clients gate the
+        // syncEnabled=true is necessary but not sufficient: GSR SDK clients gate the
         // sync/replica surface on the "Sync" token appearing in the capabilities STRING.
         // The createReplica/synchronizeReplica handlers were served, but the capabilities
         // string omitted "Sync", so a working sync backend was unreachable. Assert both

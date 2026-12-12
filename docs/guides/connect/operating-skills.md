@@ -5,7 +5,7 @@ description: "Use the quickstart's task-specific Agent Skills and verify their p
 ---
 # Honua operating skills
 
-The Compose quickstart carries six [Agent Skills](https://agentskills.io/specification)
+The Compose quickstart carries five [Agent Skills](https://agentskills.io/specification)
 under `skills/`, alongside `AGENTS.md`. Each directory contains `SKILL.md` and
 supporting references. Installation is explicit; the package does not change
 your home directory or permissions.
@@ -16,7 +16,6 @@ your home directory or permissions.
 | `honua-install` | Install, readiness and secret files | Automate / Deploy |
 | `honua-ops` | Findings, approved restarts, upgrades and rollback | Automate / Deploy |
 | `honua-services` | Import, publish and verify filtered results | Publish Data |
-| `honua-studio-maps` | Saved styles, map versions and audience | Build App |
 | `honua-tuning` | Measured publication budgets | Automate / Deploy |
 
 These workflow families align with geospatial-mcp's skills catalog. Its
@@ -60,8 +59,8 @@ The source stays in `skills/`; repeat the copy after upgrading the package.
 Honua also advertises `io.modelcontextprotocol/skills` through MCP
 `server/discover` on protocol revision `2026-07-28`. Clients can page through
 `skills/list`, fetch one manifest with `skills/get`, then read every listed file
-using `resources/read`. MCP serves the three skills that work on any install:
-`honua-services`, `honua-exports` and `honua-studio-maps`. `honua-install`,
+using `resources/read`. MCP serves the skills that work on any install:
+`honua-services`, `honua-exports`, and `honua-wildfire-burn-impact`. `honua-install`,
 `honua-ops` and `honua-tuning` drive a Compose install, so they ship only in the
 quickstart package. Served files are embedded from the canonical `skills/`
 directory at build time, with the same bytes as the quickstart package.

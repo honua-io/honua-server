@@ -1,4 +1,4 @@
-# GPServer Esri alias contract — pinned-candidate replay (#4781)
+# GPServer GSR alias contract — pinned-candidate replay (#4781)
 
 PR #4903 fixed the contract/claim/published-list agreement on trunk and
 released the one criterion that needs a certified image

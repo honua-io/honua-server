@@ -10,7 +10,6 @@ using Honua.Core.Features.Deployment.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
-using Honua.Core.Features.Studio.Drafts;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Resources;
@@ -32,11 +31,6 @@ public sealed class McpPromotionResourceTests
     private readonly IGeoprocessingJobService _jobService = Substitute.For<IGeoprocessingJobService>();
     private readonly IPublishedServiceStore _services = Substitute.For<IPublishedServiceStore>();
     private readonly IDeploymentStore _deployments = Substitute.For<IDeploymentStore>();
-
-    // Empty by default: every existing case here reads a deployment-backed package,
-    // so the draft fallback must not change any of their outcomes.
-    private readonly InMemoryPackageDraftStore _drafts =
-        new(new PackageDraftRetentionOptions(), TimeProvider.System);
 
     // ------------------------------------------------------------------
     // PublishedServiceResource
@@ -308,344 +302,6 @@ public sealed class McpPromotionResourceTests
     }
 
     // ------------------------------------------------------------------
-    // MapResource / AppResource
-    // ------------------------------------------------------------------
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_Read_ReverseLooksUpDeployments()
-    {
-        // Return in reverse order to verify the view sorts deployment uris stably
-        // regardless of store reverse-lookup ordering.
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "map-55", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-b", DeploymentSource.FromMap("map-55")),
-                BuildDeployment("dep-a", DeploymentSource.FromMap("map-55"))
-            ]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/map-55",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("kind").GetString().Should().Be("map");
-        body.GetProperty("mapId").GetString().Should().Be("map-55");
-        body.GetProperty("deploymentCount").GetInt32().Should().Be(2);
-        var uris = body.GetProperty("deploymentResourceUris").EnumerateArray()
-            .Select(e => e.GetString())
-            .ToArray();
-        uris.Should().Equal("honua://deployments/dep-a", "honua://deployments/dep-b");
-        body.GetProperty("provenance").TryGetProperty("parentDeploymentResourceUri", out _)
-            .Should().BeFalse();
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_NoDeployments_ThrowsNotFound()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "orphan", Arg.Any<CancellationToken>())
-            .Returns([]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/orphan",
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_NoDeploymentsButARecordedDraft_ResolvesAsDraft()
-    {
-        // A draft has no deployment by definition, so the deployment
-        // reverse-lookup alone made the URI the create tool returns unresolvable.
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "map_draft", Arg.Any<CancellationToken>())
-            .Returns([]);
-        await _drafts.SaveMapDraftAsync(new Map
-        {
-            MapId = "map_draft",
-            Format = "honua_map.v1",
-            Status = PackageStatus.Draft,
-            CreatedAt = PublishedAt,
-        }, "test-user");
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/map_draft",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("kind").GetString().Should().Be("map");
-        body.GetProperty("mapId").GetString().Should().Be("map_draft");
-        body.GetProperty("resourceUri").GetString().Should().Be("honua://maps/map_draft");
-        body.GetProperty("status").GetString().Should().Be("draft");
-        body.GetProperty("deploymentCount").GetInt32().Should().Be(0);
-        body.GetProperty("deploymentResourceUris").GetArrayLength().Should().Be(0);
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_PublishedPackage_PrefersDeploymentViewOverAnOlderDraft()
-    {
-        // A promoted package must keep reporting its deployment edges, not the draft it grew from.
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "map_promoted", Arg.Any<CancellationToken>())
-            .Returns([BuildDeployment("dep-p", DeploymentSource.FromMap("map_promoted"))]);
-        await _drafts.SaveMapDraftAsync(new Map
-        {
-            MapId = "map_promoted",
-            Format = "honua_map.v1",
-            Status = PackageStatus.Draft,
-            CreatedAt = PublishedAt,
-        }, "test-user");
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/map_promoted",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("status").GetString().Should().Be("published");
-        body.GetProperty("deploymentCount").GetInt32().Should().Be(1);
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://apps/{appId}")]
-    public async Task AppResource_NoDeploymentsButARecordedDraft_ResolvesAsDraft()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.App, "app_draft", Arg.Any<CancellationToken>())
-            .Returns([]);
-        await _drafts.SaveAppDraftAsync(new App
-        {
-            AppId = "app_draft",
-            TargetSdk = "honua-sdk-js",
-            Format = "honua_app.v1",
-            Status = PackageStatus.Draft,
-            CreatedAt = PublishedAt,
-        }, "test-user");
-
-        var resource = new AppResource(_deployments, _drafts, _jobService, NullLogger<AppResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://apps/app_draft",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("kind").GetString().Should().Be("app");
-        body.GetProperty("resourceUri").GetString().Should().Be("honua://apps/app_draft");
-        body.GetProperty("status").GetString().Should().Be("draft");
-        body.GetProperty("deploymentCount").GetInt32().Should().Be(0);
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task PackageResources_DraftOwnedBySomeoneElse_IsNotFound()
-    {
-        _deployments.ListBySourceAsync(Arg.Any<DeploymentSourceKind>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns([]);
-        await _drafts.SaveMapDraftAsync(new Map
-        {
-            MapId = "map_owned",
-            Format = "honua_map.v1",
-            Status = PackageStatus.Draft,
-            CreatedAt = PublishedAt,
-        }, "test-user");
-        await _drafts.SaveAppDraftAsync(new App
-        {
-            AppId = "app_owned",
-            TargetSdk = "honua-sdk-js",
-            Format = "honua_app.v1",
-            Status = PackageStatus.Draft,
-            CreatedAt = PublishedAt,
-        }, "test-user");
-
-        var maps = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var apps = new AppResource(_deployments, _drafts, _jobService, NullLogger<AppResource>.Instance);
-        var other = McpTestFactory.AuthenticatedHttpContext("other-user");
-
-        var readMap = async () => await maps.ReadAsync(other, "honua://maps/map_owned", CancellationToken.None);
-        var readApp = async () => await apps.ReadAsync(other, "honua://apps/app_owned", CancellationToken.None);
-        await readMap.Should().ThrowAsync<GeoprocessingNotFoundException>();
-        await readApp.Should().ThrowAsync<GeoprocessingNotFoundException>();
-
-        var owner = McpTestFactory.AuthenticatedHttpContext();
-        var owned = await maps.ReadAsync(owner, "honua://maps/map_owned", CancellationToken.None);
-        McpTestFactory.ParseJson(owned.Contents[0].Text).GetProperty("status").GetString().Should().Be("draft");
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_OnlyRetiredDeployments_ThrowsNotFound()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "retired-only", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-r1", DeploymentSource.FromMap("retired-only"), status: DeploymentStatus.Retired),
-                BuildDeployment("dep-r2", DeploymentSource.FromMap("retired-only"), status: DeploymentStatus.Superseded)
-            ]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/retired-only",
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_OnlyFailedOrCancelledDeployments_ThrowsNotFound()
-    {
-        // Failed and Cancelled deployments land on PublicationState.Unpublished per
-        // the Deployment state machine, so a map package whose only backings are in
-        // those terminal-but-not-retired states must not surface through the MCP
-        // reverse lookup. The previous filter only excluded Retired/Superseded and
-        // erroneously advertised such packages as visible.
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "failed-only", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-f1", DeploymentSource.FromMap("failed-only"), status: DeploymentStatus.Failed),
-                BuildDeployment("dep-c1", DeploymentSource.FromMap("failed-only"), status: DeploymentStatus.Cancelled)
-            ]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/failed-only",
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_OnlyPreServingDeployments_ThrowsNotFound()
-    {
-        // Draft/Scheduled/Provisioning/RollingOut deployments are not yet publishing
-        // the package; the visibility contract requires a currently-published
-        // backing.
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "pre-serving", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-draft", DeploymentSource.FromMap("pre-serving"), status: DeploymentStatus.Draft),
-                BuildDeployment("dep-scheduled", DeploymentSource.FromMap("pre-serving"), status: DeploymentStatus.Scheduled),
-                BuildDeployment("dep-provisioning", DeploymentSource.FromMap("pre-serving"), status: DeploymentStatus.Provisioning),
-                BuildDeployment("dep-rolling-out", DeploymentSource.FromMap("pre-serving"), status: DeploymentStatus.RollingOut)
-            ]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/pre-serving",
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_Read_ExcludesRetiredDeploymentsFromCount()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "mixed", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-retired", DeploymentSource.FromMap("mixed"), status: DeploymentStatus.Retired),
-                BuildDeployment("dep-active", DeploymentSource.FromMap("mixed"))
-            ]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/mixed",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("deploymentCount").GetInt32().Should().Be(1);
-        body.GetProperty("deploymentResourceUris")[0].GetString()
-            .Should().Be("honua://deployments/dep-active");
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://apps/{appId}")]
-    public async Task AppResource_Read_ReverseLooksUpDeployments()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.App, "app-9", Arg.Any<CancellationToken>())
-            .Returns([BuildDeployment("dep-a", DeploymentSource.FromApp("app-9"))]);
-
-        var resource = new AppResource(_deployments, _drafts, _jobService, NullLogger<AppResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://apps/app-9",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("kind").GetString().Should().Be("app");
-        body.GetProperty("appId").GetString().Should().Be("app-9");
-        body.GetProperty("deploymentCount").GetInt32().Should().Be(1);
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://apps/{appId}")]
-    public async Task AppResource_OnlySupersededDeployments_ThrowsNotFound()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.App, "superseded", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-s", DeploymentSource.FromApp("superseded"), status: DeploymentStatus.Superseded)
-            ]);
-
-        var resource = new AppResource(_deployments, _drafts, _jobService, NullLogger<AppResource>.Instance);
-        var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://apps/superseded",
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://apps/{appId}")]
-    public async Task AppResource_OnlyFailedDeployments_ThrowsNotFound()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.App, "failed-app", Arg.Any<CancellationToken>())
-            .Returns(
-            [
-                BuildDeployment("dep-f", DeploymentSource.FromApp("failed-app"), status: DeploymentStatus.Failed)
-            ]);
-
-        var resource = new AppResource(_deployments, _drafts, _jobService, NullLogger<AppResource>.Instance);
-        var act = async () => await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://apps/failed-app",
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
-    }
-
-    [UnitTest]
-    public void PackageResources_CanHandle_MatchOnlyBarePackageUris()
-    {
-        var map = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var app = new AppResource(_deployments, _drafts, _jobService, NullLogger<AppResource>.Instance);
-
-        map.CanHandle("honua://maps/pkg").Should().BeTrue();
-        map.CanHandle("honua://maps/").Should().BeFalse();
-        map.CanHandle("honua://maps/pkg/parts").Should().BeFalse();
-        map.CanHandle("honua://apps/pkg").Should().BeFalse();
-
-        app.CanHandle("honua://apps/pkg").Should().BeTrue();
-        app.CanHandle("honua://apps/").Should().BeFalse();
-        app.CanHandle("honua://maps/pkg").Should().BeFalse();
-    }
-
-    // ------------------------------------------------------------------
     // PromotionSurfaceIndexResource
     // ------------------------------------------------------------------
 
@@ -737,35 +393,6 @@ public sealed class McpPromotionResourceTests
     }
 
     [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps")]
-    public async Task PromotionIndex_MapPackages_TruncatesAfterStableOrder()
-    {
-        _deployments.ListActiveAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            BuildDeployment("dep-1", DeploymentSource.FromMap("map-d")),
-            BuildDeployment("dep-2", DeploymentSource.FromMap("map-c")),
-            BuildDeployment("dep-3", DeploymentSource.FromMap("map-b")),
-            BuildDeployment("dep-4", DeploymentSource.FromMap("map-a"))
-        ]);
-
-        var resource = new PromotionSurfaceIndexResource(
-            _services, _deployments, _jobService,
-            NullLogger<PromotionSurfaceIndexResource>.Instance, pageSize: 2);
-
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("truncated").GetBoolean().Should().BeTrue();
-        var ids = body.GetProperty("items").EnumerateArray()
-            .Select(i => i.GetProperty("mapId").GetString()!)
-            .ToArray();
-        ids.Should().Equal("map-a", "map-b");
-    }
-
-    [UnitTest]
     [Endpoint("POST /mcp resources/read honua://deployments")]
     public async Task PromotionIndex_Deployments_SurfacesSummaryFields()
     {
@@ -788,38 +415,6 @@ public sealed class McpPromotionResourceTests
         item.GetProperty("deploymentId").GetString().Should().Be("dep-x");
         item.GetProperty("publicationState").GetString().Should().Be("Published");
         item.GetProperty("sourceKind").GetString().Should().Be("PublishedService");
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps")]
-    public async Task PromotionIndex_MapPackages_GroupsByPackageId()
-    {
-        _deployments.ListActiveAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            BuildDeployment("dep-1", DeploymentSource.FromMap("map-a")),
-            BuildDeployment("dep-2", DeploymentSource.FromMap("map-a")),
-            BuildDeployment("dep-3", DeploymentSource.FromMap("map-b")),
-            BuildDeployment("dep-4", DeploymentSource.FromApp("app-c"))
-        ]);
-
-        var resource = new PromotionSurfaceIndexResource(
-            _services, _deployments, _jobService,
-            NullLogger<PromotionSurfaceIndexResource>.Instance);
-
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("kind").GetString().Should().Be("map");
-        body.GetProperty("count").GetInt32().Should().Be(2);
-        var packageIds = body.GetProperty("items").EnumerateArray()
-            .Select(i => i.GetProperty("mapId").GetString()!)
-            .ToArray();
-        packageIds.Should().Contain(["map-a", "map-b"]);
-        // Ensure app-package deployments are not mixed in.
-        packageIds.Should().NotContain("app-c");
     }
 
     [UnitTest]
@@ -886,35 +481,7 @@ public sealed class McpPromotionResourceTests
     }
 
     [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps")]
-    public async Task PromotionIndex_MapPackages_ExcludesPackagesWithoutPublishedDeployments()
-    {
-        // A map package backed only by Failed/Cancelled/Draft deployments must
-        // not appear in the list root — the detail read would 404 on the same
-        // package, so the index and detail contracts agree.
-        _deployments.ListActiveAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            BuildDeployment("dep-published", DeploymentSource.FromMap("map-live")),
-            BuildDeployment("dep-failed", DeploymentSource.FromMap("map-failed"), status: DeploymentStatus.Failed),
-            BuildDeployment("dep-draft", DeploymentSource.FromMap("map-draft"), status: DeploymentStatus.Draft)
-        ]);
-
-        var resource = new PromotionSurfaceIndexResource(
-            _services, _deployments, _jobService,
-            NullLogger<PromotionSurfaceIndexResource>.Instance);
-
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.GetProperty("count").GetInt32().Should().Be(1);
-        body.GetProperty("items")[0].GetProperty("mapId").GetString().Should().Be("map-live");
-    }
-
-    [UnitTest]
-    public void PromotionIndex_CanHandle_MatchesAllFourRoots()
+    public void PromotionIndex_CanHandle_MatchesPromotionRoots()
     {
         var resource = new PromotionSurfaceIndexResource(
             _services, _deployments, _jobService,
@@ -922,8 +489,8 @@ public sealed class McpPromotionResourceTests
 
         resource.CanHandle("honua://published-services").Should().BeTrue();
         resource.CanHandle("honua://deployments").Should().BeTrue();
-        resource.CanHandle("honua://maps").Should().BeTrue();
-        resource.CanHandle("honua://apps").Should().BeTrue();
+        resource.CanHandle("honua://maps").Should().BeFalse();
+        resource.CanHandle("honua://apps").Should().BeFalse();
         resource.CanHandle("honua://published-services/svc-1").Should().BeFalse();
         resource.CanHandle("honua://jobs").Should().BeFalse();
     }
@@ -1010,47 +577,6 @@ public sealed class McpPromotionResourceTests
         body.TryGetProperty("etag", out _).Should().BeFalse(
             "list envelopes do not expose a rolled-up ETag; agents poll per-item.");
         body.GetProperty("items")[0].GetProperty("etag").GetString().Should().StartWith("W/\"");
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps/{mapId}")]
-    public async Task MapResource_Read_DoesNotExposeEtag()
-    {
-        _deployments.ListBySourceAsync(DeploymentSourceKind.Map, "map-1", Arg.Any<CancellationToken>())
-            .Returns([BuildDeployment("dep-1", DeploymentSource.FromMap("map-1"))]);
-
-        var resource = new MapResource(_deployments, _drafts, _jobService, NullLogger<MapResource>.Instance);
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps/map-1",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.TryGetProperty("etag", out _).Should().BeFalse(
-            "packages are derived from deployment reverse-lookups and have no canonical lifecycle ETag.");
-    }
-
-    [UnitTest]
-    [Endpoint("POST /mcp resources/read honua://maps")]
-    public async Task PromotionIndex_MapPackages_EmitsNoEtagOnEnvelopeOrItems()
-    {
-        _deployments.ListActiveAsync(Arg.Any<CancellationToken>()).Returns(
-        [
-            BuildDeployment("dep-1", DeploymentSource.FromMap("map-a"))
-        ]);
-
-        var resource = new PromotionSurfaceIndexResource(
-            _services, _deployments, _jobService,
-            NullLogger<PromotionSurfaceIndexResource>.Instance);
-
-        var result = await resource.ReadAsync(
-            McpTestFactory.AuthenticatedHttpContext(),
-            "honua://maps",
-            CancellationToken.None);
-
-        var body = McpTestFactory.ParseJson(result.Contents[0].Text);
-        body.TryGetProperty("etag", out _).Should().BeFalse();
-        body.GetProperty("items")[0].TryGetProperty("etag", out _).Should().BeFalse();
     }
 
     // ------------------------------------------------------------------

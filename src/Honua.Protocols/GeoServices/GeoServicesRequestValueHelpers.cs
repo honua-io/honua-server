@@ -46,7 +46,7 @@ internal static class GeoServicesRequestValueHelpers
             "returnTrueCurves",
             "returnExceededLimitFeatures",
             "time",
-            // The ArcGIS API for Python (arcgis 2.4.x) serializes the query(time_filter=)
+            // The GSR API for Python (arcgis 2.4.x) serializes the query(time_filter=)
             // kwarg to the "timeFilter" query parameter. Accept it as an alias of "time"
             // so the Python SDK's time-aware queries are not rejected with HTTP 400.
             "timeFilter",
@@ -72,20 +72,20 @@ internal static class GeoServicesRequestValueHelpers
             "featureEncoding",
             "parameterValues",
             "rangeValues",
-            // The Esri .NET Runtime SDK (ServiceFeatureTable.LoadAsync) sends
+            // The GSR .NET Runtime SDK (ServiceFeatureTable.LoadAsync) sends
             // returnAdvancedSymbols on layer queries; accept-and-ignore so the
             // entire .NET FeatureServer client is not blocked with a 400.
             "returnAdvancedSymbols",
-            // ArcGIS portal-token auth passes the token as a query parameter.
+            // GSR portal-token auth passes the token as a query parameter.
             // Auth middleware (PortalTokenAuthenticationHandler) consumes it before
             // routing; accept-and-ignore here so token-bearing requests are not
             // rejected with 400 before authentication can run.
             "token",
-            // ArcGIS JS API 4.x FeatureLayer tile queries include cacheHint and
+            // GSR client SDKs 4.x FeatureLayer tile queries include cacheHint and
             // maxRecordCountFactor alongside the already-accepted tile parameters.
             "cacheHint",
             "maxRecordCountFactor",
-            // query.returnQueryGeometry is serialized by some ArcGIS clients.
+            // query.returnQueryGeometry is serialized by some GSR clients.
             "returnQueryGeometry",
             // arcgis-python sends timeReferenceUnknownClient on time-aware queries.
             "timeReferenceUnknownClient",

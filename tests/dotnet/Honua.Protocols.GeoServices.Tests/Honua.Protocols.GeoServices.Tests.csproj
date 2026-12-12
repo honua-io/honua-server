@@ -5,7 +5,7 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
-    <!-- Phase 2 per-protocol test-project split per ADR-0042. Esri
+    <!-- Phase 2 per-protocol test-project split per ADR-0042. GSR
          GeoServices family (FeatureServer / MapServer / ImageServer /
          GPServer / NAServer / Catalog / GeometryService). The largest
          protocol surface; the audit called it out as the most-entangled. -->
@@ -17,6 +17,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Independent Arrow C++ reader that checks the managed Parquet encoder's output. -->
+    <PackageReference Include="ParquetSharp" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="xunit" />

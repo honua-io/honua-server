@@ -104,7 +104,7 @@ runs in invariant globalization mode on the plain `chiseled` base: it has no ICU
 the build adds the time-zone data. Only SQL Server and Oracle need ICU, and neither
 is in a PostGIS image. In invariant mode, workflow schedules accept IANA time-zone
 IDs such as `America/New_York` but not Windows IDs such as `Pacific Standard Time`.
-Every image adds DejaVu Sans, the GSSAPI dependency closure and libatomic for Parquet.
+Every image adds DejaVu Sans, the GSSAPI dependency closure and libatomic.
 The smoke exercises legend label glyphs, German ICU number formatting,
 Honolulu's UTC offset and New York's winter/summer offsets in the built JIT runtime.
 

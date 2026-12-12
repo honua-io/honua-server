@@ -62,7 +62,7 @@ public class GeoServicesRestQueryParametersTests
     public void BuildFeatureQueryUrl_DoesNotPlaceTokenInUrl()
     {
         // The API token must never appear in the URL query string (it would leak
-        // into logs/referrers). It is delivered via the X-Esri-Authorization header
+        // into logs/referrers). It is delivered via the X-GSR-Authorization header
         // produced by BuildAuthorizationHeader instead.
         var url = GeoServicesRestQueryParameters.BuildFeatureQueryUrl(ServiceUrl, 1, new FeatureQuery(), token: "abc-123");
 

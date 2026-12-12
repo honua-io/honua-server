@@ -433,7 +433,7 @@ internal static partial class FeatureServerEndpoints
 
         var now = DateTimeOffset.UtcNow;
 
-        // syncModel=none is an Esri snapshot: the scoped data is returned and nothing is registered.
+        // syncModel=none is a GSR snapshot: the scoped data is returned and nothing is registered.
         // Otherwise the replica is registered first, at the committed generation its data is read
         // through, so the data and the replica cursor describe the same point in the change log.
         ReplicaState? registered = null;
@@ -584,7 +584,7 @@ internal static partial class FeatureServerEndpoints
         var replicaId = GetValueString(values, "replicaID");
         if (string.IsNullOrWhiteSpace(replicaId))
         {
-            // No replicaID: the serverGen-based change-tracking flow used by the ArcGIS
+            // No replicaID: the serverGen-based change-tracking flow used by the GSR
             // SDK FeatureLayerCollection.extract_changes(). The caller supplies the
             // generation to extract from (serverGen/serverGens) and optionally a layers
             // filter; we return changes since that generation without requiring a
@@ -852,7 +852,7 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid layerServerGens parameter", [layerServerGensError!]);
         }
 
-        // Esri clients may name the layers only through layerServerGens.
+        // GSR clients may name the layers only through layerServerGens.
         var layersParam = GetValueString(values, "layers");
         if (string.IsNullOrWhiteSpace(layersParam) && layerServerGens is not null)
         {
@@ -1085,7 +1085,7 @@ internal static partial class FeatureServerEndpoints
             }
         }
 
-        // Esri sync protocol: the client echoes the server generation it actually
+        // GSR sync protocol: the client echoes the server generation it actually
         // received (replicaServerGen, from the preceding extractChanges serverGen).
         // Honoring it prevents the download cursor from jumping over edits committed
         // between the client's extractChanges call and this acknowledgment, which
@@ -1117,7 +1117,7 @@ internal static partial class FeatureServerEndpoints
                 [rollbackError ?? "rollbackOnFailure must be a boolean value."]);
         }
 
-        // Esri sync parameter: returnIdsForAdds=true returns the object ids and global ids the server
+        // GSR sync parameter: returnIdsForAdds=true returns the object ids and global ids the server
         // assigned to uploaded adds, so the client can map its local rows to the created rows.
         if (!TryParseBoolValue(values, "returnIdsForAdds", false, out var returnIdsForAdds, out var returnIdsForAddsError))
         {
@@ -1164,7 +1164,7 @@ internal static partial class FeatureServerEndpoints
             // Retry safety: a field client that times out re-sends the identical upload, and the
             // retry passes the cursor compare-and-set below because it reads the cursor the first attempt
             // committed, so its adds were inserted a second time. Each applied upload is recorded under
-            // the client's key (Idempotency-Key header or Esri editsUploadID) or, without one, under a
+            // the client's key (Idempotency-Key header or GSR editsUploadID) or, without one, under a
             // fingerprint of its inputs, and a retry replays the recorded outcome instead of re-applying.
             // A fingerprint key includes the replica's upload cursor, so a retry finds the record written
             // for the cursor the first attempt committed, while the same edits deliberately sent again after
@@ -1830,7 +1830,7 @@ internal static partial class FeatureServerEndpoints
             // Each accepted entry becomes one ReplicaUploadLayerEdits whose edit slots restart at zero,
             // and conflicts are keyed by (layerId, slot) for client-state attachment. A repeated layer
             // id would therefore collide two entries' slots and attach both conflicts to the later
-            // payload, so a resolution could write the wrong client state. The Esri per-layer edits
+            // payload, so a resolution could write the wrong client state. The GSR per-layer edits
             // shape has no meaning for a repeated layer either, so reject it.
             var seenLayerIds = new HashSet<int>();
 
@@ -2261,7 +2261,7 @@ internal static partial class FeatureServerEndpoints
                 .Where(layer => layer is not null)
                 .Select(layer => layer!)
                 // A resource can be published through several adapters under the same
-                // service-local layer ID (for example OData plus Esri FeatureServer).
+                // service-local layer ID (for example OData plus GSR FeatureServer).
                 // Replication needs one deterministic feature/table resource per public
                 // ID; otherwise dictionary lookups throw before access checks run.
                 .Where(layer => layer.Resource.Type is MetadataV2ObjectType.FeatureDataset or MetadataV2ObjectType.Table)
@@ -2325,8 +2325,8 @@ internal static partial class FeatureServerEndpoints
         var layerById = ResolveServiceReplicaLayersV2(service, snapshot, context)
             .ToDictionary(layer => layer.PublicLayerId);
 
-        // Accept both the comma-separated form (layers=0 / layers=0,1) and the Esri
-        // JSON-array form (layers=[0] / layers=[0,1]) that the ArcGIS API for Python
+        // Accept both the comma-separated form (layers=0 / layers=0,1) and the GSR
+        // JSON-array form (layers=[0] / layers=[0,1]) that the GSR API for Python
         // (FeatureLayerCollection.extract_changes / create_replica) sends.
         var tokens = StripLayerListBrackets(layersParam).Split(',', StringSplitOptions.TrimEntries);
         if (tokens.Length == 0 || tokens.Any(token => token.Length == 0))

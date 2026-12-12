@@ -9,7 +9,7 @@ public sealed class RelatedRecordGroup
 {
     public required long ObjectId { get; init; }
 
-    // relatedRecords is always an array because the ArcGIS Maps SDK for JavaScript reads its length unconditionally, and it is omitted only for returnCountOnly, which carries a count instead.
+    // relatedRecords is always an array because the GSR client SDKs reads its length unconditionally, and it is omitted only for returnCountOnly, which carries a count instead.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GeoServicesFeature[]? RelatedRecords { get; init; }
 

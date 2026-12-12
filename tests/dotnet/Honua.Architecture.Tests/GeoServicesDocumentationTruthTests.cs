@@ -105,7 +105,7 @@ public sealed class GeoServicesDocumentationTruthTests
     [ArchitectureTest]
     public void ParityData_LayerApplyEditsControls_MatchTheServedContract()
     {
-        // The parity data once called every Esri applyEdits control "ignored" while the server
+        // The parity data once called every GSR applyEdits control "ignored" while the server
         // answered 400 for them. Each control's disposition is pinned here and proven on the wire by
         // FeatureServerEndpointTests: ApplyEdits_NoOpEsriClientControl_IsAcceptedAndEditApplies (ignored),
         // ApplyEdits_UnsupportedEsriControl_IsRejectedInsteadOfDropped (rejected), and

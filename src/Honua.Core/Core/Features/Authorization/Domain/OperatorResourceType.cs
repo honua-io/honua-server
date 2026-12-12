@@ -15,6 +15,4 @@ public enum OperatorResourceType
     Job,
 
     PublishedService,
-
-    StudioDraft,
 }

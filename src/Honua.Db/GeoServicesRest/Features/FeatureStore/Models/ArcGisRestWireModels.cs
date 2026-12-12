@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace Honua.Db.GeoServicesRest.Features.FeatureStore.Models;
 
-// JSON wire-format types for ArcGIS REST API responses. Kept intentionally
+// JSON wire-format types for GeoServices REST API responses. Kept intentionally
 // minimal — only fields read by the federated read-through provider are present.
 
 #pragma warning disable CA1812 // Internal class is never instantiated (used for JSON deserialization)

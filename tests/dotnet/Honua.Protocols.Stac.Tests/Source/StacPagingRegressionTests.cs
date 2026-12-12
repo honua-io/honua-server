@@ -174,6 +174,70 @@ public sealed class StacPagingRegressionTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [InlineData("/stac/search?limit=abc", "limit must be a valid integer.")]
+    [InlineData("/stac/search?limit=1.5", "limit must be a valid integer.")]
+    [InlineData("/stac/search?offset=abc", "offset must be a valid integer.")]
+    [InlineData("/stac/search?offset=-1", "offset must be greater than or equal to 0.")]
+    [InlineData("/stac/collections/0/items?limit=abc", "limit must be a valid integer.")]
+    [InlineData("/stac/collections/0/items?offset=-1", "offset must be greater than or equal to 0.")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Operation(Operations.StacSearch)]
+    public async Task InvalidPagingParameter_ReturnsProblemBodyBeforeAnyRead(string path, string expectedDetail)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(content);
+        problem.RootElement.GetProperty("detail").GetString().Should().Be(expectedDetail);
+        RequestedLimits().Should().BeEmpty("an invalid paging parameter must not read any collection");
+    }
+
+    [IntegrationTheory]
+    [InlineData("/stac?f=bogus")]
+    [InlineData("/stac/collections?f=bogus")]
+    [InlineData("/stac/collections/0?f=bogus")]
+    [InlineData("/stac/collections/0/items?f=bogus")]
+    [InlineData("/stac/search?f=bogus")]
+    [Endpoint("GET /stac")]
+    [Endpoint("GET /stac/collections")]
+    [Endpoint("GET /stac/collections/{collectionId}")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Endpoint("GET /stac/search")]
+    [Operation(Operations.StacCatalog)]
+    [Operation(Operations.StacSearch)]
+    public async Task UnknownFormat_ReturnsProblemBodyNamingTheFormat(string path)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(content);
+        problem.RootElement.GetProperty("detail").GetString().Should().Be(
+            "Unsupported format 'bogus'. Supported formats: json, geojson.");
+        RequestedLimits().Should().BeEmpty("an unsupported format must not read any collection");
+    }
+
+    [IntegrationTheory]
+    [InlineData("/stac/search?f=json")]
+    [InlineData("/stac/search?f=geojson")]
+    [InlineData("/stac/search?f=application/geo%2Bjson")]
+    [InlineData("/stac/collections?f=application/json")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections")]
+    [Operation(Operations.StacCatalog)]
+    [Operation(Operations.StacSearch)]
+    public async Task JsonFormat_IsServed(string path)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTheory]
     [InlineData("get-offset")]
     [InlineData("get-next")]
     [InlineData("post")]

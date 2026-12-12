@@ -168,12 +168,6 @@ SPECS: tuple[SpecConfig, ...] = (
             "docs/developer/api-specs/admin-api.undocumented.json"
         ),
     ),
-    SpecConfig(
-        name="studio-api",
-        path=Path("docs/developer/api-specs/studio-api.json"),
-        prefix=None,  # inferred from servers[0].url -> /api/v1/studio
-        protocol_paths=("/api/v1/studio",),
-    ),
 )
 
 

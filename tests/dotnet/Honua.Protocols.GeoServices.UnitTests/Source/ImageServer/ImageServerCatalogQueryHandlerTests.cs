@@ -138,7 +138,7 @@ public class ImageServerCatalogQueryHandlerTests
     [Operation(Operations.Query)]
     public async Task QueryCatalogAsync_NativeCell_StaysVisibleWhenZoomedInPastIt()
     {
-        // Esri keeps MinPS at 0 and MaxPS at native cell * the default range factor (10).
+        // GSR keeps MinPS at 0 and MaxPS at native cell * the default range factor (10).
         // Publishing MinPS = MaxPS = the cell makes the item visible at exactly one resolution.
         // Client Compat Coverage is ~0.0023 degrees; the desktop client drive at 1:339,824 is ~0.001
         // degrees per pixel, which is outside that point and draws nothing.

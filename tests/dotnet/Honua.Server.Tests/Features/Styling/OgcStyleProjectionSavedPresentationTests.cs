@@ -38,7 +38,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetStylesheet_LayerWithSavedDrawingInfo_ServesTheSavedPresentation()
     {
-        var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("bng_points", OgcStyleEncoding.MapboxStyle);
+        var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("bng_points", OgcStyleEncoding.GlStyle);
 
         stylesheet.Should().NotBeNull();
         stylesheet!.Content.Should().NotContain(StoredColor);
@@ -48,13 +48,13 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetAssociatedStylesheet_LayerWithSavedDrawingInfo_ServesTheSavedPresentation()
     {
-        var stylesheet = await Projection(SavedDrawingInfo).GetAssociatedStylesheetAsync("resource-bng", "bng_points", OgcStyleEncoding.MapboxStyle);
+        var stylesheet = await Projection(SavedDrawingInfo).GetAssociatedStylesheetAsync("resource-bng", "bng_points", OgcStyleEncoding.GlStyle);
 
         stylesheet!.Content.Should().NotContain(StoredColor);
     }
 
     [UnitTest]
-    public async Task GetStylesheet_EsriEncoding_ServesTheSavedDrawingInfoAsSaved()
+    public async Task GetStylesheet_GsrEncoding_ServesTheSavedDrawingInfoAsSaved()
     {
         var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("bng_points", OgcStyleEncoding.GeoServicesDrawingInfo);
 
@@ -64,7 +64,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetStylesheet_LayerWithoutSavedDrawingInfo_KeepsTheStoredStyle()
     {
-        var stylesheet = await Projection(drawingInfo: null).GetStylesheetAsync("bng_points", OgcStyleEncoding.MapboxStyle);
+        var stylesheet = await Projection(drawingInfo: null).GetStylesheetAsync("bng_points", OgcStyleEncoding.GlStyle);
 
         stylesheet!.Content.Should().Contain(StoredColor);
     }

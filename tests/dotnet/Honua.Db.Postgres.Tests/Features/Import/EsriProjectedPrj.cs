@@ -3,7 +3,7 @@
 
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
-// ESRI-dialect .prj text as desktop GIS and GDAL's ESRI Shapefile driver write it: ESRI names and no AUTHORITY node.
+// GSR-dialect .prj text as desktop GIS and GDAL's GSR Shapefile driver write it: GSR names and no AUTHORITY node.
 internal static class EsriProjectedPrj
 {
     private const string Metre = "UNIT[\"Meter\",1.0]";

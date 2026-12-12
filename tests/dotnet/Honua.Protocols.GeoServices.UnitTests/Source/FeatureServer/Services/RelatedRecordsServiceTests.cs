@@ -53,7 +53,7 @@ public sealed class RelatedRecordsServiceTests
 
     // QueryRelatedRecords must populate the field schema
     // from the related layer (so clients can map the returned attributes) and, per the
-    // Esri spec, those fields live at the response top level while each group's
+    // GSR spec, those fields live at the response top level while each group's
     // relatedRecords is a flat array of records.
     [Fact]
     public void GroupRelatedRecords_PopulatesTopLevelFieldsAndFlatRecords()
