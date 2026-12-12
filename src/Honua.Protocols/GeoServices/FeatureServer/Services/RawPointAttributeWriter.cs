@@ -29,9 +29,13 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
     internal void Write(RawGeoServicesFeature feature)
     {
         writer.WriteStartObject();
-        if (!string.IsNullOrWhiteSpace(feature.AttributesJson))
+        if (!feature.Utf8Attributes.IsEmpty)
         {
-            WriteDeclaredAttributes(feature.AttributesJson);
+            WriteDeclaredAttributes(feature.Utf8Attributes.Span);
+        }
+        else if (!string.IsNullOrWhiteSpace(feature.AttributesJson))
+        {
+            WriteDeclaredAttributes(Encode(feature.AttributesJson));
         }
 
         writer.WritePropertyName(selection.ObjectIdFieldName);
@@ -39,7 +43,7 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
         writer.WriteEndObject();
     }
 
-    private Utf8JsonReader ReadRoot(string json)
+    private ReadOnlySpan<byte> Encode(string json)
     {
         var length = StrictUtf8.GetByteCount(json);
         if (_rowBuffer is null || _rowBuffer.Length < length)
@@ -49,14 +53,13 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
         }
 
         StrictUtf8.GetBytes(json, _rowBuffer);
-        var reader = new Utf8JsonReader(_rowBuffer.AsSpan(0, length));
-        reader.Read();
-        return reader;
+        return _rowBuffer.AsSpan(0, length);
     }
 
-    private void WriteDeclaredAttributes(string json)
+    private void WriteDeclaredAttributes(ReadOnlySpan<byte> json)
     {
-        var reader = ReadRoot(json);
+        var reader = new Utf8JsonReader(json);
+        reader.Read();
         if (reader.TokenType == JsonTokenType.StartObject)
         {
             WriteProperties(ref reader);
@@ -218,7 +221,8 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
             return;
         }
 
-        var reader = ReadRoot(feature.PublicIdJson);
+        var reader = new Utf8JsonReader(Encode(feature.PublicIdJson));
+        reader.Read();
         if (reader.TokenType is JsonTokenType.Number or JsonTokenType.String)
         {
             WriteScalar(ref reader);

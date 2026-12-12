@@ -244,7 +244,8 @@ internal sealed partial class FeatureServerQueryExecutor
         long estimated = FixedPayloadOverhead + (queryFields.Length * FieldOverhead);
         foreach (var feature in result.Items)
         {
-            estimated += (feature.AttributesJson?.Length ?? 32) + FeatureOverhead;
+            var length = feature.Utf8Attributes.IsEmpty ? feature.AttributesJson?.Length ?? 32 : feature.Utf8Attributes.Length;
+            estimated += length + FeatureOverhead;
         }
 
         return estimated >= int.MaxValue

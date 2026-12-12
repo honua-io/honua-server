@@ -18,6 +18,66 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
     [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_MultiplexedConnection_ReadsUtf8FromActiveSession()
+    {
+        var settings = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+        {
+            Pooling = true,
+            Multiplexing = true
+        };
+        var raw = CreateReader(connectionString: settings.ConnectionString);
+        var query = new FeatureQuery { Limit = 1, PreferUtf8PointAttributes = true };
+
+        var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+
+        var feature = page.Items.Should().ContainSingle().Which;
+        using var document = JsonDocument.Parse(feature.Utf8Attributes);
+        document.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_OtherClientEncoding_KeepsDecodedText()
+    {
+        var settings = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString)
+        {
+            ClientEncoding = "LATIN1",
+            Encoding = "iso-8859-1"
+        };
+        var raw = CreateReader(connectionString: settings.ConnectionString);
+        var query = new FeatureQuery { Limit = 1, PreferUtf8PointAttributes = true };
+
+        var page = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+
+        var feature = page.Items.Should().ContainSingle().Which;
+        feature.Utf8Attributes.IsEmpty.Should().BeTrue();
+        using var document = JsonDocument.Parse(feature.AttributesJson!);
+        document.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_Utf8Projection_ReturnsMaskedJsonBytesWithoutMaterializingText()
+    {
+        var raw = CreateReader().Should().BeAssignableTo<IPagedRawGeoServicesFeatureStore>().Subject;
+        var query = new FeatureQuery
+        {
+            Limit = 1,
+            EnforcedMaskedFields = ImmutableArray.Create("population"),
+        };
+
+        var textPage = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+        var bytesPage = await raw.QueryGeoServicesRawPointPageAsync(1, query with { PreferUtf8PointAttributes = true });
+
+        var feature = bytesPage.Items.Should().ContainSingle().Which;
+        feature.Utf8Attributes.IsEmpty.Should().BeFalse();
+        feature.AttributesJson.Should().BeNull();
+        bytesPage.HasMoreResults.Should().BeTrue();
+        System.Text.Encoding.UTF8.GetString(feature.Utf8Attributes.Span).Should().Be(textPage.Items[0].AttributesJson);
+        using var document = JsonDocument.Parse(feature.Utf8Attributes);
+        document.RootElement.GetProperty("name").GetString().Should().Be("Honolulu");
+        document.RootElement.TryGetProperty("population", out _).Should().BeFalse();
+    }
+
+    [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_PhysicalColumns_ReturnsPointPageAndHonorsFilters()
     {
         var raw = CreateReader().Should().BeAssignableTo<IPagedRawGeoServicesFeatureStore>().Subject;

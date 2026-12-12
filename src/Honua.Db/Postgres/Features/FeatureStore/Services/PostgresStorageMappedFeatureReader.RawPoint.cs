@@ -47,8 +47,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
     private async Task<List<RawGeoServicesFeature>> ReadRawPointsAsync(
         FeatureQuery query, SqlBuilder sql, CancellationToken cancellationToken)
     {
-        var features = new List<RawGeoServicesFeature>(
-            query.Limit is > 0 and < int.MaxValue ? query.Limit.Value + 1 : 16);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         // Eligibility uses the caller's page size, not the probe row. A caller-owned
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
@@ -61,23 +59,42 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                 throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
             }
 
-            await AddRawPointsAsync(scoped, features, cancellationToken).ConfigureAwait(false);
-            return features;
+            return await ReadRawPointRowsAsync(scoped, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        await AddRawPointsAsync(ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
-        return features;
+        return await ReadRawPointRowsAsync(ownedReader.Reader, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task AddRawPointsAsync(
-        NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
+    private enum RawAttributeFormat { Text, Utf8 }
+
+    private readonly record struct RawPointPage(int Capacity, RawAttributeFormat Format);
+
+    // A multiplexed connection is bound to a physical session only after the reader opens.
+    private static RawPointPage GetRawPointPage(FeatureQuery query, NpgsqlConnection connection)
     {
+        // Only opt in on UTF-8 connections. A text client using another encoding
+        // still needs Npgsql to decode each value before JSON serialization.
+        return new RawPointPage(
+            query.Limit is > 0 and < int.MaxValue ? query.Limit.Value + 1 : 16,
+            query.PreferUtf8PointAttributes &&
+            connection.PostgresParameters.TryGetValue("client_encoding", out var encoding) &&
+            string.Equals(encoding, "UTF8", StringComparison.OrdinalIgnoreCase)
+                ? RawAttributeFormat.Utf8
+                : RawAttributeFormat.Text);
+    }
+
+    private async Task<List<RawGeoServicesFeature>> ReadRawPointRowsAsync(
+        NpgsqlDataReader reader, RawPointPage page, CancellationToken cancellationToken)
+    {
+        var features = new List<RawGeoServicesFeature>(page.Capacity);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            features.Add(ReadRawPoint(reader));
+            features.Add(ReadRawPoint(reader, page.Format));
         }
+
+        return features;
     }
 
     private SqlBuilder BuildRawPointSelect(FeatureQuery query, bool probeLimit)
@@ -251,12 +268,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
+    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader, RawAttributeFormat format)
     {
         var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
-        var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
+        string? attributesJson = null;
+        ReadOnlyMemory<byte> utf8Attributes = default;
+        if (!reader.IsDBNull(2))
+        {
+            if (format == RawAttributeFormat.Utf8)
+            {
+                utf8Attributes = reader.GetFieldValue<byte[]>(2);
+            }
+            else
+            {
+                attributesJson = reader.GetString(2);
+            }
+        }
+
         NpgsqlTypes.NpgsqlPoint? point = reader.IsDBNull(3) ? null : reader.GetFieldValue<NpgsqlTypes.NpgsqlPoint>(3);
-        return RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, point?.X, point?.Y);
+        return new RawGeoServicesFeature
+        {
+            Id = id,
+            PublicIdJson = publicIdJson,
+            AttributesJson = attributesJson,
+            Utf8Attributes = utf8Attributes,
+            X = point?.X,
+            Y = point?.Y
+        };
     }
 }

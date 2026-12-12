@@ -38,6 +38,8 @@ public readonly record struct FeatureQuery
     // Project physical columns as one PostgreSQL record when building raw point properties.
     public bool PreferRecordPointAttributes { get; init; }
 
+    internal bool PreferUtf8PointAttributes { get; init; }
+
     public bool ExcludeAttributes { get; init; }
 
     // Omit geometry from returned feature rows. Spatial filters and ordering still use the source geometry.
