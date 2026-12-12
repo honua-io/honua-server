@@ -111,6 +111,9 @@ ALTER TABLE IF EXISTS honua.layers
 ALTER TABLE IF EXISTS honua.layers
     ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE;
 
+ALTER TABLE IF EXISTS honua.layers
+    ADD COLUMN IF NOT EXISTS source_connection_id UUID;
+
 -- Independent styleId-keyed style catalog (ADR-0048 Phase 2, migration 042, #1389).
 CREATE TABLE IF NOT EXISTS honua.styles (
     style_id            TEXT PRIMARY KEY,

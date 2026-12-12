@@ -89,12 +89,11 @@ internal static class CollectionEndpoints
             HttpMethods.Get);
         StacLog.CollectionsRequested(logger);
 
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Collections);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Collections)) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return validationError;
         }
 
         try
@@ -161,12 +160,11 @@ internal static class CollectionEndpoints
             collectionId);
         StacLog.CollectionRequested(logger, collectionId);
 
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Collections);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Collections)) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return validationError;
         }
 
         try
@@ -240,12 +238,10 @@ internal static class CollectionEndpoints
         HttpContext context,
         [FromServices] ILogger<StacEndpoints.StacEndpointsLog> logger)
     {
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Catalog);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } validationError)
         {
-            return Task.FromResult(StandardErrorHelpers.CreateBadRequest(
-                context, validationError.Value ?? "Invalid query parameters."));
+            return Task.FromResult(validationError);
         }
 
         try
@@ -273,11 +269,10 @@ internal static class CollectionEndpoints
         HttpContext context,
         [FromServices] ILogger<StacEndpoints.StacEndpointsLog> logger)
     {
-        var validationError = OgcCommonUtilities.ValidateQueryParameters(
-            context.Request, StacConstants.AllowedQueryParameters.Collections);
-        if (validationError is not null)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Collections)) is { } validationError)
         {
-            return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");
+            return validationError;
         }
 
         try
