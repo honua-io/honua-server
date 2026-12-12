@@ -28,5 +28,5 @@ The facts above come from the server's capability registry and capability matrix
 - [What an agent can do in each edition](../../guides/connect/agent-capabilities-and-editions.md)
 - [Connect AI agents to Honua over MCP](../../guides/connect/ai-agents-mcp.md)
 - [Work with AI coding agents](../../guides/connect/working-with-ai-agents.md)
-- [Drive Studio from Claude Desktop](../../studio/drive-from-claude-desktop.md)
-- [Studio MCP tools](../../studio/mcp-tools.md)
+- [Connect AI agents over MCP](../../guides/connect/ai-agents-mcp.md)
+- [ADR-0081: Supersede Studio with SDK Skills](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)

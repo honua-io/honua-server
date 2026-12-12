@@ -18,7 +18,7 @@ handlers — so surfaces without their own check (WFS-T, the gRPC feature servic
 atomic change-set) cannot be used to route around a lease, and neither can a write path
 added later.
 
-Read this page with the [saved-map collaboration op-log](../saved-map-collaboration-op-log.md),
+Read this page alongside [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md),
 which covers the durable ordering of saved-map document edits. Feature locks cover the
 underlying feature data.
 

@@ -26,7 +26,7 @@ The facts above come from the server's capability registry and capability matrix
 ## Documented in
 
 - [Feature locks (collaborative editing)](../../reference/collaboration/feature-locks.md)
-- [Saved-map collaborative edit operation log](../../reference/saved-map-collaboration-op-log.md)
+- [ADR-0081: Supersede Studio with SDK Skills](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 
 ## Availability
 

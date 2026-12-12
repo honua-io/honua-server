@@ -27,7 +27,6 @@ Understand which Honua Server cryptographic surfaces ship post-quantum algorithm
 ### 1. Configure ML-DSA-65 trust and managed signing
 
 - **Offline licensing:** Mount or inject the trusted `ML-DSA-65` public key map through `Licensing__TrustedKeysSecretRef` (or the configured trust file) as documented in [Editions and licensing](../../concepts/editions-and-licensing.md). Version 2 licenses are verified with pure FIPS 204 `ML-DSA-65` without calling an external issuer at runtime.
-- **Studio AI transcript signing:** Provision a retained AWS KMS `ML_DSA_65` key (`SIGN_VERIFY`) with IAM `kms:Sign` restricted to `kms:SigningAlgorithm = ML_DSA_SHAKE_256` and wire `StudioAiProxy__TranscriptSigning__*` per [Bring your own model](../../studio/byom.md).
 
 ### 2. Qualify hybrid TLS 1.3 per transport hop
 

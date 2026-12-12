@@ -31,7 +31,7 @@ Meanwhile, server-side **data, catalog, publishing, styling, geoprocessing, and 
 1. **Retire Studio and remove all app-building MCP interfaces.**
    - Remove all `honua_studio_*` MCP tools, the draft-package MCP tools (`honua_create_app`, `honua_create_map`, `honua_preview_package`, `honua_validate_package`) and their draft resources (`honua://maps/{mapId}`, `honua://apps/{appId}`), `StudioAiProxy`, the `/api/v1/studio/*` lifecycle endpoints, `IStudioPackageStore` and its Forms/Analysis bridges, `StudioMapCollaboration`, and saved-map op-log collaboration.
    - Leave native domain stores (`IFormPackageStore`, `IAnalysisContentStore`, `IContentPublicationService`, `IFeatureLockService`) and native server publishing/styling surfaces (`/api/v1/admin/layers`, `/api/v1/admin/services`, `/ogc/styles`, `/ogc/maps`, `/api/v1/console/content`, `/api/v1/console/publications`) completely intact.
-   - Drop retired `studio_*`, `saved_map_*`, `studio_map_*`, and `package_drafts` PostgreSQL tables in a single forward-only DbUp migration (`262_RetireStudioTables.sql`) without modifying historical migrations.
+   - Drop retired `studio_*`, `saved_map_*`, `studio_map_*`, and `package_drafts` PostgreSQL tables in a single forward-only DbUp migration (`263_RetireStudioTables.sql`) without modifying historical migrations.
 2. **Preserve a focused Server Control-Plane & Publishing MCP surface.**
    - `honua-server`'s MCP server (`McpDataAccessSurface`) strictly exposes **server capabilities** — catalog/layer discovery, feature queries, geocoding, routing, dataset ingestion, service/layer/result publishing (`honua_publish_service`, `honua_publish_result`, `honua_admin_layer_publish`), canonical style application & map rendering (`honua_get_style`, `honua_apply_style_preset`, `honua_render_map`), geoprocessing jobs, platform ops, and a thin `honua_publish_map` tool backed directly by `IContentPublicationService`.
    - MCP is **never** used to author frontend layouts, widgets, UI state graphs, or application code.
@@ -57,5 +57,5 @@ Meanwhile, server-side **data, catalog, publishing, styling, geoprocessing, and 
 ### Negative / Trade-offs
 
 - Browser-only visitors without a local or external coding agent no longer have an embedded WYSIWYG/chat app builder inside `honua-console`. Console focuses squarely on **server administration, catalog/data management, layer/service/style/map publishing, content publication lifecycle, jobs, and operations**.
-- Operators who previously persisted drafts exclusively in `studio_*` tables drop those tables via `262_RetireStudioTables.sql` (native `form_packages`, `analysis_content_*`, and `console_publications` are unaffected).
+- Operators who previously persisted drafts exclusively in `studio_*` tables drop those tables via `263_RetireStudioTables.sql` (native `form_packages`, `analysis_content_*`, and `console_publications` are unaffected).
 - SDK teams own ongoing curation of `skills/*.md` and `eval/` suites as first-class release artifacts alongside unit and integration tests.

@@ -151,4 +151,4 @@ This workflow ends with a checked draft. [Save and resume](save-resume-map.md) m
 
 See the [workflow language contract](../../concepts/domain/workflow-language.md) for the meaning and limits of the structured fields. This guide describes an intended workflow; it does not certify a deployment or grant authority.
 
-The [source contract](../../studio/mcp-tools.md) defines the executable surface.
+See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current SDK Skills and `honua_publish_map` surface.

@@ -112,10 +112,10 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
 >
 > **Control-plane direction**: this API is intended to back a Honua-managed control plane. Honua is not positioning Flux or Argo CD as the primary rollout controller.
 >
-> **Sibling control-plane surfaces**: Console (`/api/v1/console/**`) and Studio
-> (`/api/v1/studio/**`) require the same admin authorization posture but are not
-> part of this `/api/v1/admin` OpenAPI snapshot. The Studio surface is published
-> independently in [studio-api.json](studio-api.json).
+> **Sibling control-plane surfaces**: Console (`/api/v1/console/**`) requires the
+> same admin authorization posture and is not part of this `/api/v1/admin` OpenAPI
+> snapshot. Studio (`/api/v1/studio/**`) was superseded by SDK Skills in
+> [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).
 >
 > **Runtime capability discovery**: `GET /api/v1/capabilities/manifest` is a
 > public, request-scoped discovery contract outside the admin OpenAPI snapshot.
@@ -142,16 +142,6 @@ Use the capability manifest when Console, MCP, QGIS plugins, native hosts, or SD
   markdown contract while the OpenAPI snapshot catches up
 
 {% swagger src="admin-api.json" %}
-
-## Studio API
-
-The [Studio OpenAPI document](studio-api.json) is the canonical, SDK-generation-ready
-contract for every `/api/v1/studio/*` endpoint. Its absolute route inventory is checked
-bidirectionally against `EndpointRegistry.Studio.cs`; adding, removing, or renaming a
-Studio route without updating the document fails the OpenAPI drift gate.
-
-{% swagger src="studio-api.json" %}
-{% endswagger %}
 
 ## GeoServices REST Services
 

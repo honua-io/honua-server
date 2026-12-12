@@ -11,7 +11,7 @@
     "upload_operator_eval_report": false,
     "upload_odata_evidence": false,
     "csproj": "tests/dotnet/Honua.Ai.Tests/Honua.Ai.Tests.csproj",
-    "filter": "((FullyQualifiedName~Honua.Server.Tests.Features.Protocols.Mcp|FullyQualifiedName~Honua.Server.Tests.Features.AiBuilder|FullyQualifiedName~Honua.Server.Tests.Features.Reporting|FullyQualifiedName~Honua.Ai.Tests.Capabilities|FullyQualifiedName~Honua.Ai.Tests.DatabaseCollectionContractTests|FullyQualifiedName~Honua.Server.Tests.Features.StudioAiProxy)&FullyQualifiedName!~McpBearerAuthenticationTests&FullyQualifiedName!~McpProtectedResourceMetadataTests&FullyQualifiedName!~McpScopeAuthorizationTests&FullyQualifiedName!~McpAuthorizationHelperTests&FullyQualifiedName!~McpStyle&FullyQualifiedName!~ServicePublish&FullyQualifiedName!~StudioMcpOwnership)",
+    "filter": "((FullyQualifiedName~Honua.Server.Tests.Features.Protocols.Mcp|FullyQualifiedName~Honua.Server.Tests.Features.AiBuilder|FullyQualifiedName~Honua.Server.Tests.Features.Reporting|FullyQualifiedName~Honua.Ai.Tests.Capabilities|FullyQualifiedName~Honua.Ai.Tests.DatabaseCollectionContractTests)&FullyQualifiedName!~McpBearerAuthenticationTests&FullyQualifiedName!~McpProtectedResourceMetadataTests&FullyQualifiedName!~McpScopeAuthorizationTests&FullyQualifiedName!~McpAuthorizationHelperTests&FullyQualifiedName!~McpStyle&FullyQualifiedName!~ServicePublish)",
     "paths": [
       "src/Honua.Ai/",
       "src/Honua.Core/Core/Features/Publishing/",
@@ -28,14 +28,13 @@
       "tests/dotnet/Shared/ProtocolUnits/Ai/McpSessionSharedStoreTests.Shared.cs",
       "tests/dotnet/Shared/ProtocolUnits/Ai/McpTaxonomyAlignmentTests.Shared.cs",
       "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
-      "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs",
-      "tests/dotnet/Shared/ProtocolUnits/Ai/StudioAiProxyTestHttp.cs"
+      "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
     ]
   },
   "endpointClass": "Honua.Server.Tests.Features.Protocols.Mcp.McpEndpointIntegrationTests",
   "parentPartition": {
     "name": "MCP and Sessions capacity split (#3204)",
-    "filter": "(FullyQualifiedName~Honua.Server.Tests.Features.Protocols.Mcp|FullyQualifiedName~Honua.Server.Tests.Features.AiBuilder|FullyQualifiedName~Honua.Server.Tests.Features.Reporting|FullyQualifiedName~Honua.Ai.Tests.Capabilities|FullyQualifiedName~Honua.Ai.Tests.DatabaseCollectionContractTests|FullyQualifiedName~Honua.Server.Tests.Features.Infrastructure.Rendering|FullyQualifiedName~Honua.Server.Tests.Features.StudioAiProxy)",
+    "filter": "(FullyQualifiedName~Honua.Server.Tests.Features.Protocols.Mcp|FullyQualifiedName~Honua.Server.Tests.Features.AiBuilder|FullyQualifiedName~Honua.Server.Tests.Features.Reporting|FullyQualifiedName~Honua.Ai.Tests.Capabilities|FullyQualifiedName~Honua.Ai.Tests.DatabaseCollectionContractTests|FullyQualifiedName~Honua.Server.Tests.Features.Infrastructure.Rendering)",
     "children": [
       "MCP Endpoints",
       "MCP and Sessions",

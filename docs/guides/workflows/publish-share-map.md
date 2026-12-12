@@ -198,7 +198,7 @@ published pointer moves only after a person approves the proposal in Console;
 see [Approve agent changes](../secure/approve-agent-changes.md). A pending result
 stops short of the workflow's successful output.
 
-See [Studio MCP tools](../../studio/mcp-tools.md) for this operation's contract.
+See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current `honua_publish_map` contract.
 Publication policy does not add approval to every creative edit or every other
 operational API.
 

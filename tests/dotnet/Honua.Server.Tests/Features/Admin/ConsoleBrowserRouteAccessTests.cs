@@ -205,9 +205,9 @@ public class ConsoleBrowserRouteAccessTests : IClassFixture<ConsoleBrowserRouteA
     // Only the configured Console origin may send the bearer from a browser. The Console-origin
     // preflight is the control: it proves the request reached the CORS policy at all.
     [IntegrationTheory]
-    [InlineData("/api/v1/studio/session")]
+    [InlineData("/api/v1/console/session")]
     [InlineData("/rest/services?f=json")]
-    [Endpoint("GET /api/v1/studio/session")]
+    [Endpoint("GET /api/v1/console/session")]
     [Endpoint("GET /rest/services")]
     public async Task ConsoleRoute_PreflightFromForeignOrigin_IsNotAllowed(string route)
     {

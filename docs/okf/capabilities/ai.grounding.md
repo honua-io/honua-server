@@ -26,4 +26,4 @@ The facts above come from the server's capability registry and capability matrix
 ## Documented in
 
 - [What an agent can do in each edition](../../guides/connect/agent-capabilities-and-editions.md)
-- [Bring your own model](../../studio/byom.md)
+- [ADR-0081: Supersede Studio with SDK Skills](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)

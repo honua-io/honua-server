@@ -35,6 +35,6 @@ A browser map visible on screen is not proof that a durable map was saved. A ren
 
 “Save my map” means preserve composition and identifiers. “Share my map” additionally needs an audience, a [Released Version](content-version.md), and readable data dependencies. See the [current Studio activation contract](publication.md) for its authorization rules. Saving does not grant [permissions](permissions.md). **Go live** means activate a saved Version at its governed route; the active Version is **Released**. Previewing the Map does not release it.
 
-Use [compose a map](../../guides/workflows/compose-map.md), then [save and resume](../../guides/workflows/save-resume-map.md). Studio's [release boundary](../../studio/README.md#release-boundary) applies; these definitions do not assert that every browser publication journey is qualified.
+Use [compose a map](../../guides/workflows/compose-map.md), then [save and resume](../../guides/workflows/save-resume-map.md). See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current SDK Skills and `honua_publish_map` architecture.
 
-[^contract]: [Source contract](../../studio/mcp-tools.md).
+[^contract]: [Source contract](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).

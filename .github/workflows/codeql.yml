@@ -85,7 +85,6 @@ on:
       - 'src/Honua.Core/Core/Features/Operations/**'
       - 'src/Honua.Core/Core/Features/ControlPlane/**'
       - 'src/Honua.Ai/Features/Protocols/Mcp/**'
-      - 'src/Honua.Ai/Features/StudioAiProxy/**'
       - 'src/Honua.Server/Features/Infrastructure/Http/**'
       - 'src/Honua.Core/Core/Features/Infrastructure/Http/**'
       - 'src/Honua.Server/Features/Protocols/Tiles/PMTilesProxy/**'

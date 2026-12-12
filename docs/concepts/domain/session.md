@@ -41,4 +41,4 @@ Read current generation and [permissions](permissions.md) again. A stored identi
 
 Use [save and resume](../../guides/workflows/save-resume-map.md). If an operation was interrupted, use [job recovery](../../guides/workflows/recover-job.md) to establish its outcome before resubmitting.
 
-[^contract]: [Source contract](../../studio/mcp-tools.md).
+[^contract]: [Source contract](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).

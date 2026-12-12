@@ -9,7 +9,11 @@ using Honua.Core.Features.Publishing.Content;
 using Honua.Core.Features.Publishing.Content.Abstractions;
 using Honua.Core.Features.Publishing.Content.Domain;
 using Honua.Geoprocessing;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
+using Honua.Infrastructure.Security;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
@@ -60,13 +64,8 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         Annotations = McpToolAnnotationSets.Write("Publish map", destructive: false, idempotent: false)
     };
 
-    public async Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
-    {
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await ServicePublishMcpAuthorization
-            .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
-            .ConfigureAwait(false);
-    }
+    public Task AuthorizeAsync(HttpContext httpContext, CancellationToken cancellationToken)
+        => AuthorizePrincipalAsync(httpContext, cancellationToken);
 
     public async Task<McpToolsCallResult> InvokeAsync(
         HttpContext httpContext,
@@ -76,26 +75,32 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         McpTelemetry.EnrichActivity("PublishMap");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await ServicePublishMcpAuthorization
-            .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
-            .ConfigureAwait(false);
+        var principal = await AuthorizePrincipalAsync(httpContext, cancellationToken).ConfigureAwait(false);
 
         var argument = ParseArgument(arguments);
         var publications = httpContext.RequestServices.GetService<IContentPublicationService>();
         if (publications is null)
         {
-            return McpToolHelpers.ErrorResult(
-                new InvalidOperationException("The content publication registry is unavailable in this composition."));
+            return McpToolHelpers.ErrorResult(new ContentPublicationDependencyException(
+                "The content publication registry is unavailable in this composition.",
+                StatusCodes.Status503ServiceUnavailable));
         }
 
-        var actor = McpAuthorizationHelper.ResolveActorId(principal) ?? "mcp-admin";
+        var actor = ConsoleActorIdentity.ResolveActorId(principal) ?? "mcp-admin";
         var request = BuildRequest(argument);
-        var detail = await PublishAsync(
-                publications,
-                new MapPublishCall(request, actor, httpContext.TraceIdentifier),
-                cancellationToken)
-            .ConfigureAwait(false);
+        ContentPublicationDetail detail;
+        try
+        {
+            detail = await PublishAsync(
+                    publications,
+                    new MapPublishCall(request, actor, httpContext.TraceIdentifier),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (ContentPublicationDependencyException ex) when (ex.StatusCode == StatusCodes.Status503ServiceUnavailable)
+        {
+            return McpToolHelpers.ErrorResult(ex);
+        }
 
         var output = MapOutput(detail);
         return McpToolHelpers.SuccessResult(output, McpJsonContext.Default.McpPublishMapOutput);
@@ -109,10 +114,7 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
         McpTelemetry.EnrichActivity("ProposePublishMap");
         McpLog.ToolInvoked(_logger, ToolName, WorkflowFamily);
 
-        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
-        await ServicePublishMcpAuthorization
-            .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
-            .ConfigureAwait(false);
+        await AuthorizePrincipalAsync(httpContext, cancellationToken).ConfigureAwait(false);
 
         var argument = ParseArgument(arguments);
         BuildRequest(argument);
@@ -126,6 +128,26 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
                 NextStep = "Read honua://proposals/{proposalId} until it is Succeeded to obtain the published routePath.",
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<System.Security.Claims.ClaimsPrincipal> AuthorizePrincipalAsync(
+        HttpContext httpContext,
+        CancellationToken cancellationToken)
+    {
+        var principal = McpAuthorizationHelper.EnsurePrincipal(httpContext);
+        await ServicePublishMcpAuthorization
+            .EnsureAuthorizedAndApprovedAsync(httpContext, principal, cancellationToken)
+            .ConfigureAwait(false);
+
+        var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (!PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                "Platform admin authority is required to publish hosted maps.");
+        }
+
+        return principal;
     }
 
     private sealed record MapPublishCall(PublishContentRequest Request, string Actor, string? CorrelationId);
@@ -145,6 +167,14 @@ internal sealed class PublishMapTool : IMcpApprovedReplayTool
             throw new GeoprocessingValidationException(ex.Message);
         }
         catch (ContentPublicationConflictException ex)
+        {
+            throw new GeoprocessingPreconditionFailedException(ex.Message);
+        }
+        catch (ContentPublicationNotFoundException ex)
+        {
+            throw new GeoprocessingNotFoundException(ex.Message);
+        }
+        catch (ContentPublicationDependencyException ex) when (ex.StatusCode != StatusCodes.Status503ServiceUnavailable)
         {
             throw new GeoprocessingPreconditionFailedException(ex.Message);
         }

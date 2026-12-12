@@ -27,4 +27,4 @@ Record Map or App, Version, and content-hash identities where returned. On a gen
 
 Use [save and resume](../../guides/workflows/save-resume-map.md). Validate the saved composition and reopen it under the intended [identity](identity.md), with its referenced layers still readable.
 
-[^contract]: [Source contract](../../studio/mcp-tools.md).
+[^contract]: [Source contract](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).

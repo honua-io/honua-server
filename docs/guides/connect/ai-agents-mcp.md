@@ -149,7 +149,7 @@ Give an agent its own key with the `agent` grant, never the bootstrap admin pass
 
 This rule is built in and applies whether or not `Operations:Policy` is enabled and whatever the `OperatorApproval` settings are; operator policy rules cannot remove it.
 
-**Claude Desktop** launches MCP servers over stdio, so it reaches a deployment through the `honua-mcp-proxy` bridge shipped in `@honua/mcp-server`. The configuration is in [Drive Studio from Claude Desktop](../../studio/drive-from-claude-desktop.md).
+**Claude Desktop** launches MCP servers over stdio, so it reaches a deployment through the `honua-mcp-proxy` bridge shipped in `@honua/mcp-server`.
 
 **Other clients using legacy MCP HTTP** connect through initialize sessions: send credentials as the `X-API-Key` header (or your deployment's bearer token) on every request. The initialize handshake is the standard one:
 
@@ -328,7 +328,7 @@ An applied style with no style layers draws nothing for that layer. The caption 
 
 ### Compose Studio drafts
 
-The `honua_studio_*` tools compose the same server-resident draft the Studio UI observes: create, read and update a draft; add and remove layers, widgets, controls and interaction bindings; set styles, visibility and the view; validate and preview; save an immutable version; reopen a version as a new draft; and propose a saved version for governed publication. The tool table is in [Studio MCP tools](../../studio/mcp-tools.md).
+The `honua_publish_map` tool publishes hosted map documents directly through the canonical content publication registry (legacy `honua_studio_*` draft tools were superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)).
 
 Two rules matter when driving them:
 
@@ -346,7 +346,7 @@ Two rules matter when driving them:
 These tools authorize against their own operator-grant family (`StudioDraft`), separate from the package-review tools above, so composition access can be scoped independently. The Studio tool inventory is advertised independently of persistence readiness; a host that never composed Studio persistence still lists them but fails calls with a structured, retryable `unavailable` error.
 
 Realtime authoring is the intended design loop. See the
-[composition policy](../../studio/mcp-tools.md#composition-policy) for the current
+[ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current
 Enterprise and override cases that can still gate draft mutations.
 
 ### What is never advertised
@@ -615,8 +615,7 @@ Layer discovery, layer descriptions, feature pages, and counts use the shared RE
 
 - [Work with AI coding agents](working-with-ai-agents.md)
 - [What an agent can do in each edition](agent-capabilities-and-editions.md)
-- [Drive Studio from Claude Desktop](../../studio/drive-from-claude-desktop.md)
-- [Studio MCP tools](../../studio/mcp-tools.md)
+- [ADR-0081: Supersede Studio with SDK Skills](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 - [Geoprocessing with AI](../query-analyze/geoprocessing-with-ai.md)
 - [Operating Honua](../operate/README.md)
 - [Run geoprocessing](../query-analyze/run-geoprocessing.md)

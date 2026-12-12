@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Grounding.Domain;
+using Honua.Core.Features.Publishing.Content;
 using Honua.Core.Exceptions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Models;
@@ -195,6 +196,19 @@ internal static class McpErrorMapper
         GroundingException groundingEx => MapGrounding(groundingEx),
 
         RasterRenderingUnavailableException or SourceSchemaDriftException => MapFailedPrecondition(ex),
+
+        ContentPublicationDependencyException dependencyEx when dependencyEx.StatusCode == StatusCodes.Status503ServiceUnavailable => new McpJsonRpcError
+        {
+            Code = JsonRpcServerError,
+            Message = dependencyEx.Message,
+            Data = new McpErrorData
+            {
+                Code = Codes.Unavailable,
+                Retryable = false
+            }
+        },
+
+        ContentPublicationDependencyException dependencyEx => MapFailedPrecondition(dependencyEx),
 
         DataConnectionInactiveException => new McpJsonRpcError
         {

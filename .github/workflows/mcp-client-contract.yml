@@ -70,7 +70,6 @@ jobs:
           for required in [
               'LiveWorkflowViews_RequiredInputs_HaveDescriptions',
               'LiveWorkflowViews_RequiredInputs_NameValueOrigins',
-              'LiveWorkflowViews_StudioDraftConsumers_NameTheDraftCreator',
               'LiveWorkflowViews_NativeLayerWrites_ExposeStorageLayerDiscovery',
               'LiveWorkflowViews_ServiceWrites_ProvideReadOnlyServiceDiscovery',
               'LiveWorkflowViews_EveryWriteTool_ProvidesReadOnlyResourceDiscovery',

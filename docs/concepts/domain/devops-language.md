@@ -43,7 +43,7 @@ The general sequence is **observe → compare → plan → apply → observe →
 
 The [upgrade contract](../../guides/deploy/upgrade-and-rollback.md) names the current interfaces. `honua_platform_release_status` reads the declared release. `GET /api/v1/admin/deploy/preflight` supplies readiness and compatibility observations. `honua_propose_platform_release_convergence` proposes convergence to that declaration; it does not resolve a requested version into an image. Follow the returned proposal and operation identifiers, then observe the deployed target. Use the contract's existing approval boundary for these operational proposals.
 
-This boundary does not belong in the [Studio prompt and preview loop](studio-workspace.md). A routine map style adjustment can preview immediately within the authorized workspace. Deploying a server or changing an audience uses its own existing policy.
+This boundary does not belong in the local SDK design loop (see [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)). A routine map style adjustment can preview immediately within the authorized workspace. Deploying a server or changing an audience uses its own existing policy.
 
 Check runtime discovery and schemas before composing calls. A semantic verb and a documentation link are insufficient to construct an argument object. A complete binding needs the installed interface identity/version, required parameters, returned identifier paths, error meanings, retry behavior, and relevant recovery operation. CLI spelling must come from the actual command contract. An unavailable adapter remains an implementation gap.
 

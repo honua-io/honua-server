@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
-test('archived installation signs in to Console and embedded Studio', async ({ page, context }) => {
+test('archived installation signs in to Console and authenticates session', async ({ page, context }) => {
   const passwordFile = process.env.HONUA_SHIPPING_PASSWORD_FILE;
   if (!passwordFile) throw new Error('Installation password file is required');
   const password = readFileSync(passwordFile, 'utf8').trim();
@@ -22,15 +22,12 @@ test('archived installation signs in to Console and embedded Studio', async ({ p
   await page.goto('/console/');
   expect((await liveRead).status()).toBe(200);
   await expect(page.getByRole('heading', { name: 'Welcome', exact: true })).toBeVisible();
-  await page.goto('/console/studio');
-  await expect(page.locator('honua-studio-app')).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByRole('textbox', { name: 'New map key', exact: true })).toBeVisible();
   const session = await page.evaluate(async () => {
-    const response = await fetch('/api/v1/studio/session');
+    const response = await fetch('/api/v1/console/session');
     const body = await response.json();
-    return { status: response.status, authenticated: body.data?.authenticated };
+    return { status: response.status, success: body.success };
   });
-  expect(session).toEqual({ status: 200, authenticated: true });
+  expect(session).toEqual({ status: 200, success: true });
   const leaked = await page.evaluate(secret => JSON.stringify({ ...localStorage, ...sessionStorage }).includes(secret), password);
   expect(leaked, 'password must stay out of browser storage').toBe(false);
   expect(errors).toEqual([]);
