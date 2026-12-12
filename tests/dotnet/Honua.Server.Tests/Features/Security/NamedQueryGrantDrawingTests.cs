@@ -220,27 +220,41 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     {
         try
         {
-            await using var scope = App.Services.CreateAsyncScope();
-            var services = scope.ServiceProvider;
-            try
-            {
-                await services.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(_rowPolicyId);
-            }
-            finally
-            {
-                try
-                {
-                    await services.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(_fieldMaskPolicyId);
-                }
-                finally
-                {
-                    await services.GetRequiredService<IRoleStore>().DeleteRoleAsync(_readerRoleId);
-                }
-            }
+            await RemoveSharedSecurityStateAsync();
         }
         finally
         {
             await App.DisposeAsync();
+        }
+    }
+
+    // Every removal is attempted even when an earlier one fails, so no policy outlives the fixture.
+    private async Task RemoveSharedSecurityStateAsync()
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        Func<Task>[] removals =
+        [
+            () => services.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(_rowPolicyId),
+            () => services.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(_fieldMaskPolicyId),
+            () => services.GetRequiredService<IRoleStore>().DeleteRoleAsync(_readerRoleId),
+        ];
+        var failures = new List<Exception>();
+        foreach (var remove in removals)
+        {
+            try
+            {
+                await remove();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failures.Add(ex);
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new AggregateException(failures);
         }
     }
 
