@@ -1,14 +1,88 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.TestKit.Attributes;
+using Npgsql;
 
 namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_AliasedPage_ChecksColumnTypesOnce()
+    {
+        var reader = CreateReader("points", Reads.OnePass,
+            new MetadataV2Field { Name = "Label", SourceColumn = "name", Type = MetadataV2FieldType.String });
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 100 });
+
+        page.Items.Should().HaveCount(100);
+        page.HasMoreResults.Should().BeTrue();
+        page.Items[0].AttributesJson.Should().Be("""{"id":1,"name":"point 1","Label":"point 1"}""");
+        var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("pg_catalog.row_to_json(", StringComparison.Ordinal));
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("EXPLAIN (ANALYZE, VERBOSE, FORMAT JSON) " + sql, connection);
+        command.Parameters.AddWithValue(101);
+        using var plan = JsonDocument.Parse((string)(await command.ExecuteScalarAsync())!);
+        var guard = ColumnTypeGuards(plan.RootElement[0].GetProperty("Plan")).Should().ContainSingle().Subject;
+        guard.GetProperty("Actual Loops").GetInt32().Should().Be(1, "column types are constant for the entire page");
+        guard.GetProperty("Actual Rows").GetInt32().Should().Be(1);
+    }
+
+    private static IEnumerable<JsonElement> ColumnTypeGuards(JsonElement node)
+    {
+        if (node.TryGetProperty("Output", out var output) && output.ToString().Contains("pg_typeof(", StringComparison.Ordinal))
+        {
+            yield return node;
+        }
+
+        if (node.TryGetProperty("Plans", out var plans))
+        {
+            foreach (var child in plans.EnumerateArray().SelectMany(ColumnTypeGuards))
+            {
+                yield return child;
+            }
+        }
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_ViewWithAliasedDomain_RetainsCanonicalNestedValue()
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE DOMAIN {{_schema}}.payload AS json NOT NULL;
+            CREATE VIEW {{_schema}}.named_points AS
+                SELECT id, name, geom, '{"k":1,"k":2,"n":1e3}'::{{_schema}}.payload AS "External Value"
+                FROM {{_schema}}.points;
+            """);
+        await using (var connection = await _source.OpenConnectionAsync())
+        await using (var shadow = new NpgsqlCommand(
+            """CREATE TEMP TABLE named_points (id bigint, name text, "External Value" text)""", connection))
+        {
+            await shadow.ExecuteNonQueryAsync();
+        }
+
+        var reader = CreateReader("named_points", Reads.OnePass,
+            new MetadataV2Field { Name = "data", SourceColumn = "External Value", Type = MetadataV2FieldType.String });
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 100 });
+
+        page.Items[0].AttributesJson.Should().Be("""{"id": 1, "data": {"k": 2, "n": 1000}, "name": "point 1"}""");
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_SystemColumn_UsesProjectedValueType()
+    {
+        var reader = CreateReader("points", Reads.OnePass,
+            new MetadataV2Field { Name = "Row", SourceColumn = "ctid", Type = MetadataV2FieldType.String });
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 100 });
+
+        using var attributes = JsonDocument.Parse(page.Items[0].AttributesJson!);
+        attributes.RootElement.GetProperty("Row").GetString().Should().MatchRegex(@"^\(\d+,\d+\)$");
+    }
+
     [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_ProjectedCoordinates_TransformsOnceAndPreservesEmptyPoints()
     {
@@ -95,7 +169,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         page.HasMoreResults.Should().BeTrue();
         var point = page.Items.Should().ContainSingle().Subject;
         point.Id.Should().Be(6);
-        using var attributes = System.Text.Json.JsonDocument.Parse(point.AttributesJson!);
+        using var attributes = JsonDocument.Parse(point.AttributesJson!);
         attributes.RootElement.EnumerateObject().Should().HaveCount(101);
         attributes.RootElement.GetProperty("Label 100").GetString().Should().Be("point 6");
         attributes.RootElement.TryGetProperty("Label 25", out _).Should().BeFalse();

@@ -84,8 +84,10 @@ public sealed class PostgresPagedProjectionIntegrationTests(PostgresFixture fixt
         page.HasMoreResults.Should().BeTrue();
     }
 
-    [IntegrationTest]
-    public async Task Page_DoesNotRequireSelectPrivilegesOnUnrequestedColumns()
+    [IntegrationTheory]
+    [InlineData("BuildFeatureSelect")]
+    [InlineData("BuildRawPointSelect")]
+    public async Task Page_DoesNotRequireSelectPrivilegesOnUnrequestedColumns(string selectMethod)
     {
         var role = "projection_reader_" + Guid.NewGuid().ToString("N");
         await fixture.ExecuteAsync($$"""
@@ -95,9 +97,13 @@ public sealed class PostgresPagedProjectionIntegrationTests(PostgresFixture fixt
             """);
         try
         {
+            var options = selectMethod == "BuildRawPointSelect"
+                ? new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "True" }
+                : null;
+            var query = new FeatureQuery { Offset = 5, Limit = 2, OutFields = ["label"] };
             var sql = typeof(PostgresStorageMappedFeatureReader)
-                .GetMethod("BuildFeatureSelect", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(CreateReader(), [new FeatureQuery { Offset = 5, Limit = 2, OutFields = ["label"] }, false])!;
+                .GetMethod(selectMethod, BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(CreateReader(providerOptions: options), [query, false])!;
             var parameters = (IReadOnlyList<object?>)sql.GetType().GetProperty("Parameters")!.GetValue(sql)!;
             await using var connection = await fixture.DataSource.OpenConnectionAsync();
             await using var transaction = await connection.BeginTransactionAsync();
@@ -238,7 +244,8 @@ public sealed class PostgresPagedProjectionIntegrationTests(PostgresFixture fixt
         }
     }
 
-    private PostgresStorageMappedFeatureReader CreateReader(string? attributesColumn = null)
+    private PostgresStorageMappedFeatureReader CreateReader(
+        string? attributesColumn = null, IReadOnlyDictionary<string, string>? providerOptions = null)
     {
         var provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
         provider.OpenConnectionAsync(Arg.Any<CancellationToken>()).Returns(async call =>
@@ -257,7 +264,7 @@ public sealed class PostgresPagedProjectionIntegrationTests(PostgresFixture fixt
         return new PostgresStorageMappedFeatureReader(provider,
             new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
             resource, new FeatureStorageMapping("points", SchemaName: _schema, PrimaryKeyColumn: "id", GeometryColumn: "geom",
-                AttributesColumn: attributesColumn),
+                AttributesColumn: attributesColumn, ProviderOptions: providerOptions),
             connection: null, connectionEncryptionService: null);
     }
 }
