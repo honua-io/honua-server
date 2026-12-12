@@ -26,6 +26,15 @@ internal sealed class ExecutionAdmissionOptions
     [Range(0, 100000, ErrorMessage = "MaxCostWeightPerPartition must be between 0 and 100000")]
     public double MaxCostWeightPerPartition { get; set; } = 20.0;
 
+    [Range(0, 1000, ErrorMessage = "MaxConcurrentGpuJobsPerPartition must be between 0 and 1000")]
+    public int MaxConcurrentGpuJobsPerPartition { get; set; } = 1;
+
+    [Range(0, 10000, ErrorMessage = "MaxConcurrentGpuJobsGlobal must be between 0 and 10000")]
+    public int MaxConcurrentGpuJobsGlobal { get; set; } = 4;
+
+    [Range(0.1, 1000.0, ErrorMessage = "GpuCostWeightPerGpuMinute must be between 0.1 and 1000")]
+    public double GpuCostWeightPerGpuMinute { get; set; } = 2.0;
+
     [Range(1, 3600, ErrorMessage = "DefaultRetryAfterSeconds must be between 1 and 3600")]
     public int DefaultRetryAfterSeconds { get; set; } = 10;
 

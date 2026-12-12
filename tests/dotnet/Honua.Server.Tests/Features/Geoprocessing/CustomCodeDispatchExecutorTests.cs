@@ -22,14 +22,16 @@ public sealed class CustomCodeDispatchExecutorTests
     public void Executor_AcceptsOnlyCustomCodeProfile()
     {
         _sut.Kind.Should().Be(ExecutionJobKind.Geoprocessing);
-        _sut.AcceptedRuntimeProfiles.Should().Equal(CustomCodeJobContract.RuntimeProfile);
+        _sut.AcceptedRuntimeProfiles.Should().BeEquivalentTo([CustomCodeJobContract.RuntimeProfile, RuntimeProfiles.GpuPack]);
 
         // Claim fence: a managed or native job is NOT claimable by this executor, and
-        // a custom-code job is NOT claimable by a default (managed-only) executor.
+        // brokered custom-code/GPU jobs are NOT claimable by a default (managed-only) executor.
         RuntimeProfiles.CanClaim(_sut.AcceptedRuntimeProfiles, RuntimeProfiles.Managed).Should().BeFalse();
         RuntimeProfiles.CanClaim(_sut.AcceptedRuntimeProfiles, RuntimeProfiles.Native).Should().BeFalse();
         RuntimeProfiles.CanClaim(_sut.AcceptedRuntimeProfiles, CustomCodeJobContract.RuntimeProfile).Should().BeTrue();
+        RuntimeProfiles.CanClaim(_sut.AcceptedRuntimeProfiles, RuntimeProfiles.GpuPack).Should().BeTrue();
         RuntimeProfiles.CanClaim(RuntimeProfiles.DefaultAccepted, CustomCodeJobContract.RuntimeProfile).Should().BeFalse();
+        RuntimeProfiles.CanClaim(RuntimeProfiles.DefaultAccepted, RuntimeProfiles.GpuPack).Should().BeFalse();
     }
 
     [UnitTest]

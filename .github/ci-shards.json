@@ -60,6 +60,16 @@
     "target_utilization": 0.7,
     "warn_utilization": 0.8
   },
+  "_full_shard_paths_comment": "Cross-cutting code with the highest blast radius. A pull request that changes a file under one of these prefixes runs EVERY non-advisory shard in PR Gate, ignoring the affected-shard cap and the time budget, because a defect here breaks shards no routing signal can name (an auth handler change that passed a capped selection turned five trunk shards red). src/Honua.Hosting/Features/Authentication/, src/Honua.Core/Core/Features/Authorization/ and src/Honua.Server/Startup/AuthenticationOptionsRegistration.cs: authentication and permission resolution that every endpoint runs. src/Honua.Hosting/Features/Middleware/ and src/Honua.Server/Features/Infrastructure/Middleware/: the request pipeline every endpoint passes through. src/Honua.Server/Startup/JsonContextRegistration.cs and src/Honua.Core/Abstractions/Serialization/: the shared HTTP serialization contexts and converters. Measured on the 300 trunk merges up to 11 Dec 2026, 43 touch one of these paths. Runner capacity bounds this list: host composition, catalog core and the Honua.Core abstractions stay on the capped selector. A feature-owned path belongs in a shard's `paths`.",
+  "full_shard_paths": [
+    "src/Honua.Hosting/Features/Authentication/",
+    "src/Honua.Core/Core/Features/Authorization/",
+    "src/Honua.Hosting/Features/Middleware/",
+    "src/Honua.Server/Features/Infrastructure/Middleware/",
+    "src/Honua.Server/Startup/AuthenticationOptionsRegistration.cs",
+    "src/Honua.Server/Startup/JsonContextRegistration.cs",
+    "src/Honua.Core/Abstractions/Serialization/"
+  ],
   "_pr_time_budget_comment": "PR Gate time budget for the affected-shard selector (scripts/ci/compute-affected-shards.py --time-budget). A shard whose `dispatch_rank` (measured p50 job minutes on green trunk full runs) exceeds `max_shard_minutes` would set the gate's wall clock on its own, and a selection past `max_total_minutes` runner-minutes holds more runners than one pull request may. Such shards are not run in PR Gate: the receipt names them under `deferred_to_trunk` and the next trunk run covers them. Refresh `dispatch_rank` from measured runs whenever shards are split or merged.",
   "pr_time_budget": {
     "max_shard_minutes": 10,

@@ -542,7 +542,7 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "ground",
                 Title = "Ground",
-                Description = "Resolve layers, features, an address, and the caller's intent.",
+                Description = "Resolve layers, features, STAC scenes, an address, and the caller's intent.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_ground_candidates"),
@@ -550,6 +550,7 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_list_layers"),
                     McpWorkflowViewMemberRule.Exact("honua_query_features"),
                     McpWorkflowViewMemberRule.Exact("honua_geocode_address"),
+                    McpWorkflowViewMemberRule.Exact("honua_search_stac"),
                 ],
             },
             new McpWorkflowViewStageDefinition
@@ -563,6 +564,7 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_validate_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_dry_run_plan"),
                     McpWorkflowViewMemberRule.Exact("honua_execute_plan"),
+                    McpWorkflowViewMemberRule.Exact("honua_start_process"),
                     McpWorkflowViewMemberRule.Exact("honua_list_jobs"),
                     McpWorkflowViewMemberRule.Exact("honua_get_job_results"),
                     McpWorkflowViewMemberRule.Exact("honua_cancel_job"),

@@ -11,11 +11,22 @@ namespace Honua.ControlPlane;
 
 internal sealed record AwsBatchEnvironmentOverride(string Name, string Value);
 
+internal enum BatchIsolationMode
+{
+    None = 0,
+    CredentialFreeFargate = 1,
+    CredentialFreeManagedGpu = 2,
+}
+
 internal sealed record AwsBatchJobSubmission
 {
     public bool RequireCredentialFreeCustomCode { get; init; }
 
+    public BatchIsolationMode IsolationMode { get; init; }
+
     public string? ExpectedCustomCodeImage { get; init; }
+
+    public int? ExpectedGpuCount { get; init; }
 
     public required string JobName { get; init; }
 
@@ -115,7 +126,11 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         // SubmitJob has no idempotency token. Retrying an ambiguous response inside the
         // SDK can start two containers before our durable discovery path gets control.
         using var client = CreateClient(region, serviceUrl, submitting: true);
-        if (submission.RequireCredentialFreeCustomCode)
+        var effectiveIsolation = submission.IsolationMode != BatchIsolationMode.None
+            ? submission.IsolationMode
+            : (submission.RequireCredentialFreeCustomCode ? BatchIsolationMode.CredentialFreeFargate : BatchIsolationMode.None);
+
+        if (effectiveIsolation != BatchIsolationMode.None)
         {
             var definitions = await client.DescribeJobDefinitionsAsync(new DescribeJobDefinitionsRequest
             {
@@ -124,14 +139,26 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             var definition = definitions.JobDefinitions?.SingleOrDefault();
             if (definition is null || !string.Equals(definition.JobDefinitionArn, submission.JobDefinition, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Custom-code execution requires an exact verified AWS Batch job-definition revision.");
+                throw new InvalidOperationException("Credential-free execution requires an exact verified AWS Batch job-definition revision.");
             }
-            ValidateCredentialFreeCustomCodeDefinition(definition, submission.EnvironmentOverrides);
+
+            if (effectiveIsolation == BatchIsolationMode.CredentialFreeManagedGpu)
+            {
+                ValidateCredentialFreeGpuDefinition(
+                    definition,
+                    submission.EnvironmentOverrides,
+                    submission.ExpectedGpuCount ?? submission.GpuCount ?? 1);
+            }
+            else
+            {
+                ValidateCredentialFreeCustomCodeDefinition(definition, submission.EnvironmentOverrides);
+            }
+
             if (string.IsNullOrWhiteSpace(submission.ExpectedCustomCodeImage) ||
                 !submission.ExpectedCustomCodeImage.Contains("@sha256:", StringComparison.Ordinal) ||
                 !string.Equals(definition.ContainerProperties.Image, submission.ExpectedCustomCodeImage, StringComparison.Ordinal))
             {
-                throw new InvalidOperationException("Custom-code provider image must match the admitted immutable worker digest.");
+                throw new InvalidOperationException("Worker provider image must match the admitted immutable @sha256 digest.");
             }
         }
         var request = BuildSubmitJobRequest(submission);
@@ -200,12 +227,173 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
         }
     }
 
-    internal static bool IsCredentialEnvironmentName(string name)
+    internal static void ValidateCredentialFreeGpuDefinition(
+        JobDefinition definition,
+        IReadOnlyList<AwsBatchEnvironmentOverride> overrides,
+        int expectedGpuCount)
+    {
+        if (expectedGpuCount < 1)
+        {
+            throw new InvalidOperationException("Managed GPU pack execution requires a positive release-pinned GPU count.");
+        }
+
+        var container = definition.ContainerProperties;
+        var hasExpectedGpu = container?.ResourceRequirements?.Any(req =>
+            string.Equals(req.Type?.Value, "GPU", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(req.Value, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+            && parsed == expectedGpuCount) == true;
+        var hasImdsDisabled = container?.Environment?.Any(entry =>
+            string.Equals(entry.Name, "AWS_EC2_METADATA_DISABLED", StringComparison.Ordinal)
+            && string.Equals(entry.Value, "true", StringComparison.OrdinalIgnoreCase)) == true;
+        var hasHostDevices = container?.LinuxParameters?.Devices is { Count: > 0 };
+        var shmExceedsCap = container?.LinuxParameters?.SharedMemorySize is > 16384;
+        var hasCommandOverride = container?.Command is { Count: > 0 };
+        var hasExecutionRole = !string.IsNullOrWhiteSpace(container?.ExecutionRoleArn);
+        var hasReadonlyRootFs = container?.ReadonlyRootFilesystem == true;
+        var hasValidScratch = HasValidEphemeralScratch(container);
+        var hasForbiddenDefinitionEnv = container?.Environment?.Any(entry =>
+            IsCredentialEnvironmentName(entry.Name, entry.Value)
+            || IsDangerousGpuEnvironmentName(entry.Name)
+            || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Name, "HONUA_MODEL_WEIGHTS_URL", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Name, "HONUA_ALLOWED_STAC_HOSTS", StringComparison.OrdinalIgnoreCase)) == true;
+        var hasForbiddenOverride = overrides.Any(entry =>
+            IsCredentialEnvironmentName(entry.Name, entry.Value)
+            || IsDangerousGpuEnvironmentName(entry.Name)
+            || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Name, "HONUA_MODEL_WEIGHTS_URL", StringComparison.OrdinalIgnoreCase));
+
+        // Note: AWSSDK.Batch's single-container ContainerProperties.LinuxParameters model does not
+        // expose a Capabilities property; capability dropping (ALL) and ulimits are enforced in
+        // infrastructure/terraform/modules/aws-serverless/gpu-batch.tf alongside the checks below.
+        if (definition.PlatformCapabilities is not { Count: 1 } ||
+            !string.Equals(definition.PlatformCapabilities[0].ToString(), "EC2", StringComparison.Ordinal) ||
+            definition.EcsProperties is not null || definition.EksProperties is not null || definition.NodeProperties is not null ||
+            container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) || !hasExecutionRole ||
+            container.Privileged == true || !hasReadonlyRootFs || !hasValidScratch || hasCommandOverride ||
+            container.User is not "1001" and not "1001:1001" ||
+            container.Secrets is { Count: > 0 } || hasHostDevices || shmExceedsCap ||
+            !hasExpectedGpu || !hasImdsDisabled ||
+            hasForbiddenDefinitionEnv ||
+            hasForbiddenOverride)
+        {
+            throw new InvalidOperationException(
+                "Managed GPU pack execution requires EC2 (no ecsProperties/eksProperties/nodeProperties), "
+                + "exact release-pinned GPU resource requirement, uid 1001:1001, non-privileged, readonlyRootFilesystem "
+                + "with bounded ephemeral scratch for /work (no host/EFS/FSx volumes), "
+                + "scoped executionRoleArn, no task jobRoleArn, no command overrides, no secrets or host devices, "
+                + "AWS_EC2_METADATA_DISABLED=true, and zero secret, proxy, loader, or cloud credential variables.");
+        }
+    }
+
+    private static bool HasValidEphemeralScratch(ContainerProperties? container)
+    {
+        if (container is null)
+        {
+            return false;
+        }
+
+        var writablePaths = new HashSet<string>(StringComparer.Ordinal);
+        if (container.LinuxParameters?.Tmpfs is { Count: > 0 } tmpfsEntries)
+        {
+            foreach (var entry in tmpfsEntries)
+            {
+                if (entry is null || entry.Size is not (> 0 and <= 65_536))
+                {
+                    return false;
+                }
+
+                var path = NormalizeContainerPath(entry.ContainerPath);
+                if (!IsAllowedScratchMountPath(path))
+                {
+                    return false;
+                }
+
+                if (entry.MountOptions?.Any(static opt =>
+                    string.Equals(opt, "exec", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt, "suid", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt, "dev", StringComparison.OrdinalIgnoreCase)) == true)
+                {
+                    return false;
+                }
+
+                writablePaths.Add(path);
+            }
+        }
+
+        var ephemeralVolumes = new HashSet<string>(StringComparer.Ordinal);
+        if (container.Volumes is { Count: > 0 } volumes)
+        {
+            foreach (var volume in volumes)
+            {
+                if (volume is null
+                    || string.IsNullOrWhiteSpace(volume.Name)
+                    || !string.IsNullOrWhiteSpace(volume.Host?.SourcePath)
+                    || volume.EfsVolumeConfiguration is not null)
+                {
+                    return false;
+                }
+
+                ephemeralVolumes.Add(volume.Name);
+            }
+        }
+
+        if (container.MountPoints is { Count: > 0 } mounts)
+        {
+            foreach (var mount in mounts)
+            {
+                if (mount is null
+                    || string.IsNullOrWhiteSpace(mount.SourceVolume)
+                    || !ephemeralVolumes.Contains(mount.SourceVolume))
+                {
+                    return false;
+                }
+
+                var path = NormalizeContainerPath(mount.ContainerPath);
+                if (!IsAllowedScratchMountPath(path))
+                {
+                    return false;
+                }
+
+                if (mount.ReadOnly != true)
+                {
+                    writablePaths.Add(path);
+                }
+            }
+        }
+        else if (ephemeralVolumes.Count > 0)
+        {
+            return false;
+        }
+
+        return writablePaths.Contains("/work")
+            || (writablePaths.Contains("/work/out") && writablePaths.Contains("/work/models"));
+    }
+
+    private static string NormalizeContainerPath(string? path)
+        => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Trim().TrimEnd('/');
+
+    private static bool IsAllowedScratchMountPath(string normalizedPath)
+        => normalizedPath is "/work" or "/work/out" or "/work/models" or "/work/src" or "/tmp";
+
+    internal static bool IsCredentialEnvironmentName(string name, string? value = null)
         => (name.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase) &&
-            name is not "AWS_REGION" and not "AWS_DEFAULT_REGION" and not "AWS_EC2_METADATA_DISABLED") ||
+            name is not "AWS_REGION" and not "AWS_DEFAULT_REGION" and not "AWS_EC2_METADATA_DISABLED" &&
+            !(string.Equals(name, "AWS_NO_SIGN_REQUEST", StringComparison.OrdinalIgnoreCase)
+              && string.Equals(value?.Trim(), "YES", StringComparison.OrdinalIgnoreCase))) ||
             name.StartsWith("AZURE_", StringComparison.OrdinalIgnoreCase) ||
             name.StartsWith("GOOGLE_", StringComparison.OrdinalIgnoreCase) ||
             name is "CLOUDSDK_CONFIG";
+
+    internal static bool IsDangerousGpuEnvironmentName(string name)
+        => name.Equals("LD_PRELOAD", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("LD_LIBRARY_PATH", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("PYTHONPATH", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("HTTPS_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("HTTP_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("ALL_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("GDAL_HTTP_PROXY", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("CURL_CA_BUNDLE", StringComparison.OrdinalIgnoreCase);
 
     public async Task<AwsBatchJobState?> DescribeJobAsync(
         string jobId,

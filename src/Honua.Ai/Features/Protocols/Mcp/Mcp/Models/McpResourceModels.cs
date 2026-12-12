@@ -273,6 +273,18 @@ internal sealed class McpProvenance
 
     [JsonPropertyName("generatedArtifactIds")]
     public IReadOnlyList<string> GeneratedArtifactIds { get; set; } = [];
+
+    [JsonPropertyName("releaseLockDigest")]
+    public string? ReleaseLockDigest { get; set; }
+
+    [JsonPropertyName("runtimeImageDigest")]
+    public string? RuntimeImageDigest { get; set; }
+
+    [JsonPropertyName("weightsSha256")]
+    public string? WeightsSha256 { get; set; }
+
+    [JsonPropertyName("computeDevice")]
+    public string? ComputeDevice { get; set; }
 }
 
 internal sealed class McpProvenanceSource

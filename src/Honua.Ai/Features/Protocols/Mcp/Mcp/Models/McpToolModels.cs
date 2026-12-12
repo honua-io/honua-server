@@ -184,6 +184,9 @@ internal sealed class McpDeployMutationArgument
 
     [JsonPropertyName("idempotencyKey")]
     public string? IdempotencyKey { get; set; }
+
+    [JsonPropertyName("confirmHeavyOperation")]
+    public bool? ConfirmHeavyOperation { get; set; }
 }
 
 internal sealed class McpMetadataReleaseMutationArgument
@@ -214,6 +217,9 @@ internal sealed class McpMetadataReleaseMutationArgument
 
     [JsonPropertyName("idempotencyKey")]
     public string? IdempotencyKey { get; set; }
+
+    [JsonPropertyName("confirmHeavyOperation")]
+    public bool? ConfirmHeavyOperation { get; set; }
 }
 
 internal sealed class McpPlatformReleaseConvergenceArgument
@@ -1024,6 +1030,123 @@ internal sealed class McpDryRunOutput
 
     [JsonPropertyName("sideEffects")]
     public IReadOnlyList<string> SideEffects { get; set; } = [];
+
+    [JsonPropertyName("estimatedTiles")]
+    public int? EstimatedTiles { get; set; }
+
+    [JsonPropertyName("estimatedGpuMinutes")]
+    public double? EstimatedGpuMinutes { get; set; }
+
+    [JsonPropertyName("requiresHeavyOperationConfirmation")]
+    public bool? RequiresHeavyOperationConfirmation { get; set; }
+
+    [JsonPropertyName("selectedRuntime")]
+    public string? SelectedRuntime { get; set; }
+
+    [JsonPropertyName("routingReason")]
+    public string? RoutingReason { get; set; }
+}
+
+internal sealed class McpStartProcessArgument
+{
+    [JsonPropertyName("processId")]
+    public string ProcessId { get; set; } = string.Empty;
+
+    [JsonPropertyName("inputs")]
+    public Dictionary<string, JsonElement> Inputs { get; set; } = new(StringComparer.Ordinal);
+
+    [JsonPropertyName("idempotencyKey")]
+    public string? IdempotencyKey { get; set; }
+
+    [JsonPropertyName("confirmHeavyOperation")]
+    public bool? ConfirmHeavyOperation { get; set; }
+}
+
+internal sealed class McpStartProcessOutput
+{
+    [JsonPropertyName("jobId")]
+    public string JobId { get; set; } = string.Empty;
+
+    [JsonPropertyName("processId")]
+    public string ProcessId { get; set; } = string.Empty;
+
+    [JsonPropertyName("status")]
+    public string Status { get; set; } = string.Empty;
+
+    [JsonPropertyName("createdAt")]
+    public DateTimeOffset CreatedAt { get; set; }
+
+    [JsonPropertyName("resourceUri")]
+    public string ResourceUri { get; set; } = string.Empty;
+
+    [JsonPropertyName("resultsUri")]
+    public string ResultsUri { get; set; } = string.Empty;
+
+    [JsonPropertyName("estimatedTiles")]
+    public int? EstimatedTiles { get; set; }
+
+    [JsonPropertyName("estimatedGpuMinutes")]
+    public double? EstimatedGpuMinutes { get; set; }
+}
+
+internal sealed class McpSearchStacArgument
+{
+    [JsonPropertyName("bbox")]
+    public double[] Bbox { get; set; } = [];
+
+    [JsonPropertyName("datetime")]
+    public string Datetime { get; set; } = string.Empty;
+
+    [JsonPropertyName("collections")]
+    public string[]? Collections { get; set; }
+
+    [JsonPropertyName("maxCloudCover")]
+    public double? MaxCloudCover { get; set; }
+
+    [JsonPropertyName("catalogId")]
+    public string? CatalogId { get; set; }
+
+    [JsonPropertyName("limit")]
+    public int? Limit { get; set; }
+}
+
+internal sealed class McpStacItemSummary
+{
+    [JsonPropertyName("id")]
+    public string Id { get; set; } = string.Empty;
+
+    [JsonPropertyName("collection")]
+    public string? Collection { get; set; }
+
+    [JsonPropertyName("datetime")]
+    public string? Datetime { get; set; }
+
+    [JsonPropertyName("cloudCover")]
+    public double? CloudCover { get; set; }
+
+    [JsonPropertyName("selfHref")]
+    public string? SelfHref { get; set; }
+
+    [JsonPropertyName("bbox")]
+    public IReadOnlyList<double>? Bbox { get; set; }
+
+    [JsonPropertyName("assetKeys")]
+    public IReadOnlyList<string> AssetKeys { get; set; } = [];
+}
+
+internal sealed class McpSearchStacOutput
+{
+    [JsonPropertyName("endpointHost")]
+    public string EndpointHost { get; set; } = string.Empty;
+
+    [JsonPropertyName("catalogId")]
+    public string? CatalogId { get; set; }
+
+    [JsonPropertyName("returned")]
+    public int Returned { get; set; }
+
+    [JsonPropertyName("items")]
+    public IReadOnlyList<McpStacItemSummary> Items { get; set; } = [];
 }
 
 internal sealed class McpExecuteOutput

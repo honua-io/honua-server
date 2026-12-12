@@ -15,5 +15,7 @@ public sealed record ExecutionAdmissionRequest
 
     public double? EstimatedCostWeight { get; init; }
 
+    public bool IsGpuJob { get; init; }
+
     public OperationPriority Priority { get; init; } = OperationPriority.Normal;
 }

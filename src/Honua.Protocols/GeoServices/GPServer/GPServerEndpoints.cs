@@ -730,7 +730,9 @@ internal static partial class GPServerEndpoints
 
         if (artifact.Uri is { } uri)
         {
-            return uri;
+            return uri.StartsWith('/') && !string.IsNullOrWhiteSpace(baseUrl)
+                ? $"{baseUrl.TrimEnd('/')}{uri}"
+                : uri;
         }
 
         return artifact.Label;
@@ -1836,6 +1838,13 @@ internal static partial class GPServerEndpoints
             {
                 yield return alias;
             }
+
+            if (!string.IsNullOrWhiteSpace(process.GPServerTaskName)
+                && !processIds.Contains(process.GPServerTaskName)
+                && !string.Equals(process.GPServerTaskName, alias, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return process.GPServerTaskName;
+            }
         }
     }
 
@@ -2358,6 +2367,13 @@ internal static partial class GPServerEndpoints
             !string.IsNullOrWhiteSpace(metadataName))
         {
             return metadataName;
+        }
+
+        if (artifact.Metadata.TryGetValue("customArtifact", out var isCustom)
+            && string.Equals(isCustom, "true", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(artifact.Label))
+        {
+            return artifact.Label;
         }
 
         if (job.Spec.Parameters.TryGetValue($"{GeoprocessingProtocolMetadataKeys.OutputNamePrefix}{index}", out var storedName) &&

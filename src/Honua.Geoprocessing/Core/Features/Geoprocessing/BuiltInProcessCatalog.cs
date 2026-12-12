@@ -680,6 +680,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("units", "Units", "Slope units. Allowed values: degrees, percent. Defaults to degrees. Radians are not emitted directly by gdaldem and are rejected at submit time.", ProcessParameterValueType.Text, defaultValue: "degrees",
                     allowedValues: ProcessValueDomains.SurfaceSlopeUnit),
                 Param("zFactor", "Z Factor", "Vertical-to-horizontal scale factor. Must be > 0. Defaults to 1.0.", ProcessParameterValueType.FloatingPoint, defaultValue: "1.0"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -693,6 +694,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             Parameters =
             [
                 .. NativeRasterSourceParameters,
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -709,6 +711,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("azimuth", "Azimuth", "Illumination azimuth in degrees clockwise from north. Must be between 0 and 360. Defaults to 315.", ProcessParameterValueType.FloatingPoint, defaultValue: "315"),
                 Param("altitude", "Altitude", "Illumination altitude above the horizon in degrees. Must be between 0 and 90. Defaults to 45.", ProcessParameterValueType.FloatingPoint, defaultValue: "45"),
                 Param("zFactor", "Z Factor", "Vertical-to-horizontal scale factor. Must be > 0. Defaults to 1.0.", ProcessParameterValueType.FloatingPoint, defaultValue: "1.0"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -723,6 +726,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 .. NativeRasterSourceParameters,
                 Param("windowRadius", "Window Radius", "Neighborhood radius in pixels. Must currently be 1.", ProcessParameterValueType.WholeNumber, defaultValue: "1"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -737,6 +741,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 .. NativeRasterSourceParameters,
                 Param("windowRadius", "Window Radius", "Neighborhood radius in pixels. Must currently be 1.", ProcessParameterValueType.WholeNumber, defaultValue: "1"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -751,6 +756,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
             [
                 .. NativeRasterSourceParameters,
                 Param("windowRadius", "Window Radius", "Neighborhood radius in pixels. Must currently be 1.", ProcessParameterValueType.WholeNumber, defaultValue: "1"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -784,6 +790,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("observerHeight", "Observer Height", "Observer height above the surface. Must be >= 0. Defaults to 2.", ProcessParameterValueType.FloatingPoint, defaultValue: "2"),
                 Param("targetHeight", "Target Height", "Target height above the surface. Must be >= 0. Defaults to 0.", ProcessParameterValueType.FloatingPoint, defaultValue: "0"),
                 Param("maxDistance", "Max Distance", "Optional maximum visibility distance in georeferenced units. Must be > 0 when supplied.", ProcessParameterValueType.FloatingPoint),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -873,6 +880,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("zonesLayerId", "Zones Layer", "Layer identifier whose feature geometries define the aggregation zones. Optional today; reserved for submit-time zones-layer-to-zones resolution (a follow-on).", ProcessParameterValueType.LayerId, layerAccess: ProcessLayerAccess.None),
                 Param("band", "Band", "1-based raster band to aggregate. Defaults to 1.", ProcessParameterValueType.WholeNumber, defaultValue: "1"),
                 Param("statistics", "Statistics", "Comma-separated stat names. Allowed values: count, sum, mean, min, max, stddev, variance.", ProcessParameterValueType.Text, defaultValue: "count,mean,stddev,min,max,sum"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Table],
             RuntimeProfile = RuntimeProfiles.Native
@@ -909,6 +917,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("radius", "Search Radius", "Optional search radius in georeferenced units. Must be > 0 when supplied. When omitted, all points contribute (global search).", ProcessParameterValueType.FloatingPoint),
                 Param("width", "Width", "Optional output raster width in pixels. Must be > 0 and supplied together with 'height'.", ProcessParameterValueType.WholeNumber),
                 Param("height", "Height", "Optional output raster height in pixels. Must be > 0 and supplied together with 'width'.", ProcessParameterValueType.WholeNumber),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -930,6 +939,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("srid", "Spatial Reference", "SRID assigned to the output raster. Defaults to 4326, the CRS GeoJSON coordinates are defined in.", ProcessParameterValueType.Srid, defaultValue: "4326"),
                 Param("width", "Width", "Optional output raster width in pixels. Must be > 0 and supplied together with 'height'. Defaults to 256.", ProcessParameterValueType.WholeNumber, defaultValue: "256"),
                 Param("height", "Height", "Optional output raster height in pixels. Must be > 0 and supplied together with 'width'. Defaults to 256.", ProcessParameterValueType.WholeNumber, defaultValue: "256"),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -964,6 +974,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("dataType", "Output Type", "Optional GDAL output data type. Allowed values: Byte, Int16, UInt16, Int32, UInt32, Float32, Float64.", ProcessParameterValueType.Text,
                     allowedValues: ProcessValueDomains.RasterCalcDataType),
                 Param("noData", "NoData Value", "Optional output NoData value tagged on the result band and used to fill masked cells. When omitted, the first source raster's band NoData is detected and propagated. Each input is masked by its own NoData by default.", ProcessParameterValueType.FloatingPoint),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -985,6 +996,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("blue", "Blue Band", "Blue-band raster as a base64-encoded GeoTIFF. Required by EVI.", ProcessParameterValueType.Text),
                 Param("L", "Soil Factor (SAVI)", "SAVI soil-adjustment factor in the closed range [0, 1]. Defaults to 0.5. Ignored by other indices.", ProcessParameterValueType.FloatingPoint, defaultValue: "0.5"),
                 Param("noData", "NoData Value", "Optional output NoData value tagged on the index band and used to fill masked cells. When omitted, the first band-role raster's band NoData is detected and propagated.", ProcessParameterValueType.FloatingPoint),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -1003,6 +1015,7 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
                 Param("dataType", "Output Type", "Optional GDAL output data type. Allowed values: Byte, Int16, UInt16, Int32, UInt32, Float32, Float64.", ProcessParameterValueType.Text,
                     allowedValues: ProcessValueDomains.RasterCalcDataType),
                 Param("noData", "NoData Value", "Optional output NoData value tagged on the result band and used to fill masked cells. When omitted, the source raster's band NoData is detected and propagated.", ProcessParameterValueType.FloatingPoint),
+                ComputeTierParameter,
             ],
             OutputArtifactKinds = [ArtifactKind.Raster],
             RuntimeProfile = RuntimeProfiles.Native
@@ -1847,6 +1860,15 @@ internal sealed class BuiltInProcessCatalog : IProcessCatalog
         Param("layerId", "Layer", "Catalog raster layer identifier. Resolved at submit time to the layer's registered raster (newest registration when several exist). Supply this OR an inline source / rasterId.", ProcessParameterValueType.LayerId),
         Param("rasterId", "Raster", "Registered raster identifier. Resolved at submit time to the registered raster bytes. Supply this OR an inline source / layerId. When supplied, it must be a positive 64-bit integer.", ProcessParameterValueType.Text, isAuthorizationSelector: true),
     ];
+
+    private static readonly ProcessParameterSpec ComputeTierParameter =
+        Param(
+            RasterGpuRoutingPolicy.ComputeTierParameterName,
+            "Compute Tier",
+            "Optional bounded execution compute tier for GPU-eligible raster and surface processes. Allowed values: auto (default, server-governed break-even routing), cpu (force native CPU), gpu (require GPU acceleration when enabled and entitled).",
+            ProcessParameterValueType.Text,
+            defaultValue: RasterGpuRoutingPolicy.ComputeTierAuto,
+            allowedValues: ProcessValueDomains.ComputeTier);
 
     private static ProcessParameterSpec Param(
         string name,
