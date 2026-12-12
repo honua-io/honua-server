@@ -13,6 +13,7 @@ using Honua.Core.Features.Publishing.Content.Abstractions;
 using Honua.Core.Features.Publishing.Content.Domain;
 using Honua.Core.Features.Publishing.Content.Services;
 using Honua.Infrastructure.Authentication;
+using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,7 +24,7 @@ namespace Honua.Ai.ComponentTests;
 
 public sealed class PublishMapMcpComponentTests
 {
-    [Fact]
+    [UnitTest]
     public async Task InvokeAsync_ValidPrivateMap_PersistsConsoleActorOwnerAndVersion()
     {
         var store = new InMemoryContentPublicationStore();
@@ -46,7 +47,7 @@ public sealed class PublishMapMcpComponentTests
         active!.CreatedBy.Should().Be("component-owner");
     }
 
-    [Fact]
+    [UnitTest]
     public void ErrorResult_DependencyExceptions_MapToStructuredMcpCodes()
     {
         var missing = McpToolHelpers.ErrorResult(

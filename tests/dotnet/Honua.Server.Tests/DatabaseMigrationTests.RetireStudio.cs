@@ -6,12 +6,14 @@ using FluentAssertions;
 using Honua.Core.Features.Deployment.Domain;
 using Honua.Db.Postgres.Features.Publishing;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Constants;
 
 namespace Honua.Server.Tests;
 
 public sealed partial class DatabaseMigrationTests
 {
     [IntegrationTest]
+    [Operation(Operations.TestInfrastructure)]
     public async Task Migration263_PersistedStudioDeployments_RemovesRetiredRowsWhilePreservingCanonicalDeployments()
     {
         var result = BuildCanonicalUpgrader().PerformUpgrade();

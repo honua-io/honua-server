@@ -138,6 +138,9 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
             (await journal.ExecuteNonQueryAsync()).Should().Be(1);
         }
 
+        // Restore the pre-retirement tables that historical migration 134 alters on replay.
+        await ApplyCanonicalDeploymentMigrationAsync(connection, "035_CreateStudioPackageLifecycle.sql", "honua");
+
         var plan = await runner.PlanMigrationsAsync(_connectionString, assembly);
         plan.Successful.Should().BeTrue();
         plan.HasContractScripts.Should().BeFalse("134 only adds fields on the existing physical family");
@@ -442,13 +445,15 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
                 "decommissioned canonical records reserve the same public identity in either physical family");
     }
 
-    private async Task ApplyCanonicalDeploymentMigrationAsync(Npgsql.NpgsqlConnection connection, string filename)
+    private async Task ApplyCanonicalDeploymentMigrationAsync(
+        Npgsql.NpgsqlConnection connection, string filename, string? schema = null)
     {
         var assembly = typeof(Program).Assembly;
         var resource = assembly.GetManifestResourceNames().Single(name => name.EndsWith(filename, StringComparison.Ordinal));
         await using var stream = assembly.GetManifestResourceStream(resource)!;
         using var reader = new StreamReader(stream);
-        var sql = (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", $"\"{_schemaName}\"", StringComparison.Ordinal);
+        var targetSchema = schema ?? _schemaName;
+        var sql = (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", $"\"{targetSchema}\"", StringComparison.Ordinal);
         await using var command = new Npgsql.NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync();
     }
