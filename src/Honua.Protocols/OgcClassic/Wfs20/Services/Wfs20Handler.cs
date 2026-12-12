@@ -1354,6 +1354,14 @@ internal sealed partial class Wfs20Handler
             StringComparison.Ordinal);
     }
 
+    private static string GeometryMarkup(LayerQueryPlan plan, GmlFeature feature)
+        => GeometryMarkup(
+            RelabelCrs84SrsName(feature.GeometryGml!, plan.Query, plan.RequestedSrsName),
+            BuildFeatureId(plan.Descriptor, feature.Id));
+
+    private static string GeometryMarkup(string geometryGml, string featureGmlId)
+        => GmlGeometryIds.Assign(geometryGml, featureGmlId + ".geom");
+
     private static void WriteFeature(XmlWriter writer, LayerQueryPlan plan, GmlFeature feature, bool includeMemberWrapper)
     {
         if (includeMemberWrapper)
@@ -1406,7 +1414,7 @@ internal sealed partial class Wfs20Handler
                 plan.Descriptor.NamespacePrefix,
                 EncodeFieldLocalName(geometryPropertyName),
                 plan.Descriptor.NamespaceUri);
-            writer.WriteRaw(RelabelCrs84SrsName(feature.GeometryGml, plan.Query, plan.RequestedSrsName));
+            writer.WriteRaw(GeometryMarkup(plan, feature));
             writer.WriteEndElement();
         }
 

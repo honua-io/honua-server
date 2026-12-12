@@ -851,35 +851,9 @@ internal static partial class OgcResponseFormatter
     }
 
     private static string EnsureGmlGeometryId(string geometryMarkup, string? featureId)
-    {
-        if (string.IsNullOrWhiteSpace(featureId) ||
-            geometryMarkup.Contains(" gml:id=", StringComparison.Ordinal) ||
-            geometryMarkup.Contains(" xml:id=", StringComparison.Ordinal))
-        {
-            return geometryMarkup;
-        }
-
-        var trimmedId = featureId.Trim();
-        if (trimmedId.Length == 0)
-        {
-            return geometryMarkup;
-        }
-
-        var safeId = OutputText.EscapeXml($"geom_{trimmedId.Replace(':', '_').Replace('.', '_')}");
-        var elementStart = geometryMarkup.IndexOf("<gml:", StringComparison.Ordinal);
-        if (elementStart < 0)
-        {
-            return geometryMarkup;
-        }
-
-        var insertAt = geometryMarkup.IndexOfAny([' ', '>', '/'], elementStart + 5);
-        if (insertAt < 0 || geometryMarkup[insertAt] is '>' or '/')
-        {
-            return geometryMarkup.Insert(insertAt < 0 ? geometryMarkup.Length : insertAt, $" gml:id=\"{safeId}\"");
-        }
-
-        return geometryMarkup.Insert(insertAt, $" gml:id=\"{safeId}\"");
-    }
+        => string.IsNullOrWhiteSpace(featureId)
+            ? geometryMarkup
+            : GmlGeometryIds.Assign(geometryMarkup, GmlGeometryIds.ToNcName("geom_" + featureId.Trim().Replace(':', '_').Replace('.', '_')));
 
     // XML attribute-value normalisation turns a literal tab or line break into a space, so they are written as
     // character references to reach the reader unchanged.
