@@ -168,6 +168,8 @@ sql:
   - "ALTER TABLE IF EXISTS honua.layers ADD COLUMN IF NOT EXISTS style_revised_at TIMESTAMPTZ;"
   - "ALTER TABLE IF EXISTS honua.layers ADD COLUMN IF NOT EXISTS style_revised_by TEXT;"
   - "ALTER TABLE IF EXISTS honua.layers ADD COLUMN IF NOT EXISTS style_change_summary TEXT;"
+  # Connection of a source in another database (migration 262_KeepSourceCatalogInMetadataDatabase.sql).
+  - "ALTER TABLE IF EXISTS honua.layers ADD COLUMN IF NOT EXISTS source_connection_id UUID;"
   - |
       CREATE TABLE IF NOT EXISTS honua.styles (
           style_id            TEXT PRIMARY KEY,

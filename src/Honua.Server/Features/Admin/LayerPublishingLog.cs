@@ -22,8 +22,6 @@ internal static partial class LayerPublishingLog
     [LoggerMessage(EventId = 9625, Level = LogLevel.Warning, Message = "Layer list forbidden")]
     public static partial void LayerListForbidden(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 9626, Level = LogLevel.Error, Message = "Layer publish migration failed: {Message}")]
-    public static partial void LayerPublishMigrationFailed(ILogger logger, string? message, Exception? exception);
 
     [LoggerMessage(EventId = 9627, Level = LogLevel.Warning, Message = "Layer publish conflict")]
     public static partial void LayerPublishConflict(ILogger logger, Exception exception);
@@ -43,8 +41,6 @@ internal static partial class LayerPublishingLog
     [LoggerMessage(EventId = 9632, Level = LogLevel.Error, Message = "Layer publish failed due to invalid operation")]
     public static partial void LayerPublishInvalidOperation(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 9633, Level = LogLevel.Error, Message = "Layer enable migration failed: {Message}")]
-    public static partial void LayerEnableMigrationFailed(ILogger logger, string? message, Exception? exception);
 
     [LoggerMessage(EventId = 9634, Level = LogLevel.Warning, Message = "Layer toggle failed")]
     public static partial void LayerToggleFailed(ILogger logger, Exception exception);
@@ -58,8 +54,6 @@ internal static partial class LayerPublishingLog
     [LoggerMessage(EventId = 9637, Level = LogLevel.Error, Message = "Layer toggle failed due to invalid operation")]
     public static partial void LayerToggleInvalidOperation(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 9638, Level = LogLevel.Error, Message = "Layer bulk enable migration failed: {Message}")]
-    public static partial void LayerBulkEnableMigrationFailed(ILogger logger, string? message, Exception? exception);
 
     [LoggerMessage(EventId = 9639, Level = LogLevel.Warning, Message = "Layer bulk toggle failed")]
     public static partial void LayerBulkToggleFailed(ILogger logger, Exception exception);
@@ -76,8 +70,6 @@ internal static partial class LayerPublishingLog
     [LoggerMessage(EventId = 9643, Level = LogLevel.Warning, Message = "Failed to invalidate service catalog cache for {ServiceName}")]
     public static partial void InvalidateServiceCatalogCacheFailed(ILogger logger, string? serviceName, Exception exception);
 
-    [LoggerMessage(EventId = 9644, Level = LogLevel.Error, Message = "Layer extent refresh migration failed: {Message}")]
-    public static partial void LayerExtentRefreshMigrationFailed(ILogger logger, string? message, Exception? exception);
 
     [LoggerMessage(EventId = 9645, Level = LogLevel.Warning, Message = "Layer extent refresh not found")]
     public static partial void LayerExtentRefreshNotFound(ILogger logger, Exception exception);
@@ -94,8 +86,6 @@ internal static partial class LayerPublishingLog
     [LoggerMessage(EventId = 9649, Level = LogLevel.Error, Message = "Layer extent refresh failed due to invalid operation")]
     public static partial void LayerExtentRefreshInvalidOperation(ILogger logger, Exception exception);
 
-    [LoggerMessage(EventId = 9650, Level = LogLevel.Error, Message = "Layer feature refresh migration failed: {Message}")]
-    public static partial void LayerFeatureRefreshMigrationFailed(ILogger logger, string? message, Exception? exception);
 
     [LoggerMessage(EventId = 9651, Level = LogLevel.Warning, Message = "Layer feature refresh not found")]
     public static partial void LayerFeatureRefreshNotFound(ILogger logger, Exception exception);

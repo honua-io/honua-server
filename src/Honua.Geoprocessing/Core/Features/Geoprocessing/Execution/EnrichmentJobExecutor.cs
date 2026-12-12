@@ -264,8 +264,7 @@ internal sealed partial class EnrichmentJobExecutor : IProcessExecutor
         try
         {
             LayerComputationBudget.EnsureTopologyWork(
-                LayerComputationBudget.CountVertices(targets),
-                LayerComputationBudget.CountVertices(joinFeatures),
+                LayerComputationBudget.CountVertices(targets) + LayerComputationBudget.CountVertices(joinFeatures),
                 _options.CurrentValue.MaxTopologyWork);
             output = Enrich(joinTargets, joinFeatures, plan, cancellationToken);
             RestoreSourceGeometries(output, targets);

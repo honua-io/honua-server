@@ -34,6 +34,9 @@ public sealed class ColumnInfo
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsInternalImportColumn { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SourceName { get; init; }
 }
 
 public sealed class TableDiscoveryResponse

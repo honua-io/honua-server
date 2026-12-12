@@ -10,8 +10,8 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Stac;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
+using Honua.Infrastructure.Validation;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -64,7 +64,8 @@ internal static class ItemEndpoints
             "/stac/collections/{collectionId}/items",
             HttpMethods.Get,
             collectionId);
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Items)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
@@ -270,12 +271,6 @@ internal static class ItemEndpoints
         }
     }
 
-    private static IResult? ValidateItemQuery(HttpContext context, IReadOnlySet<string> allowedParameters)
-    {
-        var error = OgcCommonUtilities.ValidateQueryParameters(context.Request, allowedParameters);
-        return error is null ? null : StandardErrorHelpers.CreateBadRequest(context, error.Value ?? "Invalid query parameters.");
-    }
-
     private static async Task<IResult> HandleGetItem(
         string collectionId,
         string itemId,
@@ -292,7 +287,8 @@ internal static class ItemEndpoints
             itemId);
         StacLog.ItemRequested(logger, collectionId, itemId);
 
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Catalog) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;

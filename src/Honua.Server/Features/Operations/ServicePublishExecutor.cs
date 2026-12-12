@@ -176,7 +176,7 @@ internal sealed class ServicePublishExecutor
         var connectionString = await _connections.ResolveConnectionStringAsync(connectionId, cancellationToken)
             .ConfigureAwait(false);
         var result = await _publishingService
-            .ValidateTableForPublishAsync(connectionString, ToValidationRequest(canonical), cancellationToken)
+            .ValidateTableForPublishAsync(connectionString, ToValidationRequest(canonical, connectionId), cancellationToken)
             .ConfigureAwait(false);
 
         return new OperationValidation
@@ -187,8 +187,9 @@ internal sealed class ServicePublishExecutor
         };
     }
 
-    private static TablePublishValidationRequest ToValidationRequest(OperationRequest request) => new()
+    private static TablePublishValidationRequest ToValidationRequest(OperationRequest request, Guid connectionId) => new()
     {
+        ConnectionId = connectionId,
         Schema = GetRequired(request, "schema"),
         Table = GetRequired(request, "table"),
         LayerName = GetOptional(request, "layerName"),

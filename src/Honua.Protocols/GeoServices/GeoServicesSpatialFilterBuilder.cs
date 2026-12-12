@@ -9,6 +9,8 @@ namespace Honua.Protocols.GeoServices;
 
 internal static class GeoServicesSpatialFilterBuilder
 {
+    internal const string InvalidSpatialRelMessagePrefix = "Invalid spatialRel value:";
+
     public static SpatialFilter BuildSpatialFilter(
         QueryParameters queryParams,
         GeoServicesGeometry geometry,
@@ -146,7 +148,7 @@ internal static class GeoServicesSpatialFilterBuilder
             "esrispatialrelequals" => SpatialRelationship.Equals,
             "withindistance" => SpatialRelationship.WithinDistance,
             "beyonddistance" => SpatialRelationship.BeyondDistance,
-            _ => throw new ArgumentException($"Unsupported spatial relationship: {spatialRel}")
+            _ => throw new ArgumentException($"{InvalidSpatialRelMessagePrefix} {spatialRel}")
         };
     }
 

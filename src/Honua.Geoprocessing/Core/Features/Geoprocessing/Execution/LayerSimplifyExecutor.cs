@@ -35,7 +35,7 @@ internal sealed class LayerSimplifyExecutor : LayerSourcedFeatureExecutor
         var preserveTopology = inputs.ReadBoolDefaultTrue("preserveTopology");
 
         var vertices = LayerComputationBudget.CountVertices(source);
-        LayerComputationBudget.EnsureTopologyWork(vertices, vertices, Options.CurrentValue.MaxTopologyWork);
+        LayerComputationBudget.EnsureTopologyWork(vertices, Options.CurrentValue.MaxTopologyWork);
         var output = new List<IFeature>(source.Count);
         foreach (var feature in source)
         {

@@ -86,14 +86,20 @@ internal sealed partial class PostgreSqlLayerPublishingService
             return;
         }
 
-        if ((request.HasZ && !sourceDimensions.HasZ) || (request.HasM && !sourceDimensions.HasM))
+        var missingZ = request.HasZ && !sourceDimensions.HasZ;
+        var missingM = request.HasM && !sourceDimensions.HasM;
+        if (missingZ || missingM)
         {
-            var missing = request.HasZ && !sourceDimensions.HasZ && request.HasM && !sourceDimensions.HasM
-                ? "Z or M"
-                : request.HasZ && !sourceDimensions.HasZ ? "Z" : "M";
+            var (flags, ordinates) = (missingZ, missingM) switch
+            {
+                (true, true) => ("hasZ and hasM were", "Z or M"),
+                (true, false) => ("hasZ was", "Z"),
+                _ => ("hasM was", "M")
+            };
             throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
-                $"Source geometry column '{source.Column}' does not carry {missing} values, so a source-backed layer cannot declare hasZ/hasM. Publish with storageMode 'managed' or omit those flags.");
+                $"{flags} requested, but the published rows of geometry column '{source.Column}' have no {ordinates} values. "
+                + "A source-backed layer serves stored dimensions: omit the flag or use storageMode 'managed'.");
         }
 
         request.HasZ = sourceDimensions.HasZ;

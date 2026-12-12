@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -34,7 +35,8 @@ public sealed class McpSkillsEndpointIntegrationTests : IAsyncLifetime
         Assert.Equal("private", listing.GetProperty("cacheScope").GetString());
         Assert.Equal(0, listing.GetProperty("ttlMs").GetInt32());
         var entries = listing.GetProperty("skills").EnumerateArray().ToArray();
-        Assert.Equal(3, entries.Length);
+        Assert.Equal(EmbeddedSkillUris(), entries.Select(static entry => entry.GetProperty("uri").GetString()!)
+            .Order(StringComparer.Ordinal).ToArray());
         foreach (var entry in entries)
         {
             var uri = entry.GetProperty("uri").GetString()!;
@@ -53,6 +55,16 @@ public sealed class McpSkillsEndpointIntegrationTests : IAsyncLifetime
                 await AssertResourceAsync(resource, entry);
             }
         }
+    }
+
+    private static string[] EmbeddedSkillUris()
+    {
+        const string resourcePrefix = "Honua.Ai.Skills/";
+        return typeof(OperatingSkillsResource).Assembly.GetManifestResourceNames()
+            .Where(static name => name.StartsWith(resourcePrefix, StringComparison.Ordinal)
+                && name.EndsWith("/SKILL.md", StringComparison.Ordinal))
+            .Select(static name => "skill://" + name[resourcePrefix.Length..])
+            .Order(StringComparer.Ordinal).ToArray();
     }
 
     private async Task AssertResourceAsync(JsonElement resource, JsonElement entry)

@@ -214,7 +214,6 @@ internal static class LayerPublishingEndpoints
             PublishLayerRequest request,
             [FromServices] ISecureConnectionResolver resolver,
             [FromServices] ILayerPublishJobs jobs,
-            [FromServices] IDatabaseMigrationRunner migrationRunner,
             HttpContext context,
             [FromServices] ILogger<LayerPublishingEndpointsLog> logger)
     {
@@ -277,16 +276,6 @@ internal static class LayerPublishingEndpoints
             var connectionString = await resolver.ResolveConnectionStringAsync(
                 connectionId,
                 context.RequestAborted).ConfigureAwait(false);
-            var migrationResult = await migrationRunner.RunMigrationsAsync(
-                connectionString,
-                typeof(Program).Assembly,
-                context.RequestAborted);
-
-            if (!migrationResult.Successful)
-            {
-                LayerPublishingLog.LayerPublishMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
-            }
 
             var tenantId = context.RequestServices
                 .GetService<Honua.Core.Features.MultiTenancy.Abstractions.ITenantContext>()?.TenantId;
@@ -447,6 +436,7 @@ internal static class LayerPublishingEndpoints
             var connectionString = await resolver.ResolveConnectionStringAsync(connectionId, context.RequestAborted);
             var validationRequest = new TablePublishValidationRequest
             {
+                ConnectionId = connectionId,
                 ManagedStore = storageMode == LayerStorageMode.Managed,
                 Schema = request.Schema,
                 Table = request.Table,
@@ -514,7 +504,6 @@ internal static class LayerPublishingEndpoints
             string? serviceName,
             [FromServices] ISecureConnectionResolver resolver,
             [FromServices] ILayerPublishingService publishingService,
-            [FromServices] IDatabaseMigrationRunner migrationRunner,
             HttpContext context,
             [FromServices] ILogger<LayerPublishingEndpointsLog> logger)
     {
@@ -527,19 +516,6 @@ internal static class LayerPublishingEndpoints
         {
             var connectionId = await ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
             var connectionString = await resolver.ResolveConnectionStringAsync(connectionId, context.RequestAborted);
-            var migrationResult = await migrationRunner.RunMigrationsAsync(
-                connectionString,
-                typeof(Program).Assembly,
-                context.RequestAborted);
-
-            if (!migrationResult.Successful)
-            {
-                LayerPublishingLog.LayerExtentRefreshMigrationFailed(
-                    logger,
-                    migrationResult.ErrorMessage,
-                    migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
-            }
 
             var result = await publishingService.RefreshLayerExtentsAsync(
                 connectionString,
@@ -618,7 +594,7 @@ internal static class LayerPublishingEndpoints
         var logger = context.RequestServices.GetRequiredService<ILogger<LayerPublishingEndpointsLog>>();
         try
         {
-            var result = await RefreshTargetAsync(target, context, logger).ConfigureAwait(false);
+            var result = await RefreshTargetAsync(target, context).ConfigureAwait(false);
             return result.Problem ?? await respond(context, result.Refreshed!).ConfigureAwait(false);
         }
         catch (Exception ex) when (MapRefreshFailure(RefreshFailureCause(ex), logger) is { } problem)
@@ -628,19 +604,11 @@ internal static class LayerPublishingEndpoints
     }
 
     private static async Task<LayerFeatureRefreshOutcome> RefreshTargetAsync(
-        LayerFeatureRefreshTarget target, HttpContext context, ILogger<LayerPublishingEndpointsLog> logger)
+        LayerFeatureRefreshTarget target, HttpContext context)
     {
         var connectionId = await ResolveConnectionIdAsync(target.ConnectionKey, context).ConfigureAwait(false);
         var connectionString = await context.RequestServices.GetRequiredService<ISecureConnectionResolver>()
             .ResolveConnectionStringAsync(connectionId, context.RequestAborted).ConfigureAwait(false);
-        var migrationResult = await context.RequestServices.GetRequiredService<IDatabaseMigrationRunner>()
-            .RunMigrationsAsync(connectionString, typeof(Program).Assembly, context.RequestAborted).ConfigureAwait(false);
-        if (!migrationResult.Successful)
-        {
-            LayerPublishingLog.LayerFeatureRefreshMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-            return new(Problem: TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult))));
-        }
-
         MaterializedFeatureRefreshResult? result;
         try
         {
@@ -728,7 +696,6 @@ internal static class LayerPublishingEndpoints
             string? serviceName,
             [FromServices] ISecureConnectionResolver resolver,
             [FromServices] ILayerPublishingService publishingService,
-            [FromServices] IDatabaseMigrationRunner migrationRunner,
             HttpContext context,
             [FromServices] ILogger<LayerPublishingEndpointsLog> logger)
     {
@@ -736,16 +703,6 @@ internal static class LayerPublishingEndpoints
         {
             var connectionId = await ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
             var connectionString = await resolver.ResolveConnectionStringAsync(connectionId, context.RequestAborted);
-            var migrationResult = await migrationRunner.RunMigrationsAsync(
-                connectionString,
-                typeof(Program).Assembly,
-                context.RequestAborted);
-
-            if (!migrationResult.Successful)
-            {
-                LayerPublishingLog.LayerEnableMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
-            }
 
             var result = await publishingService.SetLayerEnabledAsync(
                 connectionString,
@@ -816,7 +773,6 @@ internal static class LayerPublishingEndpoints
             string? serviceName,
             [FromServices] ISecureConnectionResolver resolver,
             [FromServices] ILayerPublishingService publishingService,
-            [FromServices] IDatabaseMigrationRunner migrationRunner,
             HttpContext context,
             [FromServices] ILogger<LayerPublishingEndpointsLog> logger)
     {
@@ -824,16 +780,6 @@ internal static class LayerPublishingEndpoints
         {
             var connectionId = await ResolveConnectionIdAsync(id, context).ConfigureAwait(false);
             var connectionString = await resolver.ResolveConnectionStringAsync(connectionId, context.RequestAborted);
-            var migrationResult = await migrationRunner.RunMigrationsAsync(
-                connectionString,
-                typeof(Program).Assembly,
-                context.RequestAborted);
-
-            if (!migrationResult.Successful)
-            {
-                LayerPublishingLog.LayerBulkEnableMigrationFailed(logger, migrationResult.ErrorMessage, migrationResult.Error);
-                return TypedResults.BadRequest(ApiResponse<object>.Failure(LayerCatalogMigrationFailure.Describe(migrationResult)));
-            }
 
             var result = await publishingService.SetServiceLayersEnabledAsync(
                 connectionString,

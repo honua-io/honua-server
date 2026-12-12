@@ -67,8 +67,7 @@ internal sealed class LayerSpatialJoinExecutor : LayerSourcedFeatureExecutor
             .ConfigureAwait(false);
 
         LayerComputationBudget.EnsureTopologyWork(
-            LayerComputationBudget.CountVertices(context.Features),
-            LayerComputationBudget.CountVertices(joinFeatures),
+            LayerComputationBudget.CountVertices(context.Features) + LayerComputationBudget.CountVertices(joinFeatures),
             Options.CurrentValue.MaxTopologyWork);
         var index = SpatialJoinSupport.BuildIndex(joinFeatures, cancellationToken);
 

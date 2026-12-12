@@ -37,20 +37,8 @@ public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : ICl
 
     public static TheoryData<string, string, ParityQuery> ActiveCases => Rows(issue: null);
 
-    public static TheoryData<string, string, ParityQuery> ProjectedWorldBboxCases => Rows(ParityKnownMismatches.ProjectedWorldBboxMatchesNothing);
-
-    public static TheoryData<string, string, ParityQuery> WfsProjectedCrsCases => Rows(ParityKnownMismatches.WfsGeoJsonOmitsProjectedCrs);
-
-    public static TheoryData<string, string, ParityQuery> StacMalformedLimitCases => Rows(ParityKnownMismatches.StacMalformedLimitHasEmptyBody);
-
-    public static TheoryData<string, string, ParityQuery> HttpZCases => Rows(ParityKnownMismatches.HttpReadersDropZ);
-
     [IntegrationTheory]
     [MemberData(nameof(ActiveCases))]
-    [MemberData(nameof(ProjectedWorldBboxCases), Skip = "honua-io/honua-server#10942: a world bbox on a projected-CRS layer matches nothing")]
-    [MemberData(nameof(WfsProjectedCrsCases), Skip = "honua-io/honua-server#10946: WFS GeoJSON in a projected default CRS has no crs member")]
-    [MemberData(nameof(StacMalformedLimitCases), Skip = "honua-io/honua-server#10972: STAC answers a malformed limit with an empty 400")]
-    [MemberData(nameof(HttpZCases), Skip = "honua-io/honua-server#10945: OGC API Features, WFS, OData, STAC and CSV drop Z")]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]
