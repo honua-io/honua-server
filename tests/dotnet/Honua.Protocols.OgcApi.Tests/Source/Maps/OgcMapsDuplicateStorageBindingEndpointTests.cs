@@ -1,10 +1,12 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -155,20 +157,19 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             };
         }
 
-        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
-        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>())
-            .Returns(new MetadataV2GraphSnapshot(graph, "\"discovery-test\"", DateTimeOffset.UtcNow));
+        var requestReads = new RequestGraphReads(graph);
         await using var fixture = new WebAppFixture().ConfigureWebHost(builder =>
             builder.UseSetting("HONUA_DEV_AUTH", "false")).ConfigureServices(services =>
         {
             services.RemoveAll<IMetadataV2GraphProvider>();
-            services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+            services.AddSingleton(requestReads.Provider);
         });
         await fixture.InitializeAsync();
+        requestReads.Attach(fixture.Services);
         using var client = fixture.CreateClient();
-        graphProvider.ClearReceivedCalls();
+        requestReads.Clear();
         using var response = await client.GetAsync("/ogc/maps/collections");
-        await graphProvider.Received(1).GetCurrentAsync(Arg.Any<CancellationToken>());
+        requestReads.Paths.Should().Equal("/ogc/maps/collections");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var collections = json.RootElement.GetProperty("collections").EnumerateArray().ToArray();
@@ -181,10 +182,10 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
                 id.Should().NotBe("shared");
             }
             id.Should().NotBe("foreign-publication");
-            graphProvider.ClearReceivedCalls();
+            requestReads.Clear();
             using var detail = await client.GetAsync($"/ogc/maps/collections/{id}?f=json");
             detail.StatusCode.Should().Be(HttpStatusCode.OK);
-            await graphProvider.Received(1).GetCurrentAsync(Arg.Any<CancellationToken>());
+            requestReads.Paths.Should().Equal($"/ogc/maps/collections/{id}");
             using var detailJson = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
             detailJson.RootElement.GetProperty("id").GetString().Should().Be(id);
             detailJson.RootElement.GetProperty("links").EnumerateArray()
@@ -239,5 +240,35 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             .Build();
 
         return new TestMetadataV2GraphProvider(graph);
+    }
+
+    // Counts the graph reads made while serving a request. Background readers also read the graph:
+    // the feature-stream relay refreshes on every realtime change in the shared database.
+    private sealed class RequestGraphReads
+    {
+        private readonly ConcurrentQueue<string?> _paths = new();
+        private IHttpContextAccessor? _requests;
+
+        public RequestGraphReads(MetadataV2Graph graph)
+        {
+            var snapshot = new MetadataV2GraphSnapshot(graph, "\"discovery-test\"", DateTimeOffset.UtcNow);
+            Provider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                if (_requests?.HttpContext is { } context)
+                {
+                    _paths.Enqueue(context.Request.Path.Value);
+                }
+
+                return snapshot;
+            });
+        }
+
+        public IMetadataV2GraphProvider Provider { get; } = Substitute.For<IMetadataV2GraphProvider>();
+
+        public IReadOnlyCollection<string?> Paths => _paths;
+
+        public void Attach(IServiceProvider services) => _requests = services.GetRequiredService<IHttpContextAccessor>();
+
+        public void Clear() => _paths.Clear();
     }
 }

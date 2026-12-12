@@ -45,7 +45,7 @@ public sealed class OperationsToolsetTests
     private const string TestConnectionId = "11111111-1111-1111-1111-111111111111";
 
     [UnitTest]
-    public async Task Dispatcher_BrokenStudioDependency_OnlyFailsTheSelectedStudioOperation()
+    public async Task Dispatcher_BrokenDependency_OnlyFailsTheSelectedOperation()
     {
         var services = new ServiceCollection();
         var environment = Substitute.For<IHostEnvironment>();
@@ -55,8 +55,6 @@ public sealed class OperationsToolsetTests
         services.AddSingleton(readiness);
         services.AddSingleton<IOperationPolicyDecisionPoint>(new AllowAllPolicyDecisionPoint());
         services.AddOperationsToolset(new ConfigurationBuilder().Build(), environment);
-        // Leave IStudioPackageLifecycleService unresolved to verify that unrelated status
-        // validation does not construct the package executor.
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var invoker = scope.ServiceProvider.GetRequiredService<Honua.Core.Features.Operations.Abstractions.IOperationInvoker>();
@@ -68,13 +66,6 @@ public sealed class OperationsToolsetTests
         status.Status.Should().Be(OperationHandleStatus.Completed);
         status.Result!.Details["status"].Should().Be("ready");
         status.Result.Details["message"].Should().Be("Ready");
-        var failed = await invoker.SubmitAsync(
-            new OperationRequest { OperationId = StudioDraftOperations.Create }, new OperationPolicyContext());
-        failed.Status.Should().Be(OperationHandleStatus.Failed);
-        failed.Reason.Should().Be("Operation validation failed (InvalidOperationException).");
-        failed.Reason.Should().NotContain("IStudioPackageLifecycleService");
-        (await invoker.ValidateAsync(new OperationRequest { OperationId = "admin.server.status" }))
-            .IsValid.Should().BeTrue("one failed actuator must not poison another invocation in the same scope");
     }
 
     [UnitTest]
@@ -93,39 +84,6 @@ public sealed class OperationsToolsetTests
             descriptor.ServiceType == typeof(IOperationExecutor) &&
             descriptor.IsKeyedService &&
             descriptor.KeyedImplementationType == typeof(DeferredServicePublishExecutor));
-        services
-            .Where(descriptor =>
-                descriptor.ServiceType == typeof(IOperationApprovalRequestMapper) &&
-                descriptor.ImplementationInstance is StudioDraftApprovalRequestMapper)
-            .Select(descriptor =>
-                ((StudioDraftApprovalRequestMapper)descriptor.ImplementationInstance!).OperationId)
-            .Should().BeEquivalentTo(
-                StudioDraftOperations.Create,
-                StudioDraftOperations.Update,
-                StudioDraftOperations.RestoreRevision,
-                StudioDraftOperations.Delete,
-                StudioDraftOperations.Validate,
-                StudioDraftOperations.PreviewPlan,
-                StudioDraftOperations.SaveVersion,
-                StudioDraftOperations.CreatePublicationRequest,
-                StudioDraftOperations.ReopenVersion,
-                StudioDraftOperations.Rollback);
-        services.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(IOperationExecutor) &&
-            descriptor.IsKeyedService &&
-            descriptor.KeyedImplementationType == typeof(StudioDraftDeleteExecutor));
-        services.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(IOperationExecutor) &&
-            descriptor.IsKeyedService &&
-            descriptor.KeyedImplementationType == typeof(StudioCreatePublicationRequestExecutor));
-        services.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(IOperationExecutor) &&
-            descriptor.IsKeyedService &&
-            descriptor.KeyedImplementationType == typeof(StudioReopenVersionExecutor));
-        services.Should().Contain(descriptor =>
-            descriptor.ServiceType == typeof(IOperationExecutor) &&
-            descriptor.IsKeyedService &&
-            descriptor.KeyedImplementationType == typeof(StudioRollbackExecutor));
         services.Should().Contain(descriptor =>
             descriptor.ServiceType == typeof(IOperationEnvelopeFactory) &&
             descriptor.Lifetime == ServiceLifetime.Singleton);
@@ -136,18 +94,11 @@ public sealed class OperationsToolsetTests
     }
 
     [UnitTest]
-    public async Task AddOperationsToolset_WithoutPublishGraph_ResolvesStudioRuntimeAndRefusesPublishActionably()
+    public async Task AddOperationsToolset_WithoutPublishGraph_RefusesPublishActionably()
     {
         var services = new ServiceCollection();
         var environment = Substitute.For<IHostEnvironment>();
         environment.EnvironmentName.Returns("Test");
-        services.AddSingleton(Substitute.For<Honua.Core.Features.Studio.Abstractions.IStudioPackageLifecycleService>());
-        // StudioCreatePublicationRequestExecutor rejects an invalid publication intent before the
-        // dispatcher routes the operation to approval, so it takes the Studio validator as a hard
-        // dependency rather than an optional one -- an optional default would silently drop that
-        // guard in any host that forgot to compose the Studio slice. This container stands in for
-        // such a host, so it supplies the validator the way AddStudioPackageLifecycle does.
-        services.AddSingleton(Substitute.For<Honua.Core.Features.Studio.Abstractions.IStudioPackageValidator>());
         services.AddSingleton(Substitute.For<IReadinessCheckService>());
 
         services.AddOperationsToolset(new ConfigurationBuilder().Build(), environment);
@@ -155,7 +106,6 @@ public sealed class OperationsToolsetTests
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var executors = scope.ServiceProvider.GetServices<IOperationExecutor>().ToArray();
-        executors.Should().Contain(executor => executor.OperationId == StudioDraftOperations.Create);
 
         var publish = executors.Should().ContainSingle(executor =>
             executor.OperationId == ServicePublishOperation.OperationId).Subject;
@@ -292,8 +242,8 @@ public sealed class OperationsToolsetTests
             descriptor.ImplementationFactory != null).Should().Be(
                 AdminConnectImportOperationCatalog.Definitions.Count +
                 AdminApiOperationCatalog.Definitions.Count +
-                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 19 + 4,
-                "Lanes A and B are idempotent, Lane D composes on each call, and the four legacy adapters, nineteen typed actuators (including the agent tool-call replay) and four AI admission controls remain unique");
+                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 9 + 4,
+                "Lanes A and B are idempotent, Lane D composes on each call, and the four legacy adapters, nine typed actuators (including the agent tool-call replay) and four AI admission controls remain unique");
     }
 
     [UnitTest]
@@ -318,7 +268,7 @@ public sealed class OperationsToolsetTests
                 descriptor.ServiceType == typeof(IOperationExecutor) &&
                 descriptor.ImplementationFactory != null)
             .Should().Be(
-                AdminOperateOperationCatalog.Definitions.Count + 4 + 19 + 4,
+                AdminOperateOperationCatalog.Definitions.Count + 4 + 9 + 4,
                 "each admin operation, legacy operation class, and typed actuator (including the agent tool-call replay) gets one deferred projection");
 
         // Repeated composition must be idempotent.
@@ -327,7 +277,7 @@ public sealed class OperationsToolsetTests
                 descriptor.ServiceType == typeof(IOperationExecutor) &&
                 descriptor.ImplementationFactory != null)
             .Should().Be(
-                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 19 + 4,
+                (AdminOperateOperationCatalog.Definitions.Count * 2) + 4 + 9 + 4,
                 "re-registration must not duplicate the legacy adapters or the agent tool-call replay even though admin executors are added again");
     }
 

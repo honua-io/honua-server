@@ -12,7 +12,6 @@ using Honua.Core.Features.Attachments.Services;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.AutoDocs;
 using Honua.Core.Features.Caching;
-using Honua.Core.Features.Collaboration.Operations;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -41,7 +40,6 @@ using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Share.Abstractions;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.WorkflowPackages.Abstractions;
 using Honua.Core.Queries.Filters;
@@ -50,7 +48,6 @@ using Honua.Db.Postgres.Features.Alerts;
 using Honua.Db.Postgres.Features.AnalysisContent;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Db.Postgres.Features.AuditLog;
-using Honua.Db.Postgres.Features.Collaboration.Operations;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
 using Honua.Db.Postgres.Features.FeatureStore;
 using Honua.Db.Postgres.Features.FileImport;
@@ -72,7 +69,6 @@ using Honua.Db.Postgres.Features.Observability;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.Db.Postgres.Features.Security;
 using Honua.Db.Postgres.Features.Share;
-using Honua.Db.Postgres.Features.Studio;
 using Honua.Db.Postgres.Features.Styling;
 using Honua.Db.Postgres.Queries.Filters;
 using Microsoft.Extensions.Configuration;
@@ -179,20 +175,6 @@ internal static partial class ServiceCollectionExtensions
         // Lets a per-invocation host (the control-plane event-handler Lambdas) close its pooled
         // connections before the instance is frozen; long-lived hosts never call it.
         services.TryAddSingleton<IDatabaseConnectionReleaser, PostgresDatabaseConnectionReleaser>();
-
-        // Saved-map collaboration operation cursors and checkpoint cursors share the same
-        // restart-durable Postgres implementation. AddSavedMapOperationLog runs later
-        // and retains its in-memory repository only for non-Postgres providers.
-        var retainedSavedMapOperationCount = configuration.GetValue<int?>(
-            "Collaboration:OperationLog:RetainedOperationCount") ?? 512;
-        services.TryAddScoped<PostgresSavedMapOperationLogRepository>(serviceProvider =>
-            new PostgresSavedMapOperationLogRepository(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                serviceProvider.GetRequiredService<ISavedMapOperationConflictPolicy>(),
-                serviceProvider.GetService<TimeProvider>(),
-                retainedSavedMapOperationCount,
-                defaultSchema));
-        services.TryAddSingleton<ISavedMapOperationLogRepository, ScopedPostgresSavedMapOperationLogRepository>();
 
         // Catalog honua-layer DAG sink capability. Registered only here, with the
         // Postgres provider, so the sink.honua-layer executor can load into a named catalog
@@ -431,25 +413,6 @@ internal static partial class ServiceCollectionExtensions
             new Features.Metadata.PostgresMetadataReleasePackageStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
                 serviceProvider.GetRequiredService<IDatabaseSchemaGuard>(),
-                configuration["Database:Schema"]));
-        services.AddScoped<IStudioPackageStore>(serviceProvider =>
-            new PostgresStudioPackageStore(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
-        services.AddScoped<Honua.Core.Features.Styling.Abstractions.ISharedStyleConsumerIndex>(serviceProvider =>
-            new Features.Studio.PostgresSharedStyleConsumerIndex(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
-        services.AddScoped<Honua.Core.Features.Studio.Abstractions.IStudioSourceReferenceIndex>(serviceProvider =>
-            new Features.Studio.PostgresStudioSourceReferenceIndex(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                configuration["Database:Schema"]));
-        // Durable Studio map collaboration store. Overrides the in-memory
-        // default registered by AddStudioMapCollaboration when Postgres is active.
-        services.AddScoped<Honua.Core.Features.Console.Collaboration.Abstractions.IStudioMapCollaborationStore>(serviceProvider =>
-            new Features.Console.Collaboration.PostgresStudioMapCollaborationStore(
-                serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-                serviceProvider.GetService<TimeProvider>(),
                 configuration["Database:Schema"]));
         // The analysis content tables are created in honua whatever Database:Schema names.
         services.AddScoped<IAnalysisContentStore>(serviceProvider =>

@@ -6,7 +6,6 @@ using Honua.Ai.AiBuilder.Planning;
 using Honua.Ai.Grounding;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -14,7 +13,6 @@ using Microsoft.Extensions.Options;
 using Honua.Core.Features.Capabilities;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Reporting.Abstractions;
-using Honua.Core.Features.Studio.Drafts;
 
 namespace Honua.Ai.Protocols.Mcp;
 
@@ -97,11 +95,6 @@ internal static class McpServiceCollectionExtensions
 
         services.AddGroundingServices(configuration);
 
-        if (services.Any(descriptor => descriptor.ServiceType == typeof(Honua.Ai.StudioAiProxy.StudioAiTranscriptSigner)))
-        {
-            services.TryAddSingleton<ProposalEvidenceVerifier>();
-        }
-
         // PlanAnalysisTool resolves its IPlanAnalysisService from the
         // deterministic fixture replay. ADR-0076 retired the live,
         // provider-backed planner with the rest of the server-side inference
@@ -113,8 +106,6 @@ internal static class McpServiceCollectionExtensions
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ValidatePlanTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, DryRunPlanTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ValidatePackageTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PreviewPackageTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ExecutePlanTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, StartProcessTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SearchStacCatalogTool>());
@@ -163,6 +154,7 @@ internal static class McpServiceCollectionExtensions
         // "unavailable" handle when no operations toolset is composed — the same
         // pattern the typed governed proposal tools use for the operation gateway.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PublishServiceTool>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PublishMapTool>());
 
         // honua_publish_result: promotes a completed analysis job's
         // materialized artifact into a Layer. It resolves the job result
@@ -174,100 +166,6 @@ internal static class McpServiceCollectionExtensions
         // than AddMcpDataAccessSurface, so the tool resolves the invoker per-request
         // and returns a structured "unavailable" handle when none is composed.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PublishResultTool>());
-
-        // Authoring tools (re-founded by ADR-0076):
-        // create_map / create_app create Map and App drafts
-        // deterministically from structured input through the shared
-        // MapDraftFactory / AppDraftFactory in Honua.Core. They
-        // make no model call and take no prompt.
-        //
-        // Both factories arrive by CONSTRUCTOR injection rather than a
-        // per-request RequestServices.GetService<T>() lookup, which is the point
-        // ADR-0076 argues at length: with a nullable service locator, removing a
-        // registration still compiles and leaves the tools advertised but
-        // permanently returning capability_unavailable — a half-finished deletion
-        // that looks identical to a finished one from outside. A constructor
-        // dependency turns the same mistake into a startup failure. The factories
-        // are stateless singletons, so a singleton tool can hold them safely
-        // (unlike the scoped Studio lifecycle service below).
-        //
-        // AddStudioDraftFactories is TryAdd-based and idempotent; it is composed
-        // here so the MCP surface is self-sufficient regardless of whether the
-        // host also composes the Studio slice.
-        services.AddStudioDraftFactories();
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, CreateMapTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, CreateAppTool>());
-
-        // Studio draft lifecycle + composition tools (composition state IS a
-        // lifecycle draft; the browser is a projection). Every tool authorizes
-        // against the OperatorResourceType.StudioDraft grant family
-        // ("studio-compose") so it can be scoped independently of the existing
-        // package-review/authoring grants, and delegates all
-        // state changes to IStudioPackageLifecycleService — no lifecycle logic
-        // is reimplemented here. Registered unconditionally:
-        // AddStudioPackageLifecycle registers IStudioPackageLifecycleService /
-        // IStudioPackageValidator as Scoped and, in the real host composition
-        // (FeatureRegistrationExtensions.AddServerFeatures), runs AFTER this
-        // method — the same ordering CreateMapTool/CreateAppTool
-        // already handle for their own later-registered generation services.
-        // A descriptor-list gate here would therefore never see the lifecycle
-        // service and silently drop the tools; instead, each tool resolves it
-        // per-request from httpContext.RequestServices (never via constructor
-        // injection, which would make a singleton tool a captive dependency
-        // on a scoped service) and throws a structured, retryable
-        // GeoprocessingStoreUnavailableException if the host never composed
-        // Studio persistence at all.
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, CreateStudioDraftTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GetStudioDraftTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, UpdateStudioDraftTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ValidateStudioDraftTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PreviewStudioDraftTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SaveStudioVersionTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GetStudioVersionTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListStudioItemsTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ListStudioVersionsTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ReopenStudioVersionTool>());
-
-        // Composition mutation (REQ-002): a small, bounded set of tools for
-        // map/app-family drafts, taxonomy-aligned with the honua-sdk-js
-        // agent-tools vocabulary (src/agent-tools/index.ts: addLayer,
-        // setViewport) plus style/widget verbs that vocabulary does not
-        // (yet) expose client-side. Each tool patches the draft envelope
-        // through StudioCompositionBodyEditor (a pure, side-effect-free
-        // transform) and pushes the result through the same
-        // generation-checked UpdateDraftAsync path as honua_studio_update_draft.
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, AddStudioLayerTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, RemoveStudioLayerTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SetStudioLayerStyleTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SetStudioLayerVisibilityTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SetStudioMapStyleTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, SetStudioViewTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, AddStudioWidgetTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, RemoveStudioWidgetTool>());
-
-        // Declarative interactions (geospatial-mcp ADR-0030, composition profile):
-        // the reference implementation of the standard's bind_interaction /
-        // remove_interaction. They mutate presentation wiring only — no source
-        // records are touched, so neither is a mutation-profile tool (ADR-0028
-        // is unaffected) — and they ride the same editor + generation-checked
-        // UpdateDraftAsync path as every other composition tool above.
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, BindStudioInteractionTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, RemoveStudioInteractionTool>());
-
-        // Composition controls (geospatial-mcp ADR-0031, composition profile): the
-        // reference implementation of the standard's add_control / remove_control.
-        // Controls are a peer collection to layers/widgets — input affordances that
-        // emit `change` and are what a `control:{id}` interaction reference resolves
-        // against — and, like the interaction tools, they mutate presentation wiring
-        // only through the shared editor + generation-checked UpdateDraftAsync path.
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, AddStudioControlTool>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, RemoveStudioControlTool>());
-
-        // Publication intent ONLY (REQ-003/REQ-009): no publish/share/embed
-        // execution tool exists on the agent surface. This is the sole
-        // publish-adjacent tool and it never moves a current/published
-        // pointer — see ProposeStudioPublicationTool's doc comment.
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, ProposeStudioPublicationTool>());
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, PlanAnalysisTool>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpTool, GroundCandidatesTool>());
@@ -548,8 +446,6 @@ internal static class McpServiceCollectionExtensions
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, PublishedServiceResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, DeploymentResource>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, MapResource>());
-        services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, AppResource>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IMcpResource, PromotionSurfaceIndexResource>());
 
         return services;

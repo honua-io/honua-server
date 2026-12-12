@@ -35,7 +35,6 @@ on:
       - 'src/Honua.Db/Postgres/Features/Security/Admission/**'
       - 'src/Honua.Server/Migrations/140_CreateAiExecutionAdmission.sql'
       - 'src/Honua.Server/Migrations/*AiFinancialAccounting.sql'
-      - 'src/Honua.Ai/Features/StudioAiProxy/**'
       - 'src/Honua.Server/Features/Operations/AiAdmissionControl*.cs'
       - 'src/Honua.Server/Features/Operations/OperationsServiceCollectionExtensions.cs'
       - 'src/Honua.Server/Features/Reporting/**'
@@ -44,7 +43,6 @@ on:
       - 'tests/dotnet/Honua.Server.Tests/Features/Reporting/**'
       - 'tests/dotnet/Honua.Server.Tests/Features/Operations/AiAdmissionControl*.cs'
       - 'tests/dotnet/Honua.Server.Tests/Features/Operations/OperationsToolsetTests.cs'
-      - 'tests/dotnet/Honua.Ai.Tests/Source/StudioAiProxy/StudioAiProxyPromptBudgetTests.cs'
   workflow_dispatch:
 
 permissions:
@@ -104,22 +102,6 @@ jobs:
             --logger 'trx;LogFileName=core-reporting.trx' --results-directory ai-admission-results
           python3 scripts/ci/assert-trx-executed.py --label 'AI Core reporting' \
             --trx ai-admission-results/core-reporting.trx --min-passed 1 --max-skipped 0
-      - name: Accepted Studio prompt-budget compatibility
-        run: |
-          dotnet test tests/dotnet/Honua.Ai.Tests/Honua.Ai.Tests.csproj \
-            --configuration Release -m:1 /p:TreatWarningsAsErrors=true \
-            --filter 'FullyQualifiedName~StudioAiProxyPromptBudgetTests' \
-            --logger 'trx;LogFileName=prompt-budget.trx' --results-directory ai-admission-results
-          python3 scripts/ci/assert-trx-executed.py --label 'AI prompt budget' \
-            --trx ai-admission-results/prompt-budget.trx --min-passed 2 --max-skipped 0
-      - name: Studio certification endpoint compatibility
-        run: |
-          dotnet test tests/dotnet/Honua.Ai.ComponentTests/Honua.Ai.ComponentTests.csproj \
-            --configuration Release -m:1 /p:TreatWarningsAsErrors=true \
-            --filter 'FullyQualifiedName~StudioAiCertificationEndpointTests' \
-            --logger 'trx;LogFileName=ai-components.trx' --results-directory ai-admission-results
-          python3 scripts/ci/assert-trx-executed.py --label 'AI certification endpoints' \
-            --trx ai-admission-results/ai-components.trx --min-passed 3 --max-skipped 0
       - name: Combined PostgreSQL admission scopes and lifecycle
         run: |
           dotnet test tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj \
@@ -140,8 +122,6 @@ jobs:
                          'AnalysisReportEndpointsTests', 'AnalysisReportEndpointsHappyPathTests',
                          'AnalysisReportEvalPipelineTests', 'RenderGoldenTests'],
               'core-reporting': ['AnalysisReportBuilderTests', 'ReportingConfigurationValidatorTests'],
-              'prompt-budget': ['StudioAiProxyPromptBudgetTests'],
-              'ai-components': ['StudioAiCertificationEndpointTests'],
               'postgres': ['PostgresAiExecutionAdmissionStoreTests'],
           }
           ns = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}

@@ -716,7 +716,7 @@ public static partial class OidcAuthenticationExtensions
                     // client-credentials tokens can carry either one.
                     if (context.Principal is { } validatedPrincipal)
                     {
-                        StudioAiInteractivePrincipal.ReplaceWithServerDerivedProvenance(
+                        InteractiveSessionPrincipal.ReplaceWithServerDerivedProvenance(
                             validatedPrincipal,
                             oidcOptions.ClaimsMapping.UserIdClaimType);
                     }

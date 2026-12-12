@@ -70,7 +70,7 @@ internal static class MobileAuthEndpoints
     {
         if (string.Equals(actor.AuthenticationScheme, OidcAuthenticationExtensions.JwtBearerScheme, StringComparison.OrdinalIgnoreCase))
         {
-            return actor.SubjectIssuer is not null && StudioAiInteractivePrincipal.IsInteractive(context.User);
+            return actor.SubjectIssuer is not null && InteractiveSessionPrincipal.IsInteractive(context.User);
         }
 
         return string.Equals(actor.AuthenticationScheme, PortalTokenIssuer.AuthSchemeName, StringComparison.OrdinalIgnoreCase)

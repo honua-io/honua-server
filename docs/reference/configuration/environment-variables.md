@@ -454,12 +454,9 @@ units. Explicitly configured values now mean bytes; review any existing value
 that was chosen as a pixel dimension. Dense layers may require a higher zoom level when their complete tile cannot fit.
 The database may encode more than one candidate before returning a fitting tile or refusal.
 
-## Studio AI proxy request budget
+## Studio AI proxy request budget (superseded)
 
-For the built-in browser assistant, see [Studio assistant on Bedrock](../../guides/deploy/studio-assistant-bedrock.md).
-That guide covers `Studio__EndUserAuthorization__Enabled`, provider and disclosure settings,
-stable invocation admission configuration and explicit ledger activation. Provider configuration
-alone does not initialize or resume the ledger.
+The built-in Studio AI proxy was superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md); Honua Server no longer hosts an in-server LLM chat proxy.
 
 `StudioAiProxy__MaxPromptCharacters` defaults to `128000` and accepts values
 from `1` to `500000`. It caps the UTF-16 characters in one

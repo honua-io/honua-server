@@ -605,27 +605,6 @@ internal sealed class McpDeploymentView
     [JsonPropertyName("sourceResourceUri")]
     public string? SourceResourceUri { get; set; }
 
-    [JsonPropertyName("studioItemId")]
-    public Guid? StudioItemId { get; set; }
-
-    [JsonPropertyName("studioVersionId")]
-    public Guid? StudioVersionId { get; set; }
-
-    [JsonPropertyName("studioContentHash")]
-    public string? StudioContentHash { get; set; }
-
-    [JsonPropertyName("studioOwnerId")]
-    public string? StudioOwnerId { get; set; }
-
-    [JsonPropertyName("studioPublicationRequestId")]
-    public Guid? StudioPublicationRequestId { get; set; }
-
-    [JsonPropertyName("studioRollbackRequestId")]
-    public Guid? StudioRollbackRequestId { get; set; }
-
-    [JsonPropertyName("studioFamily")]
-    public string? StudioFamily { get; set; }
-
     [JsonPropertyName("targetId")]
     public string TargetId { get; set; } = string.Empty;
 
@@ -712,68 +691,4 @@ internal sealed class McpDeploymentListView
 
     [JsonPropertyName("items")]
     public IReadOnlyList<McpDeploymentSummary> Items { get; set; } = [];
-}
-
-internal sealed class McpMapAppView
-{
-    [JsonPropertyName("kind")]
-    public string Kind { get; set; } = string.Empty;
-
-    [JsonPropertyName("mapId")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? MapId { get; set; }
-
-    [JsonPropertyName("appId")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? AppId { get; set; }
-
-    [JsonPropertyName("resourceUri")]
-    public string ResourceUri { get; set; } = string.Empty;
-
-    [JsonPropertyName("status")]
-    public string Status { get; set; } = string.Empty;
-
-    [JsonPropertyName("deploymentCount")]
-    public int DeploymentCount { get; set; }
-
-    [JsonPropertyName("deploymentResourceUris")]
-    public IReadOnlyList<string> DeploymentResourceUris { get; set; } = [];
-
-    [JsonPropertyName("provenance")]
-    public McpHostedProvenance Provenance { get; set; } = new();
-}
-
-internal sealed class McpMapAppSummary
-{
-    [JsonPropertyName("mapId")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? MapId { get; set; }
-
-    [JsonPropertyName("appId")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public string? AppId { get; set; }
-
-    [JsonPropertyName("resourceUri")]
-    public string ResourceUri { get; set; } = string.Empty;
-
-    [JsonPropertyName("deploymentCount")]
-    public int DeploymentCount { get; set; }
-}
-
-internal sealed class McpMapAppListView
-{
-    [JsonPropertyName("resourceUri")]
-    public string ResourceUri { get; set; } = string.Empty;
-
-    [JsonPropertyName("kind")]
-    public string Kind { get; set; } = string.Empty;
-
-    [JsonPropertyName("count")]
-    public int Count { get; set; }
-
-    [JsonPropertyName("truncated")]
-    public bool Truncated { get; set; }
-
-    [JsonPropertyName("items")]
-    public IReadOnlyList<McpMapAppSummary> Items { get; set; } = [];
 }

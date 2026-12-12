@@ -19,20 +19,9 @@ public static partial class EndpointRegistry
         new("GET", "/terrain/{datasetId}/layer.json"),
         new("GET", "/terrain/{datasetId}/{z}/{x}/{y}.terrain"),
 
-        // Saved-map collaboration session seam.
-        new("POST", "/api/v1/maps/{mapId}/collaboration/sessions/join"),
-        // Explicit session end for REST-joined sessions.
-        new("POST", "/api/v1/maps/{mapId}/collaboration/sessions/leave"),
-        // Realtime v1-envelope WebSocket transport: presence, deltas, snapshot recovery.
-        new("GET", "/api/v1/maps/{mapId}/collaboration/sessions/stream"),
         new("POST", "/api/v1/maps/{mapId}/collaboration/feature-locks/claim"),
         new("POST", "/api/v1/maps/{mapId}/collaboration/feature-locks/renew"),
         new("POST", "/api/v1/maps/{mapId}/collaboration/feature-locks/release"),
-        // Durable collaborative edit op-log: append (cursor + idempotency) and replay.
-        new("POST", "/api/v1/maps/{mapId}/collaboration/operations"),
-        new("GET", "/api/v1/maps/{mapId}/collaboration/operations"),
-        // Live-session checkpoint into the Studio package lifecycle.
-        new("POST", "/api/v1/maps/{mapId}/collaboration/checkpoints"),
 
         // Public SDK-compatible scene discovery.
         new("GET", "/api/scenes"),

@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Styling.Domain;
@@ -104,155 +103,6 @@ public sealed class PackageDomainTests
 
         pkg.TemplateId.Should().Be("tmpl-1");
         pkg.MapId.Should().Be("map-pkg-1");
-    }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    public void MapPackage_JsonRoundTrip_PreservesAllFields()
-    {
-        var original = new Map
-        {
-            MapId = "map-rt-1",
-            Format = "honua_map.v1",
-            Status = PackageStatus.Ready,
-            TemplateId = "tmpl-1",
-            SourceBindings =
-            [
-                new SourceBinding
-                {
-                    SourceId = "src-1",
-                    Protocol = SourceProtocol.VectorTile,
-                    Locator = new SourceLocator
-                    {
-                        Url = "https://tiles.example.com",
-                        ServiceId = "svc-1",
-                        LayerId = "layer-0"
-                    },
-                    Filter = "population > 1000",
-                    Metadata = new Dictionary<string, string> { ["origin"] = "census" }
-                }
-            ],
-            StyleRefs =
-            [
-                new StyleRef { StyleId = "style-a", Label = "Style A" },
-                new StyleRef { StyleId = "style-b", PresetId = "preset-1" }
-            ],
-            ThemeId = "theme-dark",
-            InitialView = new MapInitialView
-            {
-                Bbox = [-122.5, 37.5, -122.0, 38.0],
-                Crs = "EPSG:4326"
-            },
-            Legend =
-            [
-                new LegendEntry
-                {
-                    Label = "Low",
-                    Color = "#2D69A5",
-                    MinValue = 0,
-                    MaxValue = 100
-                }
-            ],
-            PopupBindings =
-            [
-                new PopupBinding { SourceId = "src-1", FieldName = "name", Template = "<b>{name}</b>" }
-            ],
-            LabelBindings =
-            [
-                new LabelBinding { SourceId = "src-1", FieldName = "city", Placement = "top" }
-            ],
-            PreviewArtifactId = "artifact-preview-1",
-            BoundArtifacts = ["artifact-1", "artifact-2"],
-            CreatedAt = new DateTimeOffset(2026, 4, 14, 12, 0, 0, TimeSpan.Zero),
-            UpdatedAt = new DateTimeOffset(2026, 4, 14, 13, 0, 0, TimeSpan.Zero)
-        };
-
-        var json = JsonSerializer.Serialize(original, PackagingJsonContext.Default.Map);
-        var deserialized = JsonSerializer.Deserialize(json, PackagingJsonContext.Default.Map);
-
-        deserialized.Should().NotBeNull();
-        deserialized!.MapId.Should().Be(original.MapId);
-        deserialized.Format.Should().Be(original.Format);
-        deserialized.Status.Should().Be(PackageStatus.Ready);
-        deserialized.TemplateId.Should().Be("tmpl-1");
-        deserialized.SourceBindings.Should().HaveCount(1);
-        deserialized.SourceBindings[0].SourceId.Should().Be("src-1");
-        deserialized.SourceBindings[0].Protocol.Should().Be(SourceProtocol.VectorTile);
-        deserialized.SourceBindings[0].Locator.Url.Should().Be("https://tiles.example.com");
-        deserialized.SourceBindings[0].Locator.ServiceId.Should().Be("svc-1");
-        deserialized.SourceBindings[0].Locator.LayerId.Should().Be("layer-0");
-        deserialized.SourceBindings[0].Filter.Should().Be("population > 1000");
-        deserialized.StyleRefs.Should().HaveCount(2);
-        deserialized.StyleRefs[0].StyleId.Should().Be("style-a");
-        deserialized.StyleRefs[0].Label.Should().Be("Style A");
-        deserialized.StyleRefs[1].StyleId.Should().Be("style-b");
-        deserialized.StyleRefs[1].PresetId.Should().Be("preset-1");
-        deserialized.ThemeId.Should().Be("theme-dark");
-        deserialized.InitialView.Should().NotBeNull();
-        deserialized.InitialView!.Bbox.Should().BeEquivalentTo(new[] { -122.5, 37.5, -122.0, 38.0 });
-        deserialized.InitialView.Crs.Should().Be("EPSG:4326");
-        deserialized.Legend.Should().HaveCount(1);
-        deserialized.Legend[0].Label.Should().Be("Low");
-        deserialized.Legend[0].Color.Should().Be("#2D69A5");
-        deserialized.PopupBindings.Should().HaveCount(1);
-        deserialized.LabelBindings.Should().HaveCount(1);
-        deserialized.PreviewArtifactId.Should().Be("artifact-preview-1");
-        deserialized.BoundArtifacts.Should().HaveCount(2);
-        deserialized.CreatedAt.Should().Be(original.CreatedAt);
-        deserialized.UpdatedAt.Should().Be(original.UpdatedAt);
-    }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    public void AppPackage_JsonRoundTrip_PreservesAllFields()
-    {
-        var original = new App
-        {
-            AppId = "app-rt-1",
-            TargetSdk = "honua-sdk-js",
-            Format = "honua_app.v1",
-            Status = PackageStatus.Composing,
-            TemplateId = "tmpl-2",
-            EntryPoint = "src/main.ts",
-            GeneratedFiles = ["src/main.ts", "src/config.json"],
-            BundleArtifactId = "artifact-bundle-1",
-            ManifestArtifactId = "artifact-manifest-1",
-            AssetManifest =
-            [
-                new AssetManifestEntry { Path = "index.html", ContentType = "text/html" },
-                new AssetManifestEntry { Path = "app.js", ContentType = "application/javascript" }
-            ],
-            MapId = "map-pkg-1",
-            DeliveryHints = new DeliveryHints
-            {
-                HostingMode = "static_site",
-                DefaultRoutePrefix = "/apps/mini-1"
-            },
-            BoundArtifacts = ["artifact-bundle-1"],
-            CreatedAt = new DateTimeOffset(2026, 4, 14, 12, 0, 0, TimeSpan.Zero),
-            UpdatedAt = new DateTimeOffset(2026, 4, 14, 14, 0, 0, TimeSpan.Zero)
-        };
-
-        var json = JsonSerializer.Serialize(original, PackagingJsonContext.Default.App);
-        var deserialized = JsonSerializer.Deserialize(json, PackagingJsonContext.Default.App);
-
-        deserialized.Should().NotBeNull();
-        deserialized!.AppId.Should().Be(original.AppId);
-        deserialized.TargetSdk.Should().Be("honua-sdk-js");
-        deserialized.Format.Should().Be("honua_app.v1");
-        deserialized.Status.Should().Be(PackageStatus.Composing);
-        deserialized.EntryPoint.Should().Be("src/main.ts");
-        deserialized.GeneratedFiles.Should().HaveCount(2);
-        deserialized.BundleArtifactId.Should().Be("artifact-bundle-1");
-        deserialized.ManifestArtifactId.Should().Be("artifact-manifest-1");
-        deserialized.AssetManifest.Should().HaveCount(2);
-        deserialized.AssetManifest[0].Path.Should().Be("index.html");
-        deserialized.AssetManifest[0].ContentType.Should().Be("text/html");
-        deserialized.MapId.Should().Be("map-pkg-1");
-        deserialized.DeliveryHints.Should().NotBeNull();
-        deserialized.DeliveryHints!.HostingMode.Should().Be("static_site");
-        deserialized.DeliveryHints.DefaultRoutePrefix.Should().Be("/apps/mini-1");
-        deserialized.BoundArtifacts.Should().ContainSingle();
     }
 
     [UnitTest]
@@ -391,30 +241,5 @@ public sealed class PackageDomainTests
         result.Status.Should().Be(GeoprocessingWorkflowStatus.Failed);
         result.MapId.Should().BeNull();
         result.AppId.Should().BeNull();
-    }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    public void PackageStatus_JsonRoundTrip_SerializesAsString()
-    {
-        var pkg = Map.CreateDraft("status-test", "honua_map.v1", Array.Empty<SourceBinding>(), Array.Empty<StyleRef>());
-        var json = JsonSerializer.Serialize(pkg, PackagingJsonContext.Default.Map);
-
-        json.Should().Contain("\"status\":\"Draft\"");
-    }
-
-    [UnitTest]
-    [Operation(Operations.Query)]
-    public void SourceProtocol_JsonRoundTrip_SerializesAsString()
-    {
-        var binding = new SourceBinding
-        {
-            SourceId = "proto-test",
-            Protocol = SourceProtocol.OgcFeatures,
-            Locator = new SourceLocator { Url = "https://example.com" }
-        };
-
-        var json = JsonSerializer.Serialize(binding, PackagingJsonContext.Default.SourceBinding);
-        json.Should().Contain("\"protocol\":\"ogc_features\"");
     }
 }

@@ -2127,12 +2127,6 @@
       "path": "/connections/{id}/layers"
     },
     {
-      "operationId": "publishMap",
-      "catalogOperationId": null,
-      "method": "POST",
-      "path": "/maps"
-    },
-    {
       "operationId": "queryMetadataEnvironmentBindings",
       "catalogOperationId": null,
       "method": "POST",

@@ -359,8 +359,8 @@ public sealed class OidcJwtBearerValidationTests : IAsyncLifetime
     }
 
     private OperationProposal PrepareProposal(
-        string? operationId = "studio.content.create-publication-request",
-        OperationClass kind = OperationClass.StudioDraftMutation,
+        string? operationId = "admin.layer.publish",
+        OperationClass kind = OperationClass.ServicePublish,
         string? actionDiscriminator = null)
     {
         var proposal = new OperationProposal

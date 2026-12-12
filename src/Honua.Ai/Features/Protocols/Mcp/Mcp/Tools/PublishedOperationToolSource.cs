@@ -13,13 +13,11 @@ namespace Honua.Ai.Protocols.Mcp.Tools;
 
 internal sealed class PublishedOperationToolSource : IMcpToolSource
 {
-    // studio.content.create-publication-request is excluded because honua_studio_propose_publication enforces Studio owner authorization the generic projection does not.
     private static readonly HashSet<string> ExcludedOperationIds =
         new(StringComparer.Ordinal)
         {
             PublishServiceTool.PublishOperationId,
             "style.apply-preset",
-            "studio.content.create-publication-request",
         };
 
     private static readonly IReadOnlyList<IMcpTool> Empty = [];

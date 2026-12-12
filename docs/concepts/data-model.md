@@ -50,7 +50,7 @@ A [Style](domain/style.md) describes drawing and label rules. Shared Layer style
 
 A [Map](domain/map.md) combines ordered drawing layers, data references, styles, labels, and view state. An [App](domain/app.md) adds controls, widgets, and interactions. A drawing layer is Map-local rendering configuration; several drawing layers can reference one served Layer.
 
-Studio content starts as a mutable [Draft](domain/content-version.md). Saving creates an immutable Version. **Released** means a saved Version is active at its governed route; **Go live** means activate that Version. Previewing or saving does not activate a route or grant access to dependent data. The [current activation and Approval contract](domain/publication.md) and [Studio release boundary](../studio/README.md#release-boundary) determine what the deployed system permits and what has been qualified.
+Studio content starts as a mutable [Draft](domain/content-version.md). Saving creates an immutable Version. **Released** means a saved Version is active at its governed route; **Go live** means activate that Version. Previewing or saving does not activate a route or grant access to dependent data. The [current activation and Approval contract](domain/publication.md) and [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md) determine what the deployed system permits and what has been qualified.
 
 ## Catalog, authority, and background work
 

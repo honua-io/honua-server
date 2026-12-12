@@ -5,7 +5,6 @@ using Honua.ControlPlane;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Operations.Services;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Hosting;
 using Honua.Infrastructure.Security.Admission;
@@ -67,23 +66,6 @@ internal static class OperationsServiceCollectionExtensions
                 new WorkflowRollbackApprovalRequestMapper(WorkflowRollbackOperations.Deploy));
             services.AddSingleton<IOperationApprovalRequestMapper>(
                 new WorkflowRollbackApprovalRequestMapper(WorkflowRollbackOperations.CoordinatedRelease));
-        }
-        foreach (var operationId in new[]
-                 {
-                     StudioDraftOperations.Create,
-                     StudioDraftOperations.Update,
-                     StudioDraftOperations.RestoreRevision,
-                     StudioDraftOperations.Delete,
-                     StudioDraftOperations.Validate,
-                     StudioDraftOperations.PreviewPlan,
-                     StudioDraftOperations.SaveVersion,
-                     StudioDraftOperations.CreatePublicationRequest,
-                     StudioDraftOperations.ReopenVersion,
-                     StudioDraftOperations.Rollback,
-                 })
-        {
-            services.AddSingleton<IOperationApprovalRequestMapper>(
-                new StudioDraftApprovalRequestMapper(operationId));
         }
         if (environment.IsDevelopment() || environment.IsEnvironment("Test"))
         {
@@ -148,19 +130,8 @@ internal static class OperationsServiceCollectionExtensions
         services.TryAddScoped<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalSettlement, ServicePublishProposalSettlement>();
         services.AddServerInstanceIdentity();
         services.TryAddDeferredOperationExecutor<AdminServerStatusExecutor>(AdminServerStatusExecutor.OperationName);
-        services.TryAddDeferredOperationExecutor<StudioDraftCreateExecutor>(StudioDraftOperations.Create);
-        services.TryAddDeferredOperationExecutor<StudioDraftUpdateExecutor>(StudioDraftOperations.Update);
-        services.TryAddDeferredOperationExecutor<StudioDraftRestoreRevisionExecutor>(StudioDraftOperations.RestoreRevision);
-        services.TryAddDeferredOperationExecutor<StudioDraftDeleteExecutor>(StudioDraftOperations.Delete);
-        services.TryAddDeferredOperationExecutor<StudioDraftValidateExecutor>(StudioDraftOperations.Validate);
-        services.TryAddDeferredOperationExecutor<StudioDraftPreviewPlanExecutor>(StudioDraftOperations.PreviewPlan);
-        services.TryAddDeferredOperationExecutor<StudioSaveVersionExecutor>(StudioDraftOperations.SaveVersion);
-        services.TryAddDeferredOperationExecutor<StudioCreatePublicationRequestExecutor>(StudioDraftOperations.CreatePublicationRequest);
-        services.TryAddDeferredOperationExecutor<StudioReopenVersionExecutor>(StudioDraftOperations.ReopenVersion);
-        services.TryAddDeferredOperationExecutor<StudioRollbackExecutor>(StudioDraftOperations.Rollback);
         services.TryAddDeferredOperationExecutor<DeployRollbackOperationExecutor>(WorkflowRollbackOperations.Deploy);
         services.TryAddDeferredOperationExecutor<CoordinatedReleaseRollbackOperationExecutor>(WorkflowRollbackOperations.CoordinatedRelease);
-        services.TryAddScoped<IStudioDraftMutationRuntime, StudioDraftMutationRuntime>();
 
         // True on every production topology: hosts with a database register the durable store and
         // hosts without one register UnavailableOperationProposalStore, so the governed admin

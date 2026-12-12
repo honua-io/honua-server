@@ -109,7 +109,7 @@ internal sealed partial class OgcStyleProjection
         var associationsComplete = listed.Count <= MaxImpactAssociations;
         var associations = associationsComplete ? listed : listed.Take(MaxImpactAssociations).ToArray();
         var consumerScan = request.ConsumerIndex is null
-            ? new SharedStyleConsumerScan { Consumers = [], Complete = false }
+            ? new SharedStyleConsumerScan { Consumers = [], Complete = true }
             : await request.ConsumerIndex.ListConsumersAsync(
                 new SharedStyleConsumerQuery { StyleId = styleId, Limit = MaxImpactConsumers, Tenant = request.ConsumerTenant },
                 cancellationToken).ConfigureAwait(false);

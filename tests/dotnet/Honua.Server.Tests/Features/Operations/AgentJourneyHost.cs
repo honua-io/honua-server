@@ -42,6 +42,10 @@ internal sealed record PublishedLayer(string ServiceName, int LayerIndex);
 
 internal sealed class AgentJourneyHost : IAsyncDisposable
 {
+    // Ceilings live in the shared system schema under this host's process-local keys; a later
+    // host in the same database cannot decrypt them and fails every agent authority read.
+    private readonly List<(string? TenantId, string PrincipalId)> _limitedProposers = [];
+
     private AgentJourneyHost(WebAppFixture fixture, Guid catalogConnection)
     {
         Fixture = fixture;
@@ -139,9 +143,10 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
     public async Task LimitProposerAsync(string proposalId, IReadOnlyList<string> allowedOperationIds)
     {
         var proposal = await Fixture.Services.GetRequiredService<IOperationProposalStore>().GetAsync(proposalId);
+        _limitedProposers.Add((proposal!.TenantId, proposal.RequestedBy!));
         await Fixture.Services.GetRequiredService<IAgentAuthorityStore>().SetAsync(new AgentAuthorityCeiling
         {
-            TenantId = proposal!.TenantId,
+            TenantId = proposal.TenantId,
             PrincipalId = proposal.RequestedBy!,
             AllowedOperationIds = allowedOperationIds,
             MaximumBlastRadius = Enum.GetValues<OperationBlastRadiusClass>().Max(),
@@ -192,6 +197,12 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        var authority = Fixture.Services.GetRequiredService<IAgentAuthorityStore>();
+        foreach (var (tenantId, principalId) in _limitedProposers)
+        {
+            await authority.DeleteAsync(tenantId, principalId);
+        }
+
         await CatalogPublishConnection.DeleteAsync(Fixture, CatalogConnection);
         await Fixture.DisposeAsync();
     }

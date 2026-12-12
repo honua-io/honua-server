@@ -60,7 +60,6 @@ public static partial class EndpointRegistry
         new("GET", "/api/v1/console/catalog-endpoints/{environmentId}/{endpointKey}/items/{itemId}"),
         new("POST", "/api/v1/admin/packages/validate"),
         new("POST", "/api/v1/admin/packages/preview"),
-        new("POST", "/api/v1/admin/maps"),
         new("GET", "/api/v1/console/workflow-node-registry"),
         new("GET", "/api/v1/console/workflow-node-registry/{nodeTypeId}"),
 
@@ -85,5 +84,13 @@ public static partial class EndpointRegistry
         new("DELETE", "/api/v1/console/workflow-publications/{publicationId}"),
         new("POST", "/api/v1/console/workflow-publications/{publicationId}/status"),
         new("POST", "/api/v1/console/workflow-publications/{publicationId}/runs"),
+        // v1 content publication registry
+        new("POST", "/api/v1/console/publications"),
+        new("GET", "/api/v1/console/publications"),
+        new("GET", "/api/v1/console/publications/{publicationId}"),
+        new("GET", "/api/v1/console/publications/{publicationId}/versions/{versionSelector}"),
+        new("POST", "/api/v1/console/publications/{publicationId}/republish"),
+        new("POST", "/api/v1/console/publications/{publicationId}/rollback"),
+        new("PATCH", "/api/v1/console/publications/{publicationId}/policy"),
     ];
 }

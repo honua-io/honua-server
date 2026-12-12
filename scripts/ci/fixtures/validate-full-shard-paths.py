@@ -100,7 +100,7 @@ def check_other_changes_stay_capped() -> None:
         result = pr_gate_selection([changed])
         if result["reason"] == selector.FULL_SHARDS_REASON or result.get("full_shard_triggers"):
             raise FixtureError(f"{changed} escalated to every shard")
-        if len(result["shards"]) > selector.selection_limit(result["selected"], PR_GATE_CAP):
+        if len(result["shards"]) > selector.selection_limit(result["selected"], PR_GATE_CAP) + len(result["run_all_pins"]):
             raise FixtureError(f"{changed} selected {len(result['shards'])} shards past the cap")
 
 

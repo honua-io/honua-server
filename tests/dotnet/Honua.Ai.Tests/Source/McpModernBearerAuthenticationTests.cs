@@ -57,7 +57,7 @@ public sealed class McpModernBearerAuthenticationTests(McpModernBearerAuthentica
     [InlineData("legacy", "modern")]
     [InlineData("modern", "legacy")]
     [Endpoint("POST /mcp")]
-    [Endpoint("GET /api/v1/studio/package-families")]
+    [Endpoint("GET /api/v1/console/session")]
     [InterfaceOperation(TestProtocols.Mcp, "server/discover")]
     public async Task ReplayProtectionEnabled_BearerReuse_IsAllowedOnlyWithinTheSameModernSurface(string firstSurface, string secondSurface)
     {
@@ -147,7 +147,7 @@ public sealed class McpModernBearerAuthenticationTests(McpModernBearerAuthentica
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/studio/package-families")]
+    [Endpoint("GET /api/v1/console/session")]
     [Endpoint("POST /mcp")]
     public async Task Get_OrdinaryHttpWithModernHeaders_RefusesModernToken()
     {
@@ -228,7 +228,7 @@ public sealed class McpModernBearerAuthenticationTests(McpModernBearerAuthentica
     [InlineData("legacy")]
     [InlineData("http")]
     [Endpoint("POST /mcp")]
-    [Endpoint("GET /api/v1/studio/package-families")]
+    [Endpoint("GET /api/v1/console/session")]
     public async Task Request_TokenValidityExceedsRetentionMaximum_IsRefusedOnEverySurface(string surface)
     {
         var token = CreateToken("over-limit-owner", lifetime: TimeSpan.FromHours(25), additionalClaims: Authority);

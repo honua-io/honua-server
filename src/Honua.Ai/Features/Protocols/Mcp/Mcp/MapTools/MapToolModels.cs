@@ -57,9 +57,6 @@ internal class McpLayerSummary
     [JsonPropertyName("serviceLayerIndex")]
     public int ServiceLayerIndex { get; set; }
 
-    [JsonPropertyName("studioSourceId")]
-    public string StudioSourceId => StudioCatalogSourceIdentity.Create(ServiceId, ServiceLayerIndex);
-
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
 

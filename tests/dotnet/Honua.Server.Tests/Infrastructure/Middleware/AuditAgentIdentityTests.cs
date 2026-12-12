@@ -3,7 +3,6 @@
 
 using System.Security.Claims;
 using Honua.Core.Features.AuditLog.Abstractions;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Security;
@@ -83,11 +82,8 @@ public sealed class AuditAgentIdentityTests
         Assert.Null(AuditContextResolver.ResolveAgent(context));
     }
 
-    [UnitTheory]
-    [InlineData("generic")]
-    [InlineData("studio-policy")]
-    [InlineData("studio-domain")]
-    public async Task Denial_UnstampedAgentApiKey_RecordsCanonicalAgent(string path)
+    [UnitTest]
+    public async Task Denial_UnstampedAgentApiKey_RecordsCanonicalAgent()
     {
         const string keyId = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
         var events = new List<AuditEvent>();
@@ -103,20 +99,9 @@ public sealed class AuditAgentIdentityTests
                 [new Claim("api_key_id", keyId), new Claim(ClaimTypes.Role, "agent")], "ApiKey")),
         };
 
-        if (path == "studio-domain")
-        {
-            await StudioAuthorizationAudit.RecordDecisionAsync(context, audit, TimeProvider.System,
-                StudioAuthorizationOperation.CreateDraft, "studio-content-item", null,
-                StudioAuthorizationDecision.Deny("studio_authorization/test", "denied"));
-        }
-        else
-        {
-            var policy = path == "studio-policy"
-                ? new AuthorizationPolicyBuilder().AddRequirements(new StudioLifecycleRequirement()).Build()
-                : new AuthorizationPolicyBuilder().RequireAssertion(static _ => true).Build();
-            await new HonuaAuthorizationMiddlewareResultHandler().HandleAsync(
-                _ => Task.CompletedTask, context, policy, PolicyAuthorizationResult.Forbid());
-        }
+        var policy = new AuthorizationPolicyBuilder().RequireAssertion(static _ => true).Build();
+        await new HonuaAuthorizationMiddlewareResultHandler().HandleAsync(
+            _ => Task.CompletedTask, context, policy, PolicyAuthorizationResult.Forbid());
 
         var auditEvent = Assert.Single(events);
         Assert.Equal($"apikey:api-key:{keyId}", auditEvent.ActorAgent);

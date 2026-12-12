@@ -3,7 +3,6 @@
 
 using System.Text.Json.Serialization;
 using Honua.Core.Features.Exports;
-using Honua.Core.Features.Studio.Abstractions;
 
 namespace Honua.Core.Features.Admin.Domain;
 
@@ -38,10 +37,6 @@ public sealed record LayerDeletionRequest
     // Deleting through the built-in imported-data connection also reaches layers whose storage binding
     // names no connection.
     public Guid? ManagedConnectionId { get; init; }
-
-    // Maps and apps that still name a deleted publication refuse the delete. Null only where
-    // no Studio content can exist.
-    public IStudioSourceReferenceIndex? StudioReferences { get; init; }
 }
 
 public sealed record LayerDeletionResult
@@ -99,10 +94,6 @@ public sealed class LayerInUseException : Exception
     {
         ArgumentNullException.ThrowIfNull(references);
         var named = string.Join(", ", references.Select(reference => $"{reference.Kind} '{reference.Name}'"));
-        var hasStudioReference = references.Any(reference =>
-            !string.Equals(reference.Kind, "relationship", StringComparison.OrdinalIgnoreCase));
-        return hasStudioReference
-            ? $"Still used by {named}. Open the referencing item in Studio to remove the layer (and save or republish), or delete the item, then retry."
-            : $"Still used by {named}. Remove these references first.";
+        return $"Still used by {named}. Remove these references first.";
     }
 }

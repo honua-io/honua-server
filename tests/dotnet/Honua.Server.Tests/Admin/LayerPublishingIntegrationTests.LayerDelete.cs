@@ -8,8 +8,6 @@ using FluentAssertions;
 using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Security.Abstractions;
-using Honua.Core.Features.Studio.Abstractions;
-using Honua.Core.Features.Studio.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Admin.Models;
@@ -122,67 +120,6 @@ public sealed partial class LayerPublishingIntegrationTests
         deleted.DeletedStorageLayerIds.Should().Equal(layer.StorageLayerId);
         await AssertNoStorageBindingsForConnectionAsync(_connectionId);
         (await PublishLayerAsync(BuildDeleteGuardPublishRequest("Republished"))).ServiceName.Should().Be(_serviceName);
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Create, Operations.Delete)]
-    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
-    public async Task DeleteLayer_ReferencedByAMap_IsRefusedWith409NamingTheMap_AndKept()
-    {
-        var layer = await PublishLayerAsync(BuildDeleteGuardPublishRequest("Mapped layer"));
-        _layerId = layer.StorageLayerId;
-        var packageKey = $"map-{Guid.NewGuid():N}";
-        var itemId = await CreateMapDraftUsingAsync(layer.StorageLayerId, packageKey);
-
-        using var response = await _client.DeleteAsync(
-            $"/api/v1/admin/connections/{_connectionId}/layers/{layer.StorageLayerId}");
-        var payload = await response.Content.ReadAsStringAsync();
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict, payload);
-        var conflict = JsonSerializer.Deserialize<ApiResponse<LayerDeletionConflict>>(payload, _jsonOptions)!;
-        conflict.Message.Should().Contain(packageKey);
-        conflict.Message.Should().Contain("Studio");
-        conflict.Data!.References.Should().ContainSingle().Which.Should().BeEquivalentTo(
-            new LayerReference { Kind = "map", Id = itemId.ToString("D"), Name = packageKey });
-        await AssertPublishedCollectionServesSeedRowOnlyAsync(layer.StorageLayerId);
-    }
-
-    [IntegrationTest]
-    [Operation(Operations.Create, Operations.Delete)]
-    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    [Endpoint("DELETE /api/v1/studio/{kind}/{id}")]
-    [Endpoint("DELETE /api/v1/admin/connections/{id}/services/{serviceName}")]
-    public async Task DeleteStudioContentItem_SavedMapReferencingService_ClearsReferenceAndUnblocksServiceDelete()
-    {
-        var layer = await PublishLayerAsync(BuildDeleteGuardPublishRequest("Studio mapped layer"));
-        _layerId = layer.StorageLayerId;
-        var mapKey = $"map-{Guid.NewGuid():N}";
-        var appKey = $"app-{Guid.NewGuid():N}";
-        var mapItemId = await CreateSavedMapVersionUsingAsync(layer.StorageLayerId, mapKey);
-        var appItemId = await CreateSavedAppDependingOnAsync(mapItemId, appKey);
-
-        using var blockedService = await _client.DeleteAsync(
-            $"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}");
-        blockedService.StatusCode.Should().Be(HttpStatusCode.Conflict, await blockedService.Content.ReadAsStringAsync());
-
-        using var blockedMap = await _client.DeleteAsync($"/api/v1/studio/maps/{mapItemId:D}");
-        var blockedMapPayload = await blockedMap.Content.ReadAsStringAsync();
-        blockedMap.StatusCode.Should().Be(HttpStatusCode.Conflict, blockedMapPayload);
-        blockedMapPayload.Should().Contain(appKey);
-
-        using var deleteApp = await _client.DeleteAsync($"/api/v1/studio/apps/{appItemId:D}");
-        deleteApp.StatusCode.Should().Be(HttpStatusCode.OK, await deleteApp.Content.ReadAsStringAsync());
-
-        using var deleteMap = await _client.DeleteAsync($"/api/v1/studio/maps/{mapItemId:D}");
-        deleteMap.StatusCode.Should().Be(HttpStatusCode.OK, await deleteMap.Content.ReadAsStringAsync());
-
-        using var deleteMissing = await _client.DeleteAsync($"/api/v1/studio/maps/{mapItemId:D}");
-        deleteMissing.StatusCode.Should().Be(HttpStatusCode.NotFound, await deleteMissing.Content.ReadAsStringAsync());
-
-        using var deleteService = await _client.DeleteAsync(
-            $"/api/v1/admin/connections/{_connectionId}/services/{_serviceName}");
-        deleteService.StatusCode.Should().Be(HttpStatusCode.OK, await deleteService.Content.ReadAsStringAsync());
     }
 
     [IntegrationTest]
@@ -319,79 +256,5 @@ public sealed partial class LayerPublishingIntegrationTests
             approvalOptions.AdminExemptFromApproval = previousExempt;
             approvalOptions.DestructiveActionsRequireApproval = previousDestructive;
         }
-    }
-
-    private async Task<Guid> CreateMapDraftUsingAsync(int storageLayerId, string packageKey)
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var snapshot = _fixture.GetCurrentV2GraphSnapshot();
-        var resourceIds = snapshot.Graph.StorageBindings
-            .Where(candidate => candidate.StorageLayerId == storageLayerId)
-            .Select(candidate => candidate.ResourceId)
-            .ToHashSet(StringComparer.Ordinal);
-        var publication = snapshot.Graph.Publications.First(candidate =>
-            resourceIds.Contains(candidate.ResourceId) && candidate.ServiceId is not null && candidate.LayerIndex is not null);
-        var sourceId = StudioCatalogSourceIdentity.Create(publication.ServiceId!, publication.LayerIndex!.Value);
-        var itemId = Guid.NewGuid();
-        await scope.ServiceProvider.GetRequiredService<IStudioPackageStore>().CreateDraftAsync(new StudioPackageDraft
-        {
-            DraftId = Guid.NewGuid(),
-            ItemId = itemId,
-            PackageKey = packageKey,
-            Family = StudioPackageFamily.Map,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            Envelope = new StudioPackageEnvelope
-            {
-                Family = StudioPackageFamily.Map,
-                SchemaVersion = "1.0",
-                Body = JsonSerializer.SerializeToElement(new { layers = new[] { new { sourceId } } })
-            }
-        });
-        return itemId;
-    }
-
-    private async Task<Guid> CreateSavedMapVersionUsingAsync(int storageLayerId, string packageKey)
-    {
-        var itemId = await CreateMapDraftUsingAsync(storageLayerId, packageKey);
-        using var scope = _fixture.Services.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStudioPackageStore>();
-        var drafts = await store.ListDraftsAsync(new StudioPackageDraftQuery { SearchTerm = packageKey });
-        var draft = drafts.Items.Single(candidate => candidate.ItemId == itemId);
-        _ = await store.CreateVersionAsync(draft, "Initial map version", "tester");
-        _ = await store.DeleteDraftAsync(draft.DraftId);
-        return itemId;
-    }
-
-    private async Task<Guid> CreateSavedAppDependingOnAsync(Guid mapItemId, string packageKey)
-    {
-        using var scope = _fixture.Services.CreateScope();
-        var store = scope.ServiceProvider.GetRequiredService<IStudioPackageStore>();
-        var draft = await store.CreateDraftAsync(new StudioPackageDraft
-        {
-            DraftId = Guid.NewGuid(),
-            ItemId = Guid.NewGuid(),
-            PackageKey = packageKey,
-            Family = StudioPackageFamily.App,
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
-            Envelope = new StudioPackageEnvelope
-            {
-                Family = StudioPackageFamily.App,
-                SchemaVersion = "1.0",
-                Dependencies =
-                [
-                    new StudioPackageDependency
-                    {
-                        Kind = "map",
-                        Ref = mapItemId.ToString("D"),
-                    }
-                ],
-                Body = JsonSerializer.SerializeToElement(new { mapId = mapItemId.ToString("D") })
-            }
-        });
-        _ = await store.CreateVersionAsync(draft, "Initial app version", "tester");
-        _ = await store.DeleteDraftAsync(draft.DraftId);
-        return draft.ItemId;
     }
 }

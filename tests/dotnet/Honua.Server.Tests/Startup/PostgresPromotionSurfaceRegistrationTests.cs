@@ -41,8 +41,6 @@ public sealed class PostgresPromotionSurfaceRegistrationTests
         {
             typeof(PublishedServiceResource),
             typeof(DeploymentResource),
-            typeof(MapResource),
-            typeof(AppResource),
             typeof(PromotionSurfaceIndexResource)
         });
     }

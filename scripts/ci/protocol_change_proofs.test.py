@@ -90,7 +90,9 @@ class ReplayTests(unittest.TestCase):
             changed.flush()
             selection = select_shards(changed.name)
         self.assertEqual(selection["shards"][:2], ADMIN_SHARDS)
-        capped = selection["shards"][2:]
+        pins = selection["run_all_pins"]
+        self.assertEqual(selection["shards"][-len(pins):] if pins else [], pins)
+        capped = selection["shards"][2:len(selection["shards"]) - len(pins)]
         self.assertEqual(len(capped), 6)
         ranked = {entry["name"]: entry for entry in selection["selected"]}
         self.assertTrue(all(ranked[name]["test_class_hits"] for name in capped),

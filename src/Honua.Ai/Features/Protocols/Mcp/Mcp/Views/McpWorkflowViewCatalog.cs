@@ -19,8 +19,6 @@ internal static class McpWorkflowViewCatalog
 
     public const string AnalyzeViewName = "analyze";
 
-    public const string ReviewViewName = "review";
-
     public const string MetadataViewName = "metadata";
 
     public const string AccessViewName = "access";
@@ -73,12 +71,11 @@ internal static class McpWorkflowViewCatalog
         Name = SetupViewName,
         Title = "Terminal setup workflow",
         Description =
-            "The bounded server-authored path from a cold server to a saved, reopenable map or dashboard with a "
-            + "submitted publication: confirm readiness, connect and import a source, publish it as a service and "
-            + "layer, verify access, apply canonical style and render, run bounded geoprocessing, compose and save "
-            + "Studio maps/dashboards, then submit a publication and poll its status. Select this view to receive "
-            + "only the descriptors that path needs; the full paginated catalog is an explicit escape hatch.",
-        Revision = "setup.v7",
+            "The bounded server-authored path from a cold server to published services, styled layers, and hosted map routes: "
+            + "confirm readiness, connect and import a source, publish services, results, and maps, verify access, apply "
+            + "canonical style and render, and run bounded geoprocessing. Select this view to receive only the descriptors "
+            + "that path needs; the full paginated catalog is an explicit escape hatch.",
+        Revision = "setup.v8",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -110,12 +107,13 @@ internal static class McpWorkflowViewCatalog
             new McpWorkflowViewStageDefinition
             {
                 Id = "publish",
-                Title = "Publish service and layer",
-                Description = "Publish imported data as an addressable service and layer.",
+                Title = "Publish service, result, and map",
+                Description = "Publish imported data as an addressable service, promote an analysis result, or publish a hosted map route.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_publish_service"),
                     McpWorkflowViewMemberRule.Exact("honua_publish_result"),
+                    McpWorkflowViewMemberRule.Exact("honua_publish_map"),
                 ],
             },
             new McpWorkflowViewStageDefinition
@@ -159,59 +157,6 @@ internal static class McpWorkflowViewCatalog
                     McpWorkflowViewMemberRule.Exact("honua_get_job_results"),
                 ],
             },
-            new McpWorkflowViewStageDefinition
-            {
-                Id = "compose",
-                Title = "Compose and save maps and dashboards",
-                Description =
-                    "Create, edit, validate, preview, save and reopen a Studio map or dashboard draft: layers, "
-                    + "styles, visibility, view, widgets, interactions and controls.",
-                Rules =
-                [
-                    McpWorkflowViewMemberRule.Exact("honua_studio_create_draft"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_validate_draft"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_get_draft"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_update_draft"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_preview_draft"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_save_version"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_get_version"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_list_items"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_list_versions"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_reopen_version"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_add_layer"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_remove_layer"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_set_layer_style"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_set_layer_visibility"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_set_view"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_add_widget"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_remove_widget"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_bind_interaction"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_remove_interaction"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_add_control"),
-                    McpWorkflowViewMemberRule.Exact("honua_studio_remove_control"),
-
-                    // Package review uses a separate view to keep this view within its 128 KiB descriptor budget.
-                    McpWorkflowViewMemberRule.Exact("honua_create_map"),
-                    McpWorkflowViewMemberRule.Exact("honua_create_app"),
-                ],
-
-                // Publication submit belongs to the publication stage below even
-                // though it shares the studio_ family prefix.
-                Exclusions = [McpWorkflowViewMemberRule.Exact("honua_studio_propose_publication")],
-            },
-            new McpWorkflowViewStageDefinition
-            {
-                Id = "publication",
-                Title = "Submit publication and poll status",
-                Description =
-                    "Record publication intent on the saved draft, submit the governed operation proposal, and "
-                    + "poll what the server will accept and what happened.",
-                Rules =
-                [
-                    McpWorkflowViewMemberRule.Exact("honua_studio_propose_publication"),
-                    McpWorkflowViewMemberRule.Exact("honua_supported_operation_kinds"),
-                ],
-            },
         ],
     };
 
@@ -220,10 +165,10 @@ internal static class McpWorkflowViewCatalog
         Name = ConfigureViewName,
         Title = "Configure and publish",
         Description =
-            "The bounded path an admin uses to connect or ingest data, publish a layer, set access, "
-            + "style and render a map. Use the setup view for Studio authoring and publication. Select folders, metadata, "
+            "The bounded path an admin uses to connect or ingest data, publish a layer or hosted map route, set access, "
+            + "style and render a map. Select folders, metadata, "
             + "access or exports to organize folders, edit metadata, manage keys and grants, or export a Layer as files.",
-        Revision = "configure.v6",
+        Revision = "configure.v7",
         Stages =
         [
             new McpWorkflowViewStageDefinition
@@ -285,11 +230,12 @@ internal static class McpWorkflowViewCatalog
             {
                 Id = "publish",
                 Title = "Publish",
-                Description = "Publish a service or an analysis result.",
+                Description = "Publish a service, an analysis result, or a hosted map route.",
                 Rules =
                 [
                     McpWorkflowViewMemberRule.Exact("honua_publish_service"),
                     McpWorkflowViewMemberRule.Exact("honua_publish_result"),
+                    McpWorkflowViewMemberRule.Exact("honua_publish_map"),
                 ],
             },
             new McpWorkflowViewStageDefinition
@@ -573,31 +519,6 @@ internal static class McpWorkflowViewCatalog
         ],
     };
 
-    // Package review is not placed on setup because those descriptors push that view past the 128 KiB aggregate ceiling.
-    public static McpWorkflowViewDefinition Review { get; } = new()
-    {
-        Name = ReviewViewName,
-        Title = "Review a package",
-        Description =
-            "Validate or preview a map, app, or other supported package. The review is read-only "
-            + "and does not execute or publish. Listing grants no authority.",
-        Revision = "review.v1",
-        Stages =
-        [
-            new McpWorkflowViewStageDefinition
-            {
-                Id = "package-review",
-                Title = "Read-only package review",
-                Description = "Inspect a package and return the canonical review. An anonymous caller is still refused.",
-                Rules =
-                [
-                    McpWorkflowViewMemberRule.Exact("honua_validate_package"),
-                    McpWorkflowViewMemberRule.Exact("honua_preview_package"),
-                ],
-            },
-        ],
-    };
-
     public static IReadOnlyDictionary<string, McpWorkflowViewDefinition> All { get; } =
         new Dictionary<string, McpWorkflowViewDefinition>(StringComparer.Ordinal)
         {
@@ -610,7 +531,6 @@ internal static class McpWorkflowViewCatalog
             [Exports.Name] = Exports,
             [Operate.Name] = Operate,
             [Analyze.Name] = Analyze,
-            [Review.Name] = Review,
         };
 
     public static IReadOnlyList<string> Names { get; } =

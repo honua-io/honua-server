@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
-using Honua.Core.Features.Studio.Abstractions;
 
 namespace Honua.Core.Features.Operations.Policy;
 
@@ -41,28 +40,10 @@ public static class AgentApprovalRule
         "service.publish",
         "dataset.stage.import",
         "dataset.stage.discard",
-        StudioDraftMutationContext.PublicationOperationId,
-        "studio.content.rollback",
         "agent.tool-call",
     };
 
-    // Authoring inside an unpublished Studio draft. These change no access, publication or live content,
-    // so an agent may run them on its own drafts under the default draft guardrail (the canonical policy
-    // checks ownership). Publication requests, rollback, reopening a version and draft deletion keep
-    // the human approval.
-    private static readonly HashSet<string> AgentDraftAuthoringOperationIds = new(StringComparer.Ordinal)
-    {
-        StudioDraftMutationContext.CreateOperationId,
-        StudioDraftMutationContext.UpdateOperationId,
-        StudioDraftMutationContext.RestoreRevisionOperationId,
-        StudioDraftMutationContext.ValidateOperationId,
-        StudioDraftMutationContext.PreviewPlanOperationId,
-        StudioDraftMutationContext.SaveVersionOperationId,
-    };
-
     public static bool IsGated(string operationId) => GatedOperationIds.Contains(operationId);
-
-    public static bool IsAgentDraftAuthoring(string operationId) => AgentDraftAuthoringOperationIds.Contains(operationId);
 
     public static bool IsAgent(IReadOnlyList<string> roles)
     {

@@ -8,7 +8,6 @@ using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Honua.Ai.Protocols.Mcp.Prompts;
 using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Ai.Protocols.Mcp.Views;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,15 +29,13 @@ internal sealed partial class McpDataAccessSurface
     private readonly IReadOnlyList<IMcpResource> _resources;
     private readonly McpSurfaceLimits _limits;
     private readonly ILogger<McpDataAccessSurface> _logger;
-    private readonly ProposalEvidenceVerifier? _proposalEvidenceVerifier;
 
     public McpDataAccessSurface(
         IEnumerable<IMcpTool> tools,
         IEnumerable<IMcpResource> resources,
         ILogger<McpDataAccessSurface> logger,
         McpSurfaceLimits? limits = null,
-        IEnumerable<IMcpToolSource>? toolSources = null,
-        ProposalEvidenceVerifier? proposalEvidenceVerifier = null)
+        IEnumerable<IMcpToolSource>? toolSources = null)
     {
         _tools = tools.ToDictionary(t => t.Name, StringComparer.Ordinal);
         // Dynamic, runtime-published tools. None composed by default, so the
@@ -47,7 +44,6 @@ internal sealed partial class McpDataAccessSurface
         _resources = [.. resources, OperatingSkillsResource.Instance];
         _limits = limits ?? McpSurfaceLimits.Default;
         _logger = logger;
-        _proposalEvidenceVerifier = proposalEvidenceVerifier;
 
         McpLog.SurfaceInitialized(
             _logger,
@@ -498,11 +494,6 @@ internal sealed partial class McpDataAccessSurface
         McpJsonRpcRequest request,
         CancellationToken cancellationToken)
     {
-        // A JSON-RPC batch reuses one HttpContext. Drop any evidence left by an
-        // earlier element before this call resolves a tool, and again in the
-        // invoke finally so the next element cannot seal it.
-        httpContext.Items.Remove(ProposalEvidenceVerifier.HttpContextItemKey);
-        httpContext.Items.Remove(ProposalEvidenceVerifier.InvokingToolItemKey);
         httpContext.Items.Remove(McpCentralApprovalGate.AuthorizedToolItemKey);
 
         // Per docs/developer/MCP_SERVER.md the authenticated principal gate
@@ -513,19 +504,6 @@ internal sealed partial class McpDataAccessSurface
         // already use so MCP clients can drive a single reauth flow.
         if (httpContext.User.Identity is null || !httpContext.User.Identity.IsAuthenticated)
         {
-            // Keep the authentication gate ahead of argument validation and
-            // unknown-tool errors (anti-enumeration), while preserving the
-            // Studio tool contract's denial audit for a known registered call.
-            // Do not include the resolved name in the response; anonymous
-            // callers must receive the same generic reauthentication payload.
-            if (TryResolveRegisteredToolName(request.Params, out var requestedToolName)
-                && _tools.TryGetValue(requestedToolName, out var requestedTool)
-                && requestedTool is StudioDraftToolBase)
-            {
-                StudioDraftToolBase.RecordAnonymousAuthorizationDenied(
-                    _logger, httpContext, requestedTool.Name);
-            }
-
             // Emit the same honua.mcp.tool.call counter sample and
             // McpLog.AuthorizationDenied entry that concrete tool handlers emit
             // on failure, using `unknown` sentinels for tool name and workflow
@@ -608,46 +586,6 @@ internal sealed partial class McpDataAccessSurface
             System.Diagnostics.Stopwatch.GetTimestamp());
         try
         {
-            httpContext.Items.Remove(ProposalEvidenceVerifier.HttpContextItemKey);
-            httpContext.Items[ProposalEvidenceVerifier.InvokingToolItemKey] = tool.Name;
-            if (tool is IEvidenceBoundProposalTool)
-            {
-                var tenant = httpContext.RequestServices.GetService<ITenantContext>();
-                if (_proposalEvidenceVerifier is null
-                    || tenant is null
-                    || !tenant.RequireTenantId(out var tenantId, out _))
-                {
-                    throw new GeoprocessingValidationException(
-                        "The signed proposal-evidence verifier or authenticated tenant is unavailable.");
-                }
-
-                var sessionId = httpContext.Request.Headers[McpSessionManager.SessionHeaderName].ToString();
-                if (string.IsNullOrWhiteSpace(sessionId))
-                {
-                    throw new GeoprocessingValidationException(
-                        "A bound MCP session is required for governed proposal calls.");
-                }
-
-                var caller = new ProposalEvidenceCaller(
-                    tenantId,
-                    CanonicalSecurityActor.Resolve(httpContext.User)?.ActorId,
-                    sessionId);
-                httpContext.Items[ProposalEvidenceVerifier.HttpContextItemKey] =
-                    await _proposalEvidenceVerifier.VerifyAsync(
-                        tool,
-                        parameters.Arguments,
-                        parameters.Meta,
-                        caller,
-                        request.Id,
-                        cancellationToken).ConfigureAwait(false);
-            }
-            else if (parameters.Meta is { ValueKind: JsonValueKind.Object } suppliedMeta
-                && suppliedMeta.TryGetProperty(ProposalEvidenceVerifier.MetaProperty, out _))
-            {
-                throw new GeoprocessingValidationException(
-                    "Signed model output may select only a catalog-owned proposal tool.");
-            }
-
             invocationStarted = true;
             AgentPrincipal.MarkRequestPrincipal(httpContext);
             await McpCentralApprovalGate.EnsureToolAuthorizedAsync(httpContext, tool, cancellationToken).ConfigureAwait(false);
@@ -676,8 +614,6 @@ internal sealed partial class McpDataAccessSurface
         }
         finally
         {
-            httpContext.Items.Remove(ProposalEvidenceVerifier.HttpContextItemKey);
-            httpContext.Items.Remove(ProposalEvidenceVerifier.InvokingToolItemKey);
             httpContext.Items.Remove(McpCentralApprovalGate.AuthorizedToolItemKey);
             McpRequestContinuation.Detach(httpContext);
         }
@@ -732,20 +668,6 @@ internal sealed partial class McpDataAccessSurface
     }
 
     private readonly record struct McpToolExecutionScope(IMcpTool Tool, string MetricToolName, long StartTimestamp);
-
-    private static bool TryResolveRegisteredToolName(JsonElement? parameters, out string toolName)
-    {
-        toolName = string.Empty;
-        if (parameters is not { ValueKind: JsonValueKind.Object } value
-            || !value.TryGetProperty("name", out var name)
-            || name.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        toolName = name.GetString() ?? string.Empty;
-        return !string.IsNullOrWhiteSpace(toolName);
-    }
 
     private McpJsonRpcResponse ListResources(McpJsonRpcRequest request)
     {

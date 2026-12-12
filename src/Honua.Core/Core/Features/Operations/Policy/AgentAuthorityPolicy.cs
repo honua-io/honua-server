@@ -33,7 +33,6 @@ internal static class AgentAuthorityPolicy
         if (ceiling is null)
         {
             return descriptor.Policy.SideEffectClass == OperationSideEffectClass.ReadOnly
-                || AgentApprovalRule.IsAgentDraftAuthoring(descriptor.OperationId)
                 ? AgentAuthorityVerdict.Unrestricted
                 : AgentAuthorityVerdict.ApprovalRequired;
         }

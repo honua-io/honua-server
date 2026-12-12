@@ -239,7 +239,7 @@ settings out of the environment:
 }
 ```
 
-For the complete Studio assistant configuration, including Console editor enablement, customer authorization, disclosure approval and invocation admission activation, follow [Studio assistant on Bedrock](studio-assistant-bedrock.md).
+The built-in Studio AI assistant was superseded in [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md); connect external AI agents through the [MCP guide](../connect/ai-agents-mcp.md).
 
 How the document behaves:
 
