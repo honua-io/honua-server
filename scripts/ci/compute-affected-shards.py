@@ -105,12 +105,7 @@ ORDERING ("largest-impact first")
     while preserving the router's authoritative candidate set.
 
 PINNED SHARDS RUN ON TOP OF A CAPPED RUN_ALL
-    A `run_all` answer has no routing signal for the tests that cross every
-    protocol: the write round-trips and the read-parity suite. Ranked like any
-    other shard they fall past the cap. The shard map's `always_on_run_all`
-    names those test classes; the shards whose filters run them join every
-    `run_all` selection on top of the cap and outside the time budget. A named class that no shard runs fails
-    the selector, so a rename cannot silently drop the pin.
+    See scripts/ci/shard_run_all_pins.py.
 
 CROSS-CUTTING CODE RUNS EVERY SHARD
     A changed file under one of the shard map's `full_shard_paths` (auth,
@@ -151,13 +146,13 @@ def _load_sibling(name: str) -> Any:
 shard_projects = _load_sibling("shard_projects").shard_projects
 protocol_proofs = _load_sibling("protocol_change_proofs")
 time_budget = _load_sibling("shard_time_budget")
+run_all_pins = _load_sibling("shard_run_all_pins")
 apply_time_budget = time_budget.apply_time_budget
 
 
 CONTRACT = "honua.pr-gate-affected-shards/v1"
 FULL_SHARDS_REASON = "cross_cutting_full_shards"
 FULL_SHARD_PATHS_KEY = "full_shard_paths"
-RUN_ALL_PINS_KEY = "always_on_run_all"
 DEFAULT_CAP = 6
 SPLIT_CHILD_SUFFIX = re.compile(r" \d+$")
 DEFAULT_CONFIG = ".github/ci-shards.json"
@@ -525,34 +520,15 @@ def count_test_class_hits(
     return hits
 
 
-def shard_runs_class(root: Path, coverage: Any, shard: dict[str, Any], fqn: str, entry: dict[str, Any]) -> bool:
-    if entry["csproj"] not in shard_projects(shard):
-        return False
-    return any(
-        coverage.shard_claims(shard["filter"], f"{entry.get('fqn', fqn)}.{method}")
-        for method in runnable_methods(root, fqn, entry)
-    )
-
-
 def resolve_run_all_pins(root: Path, config: dict[str, Any]) -> list[str]:
-    """Non-advisory shards whose filters run a test class named in `always_on_run_all`."""
-    class_names = config.get(RUN_ALL_PINS_KEY) or []
-    if not class_names:
+    if not config.get(run_all_pins.RUN_ALL_PINS_KEY):
         return []
     coverage, classes = load_shard_coverage(root)
-    pinned: list[str] = []
-    for class_name in class_names:
-        declarations = [(fqn, entry) for fqn, entry in classes.items() if fqn.rsplit(".", 1)[-1] == class_name]
-        owners = [
-            shard["name"]
-            for shard in config["shards"]
-            if not shard.get("advisory", False)
-            and any(shard_runs_class(root, coverage, shard, fqn, entry) for fqn, entry in declarations)
-        ]
-        if not owners:
-            raise SelectionError(f"{RUN_ALL_PINS_KEY} names {class_name}, which no non-advisory shard runs")
-        pinned += [name for name in owners if name not in pinned]
-    return pinned
+    runner = run_all_pins.ClassRunner(coverage, functools.partial(runnable_methods, root), shard_projects)
+    try:
+        return run_all_pins.resolve(config, classes, runner)
+    except run_all_pins.PinError as error:
+        raise SelectionError(str(error)) from error
 
 
 def count_path_hits(shard: dict[str, Any], changed_files: Sequence[str]) -> int:

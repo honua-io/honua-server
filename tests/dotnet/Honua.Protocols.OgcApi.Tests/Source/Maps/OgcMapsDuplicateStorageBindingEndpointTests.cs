@@ -157,33 +157,19 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             };
         }
 
-        // Background readers (the feature-stream relay refreshes on every realtime change in the
-        // shared database) also read the graph, so only reads made while serving a request count.
-        var snapshot = new MetadataV2GraphSnapshot(graph, "\"discovery-test\"", DateTimeOffset.UtcNow);
-        var requestReads = new ConcurrentQueue<string?>();
-        IHttpContextAccessor? requests = null;
-        var graphProvider = Substitute.For<IMetadataV2GraphProvider>();
-        graphProvider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            if (requests?.HttpContext is { } context)
-            {
-                requestReads.Enqueue(context.Request.Path.Value);
-            }
-
-            return snapshot;
-        });
+        var requestReads = new RequestGraphReads(graph);
         await using var fixture = new WebAppFixture().ConfigureWebHost(builder =>
             builder.UseSetting("HONUA_DEV_AUTH", "false")).ConfigureServices(services =>
         {
             services.RemoveAll<IMetadataV2GraphProvider>();
-            services.AddSingleton<IMetadataV2GraphProvider>(graphProvider);
+            services.AddSingleton(requestReads.Provider);
         });
         await fixture.InitializeAsync();
-        requests = fixture.Services.GetRequiredService<IHttpContextAccessor>();
+        requestReads.Attach(fixture.Services);
         using var client = fixture.CreateClient();
         requestReads.Clear();
         using var response = await client.GetAsync("/ogc/maps/collections");
-        requestReads.Should().Equal("/ogc/maps/collections");
+        requestReads.Paths.Should().Equal("/ogc/maps/collections");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var collections = json.RootElement.GetProperty("collections").EnumerateArray().ToArray();
@@ -199,7 +185,7 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             requestReads.Clear();
             using var detail = await client.GetAsync($"/ogc/maps/collections/{id}?f=json");
             detail.StatusCode.Should().Be(HttpStatusCode.OK);
-            requestReads.Should().Equal($"/ogc/maps/collections/{id}");
+            requestReads.Paths.Should().Equal($"/ogc/maps/collections/{id}");
             using var detailJson = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
             detailJson.RootElement.GetProperty("id").GetString().Should().Be(id);
             detailJson.RootElement.GetProperty("links").EnumerateArray()
@@ -254,5 +240,35 @@ public sealed class OgcMapsDuplicateStorageBindingEndpointTests : IAsyncLifetime
             .Build();
 
         return new TestMetadataV2GraphProvider(graph);
+    }
+
+    // Counts the graph reads made while serving a request. Background readers also read the graph:
+    // the feature-stream relay refreshes on every realtime change in the shared database.
+    private sealed class RequestGraphReads
+    {
+        private readonly ConcurrentQueue<string?> _paths = new();
+        private IHttpContextAccessor? _requests;
+
+        public RequestGraphReads(MetadataV2Graph graph)
+        {
+            var snapshot = new MetadataV2GraphSnapshot(graph, "\"discovery-test\"", DateTimeOffset.UtcNow);
+            Provider.GetCurrentAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            {
+                if (_requests?.HttpContext is { } context)
+                {
+                    _paths.Enqueue(context.Request.Path.Value);
+                }
+
+                return snapshot;
+            });
+        }
+
+        public IMetadataV2GraphProvider Provider { get; } = Substitute.For<IMetadataV2GraphProvider>();
+
+        public IReadOnlyCollection<string?> Paths => _paths;
+
+        public void Attach(IServiceProvider services) => _requests = services.GetRequiredService<IHttpContextAccessor>();
+
+        public void Clear() => _paths.Clear();
     }
 }
