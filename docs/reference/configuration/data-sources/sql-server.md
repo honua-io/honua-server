@@ -200,18 +200,22 @@ For standalone filters such as the OGC API Features CQL2 comparison
 parameterized T-SQL. It combines that expression with saved and enforced
 filters using `AND` and applies any object ID restriction as well. This requires
 a complete expression and operators supported by the SQL Server translator.
+Boolean literals can serve as conditions on their own or as values in comparisons.
 The provider rejects unrecognized SQL fragments and incomplete translations.
 
 ### Pagination
 
-Pagination uses `OFFSET … ROWS FETCH NEXT … ROWS ONLY`. The provider orders pages by
+Feature and object ID queries reject negative offsets and limits before opening a
+database connection. Pagination uses `OFFSET … ROWS FETCH NEXT … ROWS ONLY` for
+positive limits. A zero limit returns an empty page. The provider orders pages by
 the requested fields and breaks ties with the configured primary key. With no requested
 order, it sorts by the primary key alone. Distinct queries use the projected attributes
 to break ties. Ordering stays stable across requests while the underlying data is unchanged.
 
 For a limited feature query, the provider checks one extra row to determine
-`HasMoreResults`. It runs a separate count when another page exists or the offset
-is positive, so `TotalCount` includes all matching rows.
+`HasMoreResults`. On a nonempty last page, `TotalCount` is the offset plus the
+number of rows returned. The provider runs a separate count when another page
+exists or when a positive offset returns an empty page.
 
 ## Observability
 

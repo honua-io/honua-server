@@ -46,4 +46,22 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests
         Assert.False(result.HasMoreResults);
         Assert.Empty(result.Items);
     }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task QueryAsync_NegativeOffset_RejectsBeforeReading()
+    {
+        var query = new FeatureQuery { Offset = -1 };
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _store.QueryAsync(LayerId, query));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _store.QueryObjectIdsAsync(LayerId, query));
+        Assert.Equal(0, _reads.Opens);
+    }
+
+    [RequiredEnvironmentFact(ConnectionEnvVar, skipReason: "missing-credential:HONUA_SQLSERVER_TEST_CONNECTION")]
+    public async Task QueryAsync_NegativeLimit_RejectsBeforeReading()
+    {
+        var query = new FeatureQuery { Limit = -1 };
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _store.QueryAsync(LayerId, query));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _store.QueryObjectIdsAsync(LayerId, query));
+        Assert.Equal(0, _reads.Opens);
+    }
 }
