@@ -56,8 +56,8 @@ internal sealed class RasterBlockSql
     public string NativeWindow(string row, string geometry)
         => Window(row, geometry, OverviewLevel("1"));
 
-    // Keep the scalar window for seams, gaps and skewed grids. A quarter-cell buffer
-    // prevents coordinate rounding at a block edge from choosing the wrong tile.
+    // Restrict direct reads to pixel interiors. On decimal grids, using a different tile
+    // origin than the scalar window can change rounding even at an internal pixel edge.
     public string NativeBlockIds(string row, string? point = null)
     {
         var filter = point is null ? "" : $"AND b.extent && ST_SetSRID(ST_Expand({point}, {Margin} * {CellSize(row)}), 0)";
@@ -71,9 +71,13 @@ internal sealed class RasterBlockSql
             return window;
         }
 
+        var column = $"((ST_X({point}) - {row}.upper_left_x) / {row}.scale_x)";
+        var line = $"((ST_Y({point}) - {row}.upper_left_y) / {row}.scale_y)";
         return $"""
             COALESCE(
                 CASE WHEN {row}.scale_x > 0 AND {row}.scale_y < 0 AND {row}.skew_x = 0 AND {row}.skew_y = 0
+                     AND abs({column} - round({column})) > 0.25
+                     AND abs({line} - round({line})) > 0.25
                      THEN (SELECT ARRAY[b.id] FROM {_blocksTable} b
                            WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1
                              AND ST_ContainsProperly(b.extent, ST_Expand(ST_SetSRID({point}, 0),

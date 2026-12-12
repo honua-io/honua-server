@@ -48,7 +48,7 @@ internal sealed partial class PostgresRasterStore : ISingleRasterPointSampler
             ), native_raster AS MATERIALIZED (
                 SELECT r.id, r.convex_hull AS footprint, abs(r.scale_x) AS resolution,
                        ARRAY(SELECT generate_series(1, r.band_count)) AS bands,
-                       r.scale_x, r.scale_y, r.skew_x, r.skew_y,
+                       r.upper_left_x, r.upper_left_y, r.scale_x, r.scale_y, r.skew_x, r.skew_y,
                        CASE WHEN r.width <= @maxDimension AND r.height <= @maxDimension
                             THEN {_blocks.NativeBlockIds("r")} END AS direct_ids
                 FROM {_rasterDataTable} r
