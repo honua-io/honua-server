@@ -1439,11 +1439,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         filter.SpatialRelationship == SpatialRelationship.Intersects &&
         filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
         (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
-        IsFiniteRange(filter.EnvelopeMinX, filter.EnvelopeMaxX) && IsFiniteRange(filter.EnvelopeMinY, filter.EnvelopeMaxY) &&
-        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
+        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        _resource.ReadSrid() == _storageSrid && _resource.ReadBbox() is { } extent &&
+        CoversAtMostHalfExtent((filter.EnvelopeMinX, filter.EnvelopeMaxX), extent.West, extent.East) &&
+        CoversAtMostHalfExtent((filter.EnvelopeMinY, filter.EnvelopeMaxY), extent.South, extent.North);
 
-    private static bool IsFiniteRange(double? min, double? max) =>
-        min is { } start && max is { } end && double.IsFinite(start) && double.IsFinite(end) && start < end;
+    // Coordinate rechecks help selective index scans, but add work on sequential scans.
+    // Published bounds only choose the predicate. Both predicates test each row.
+    private static bool CoversAtMostHalfExtent((double? Min, double? Max) bounds, double extentMin, double extentMax)
+    {
+        if (bounds is not (double min, double max))
+        {
+            return false;
+        }
+
+        var span = max - min;
+        var extentSpan = extentMax - extentMin;
+        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / 2;
+    }
 
     private static PointEnvelopeSql BindEnvelope(SpatialFilter filter, SqlBuilder sql) =>
         new((sql.AddParameter(filter.EnvelopeMinX!.Value), sql.AddParameter(filter.EnvelopeMinY!.Value)),
