@@ -47,9 +47,7 @@ internal static class WebAppFixtureSharedBootstrapMixin
             {
                 try
                 {
-                    _sharedPostgres = new PostgresFixture();
-                    await _sharedPostgres.InitializeAsync();
-                    await FeatureChangeLogBootstrap.EnsureAsync(_sharedPostgres);
+                    _sharedPostgres = await StartSharedPostgresAsync();
                     _sharedFactory = (buildFactory ?? BuildSharedFactory)(_sharedPostgres.ConnectionString, sharedAdminPassword);
                     _sharedFactory.StartServer();
                     _sharedInitialized = true;
@@ -74,6 +72,22 @@ internal static class WebAppFixtureSharedBootstrapMixin
         finally
         {
             _sharedLock.Release();
+        }
+    }
+
+    private static async Task<PostgresFixture> StartSharedPostgresAsync()
+    {
+        var postgres = new PostgresFixture();
+        try
+        {
+            await postgres.InitializeAsync();
+            await FeatureChangeLogBootstrap.EnsureAsync(postgres);
+            return postgres;
+        }
+        catch
+        {
+            await postgres.DisposeAsync();
+            throw;
         }
     }
 
