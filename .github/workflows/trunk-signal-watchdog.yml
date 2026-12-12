@@ -198,3 +198,63 @@ jobs:
               await github.rest.issues.create({ ...repo, title: process.env.ISSUE_TITLE, labels: ['trunk-signal'], body });
             }
             core.setFailed(problems.join(' '));
+
+      # A fresh trunk can still be red for days. Keep one rolling issue open while the newest full
+      # ci.yml runs on trunk keep failing, and close it when a full run goes green.
+      - name: Alarm while full trunk CI is red
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RED_RUNS_TO_ALARM: "2"
+          RED_CONCLUSIONS: "failure timed_out startup_failure"
+          ISSUE_TITLE: "Trunk CI is red"
+        with:
+          script: |
+            const repo = context.repo;
+            const redRunsToAlarm = Number(process.env.RED_RUNS_TO_ALARM);
+            const verdicts = ['success', ...process.env.RED_CONCLUSIONS.split(' ')];
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: 'ci.yml', branch: 'trunk', per_page: 50,
+            });
+            const fullResults = data.workflow_runs
+              .filter(run => (run.display_title || '').startsWith('CI full'))
+              .filter(run => run.status === 'completed' && verdicts.includes(run.conclusion))
+              .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+            const firstGreen = fullResults.findIndex(run => run.conclusion === 'success');
+            const redStreak = firstGreen === -1 ? fullResults.length : firstGreen;
+            const { data: open } = await github.rest.issues.listForRepo({ ...repo, state: 'open', labels: 'trunk-signal', per_page: 10 });
+            const existing = open.find(issue => issue.title === process.env.ISSUE_TITLE);
+            if (fullResults.length === 0) {
+              core.info('No finished full trunk CI run in the last 50 runs; the staleness check covers this.');
+              return;
+            }
+            const newest = fullResults[0];
+            if (newest.conclusion === 'success') {
+              core.info(`Newest full trunk CI run is green: ${newest.html_url}`);
+              if (existing) {
+                await github.rest.issues.createComment({ ...repo, issue_number: existing.number, body: `Green again: full trunk CI run ${newest.html_url} succeeded at ${newest.updated_at}.` });
+                await github.rest.issues.update({ ...repo, issue_number: existing.number, state: 'closed' });
+              }
+              return;
+            }
+            if (redStreak < redRunsToAlarm) {
+              core.info(`${redStreak} consecutive red full trunk CI run(s); the alarm opens at ${redRunsToAlarm}.`);
+              return;
+            }
+            const lastGreen = firstGreen === -1 ? null : fullResults[firstGreen];
+            const streakRuns = fullResults.slice(0, redStreak);
+            const body = [
+              `The last ${redStreak} full ci.yml runs on trunk failed${firstGreen === -1 ? ' (no green full run in the last 50 trunk runs)' : ''}.`,
+              '',
+              `- Newest red run: ${newest.html_url} (${newest.created_at}, \`${newest.head_sha.slice(0, 12)}\`)`,
+              `- First red run in this streak: ${streakRuns[streakRuns.length - 1].html_url} (${streakRuns[streakRuns.length - 1].created_at})`,
+              `- Last green full run: ${lastGreen ? `${lastGreen.html_url} (${lastGreen.created_at}, \`${lastGreen.head_sha.slice(0, 12)}\`)` : 'not in the last 50 trunk runs'}`,
+              '',
+              'Owner: the trunk-red lane. Name the failing jobs, fix or revert, and keep unrelated merges out of the failing area until a full run is green. This issue closes itself on the next green full run.',
+            ].join('\n');
+            if (existing) {
+              await github.rest.issues.update({ ...repo, issue_number: existing.number, body });
+            } else {
+              await github.rest.issues.create({ ...repo, title: process.env.ISSUE_TITLE, labels: ['trunk-signal'], body });
+            }
+            core.warning(`Trunk CI is red: ${redStreak} consecutive red full runs, newest ${newest.html_url}.`);

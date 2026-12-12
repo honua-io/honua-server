@@ -38,7 +38,7 @@ THE TIME BUDGET
     from the shard map (scripts/ci/shard_time_budget.py): a shard over
     `max_shard_minutes`, or one that would push the selection past
     `max_total_minutes` runner-minutes, is named under `deferred_to_trunk`
-    and left to the next trunk run. When every candidate is deferred the
+    with every shard past the cap, for the trunk runs after the merge. When every candidate is deferred the
     selection skips with `affected_shards_deferred_to_trunk`, which the
     verdict reports as a green `deferred` result naming those shards.
 
@@ -683,7 +683,7 @@ def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
         "shards": [entry["name"] for entry in selected],
         "dropped": [entry["name"] for entry in ranked[limit:]],
         "time_budget": None,
-        "deferred_to_trunk": [],
+        "deferred_to_trunk": [time_budget.deferred_entry(entry, time_budget.OVER_CAP_REASON) for entry in ranked[limit:]],
         **time_budget.projected_minutes(selected),
     }
 
@@ -893,8 +893,8 @@ def render_summary(result: dict[str, Any]) -> str:
             f"Dropped by the cap ({len(result['dropped'])}): "
             + ", ".join(f"`{name}`" for name in result["dropped"]),
             "",
-            "The trailing matrix still runs these per trunk tip. The cap is what "
-            + "keeps this lane a bounded detector instead of a second full fan-out.",
+            "They are named under `deferred_to_trunk` for the trunk runs after merge. "
+            + "The cap is what keeps this lane a bounded detector instead of a second full fan-out.",
         ]
     if result["deferred_to_trunk"]:
         lines += [""] + time_budget.deferred_summary(result)

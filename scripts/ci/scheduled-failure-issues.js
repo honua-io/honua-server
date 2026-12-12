@@ -35,14 +35,19 @@ function ownerFor(config, repo, path) {
 
 // Automation dispatches that carry a workflow's scheduled work. Each rule names the ref
 // (`default` for the default branch, otherwise a pattern) and optionally the run-title pattern of
-// a complete run, so partial runs (honua-server "CI affected") never count.
+// a complete run, so partial runs (honua-server "CI affected") never count. The dispatching
+// `actor` must match the rule's `actor` pattern, a bot account unless the rule says otherwise:
+// an orchestrator that dispatches with a person's token is recognised by its ref and title.
+const BOT_ACTOR = '\\[bot\\]$';
+// `actor` is who dispatched the run; a person's rerun changes only `triggering_actor`.
+const dispatchedByRuleActor = (rule, run) => new RegExp(rule.actor || BOT_ACTOR).test(run.actor?.login || '');
+const onRuleRef = (rule, run, defaultBranch) =>
+  (rule.ref === 'default' ? run.head_branch === defaultBranch : new RegExp(rule.ref).test(run.head_branch || ''));
+
 function isRuledBotDispatch({ config, repo, defaultBranch }, run) {
   const rule = config.dispatchWorkflows?.[repo]?.[fileOf(run.path)];
-  if (run.event !== 'workflow_dispatch' || !rule) return false;
-  // `actor` is who dispatched the run; a person's rerun changes only `triggering_actor`.
-  if (!/\[bot\]$/.test(run.actor?.login || '')) return false;
-  const onRef = rule.ref === 'default' ? run.head_branch === defaultBranch : new RegExp(rule.ref).test(run.head_branch || '');
-  return onRef && new RegExp(rule.title || '').test(run.display_title || '');
+  if (run.event !== 'workflow_dispatch' || !rule || !dispatchedByRuleActor(rule, run)) return false;
+  return onRuleRef(rule, run, defaultBranch) && new RegExp(rule.title || '').test(run.display_title || '');
 }
 
 function isSweptRun(ctx, run) {
