@@ -1113,7 +1113,8 @@ internal sealed partial class FeatureServerQueryHandler(
                         queryLayer.Target, query, cancellationToken).ConfigureAwait(false) is { } rawResult)
                 {
                     var (payload, featureCount) = rawResult;
-                    FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, Stopwatch.GetElapsedTime(rawStart).TotalMilliseconds);
+                    var rawElapsed = Stopwatch.GetElapsedTime(rawStart);
+                    FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, rawElapsed.TotalMilliseconds);
                     FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, featureCount, featureCount);
                     HonuaTelemetry.SetSuccess(featureActivity, featureCount);
 
