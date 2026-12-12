@@ -13,59 +13,14 @@ internal static class SqlServerGeographyWinding
     [ThreadStatic]
     private static WKBReader? _reader;
 
-    public static byte[] NormalizeToCcwExterior(byte[] wkb)
-    {
-        ArgumentNullException.ThrowIfNull(wkb);
+    public static byte[] NormalizeFilterWkb(byte[] wkb, SqlServerGeometryColumnType columnType, int expectedSrid)
+        => Normalize(wkb, columnType, expectedSrid, preserveDimensions: true);
 
-        Geometry geometry;
-        try
-        {
-            _reader ??= new WKBReader();
-            geometry = _reader.Read(wkb);
-        }
-        catch (Exception ex) when (ex is ParseException or EndOfStreamException or ArgumentException or IndexOutOfRangeException)
-        {
-            // Leave malformed/short WKB alone; the geography parser will report a precise error.
-            return wkb;
-        }
+    public static byte[] NormalizeTo2dWkb(byte[] wkb, SqlServerGeometryColumnType columnType, int? expectedSrid = null)
+        => Normalize(wkb, columnType, expectedSrid, preserveDimensions: false);
 
-        var oriented = RingOrientationNormalizer.Reorient(geometry, wantExteriorCcw: true);
-        if (oriented is null)
-        {
-            return wkb;
-        }
-
-        var coordinates = oriented.Coordinates;
-        var hasZ = coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
-        var hasM = coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
-        return writer.Write(oriented);
-    }
-
-    public static byte[] NormalizeToPlainWkb(byte[] wkb)
-    {
-        ArgumentNullException.ThrowIfNull(wkb);
-
-        Geometry geometry;
-        try
-        {
-            _reader ??= new WKBReader();
-            geometry = _reader.Read(wkb);
-        }
-        catch (Exception ex) when (ex is ParseException or EndOfStreamException or ArgumentException or IndexOutOfRangeException)
-        {
-            // Leave malformed/short WKB alone; the geometry parser will report a precise error.
-            return wkb;
-        }
-
-        var coordinates = geometry.Coordinates;
-        var hasZ = coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
-        var hasM = coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
-        return writer.Write(geometry);
-    }
-
-    public static byte[] NormalizeTo2dWkb(byte[] wkb, SqlServerGeometryColumnType columnType)
+    private static byte[] Normalize(
+        byte[] wkb, SqlServerGeometryColumnType columnType, int? expectedSrid, bool preserveDimensions)
     {
         ArgumentNullException.ThrowIfNull(wkb);
 
@@ -81,13 +36,24 @@ internal static class SqlServerGeographyWinding
             return wkb;
         }
 
+        // STGeomFromWKB takes its SRID separately. Check the original value before stripping it.
+        if (expectedSrid.HasValue && geometry.SRID > 0 && geometry.SRID != expectedSrid.Value)
+        {
+            throw new NotSupportedException(
+                $"SQL Server cannot transform embedded geometry SRID {geometry.SRID} to layer SRID {expectedSrid.Value}.");
+        }
+
         if (columnType == SqlServerGeometryColumnType.Geography)
         {
             geometry = RingOrientationNormalizer.Reorient(geometry, wantExteriorCcw: true) ?? geometry;
         }
 
-        // SQL Server STGeomFromWKB only accepts 2D OGC WKB (type codes 1-7), matching STAsBinary().
-        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: false, emitM: false);
+        // Even a point or an already-oriented polygon may carry EWKB high bits. Always
+        // re-encode filter dimensions as ISO offsets. Edits retain the 2D STAsBinary contract.
+        var coordinates = preserveDimensions ? geometry.Coordinates : [];
+        var hasZ = coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
+        var hasM = coordinates.Any(coordinate => !double.IsNaN(coordinate.M));
+        var writer = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM);
         return writer.Write(geometry);
     }
 }
