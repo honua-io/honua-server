@@ -65,6 +65,7 @@ internal static class CustomCodeArtifactEndpoints
             // Authenticated strictly by the redeemed job+attempt callback credential;
             // keeps model weight URLs and credentials completely out of AWS Batch container overrides.
             .AllowAnonymous()
+            .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("DownloadPackModelWeights")
             .WithSummary("Stream release-pinned model weights using a redeemed job-attempt capability credential")
