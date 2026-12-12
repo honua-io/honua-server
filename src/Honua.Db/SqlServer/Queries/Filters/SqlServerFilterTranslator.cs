@@ -12,7 +12,16 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
     : SqlFilterExpressionVisitorBase(SqlServerSqlDialect.Instance), ISqlFilterTranslator
 {
     public SqlFragment Translate(FilterExpression filter, MetadataV2Object resource)
-        => Translate(filter, FilterTranslationContext.FromResource(resource));
+    {
+        var fragment = Translate(filter, FilterTranslationContext.FromResource(resource));
+        var predicate = AsPredicate(filter, fragment.Sql);
+        return predicate == fragment.Sql ? fragment : fragment with { Sql = predicate };
+    }
+
+    // A bit parameter needs a comparison in a T-SQL predicate. Keep it scalar in
+    // comparisons such as active = TRUE.
+    private static string AsPredicate(FilterExpression expression, string sql)
+        => expression is Literal { Type: LiteralType.Boolean } ? $"({sql} = 1)" : sql;
 
     protected override string TranslateBinary(BinaryExpression binary, FilterTranslationContext context)
     {
@@ -36,6 +45,10 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         }
 
         var right = TranslateExpression(binary.Right, context);
+        if (binary.Operator is BinaryOperator.And or BinaryOperator.Or)
+        {
+            return $"({AsPredicate(binary.Left, left)} {op} {AsPredicate(binary.Right, right)})";
+        }
         if (IsText(binary.Left, context) || IsText(binary.Right, context))
         {
             if (binary.Operator is BinaryOperator.Equal or BinaryOperator.NotEqual)
@@ -111,7 +124,7 @@ internal sealed class SqlServerFilterTranslator(SqlServerLayerMapping? mapping =
         var operand = TranslateExpression(unary.Operand, context);
         return unary.Operator switch
         {
-            UnaryOperator.Not => $"(NOT ({operand}))",
+            UnaryOperator.Not => $"(NOT ({AsPredicate(unary.Operand, operand)}))",
             UnaryOperator.IsNull => $"({operand} IS NULL)",
             UnaryOperator.IsNotNull => $"({operand} IS NOT NULL)",
             UnaryOperator.Negate => $"(-({operand}))",

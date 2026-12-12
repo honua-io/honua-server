@@ -290,18 +290,30 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         var resource = _binding!.Resource;
         var prepared = NonPostgresObjectIdConstraintNormalizer.Prepare(
             query, SqlServerFeatureQueryBuilder.ProviderLabel, mapping.PrimaryKeyColumn, _filterExpressions, resource);
-        var policy = PermanentFilterResolver.ParseSavedExpression(resource, _filterExpressions);
+        var predicate = PermanentFilterResolver.ParseSavedExpression(resource, _filterExpressions);
         if (prepared.EnforcedSqlFilter is { } enforced)
         {
             var source = enforced.SourceExpression ?? throw new NotSupportedException(
                 "SQL Server requires the source expression for EnforcedSqlFilter.");
-            policy = policy == null ? source : new BinaryExpression(policy, BinaryOperator.And, source);
+            predicate = And(predicate, source);
         }
 
-        return policy == null ? prepared : prepared with
+        // Translate the complete caller expression alongside policy filters so they share
+        // one parameter namespace. Leave opaque or supplemental SQL for the builder to reject.
+        if (prepared.SqlFilter?.SourceExpression is { } caller &&
+            string.IsNullOrWhiteSpace(prepared.Where) && !prepared.SqlFilterSupplementsWhere)
         {
-            EnforcedSqlFilter = new SqlServerFilterTranslator(mapping).Translate(policy, resource)
+            predicate = And(predicate, caller);
+            prepared = prepared with { SqlFilter = null };
+        }
+
+        return predicate == null ? prepared : prepared with
+        {
+            EnforcedSqlFilter = new SqlServerFilterTranslator(mapping).Translate(predicate, resource)
         };
+
+        static FilterExpression And(FilterExpression? left, FilterExpression right) =>
+            left is null ? right : new BinaryExpression(left, BinaryOperator.And, right);
     }
 
     private static NotSupportedException NotSupported(string operation, int layerId)

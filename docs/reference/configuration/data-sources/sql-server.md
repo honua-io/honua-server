@@ -193,9 +193,14 @@ The parser rejects unsupported expressions with `ArgumentException`.
 
 When a request supplies both `Where` and a translated `SqlFilter`, the provider
 checks that the translation matches the canonical expression. It can extract
-a supported object ID list into `ObjectIds`. It rejects unrecognized SQL
-fragments. Saved and enforced filters use the SQL Server translator with the
-source expression.
+a supported object ID list into `ObjectIds`.
+
+For standalone filters such as the OGC API Features CQL2 comparison
+`type = 'commercial'`, the provider uses the original expression to generate
+parameterized T-SQL. It combines that expression with saved and enforced
+filters using `AND` and applies any object ID restriction as well. This requires
+a complete expression and operators supported by the SQL Server translator.
+The provider rejects unrecognized SQL fragments and incomplete translations.
 
 ### Pagination
 

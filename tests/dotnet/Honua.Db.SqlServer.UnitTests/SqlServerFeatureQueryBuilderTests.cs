@@ -534,12 +534,8 @@ public class SqlServerFeatureQueryBuilderTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void BuildSelectQuery_SqlFilterOnlyWithoutWhere_Throws()
+    public void BuildSelectQuery_OpaqueSqlFilterWithoutWhere_Throws()
     {
-        // The shared ISqlFilterTranslator pipeline emits Postgres-flavored SQL (JSONB ->>,
-        // ::casts, ST_* functions). Passing that fragment to the SQL Server provider would
-        // produce an opaque SqlException at runtime. The builder rejects it eagerly with a
-        // clear diagnostic so callers route through FeatureQuery.Where instead.
         var mapping = BuildMapping();
         var fragment = new SqlFragment("[name] = @p0", new object?[] { "Charlie" });
         var query = new FeatureQuery { SqlFilter = fragment };

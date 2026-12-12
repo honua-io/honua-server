@@ -9,16 +9,6 @@ namespace Honua.ProviderSmoke.Tests;
 [Trait("Provider", "SqlServer")]
 public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProviderWebAppFixture>
 {
-    private const string Cql2FilterUnsupportedReason =
-        "Still-real, documented limitation re-confirmed after the #2965/#2962 fixes landed " +
-        "(sql-server.md's WHERE Clause section): no SQL Server ISqlFilterTranslator is " +
-        "registered, so the shared CQL2 pipeline either produces a Postgres-flavored " +
-        "SqlFilter that SqlServerFeatureQueryBuilder explicitly rejects with " +
-        "NotSupportedException, or fails translation outright. Neither #2965 (EWKB " +
-        "converter) nor #2962 (query routing) touched filter translation. FeatureServer's " +
-        "where= (canonical Where text) path works and is covered by " +
-        "FeatureServer_QueryWithWhereClause_ReturnsFilteredFeatures.";
-
     private readonly SqlServerProviderWebAppFixture _fixture;
 
     public SqlServerProviderSmokeTests(SqlServerProviderWebAppFixture fixture)
@@ -88,11 +78,24 @@ public sealed class SqlServerProviderSmokeTests : IClassFixture<SqlServerProvide
         document.RootElement.GetProperty("features").GetArrayLength().Should().Be(ProviderSmokeData.Parcels.Count);
     }
 
-    [IntegrationTest(Skip = Cql2FilterUnsupportedReason)]
+    [IntegrationTest]
     [Protocol(ProtocolNames.OgcApiFeatures)]
     [Operation(Operations.CqlFilter)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
-    public Task OgcFeatures_ItemsWithCql2Filter_NotSupportedForSqlServer() => Task.CompletedTask;
+    public async Task OgcFeatures_ItemsWithCql2Filter_ReturnsFilteredFeatures()
+    {
+        var filter = Uri.EscapeDataString("type = 'commercial'");
+        using var response = await Client.GetAsync(
+            $"/ogc/features/collections/{ProviderSmokeGraph.LayerId}/items?filter={filter}&limit=1");
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        root.GetProperty("numberMatched").GetInt64().Should().Be(ProviderSmokeData.CommercialCount);
+        var feature = Assert.Single(root.GetProperty("features").EnumerateArray());
+        feature.GetProperty("properties").GetProperty("type").GetString().Should().Be("commercial");
+    }
 
     [IntegrationTest]
     [Protocol(ProtocolNames.ODataV4)]

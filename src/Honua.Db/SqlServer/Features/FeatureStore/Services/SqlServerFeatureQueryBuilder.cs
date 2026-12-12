@@ -306,8 +306,8 @@ internal static partial class SqlServerFeatureQueryBuilder
 
     private static void AppendWhereOrRejectSqlFilter(SqlServerWhereContext context)
     {
-        // Prefer the canonical Where text. SqlFilter on FeatureQuery is produced by the shared
-        // ISqlFilterTranslator pipeline, which emits Postgres-flavored SQL that is not valid T-SQL.
+        // PrepareQuery has already translated complete expressions. Any remaining
+        // SqlFilter could contain SQL from a different dialect.
         if (!string.IsNullOrWhiteSpace(context.Query.Where))
         {
             if (context.Query.SqlFilter is not null)
@@ -329,10 +329,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         if (context.Query.SqlFilter is not null)
         {
             throw new NotSupportedException(
-                "Translated FeatureQuery.SqlFilter fragments are not executable against the SQL Server provider. " +
-                "The shared ISqlFilterTranslator pipeline emits Postgres-flavored SQL which is not valid T-SQL. " +
-                "Route the request through a protocol path that populates the canonical Where text (FeatureServer 'where'), " +
-                "or restrict CQL2/FES/OData $filter usage to providers that register their own ISqlFilterTranslator.");
+                "A standalone SqlFilter without a complete source expression is not executable against SQL Server.");
         }
     }
 
