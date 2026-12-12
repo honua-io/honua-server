@@ -30,11 +30,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return await FollowAddedSourceColumnsAsync(refresh, cancellationToken).ConfigureAwait(false);
     }
 
+    // Only an append marks columns, and appends write tables in the server's own database.
     private async Task<bool> FollowAddedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(refresh.ConnectionString, refresh.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        if (!databases.SourceIsCatalog)
+        {
+            return false;
+        }
+
+        await using var transaction = await databases.Catalog.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var marked = await ReadMarkedColumnsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
         await ClearMarksAsync(transaction, marked.Marks, cancellationToken).ConfigureAwait(false);
         await CommitAddedFieldsAsync(transaction, new AddedFields(refresh, marked.Unpublished), cancellationToken).ConfigureAwait(false);
@@ -72,9 +78,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 layer.LayerId);
         }
 
-        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(refresh.ConnectionString, refresh.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        await using var transaction = await databases.Catalog.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var added = selection.Columns
             .Select(column => new AddedField(layer.LayerId, column.Name, PublishFieldTypePolicy.MapPostgresType(column.DataType)))
             .ToList();

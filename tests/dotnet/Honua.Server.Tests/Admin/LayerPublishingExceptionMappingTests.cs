@@ -228,16 +228,8 @@ public sealed class LayerPublishingExceptionMappingTests
                     "Metadata v2 etag mismatch for environment 'Test': expected \"old\" but found \"new\".",
                     "\"old\"",
                     "\"new\"")));
-        // The publish route migrates the resolved connection before calling the publisher.
-        var migrations = Substitute.For<IDatabaseMigrationRunner>();
-        migrations.RunMigrationsAsync(
-                Arg.Any<string>(),
-                Arg.Any<System.Reflection.Assembly>(),
-                Arg.Any<CancellationToken>())
-            .Returns(DatabaseMigrationResult.Succeeded());
         var fixture = new WebAppFixture()
             .ReplaceService<ISecureConnectionResolver>(resolver)
-            .ReplaceService<IDatabaseMigrationRunner>(migrations)
             .ReplaceService<ILayerPublishingService>(publisher);
         await fixture.InitializeAsync();
 
