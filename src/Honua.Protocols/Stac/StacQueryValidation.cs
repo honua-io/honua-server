@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Infrastructure.Models;
-using Honua.Protocols.Ogc.Common;
+using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Honua.Protocols.Stac;
 
@@ -14,9 +14,8 @@ internal static class StacQueryValidation
         "json", "geojson", "application/json", "application/geo+json"
     };
 
-    internal static IResult? Validate(HttpContext context, IReadOnlySet<string> allowedParameters)
+    internal static IResult? Validate(HttpContext context, BadRequest<string>? parameterError)
     {
-        var parameterError = OgcCommonUtilities.ValidateQueryParameters(context.Request, allowedParameters);
         if (parameterError is not null)
         {
             return StandardErrorHelpers.CreateBadRequest(context, parameterError.Value ?? "Invalid query parameters.");

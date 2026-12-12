@@ -89,7 +89,8 @@ internal static class CollectionEndpoints
             HttpMethods.Get);
         StacLog.CollectionsRequested(logger);
 
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Collections) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Collections)) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return validationError;
@@ -159,7 +160,8 @@ internal static class CollectionEndpoints
             collectionId);
         StacLog.CollectionRequested(logger, collectionId);
 
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Collections) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Collections)) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return validationError;
@@ -236,7 +238,8 @@ internal static class CollectionEndpoints
         HttpContext context,
         [FromServices] ILogger<StacEndpoints.StacEndpointsLog> logger)
     {
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } validationError)
         {
             return Task.FromResult(validationError);
         }
@@ -266,7 +269,8 @@ internal static class CollectionEndpoints
         HttpContext context,
         [FromServices] ILogger<StacEndpoints.StacEndpointsLog> logger)
     {
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Collections) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Collections)) is { } validationError)
         {
             return validationError;
         }

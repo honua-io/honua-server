@@ -7,6 +7,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
 using Honua.Infrastructure.SharedCaching;
@@ -65,7 +66,8 @@ internal static class CatalogEndpoints
             HttpMethods.Get);
         StacLog.CatalogRequested(logger);
 
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return validationError;
@@ -191,7 +193,8 @@ internal static class CatalogEndpoints
 
     private static IResult HandleGetConformance(HttpContext context)
     {
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } validationError)
         {
             return validationError;
         }
@@ -219,7 +222,8 @@ internal static class CatalogEndpoints
 
     private static IResult HandleGetOpenApiSpec(HttpContext context)
     {
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } validationError)
         {
             return validationError;
         }

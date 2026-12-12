@@ -10,6 +10,7 @@ using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Stac;
 using Honua.Infrastructure.Models;
+using Honua.Protocols.Ogc.Common;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
@@ -63,7 +64,8 @@ internal static class ItemEndpoints
             "/stac/collections/{collectionId}/items",
             HttpMethods.Get,
             collectionId);
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Items)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
@@ -285,7 +287,8 @@ internal static class ItemEndpoints
             itemId);
         StacLog.ItemRequested(logger, collectionId, itemId);
 
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.Catalog) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;

@@ -89,7 +89,8 @@ internal static partial class SearchEndpoints
             "/stac/search",
             HttpMethods.Get);
 
-        if (StacQueryValidation.Validate(context, StacConstants.AllowedQueryParameters.SearchGet) is { } validationError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.SearchGet)) is { } validationError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return validationError;
