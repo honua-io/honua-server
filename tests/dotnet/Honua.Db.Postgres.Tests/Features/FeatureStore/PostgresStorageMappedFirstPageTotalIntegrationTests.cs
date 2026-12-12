@@ -233,11 +233,7 @@ public sealed class PostgresStorageMappedFirstPageTotalIntegrationTests(Postgres
     [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_DeepPage_SeeksAcrossKeyGapsAndProbesNextRow()
     {
-        await fixture.ExecuteAsync($"""
-            INSERT INTO {_schema}.points
-                SELECT 10000 + 2 * n, 'extra ' || n, ST_SetSRID(ST_MakePoint(n, 1), 4326)
-                FROM generate_series(1, 10000) AS n;
-            """);
+        await SeedDeepPageAsync();
         var reader = CreateReader("points", Reads.OnePass);
         var query = new FeatureQuery
         {
@@ -254,6 +250,53 @@ public sealed class PostgresStorageMappedFirstPageTotalIntegrationTests(Postgres
         var past = await reader.QueryGeoServicesRawPointPageAsync(1, query with { Offset = 10252 });
         past.Items.Should().BeEmpty();
         (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains("LIMIT 1 OFFSET", StringComparison.Ordinal));
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_DeepPageAfterPrimaryKeyDrop_KeepsDuplicateBoundary()
+    {
+        await SeedDeepPageAsync();
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery { Offset = 10249, Limit = 2 };
+        var original = await reader.QueryGeoServicesRawPointPageAsync(1, query);
+        original.Items.Select(row => row.Id).Should().Equal(29996L, 29998L);
+
+        await fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.points DROP CONSTRAINT points_pkey;
+            INSERT INTO {_schema}.points SELECT * FROM {_schema}.points WHERE id = 29994;
+            """);
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
+        page.Items.Select(row => row.Id).Should().Equal(29994L, 29996L);
+        page.HasMoreResults.Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_FilteredOrDescendingDeepPage_PaginatesAfterFilterAndSort()
+    {
+        await SeedDeepPageAsync();
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery { Offset = 10000, Limit = 2 };
+        var filtered = await reader.QueryGeoServicesRawPointPageAsync(1, query with
+        {
+            EnforcedSqlFilter = new SqlFragment("\"id\" > @p0", [10000L])
+        });
+        filtered.Items.Should().BeEmpty();
+        var descending = await reader.QueryGeoServicesRawPointPageAsync(1, query with
+        {
+            OrderBy = [new OrderByClause { Field = "id", Ascending = false }]
+        });
+        descending.Items.Select(row => row.Id).Should().Equal(901L, 900L);
+        (await PreparedStatementsAsync()).Should().NotContain(sql => sql.Contains("LIMIT 1 OFFSET", StringComparison.Ordinal));
+    }
+
+    private async Task SeedDeepPageAsync()
+    {
+        await fixture.ExecuteAsync($"""
+            INSERT INTO {_schema}.points
+                SELECT 10000 + 2 * n, 'extra ' || n, ST_SetSRID(ST_MakePoint(n, 1), 4326)
+                FROM generate_series(1, 10000) AS n;
+            """);
     }
 
     private static void AssertSameResult(QueryResult<Feature> actual, QueryResult<Feature> expected)
