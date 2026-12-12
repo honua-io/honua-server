@@ -17,9 +17,9 @@ General administrative CRUD surfaces (connections, metadata, services, users, ro
 | Category | ControlPlane |
 | Edition | Community |
 | Status | ga |
-| Surface maturity | 2 experimental, 451 implemented |
-| Registry entries | 453 |
-| Proving tests | 2373 |
+| Surface maturity | 2 experimental, 417 implemented |
+| Registry entries | 419 |
+| Proving tests | 2169 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 

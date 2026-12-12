@@ -17,16 +17,15 @@ Collaborative saved-map session operations (comments, activity, shared editing c
 | Category | Collaboration |
 | Edition | Community |
 | Status | experimental |
-| Surface maturity | 9 experimental |
-| Registry entries | 9 |
-| Proving tests | 66 |
+| Surface maturity | 3 experimental |
+| Registry entries | 3 |
+| Proving tests | 5 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
 ## Documented in
 
 - [Feature locks (collaborative editing)](../../reference/collaboration/feature-locks.md)
-- [ADR-0081: Supersede Studio with SDK Skills](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 
 ## Availability
 

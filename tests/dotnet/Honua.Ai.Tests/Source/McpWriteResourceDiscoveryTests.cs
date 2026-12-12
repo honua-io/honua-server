@@ -44,6 +44,18 @@ public sealed partial class McpWorkflowViewTests
         gaps.Should().BeEmpty("write resources and read prerequisites must be reachable in the selected view");
     }
 
+    [UnitTest]
+    public async Task LiveWorkflowViews_RemovedJobReadback_IsRejected()
+    {
+        var entries = await LiveCatalogAsync();
+        var catalog = entries.ToDictionary(entry => entry.Descriptor.Name, entry => entry.Descriptor, StringComparer.Ordinal);
+        var available = McpWorkflowViewProjector.Project(McpWorkflowViewCatalog.Setup, entries).Members
+            .Select(member => member.ToolName).Where(name => name != "honua_list_jobs").ToHashSet(StringComparer.Ordinal);
+        var audit = new WriteResourceDiscoveryAudit(catalog, available);
+        audit.Inspect(catalog["honua_publish_result"]);
+        audit.Missing.Should().Contain("honua_list_jobs");
+    }
+
     private sealed class WriteResourceDiscoveryAudit(Dictionary<string, McpToolDescriptor> catalog, HashSet<string> available)
     {
         private readonly Queue<string> _pending = new();

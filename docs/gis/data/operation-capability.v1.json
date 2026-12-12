@@ -7,21 +7,20 @@
     "capabilities": "docs/gis/data/feature-catalog.json"
   },
   "summary": {
-    "operationCount": 573,
+    "operationCount": 544,
     "unresolvedCount": 0,
     "capabilityCount": 25,
     "perSpec": {
-      "admin-api": 474,
+      "admin-api": 473,
       "ogc-api-coverages": 8,
       "ogc-api-features": 20,
       "ogc-api-maps": 10,
       "ogc-api-processes": 10,
       "ogc-api-tiles": 13,
-      "stac-api": 10,
-      "studio-api": 28
+      "stac-api": 10
     },
     "perCapability": {
-      "admin.control-plane": 336,
+      "admin.control-plane": 307,
       "admin.multi-tenancy": 7,
       "alerts.evaluation": 18,
       "analytics.h3": 1,
@@ -2228,16 +2227,6 @@
       "family": "Admin API",
       "maturity": "implemented",
       "catalogEntryId": "get-api-v1-admin-live"
-    },
-    {
-      "spec": "admin-api",
-      "method": "POST",
-      "path": "/api/v1/admin/maps",
-      "operationId": "publishMap",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-admin-maps"
     },
     {
       "spec": "admin-api",
@@ -5498,286 +5487,6 @@
       "family": "STAC API",
       "maturity": "implemented",
       "catalogEntryId": "post-stac-search"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/ai/capabilities",
-      "operationId": "getStudioAiCapabilities",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-ai-capabilities"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/ai/chat",
-      "operationId": "streamStudioAiChat",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-ai-chat"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/apps/generate",
-      "operationId": "generateStudioApp",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-apps-generate"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/content-items",
-      "operationId": "listStudioContentItems",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-content-items"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/content-items/{itemId}/rollback-requests",
-      "operationId": "createStudioRollbackRequest",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-content-items-itemid-rollback-requests"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/content-items/{itemId}/version-comparisons",
-      "operationId": "compareStudioContentVersions",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-content-items-itemid-version-comparisons"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/content-items/{itemId}/versions",
-      "operationId": "listStudioContentVersions",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-content-items-itemid-versions"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/content-items/{itemId}/versions/{versionId}",
-      "operationId": "getStudioContentVersion",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-content-items-itemid-versions-versionid"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/content-items/{itemId}/versions/{versionId}/publish-requests",
-      "operationId": "createStudioPublicationRequest",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-content-items-itemid-versions-versionid-publish-requests"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/content-items/{itemId}/versions/{versionId}/publish-requests/{requestId}",
-      "operationId": "getStudioPublicationRequest",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-content-items-itemid-versions-versionid-publish-requests-requestid"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/content-items/{itemId}/versions/{versionId}/reopen",
-      "operationId": "reopenStudioContentVersion",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-content-items-itemid-versions-versionid-reopen"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/drafts/{draftId}/revisions",
-      "operationId": "listStudioDraftRevisions",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-drafts-draftid-revisions"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/drafts/{draftId}/revisions/{generation}",
-      "operationId": "getStudioDraftRevision",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-drafts-draftid-revisions-generation"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/drafts/{draftId}/revisions/{generation}/restore",
-      "operationId": "restoreStudioDraftRevision",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-drafts-draftid-revisions-generation-restore"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/maps/generate",
-      "operationId": "generateStudioMap",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-maps-generate"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/package-drafts",
-      "operationId": "listStudioPackageDrafts",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-package-drafts"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/package-drafts",
-      "operationId": "createStudioPackageDraft",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-package-drafts"
-    },
-    {
-      "spec": "studio-api",
-      "method": "DELETE",
-      "path": "/api/v1/studio/package-drafts/{draftId}",
-      "operationId": "deleteStudioPackageDraft",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "delete-api-v1-studio-package-drafts-draftid"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/package-drafts/{draftId}",
-      "operationId": "getStudioPackageDraft",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-package-drafts-draftid"
-    },
-    {
-      "spec": "studio-api",
-      "method": "PUT",
-      "path": "/api/v1/studio/package-drafts/{draftId}",
-      "operationId": "updateStudioPackageDraft",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "put-api-v1-studio-package-drafts-draftid"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/package-drafts/{draftId}/content-versions",
-      "operationId": "createStudioContentVersion",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-package-drafts-draftid-content-versions"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/package-drafts/{draftId}/preview-plan",
-      "operationId": "previewStudioPackageDraft",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-package-drafts-draftid-preview-plan"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/package-drafts/{draftId}/validate",
-      "operationId": "validateStudioPackageDraft",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-package-drafts-draftid-validate"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/package-families",
-      "operationId": "listStudioPackageFamilies",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-package-families"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/published/{route}",
-      "operationId": "getStudioPublishedRoute",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-published-route"
-    },
-    {
-      "spec": "studio-api",
-      "method": "GET",
-      "path": "/api/v1/studio/session",
-      "operationId": "getStudioSession",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "get-api-v1-studio-session"
-    },
-    {
-      "spec": "studio-api",
-      "method": "DELETE",
-      "path": "/api/v1/studio/{kind}/{id}",
-      "operationId": "deleteStudioArtifact",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "delete-api-v1-studio-kind-id"
-    },
-    {
-      "spec": "studio-api",
-      "method": "POST",
-      "path": "/api/v1/studio/{kind}/{id}/export",
-      "operationId": "exportStudioDeliverable",
-      "capability": "admin.control-plane",
-      "family": "Admin API",
-      "maturity": "implemented",
-      "catalogEntryId": "post-api-v1-studio-kind-id-export"
     }
   ],
   "unresolved": []

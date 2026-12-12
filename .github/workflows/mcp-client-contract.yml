@@ -73,7 +73,7 @@ jobs:
               'LiveWorkflowViews_NativeLayerWrites_ExposeStorageLayerDiscovery',
               'LiveWorkflowViews_ServiceWrites_ProvideReadOnlyServiceDiscovery',
               'LiveWorkflowViews_EveryWriteTool_ProvidesReadOnlyResourceDiscovery',
-              'LiveWorkflowViews_RemovedDraftReadback_IsRejected',
+              'LiveWorkflowViews_RemovedJobReadback_IsRejected',
               'InputRefusals_MissingArguments_NameFieldsAndValueSources',
               'InputRefusals_InvalidJobIdType_NamesFieldAndProducer',
               'InputRefusals_UnexpectedEvidence_PreservesAuthorityRefusalBeforeInputGuidance',
