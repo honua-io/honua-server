@@ -12,7 +12,7 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTests
 {
-    private static MetadataV2Bbox PointExtent => new() { West = -2, South = -2, East = 2, North = 2 };
+    private static MetadataV2Bbox PointExtent => new() { West = -32, South = -32, East = 32, North = 32 };
 
     private PostgresStorageMappedFeatureReader CreatePointReader(
         MetadataV2Bbox? extent, MetadataV2SpatialReference? crs = null) => new(
@@ -63,6 +63,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
     [InlineData("nonfinite")]
     [InlineData("different-crs")]
     [InlineData("full")]
+    [InlineData("regional")]
     [InlineData("wide")]
     [InlineData("tall")]
     public async Task PointEnvelope_LargeOrUnknownCoverage_RetainsPostgisIntersection(string coverage)
@@ -73,8 +74,9 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
             "wrapped" => PointExtent with { West = 179, East = -179 },
             "nonfinite" => PointExtent with { East = double.PositiveInfinity },
             "different-crs" => PointExtent,
-            "wide" => PointExtent with { East = 1.9 },
-            "tall" => PointExtent with { North = 1.9 },
+            "regional" => new MetadataV2Bbox { West = -9, East = 9, South = -2.5, North = 2.5 },
+            "wide" => PointExtent with { East = 31.9 },
+            "tall" => PointExtent with { North = 31.9 },
             _ => new MetadataV2Bbox { West = -1, East = 1, South = -1, North = 1 }
         }, coverage == "different-crs" ? MetadataV2SpatialReference.WebMercator : null);
         var query = BboxQuery();

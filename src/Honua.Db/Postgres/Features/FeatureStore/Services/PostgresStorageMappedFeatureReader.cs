@@ -1441,12 +1441,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
         _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
         _resource.ReadSrid() == _storageSrid && _resource.ReadBbox() is { } extent &&
-        CoversAtMostHalfExtent((filter.EnvelopeMinX, filter.EnvelopeMaxX), extent.West, extent.East) &&
-        CoversAtMostHalfExtent((filter.EnvelopeMinY, filter.EnvelopeMaxY), extent.South, extent.North);
+        IsSelectivePointSpan((filter.EnvelopeMinX, filter.EnvelopeMaxX), extent.West, extent.East) &&
+        IsSelectivePointSpan((filter.EnvelopeMinY, filter.EnvelopeMaxY), extent.South, extent.North);
 
-    // Coordinate rechecks help selective index scans, but add work on sequential scans.
+    // Coordinate rechecks help small windows but can cost more on dense regional scans.
+    // Limit both axes to 1/32 of the layer, at most 1/1024 of its bounding area.
     // Published bounds only choose the predicate. Both predicates test each row.
-    private static bool CoversAtMostHalfExtent((double? Min, double? Max) bounds, double extentMin, double extentMax)
+    private static bool IsSelectivePointSpan((double? Min, double? Max) bounds, double extentMin, double extentMax)
     {
         if (bounds is not (double min, double max))
         {
@@ -1455,7 +1456,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         var span = max - min;
         var extentSpan = extentMax - extentMin;
-        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / 2;
+        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / 32;
     }
 
     private static PointEnvelopeSql BindEnvelope(SpatialFilter filter, SqlBuilder sql) =>
