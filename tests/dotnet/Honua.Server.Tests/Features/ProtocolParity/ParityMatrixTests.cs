@@ -22,9 +22,9 @@ public sealed class ParityMatrixTests
 
         matrix.Should().OnlyHaveUniqueItems();
         matrix.Length.Should().Be(ProtocolReadParityTests.Surfaces.Sum(surface => ParityQueries.All.Count(surface.Serves)) * ParityLayers.All.Count);
-        ParityKnownMismatches.All.Should().OnlyContain(mismatch =>
-            matrix.Any(parityCase => ParityKnownMismatches.IssueFor(parityCase) == mismatch.Issue));
-        ParityKnownMismatches.All.Should().OnlyContain(mismatch =>
-            skipReasons.Count(reason => reason.Contains($"#{mismatch.Issue}:", StringComparison.Ordinal)) == 1);
+        ParityKnownMismatches.All.Where(mismatch =>
+            !matrix.Any(parityCase => ParityKnownMismatches.IssueFor(parityCase) == mismatch.Issue)).Should().BeEmpty();
+        ParityKnownMismatches.All.Where(mismatch =>
+            skipReasons.Count(reason => reason.Contains($"#{mismatch.Issue}:", StringComparison.Ordinal)) != 1).Should().BeEmpty();
     }
 }

@@ -16,13 +16,7 @@ public sealed record KnownParityMismatch(int Issue, Func<ParityCase, bool> Cover
 
 public static class ParityKnownMismatches
 {
-    public const int StacMalformedLimitHasEmptyBody = 10972;
-
-    public static readonly IReadOnlyList<KnownParityMismatch> All =
-    [
-        new(StacMalformedLimitHasEmptyBody, static parityCase =>
-            parityCase.Surface == "stac" && parityCase.Query == ParityQuery.InvalidLimit),
-    ];
+    public static readonly IReadOnlyList<KnownParityMismatch> All = [];
 
     public static int? IssueFor(ParityCase parityCase)
         => All.FirstOrDefault(mismatch => mismatch.Covers(parityCase))?.Issue;
