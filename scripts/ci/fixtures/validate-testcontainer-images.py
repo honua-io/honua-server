@@ -24,7 +24,7 @@ assert "PG_IMAGE: ${{ matrix.pg_image }}" in workflow
 for version in ("16-3.4", "17-3.5", "18-3.6"):
     pattern = r'"pg_image":"postgis/postgis:' + re.escape(version) + r'","pg_service_image":"mirror.gcr.io/postgis/postgis:' + re.escape(version) + r'@sha256:[0-9a-f]{64}"'
     assert len(re.findall(pattern, workflow)) == (2 if version == "16-3.4" else 1)
-for name in ("ci.yml", "pr-gate.yml"):
+for name in ("ci.yml", "pr-gate.yml", "nightly-slow-tier.yml"):
     content = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
     assert "TESTCONTAINERS_RYUK_CONTAINER_IMAGE: '" + RYUK + "'" in content
     assert not re.search(r"TESTCONTAINERS_RYUK_DISABLED:\s*['\"]?true", content)
@@ -84,15 +84,17 @@ esac
 '''
 
 cases = [
-    ("success", ["postgis18", "postgis17", "postgis16", "mysql", "postgres16", "geoserver", "ryuk"], 0, 7),
+    ("success", ["postgis18", "postgis17", "postgis16", "mysql", "postgres16", "localstack", "geoserver", "ryuk"], 0, 8),
     ("retry", ["mysql"], 0, 2),
     ("retry", ["geoserver"], 0, 2),
     ("cached_geoserver", ["geoserver"], 0, 0),
     ("timeout_geoserver", ["geoserver"], 1, 2),
     ("fallback", ["postgis17", "mysql"], 0, 6),
+    ("fallback", ["localstack"], 0, 3),
     ("exhausted", ["mysql"], 1, 4),
     ("exhausted", ["geoserver"], 1, 4),
     ("exhausted", ["ryuk"], 1, 2),
+    ("exhausted", ["localstack"], 1, 4),
     ("tag_failure", ["mysql"], 1, 1),
     ("tag_failure", ["geoserver"], 1, 1),
     ("inspect_failure", ["mysql"], 1, 1),
@@ -125,12 +127,14 @@ with tempfile.TemporaryDirectory(prefix="ci-image-fixtures-") as directory:
             if not line.startswith("timeout "):
                 continue
             expected_timeout = ("900s" if "docker.osgeo.org/geoserver:" in line
-                                else "240s" if "/geoserver:" in line else "60s")
+                                else "240s" if "/geoserver:" in line
+                                else "300s" if "docker.io/localstack/" in line
+                                else "120s" if "/localstack/" in line else "60s")
             assert line.startswith(f"timeout {expected_timeout} docker pull "), (mode, args, line)
         if index == 0:
             assert [line.split()[-1] for line in calls if line.startswith("tag ")] == [
                 "postgis/postgis:18-3.6", "postgis/postgis:17-3.5", "postgis/postgis:16-3.4", "mysql:8.0.36",
-                "postgres:16-alpine", "docker.osgeo.org/geoserver:2.28.0"]
+                "postgres:16-alpine", "localstack/localstack:3.6.0", "docker.osgeo.org/geoserver:2.28.0"]
         print(f"PASS: {mode} {args} (exit {expected}, {pulls} pulls)")
 mirror_map = subprocess.run(["bash", str(SCRIPT), "--mirror-map"], capture_output=True, text=True, check=True).stdout
 assert mirror_map == ("ghcr.io/honua-io/test-images/geoserver:2.28.0\tdocker.osgeo.org/geoserver:2.28.0\t"
@@ -139,5 +143,10 @@ mirror_workflow = (ROOT / ".github/workflows/mirror-test-images.yml").read_text(
 assert "scripts/ci/prepare-testcontainer-images.sh --mirror-map" in mirror_workflow
 gate = (ROOT / ".github/workflows/pr-gate.yml").read_text(encoding="utf-8")
 assert gate.count("scripts/ci/prepare-testcontainer-images.sh ryuk geoserver") == 2
+slow_tier = (ROOT / ".github/workflows/nightly-slow-tier.yml").read_text(encoding="utf-8")
+assert "run: scripts/ci/prepare-testcontainer-images.sh ryuk localstack" in slow_tier
+assert "docker pull localstack/" not in slow_tier
+assert "image: " + PIN16 in slow_tier
 print("PASS: GeoServer mirror map, mirror workflow and PR Gate preparation")
-print(f"Required-image fixtures: {len(cases) + 2} passed, 0 failed")
+print("PASS: nightly slow tier prepares mirrored ryuk, LocalStack and PostGIS")
+print(f"Required-image fixtures: {len(cases) + 3} passed, 0 failed")

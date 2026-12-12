@@ -23,7 +23,7 @@ def workflow(name):
 
 
 class OgcReleaseCandidateTests(unittest.TestCase):
-    def test_conformance_dispatchers_have_no_pr_push_or_schedule_trigger(self):
+    def test_conformance_dispatchers_have_no_pr_push_or_unexpected_schedule_trigger(self):
         names = set(path.name for path in WORKFLOWS.glob("cite-*-conformance.yml"))
         names.update(("cite-conformance.yml", "cite-evidence-report.yml",
                       "ogc-maps-conformance.yml", "ogc-api-building-block-conformance.yml"))
@@ -35,9 +35,20 @@ class OgcReleaseCandidateTests(unittest.TestCase):
                 expected_triggers = (
                     {"schedule", "push", "workflow_dispatch", "workflow_call"}
                     if name == "cite-evidence-report.yml"
+                    else {"schedule", "workflow_dispatch", "workflow_call"}
+                    if name == "cite-conformance.yml"
                     else {"workflow_dispatch", "workflow_call"}
                 )
                 self.assertEqual(set(workflow(name)["on"]), expected_triggers)
+
+    def test_features_conformance_runs_weekly_outside_the_runner_quiet_window(self):
+        crons = [entry["cron"] for entry in workflow("cite-conformance.yml")["on"]["schedule"]]
+        self.assertEqual(len(crons), 1)
+        minute, hour, day_of_month, month, day_of_week = crons[0].split()
+        self.assertEqual((day_of_month, month), ("*", "*"))
+        self.assertRegex(day_of_week, r"^[0-6]$")
+        start = int(hour) * 60 + int(minute)
+        self.assertFalse(12 * 60 <= start < 13 * 60 + 15, "the 12:00-13:15 UTC window is reserved")
 
     def test_every_release_candidate_waits_for_conformance(self):
         jobs = workflow("release-bundle.yml")["jobs"]

@@ -278,7 +278,7 @@ def _deferred(selection: Selection, finish, unavailable, annotations: list) -> d
 def deferred_lines(deferred: tuple[str, ...]) -> list[str]:
     if not deferred:
         return []
-    return ["- Deferred to the next trunk run (over the PR time budget):"] + [
+    return ["- Deferred to the trunk-affected run after merge (over the PR cap or time budget):"] + [
         f"  - {name}" for name in deferred
     ]
 

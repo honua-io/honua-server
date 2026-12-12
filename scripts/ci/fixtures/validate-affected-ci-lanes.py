@@ -22,6 +22,83 @@ TRAILING_SPEC.loader.exec_module(TRAILING)
 
 
 class AffectedLaneTests(unittest.TestCase):
+    def test_pr_gate_postgres_lane_runs_for_seeds_migrations_provider_and_sql(self):
+        for path in ['tests/seed/base-schema.sql', 'tests/seed/client-compat-auth-wave1.yaml',
+                     'src/Honua.Server/Migrations/262_KeepSourceCatalogInMetadataDatabase.sql',
+                     'src/Honua.Db/Postgres/Features/Admin/PostgreSqlLayerPublishingService.cs',
+                     'src/Honua.Db/Postgres.Shared/PostgresConnectionFactory.cs',
+                     'src/Honua.Db/Postgres/Migrations/001_Core.sql',
+                     'tests/dotnet/Honua.Db.Postgres.Tests/Features/Import/ImportTests.cs',
+                     'src/Honua.Server/Features/Catalog/Sql/catalog_layers.sql',
+                     'scripts/ci/run-postgres-compat-tests.sh']:
+            with self.subTest(path=path):
+                self.assertTrue(MODULE.select_pr_gate([path])['postgres'])
+
+    def test_pr_gate_aot_lane_runs_for_projects_packages_json_contexts_and_the_host(self):
+        for path in ['src/Honua.Server/Honua.Server.csproj', 'src/Honua.Db/Postgres/Honua.Postgres.csproj',
+                     'Directory.Packages.props', 'src/Honua.Server/Serialization/HonuaJsonContext.cs',
+                     'src/Honua.Protocols/Stac/StacJsonContext.Generated.cs', 'src/Honua.Server/Program.cs',
+                     'scripts/ci/aot-publish-smoke.sh']:
+            with self.subTest(path=path):
+                self.assertTrue(MODULE.select_pr_gate([path])['aot'])
+
+    def test_pr_gate_lanes_cost_ordinary_pull_requests_nothing(self):
+        for paths in [['src/Honua.Protocols/Stac/SearchEndpoints.cs'], ['docs/guides/publish/README.md'],
+                      ['tests/dotnet/Honua.Server.Tests/Features/Admin/LayerTests.cs'],
+                      ['tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj'],
+                      ['samples/Quickstart/Program.cs'], ['Directory.Build.props'],
+                      ['src/Honua.Db/SqlServer/SqlServerProvider.cs'], ['docker/cite/shared/seed/seed.sql'],
+                      ['.github/workflows/pr-gate.yml']]:
+            with self.subTest(paths=paths):
+                self.assertFalse(any(MODULE.select_pr_gate(paths).values()))
+
+    def test_pr_gate_lanes_run_when_the_diff_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run([sys.executable, str(ROOT / 'scripts/ci/affected-ci-lanes.py'),
+                                        '--range', 'no-such-base..HEAD', '--pr-gate'],
+                                       cwd=directory, capture_output=True, text=True, check=True)
+        self.assertEqual(completed.stdout.strip(), 'pr_gate_lanes={"postgres":true,"aot":true}')
+
+    def test_pr_gate_lanes_gate_their_jobs_and_the_required_context(self):
+        workflow = yaml.load((ROOT / '.github/workflows/pr-gate.yml').read_text(), Loader=yaml.BaseLoader)
+        jobs = workflow['jobs']
+        select = jobs['affected-shards-select']
+        step = next(item for item in select['steps'] if item.get('id') == 'pr-gate-lanes')
+        self.assertIn('scripts/ci/affected-ci-lanes.py --range HEAD^1..HEAD --pr-gate', step['run'])
+        for job_id, lane, output in (('postgres-compat', 'postgres', 'postgres_compat'),
+                                     ('aot-publish-smoke', 'aot', 'aot_publish_smoke')):
+            with self.subTest(job=job_id):
+                self.assertIn(f'"{lane}":true', select['outputs'][output])
+                self.assertIn(f"needs.affected-shards-select.outputs.{output} == 'true'", jobs[job_id]['if'])
+                self.assertIn(job_id, jobs['required']['needs'])
+        ci = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)
+        baseline = re.search(r"POSTGRES_BASELINE='\[\{[^']*\"pg_service_image\":\"([^\"]+)\"",
+                             (ROOT / '.github/workflows/ci.yml').read_text()).group(1)
+        self.assertEqual(jobs['postgres-compat']['services']['postgres']['image'], baseline)
+        runner = 'scripts/ci/run-postgres-compat-tests.sh'
+        self.assertIn(runner, [item.get('run') for item in ci['jobs']['postgres-compat']['steps']])
+        self.assertIn(runner, [item.get('run') for item in jobs['postgres-compat']['steps']])
+        smoke = [item.get('run', '') for item in jobs['aot-publish-smoke']['steps']]
+        self.assertTrue(any(command.startswith('scripts/ci/aot-publish-smoke.sh') for command in smoke))
+
+    def test_aot_publish_smoke_uses_the_image_profile(self):
+        dockerfile = (ROOT / 'docker/Dockerfile.aot').read_text()
+        smoke = (ROOT / 'scripts/ci/aot-publish-smoke.sh').read_text()
+        profile_line = next(line for line in dockerfile.splitlines() if line.strip().startswith('set -- "-p:HonuaStoreProfile='))
+        defaults = re.findall(r'"(-p:[A-Za-z]+)=(?:\$\{[A-Z_]+:-([^}]+)\}|([^"$]+))"', profile_line)
+        self.assertGreaterEqual(len(defaults), 5)
+        for name, default, literal in defaults:
+            with self.subTest(property=name):
+                self.assertIn(f'{name}={default or literal}', smoke)
+        for fixed in ('-p:InvariantGlobalization=true', '-p:PublishAot=true', '-p:StripSymbols=true',
+                      'server-lock-args.sh aot', 'check-aot-package-trim-warnings.sh'):
+            with self.subTest(fixed=fixed):
+                self.assertIn(fixed, dockerfile)
+                self.assertIn(fixed, smoke)
+        self.assertIn('amd64) RUNTIME_ID="linux-x64"; OPT_PREF="Speed"', dockerfile)
+        for preference in ('-p:OptimizationPreference=Speed', '-p:IlcOptimizationPreference=Speed', '--runtime linux-x64'):
+            self.assertIn(preference, smoke)
+
     def test_unknown_shared_and_empty_changes_fail_closed(self):
         for paths in [[], ['unknown-input'], ['Directory.Build.props'],
                       ['src/Honua.Core/Core/Types.cs'], ['src/Honua.Hosting/Startup.cs'],

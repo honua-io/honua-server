@@ -59,10 +59,10 @@ if [[ "${1:-}" == --mirror-map ]]; then
   exit 0
 fi
 
-[[ "$#" -gt 0 ]] || { echo "Usage: $0 {ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver} ... | --mirror-map" >&2; exit 2; }
+[[ "$#" -gt 0 ]] || { echo "Usage: $0 {ryuk|postgis18|postgis17|postgis16|mysql|postgres16|localstack|geoserver} ... | --mirror-map" >&2; exit 2; }
 # Reject unknown inputs before mutating the image cache.
 for image in "$@"; do
-  case "${image}" in ryuk|postgis18|postgis17|postgis16|mysql|postgres16|geoserver) ;; *) echo "Unknown test image: ${image}" >&2; exit 2 ;; esac
+  case "${image}" in ryuk|postgis18|postgis17|postgis16|mysql|postgres16|localstack|geoserver) ;; *) echo "Unknown test image: ${image}" >&2; exit 2 ;; esac
 done
 for image in "$@"; do
   case "${image}" in
@@ -78,6 +78,7 @@ for image in "$@"; do
     postgis16) prepare_image 'postgis/postgis:16-3.4' 'mirror.gcr.io/postgis/postgis:16-3.4' 'docker.io/postgis/postgis:16-3.4' 'sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5' ;;
     mysql) prepare_image 'mysql:8.0.36' 'public.ecr.aws/docker/library/mysql:8.0.36' 'docker.io/library/mysql:8.0.36' 'sha256:65ce0889751900d2dd5fc5aa5a5fb59073d401fc43df2eae6bd6afb18e7626dd' ;;
     postgres16) prepare_image 'postgres:16-alpine' 'public.ecr.aws/docker/library/postgres:16-alpine' 'docker.io/library/postgres:16-alpine' 'sha256:1a66d744c1b459e13b05a8fca341da84cb63383e99ce262210efee5a319d4551' ;;
+    localstack) prepare_image 'localstack/localstack:3.6.0' 'public.ecr.aws/localstack/localstack:3.6.0' 'docker.io/localstack/localstack:3.6.0' 'sha256:231148e6d60d040441ee0b418ab181eaedf30d18bca23ce5b44dfb863c40fb7c' 120s 300s ;;
     # A GHCR pull of this image takes well under a minute; a cold docker.osgeo.org pull can take
     # over ten. The bounds turn a stalled registry into a clear failure instead of a shard timeout.
     geoserver) prepare_image "${GEOSERVER_UPSTREAM}" "${GEOSERVER_MIRROR}" "${GEOSERVER_UPSTREAM}" "${GEOSERVER_DIGEST}" 240s 900s 'sha256:1482183ea32978078f2a416ae7fc91f2d8387dc9da9e6393c409b750031b24f6' ;;

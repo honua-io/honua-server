@@ -13,7 +13,8 @@
   "dispatchWorkflows": {
     "honua-server": {
       "ci.yml": { "ref": "default", "title": "^CI full" },
-      "nightly-container-build.yml": { "ref": "^nightly-candidate-" }
+      "nightly-container-build.yml": { "ref": "^nightly-candidate-" },
+      "cite-certification.yml": { "ref": "^nightly-candidate/", "title": "^CITE Certification \\[nightly-certification-", "actor": "." }
     }
   },
   "successJobs": {

@@ -1,8 +1,8 @@
 """PR Gate time budget for the affected-shard selection.
 
 A shard slower than `max_shard_minutes` would set the gate's wall clock on its own, and a selection
-past `max_total_minutes` holds more runners than one pull request may. Both stay in the trunk
-matrix, so they are deferred and named instead of silently dropped.
+past `max_total_minutes` holds more runners than one pull request may. Both, like the shards past the
+cap, are named under `deferred_to_trunk`, and trunk-affected.yml runs exactly that list after merge.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from typing import Any, Sequence
 
 TIME_BUDGET_KEY = "pr_time_budget"
 DEFERRED_SKIP_REASON = "affected_shards_deferred_to_trunk"
+OVER_CAP_REASON = "over_cap"
 BUDGET_FIELDS = ("max_shard_minutes", "max_total_minutes")
 HEAVY_PLACEMENT_KEY = "pr_heavy_placement"
 
@@ -57,10 +58,10 @@ def apply_time_budget(result: dict[str, Any], cap: int, budget: dict[str, float]
         verdict = placement(entry["dispatch_rank"], selected, cap, budget)
         if verdict == "selected":
             selected.append(entry)
-        elif verdict == "dropped":
-            dropped.append(entry["name"])
         else:
-            deferred.append({"name": entry["name"], "minutes": entry["dispatch_rank"], "reason": verdict})
+            if verdict == OVER_CAP_REASON:
+                dropped.append(entry["name"])
+            deferred.append(deferred_entry(entry, verdict))
     selected = selected + pinned
     spent = {
         **result,
@@ -78,11 +79,15 @@ def apply_time_budget(result: dict[str, Any], cap: int, budget: dict[str, float]
     return spent
 
 
+def deferred_entry(entry: dict[str, Any], reason: str) -> dict[str, Any]:
+    return {"name": entry["name"], "minutes": entry["dispatch_rank"], "reason": reason}
+
+
 def placement(minutes: float, selected: Sequence[dict[str, Any]], cap: int, budget: dict[str, float]) -> str:
     if minutes > budget["max_shard_minutes"]:
         return "over_shard_budget"
     if len(selected) >= cap:
-        return "dropped"
+        return OVER_CAP_REASON
     if sum(entry["dispatch_rank"] for entry in selected) + minutes > budget["max_total_minutes"]:
         return "over_total_budget"
     return "selected"
@@ -90,10 +95,13 @@ def placement(minutes: float, selected: Sequence[dict[str, Any]], cap: int, budg
 
 def deferred_summary(result: dict[str, Any]) -> list[str]:
     budget = result.get("time_budget") or {}
+    limits = (
+        f" (cap `{result.get('cap')}` shards, shard <= `{budget.get('max_shard_minutes')}` min, "
+        f"selection <= `{budget.get('max_total_minutes')}` runner-minutes)"
+        if budget else f" (cap `{result.get('cap')}` shards)"
+    )
     lines = [
-        f"Deferred to the next trunk run by the time budget (shard <= "
-        f"`{budget.get('max_shard_minutes')}` min, selection <= `{budget.get('max_total_minutes')}` "
-        "runner-minutes):",
+        f"Deferred to the trunk-affected run after merge{limits}:",
         "",
         "| Shard | Measured minutes | Reason |",
         "|---|---:|---|",

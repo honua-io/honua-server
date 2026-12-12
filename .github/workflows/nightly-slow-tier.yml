@@ -24,6 +24,8 @@ permissions:
   packages: read
 
 env:
+  # The same mirrored reaper image as pr-gate.yml and ci.yml, so no Docker Hub pull.
+  TESTCONTAINERS_RYUK_CONTAINER_IMAGE: 'mirror.gcr.io/testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770a662f80deb115d95cce3e2daa3d12115b8cd28f0'
   DOTNET_VERSION: '11.0.x'
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
   DOTNET_NOLOGO: true
@@ -50,7 +52,7 @@ jobs:
             csproj: tests/dotnet/Honua.Core.Tests/Honua.Core.Tests.csproj
     services:
       postgres:
-        image: postgis/postgis:16-3.4-alpine
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
         env:
           POSTGRES_USER: honua
           POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
@@ -93,18 +95,16 @@ jobs:
         timeout-minutes: 25
         run: dotnet build ${{ matrix.csproj }} --no-restore --configuration Release
 
-      - name: Pre-pull emulator images
+      # EmulatorFixture (tests/dotnet/Honua.TestKit/EmulatorFixture.cs) starts LocalStack and
+      # Azurite through Testcontainers, which reuses an image already tagged locally.
+      - name: Prepare mirrored Testcontainers images
         if: steps.gate.outputs.skipped != 'true'
-        shell: bash
-        run: |
-          # Warm the docker image cache so EmulatorFixture's Testcontainers
-          # do not have to pull during dotnet test. Provisioning of the
-          # actual LocalStack / Azurite containers is owned by
-          # tests/dotnet/Honua.TestKit/EmulatorFixture.cs (the [Emulators]
-          # xUnit collection fixture); no docker compose start is required
-          # at the workflow level.
-          docker pull localstack/localstack:3.6.0 || echo "::warning::could not pre-pull localstack"
-          docker pull mcr.microsoft.com/azure-storage/azurite:3.31.0 || echo "::warning::could not pre-pull azurite"
+        timeout-minutes: 12
+        run: scripts/ci/prepare-testcontainer-images.sh ryuk localstack
+
+      - name: Pre-pull Azurite
+        if: steps.gate.outputs.skipped != 'true'
+        run: docker pull mcr.microsoft.com/azure-storage/azurite:3.31.0 || echo "::warning::could not pre-pull azurite"
 
       - name: Verify required nightly env vars are set
         if: steps.gate.outputs.skipped != 'true'
