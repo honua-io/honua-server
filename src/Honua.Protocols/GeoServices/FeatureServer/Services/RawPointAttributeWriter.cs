@@ -89,10 +89,19 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
 
     private void WriteValue(ref Utf8JsonReader reader, MetadataV2FieldType? temporalType)
     {
-        if (temporalType is null && reader.TokenType is JsonTokenType.Number or JsonTokenType.String)
+        if (reader.TokenType is JsonTokenType.Number or JsonTokenType.String)
         {
-            WriteScalar(ref reader);
-            return;
+            if (temporalType is null)
+            {
+                WriteScalar(ref reader);
+                return;
+            }
+
+            if (temporalType is MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset)
+            {
+                WriteTimestamp(ref reader);
+                return;
+            }
         }
 
         if (reader.TokenType == JsonTokenType.Null)
@@ -108,6 +117,42 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
             return;
         }
 
+        WriteConvertedValue(ref reader, temporalType);
+    }
+
+    private void WriteTimestamp(ref Utf8JsonReader reader)
+    {
+        if (reader.TokenType == JsonTokenType.Number)
+        {
+            if (reader.TryGetInt64(out var milliseconds))
+            {
+                writer.WriteNumberValue(milliseconds);
+            }
+            else
+            {
+                WriteScalar(ref reader);
+            }
+
+            return;
+        }
+
+        const int MaxStackChars = 64;
+        Span<char> buffer = stackalloc char[MaxStackChars];
+        ReadOnlySpan<char> text = reader.ValueSpan.Length <= buffer.Length
+            ? buffer[..reader.CopyString(buffer)]
+            : reader.GetString();
+        if (GeoServicesFieldConventions.TryParseDateStringToEpochMilliseconds(text, out var epoch))
+        {
+            writer.WriteNumberValue(epoch);
+        }
+        else
+        {
+            writer.WriteStringValue(text);
+        }
+    }
+
+    private void WriteConvertedValue(ref Utf8JsonReader reader, MetadataV2FieldType? temporalType)
+    {
         using var document = JsonDocument.ParseValue(ref reader);
         var value = document.RootElement;
         if (value.ValueKind is JsonValueKind.Array or JsonValueKind.Object)

@@ -27,14 +27,18 @@ public sealed class FeatureServerRawPointEncodingTests
         [
             new MetadataV2Field { Name = "objectid", Type = MetadataV2FieldType.BigInteger, Nullable = false },
             new MetadataV2Field { Name = "n", Type = MetadataV2FieldType.Double },
-            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String }
+            new MetadataV2Field { Name = "label", Type = MetadataV2FieldType.String },
+            new MetadataV2Field { Name = "created_at", Type = MetadataV2FieldType.DateTime },
+            new MetadataV2Field { Name = "updated_at", Type = MetadataV2FieldType.TimestampOffset }
         ]
     };
 
-    [UnitTest]
-    public void CreateRawGeoServicesPointPayload_FlatRows_AvoidsPerRowDocumentAllocations()
+    [UnitTheory]
+    [InlineData("""{"n":-17.59,"label":"sample"}""")]
+    [InlineData("""{"created_at":1000,"updated_at":2000}""")]
+    [InlineData("""{"created_at":"1970-01-01T00:00:01Z","updated_at":"1970-01-01T00:00:02+00:00"}""")]
+    public void CreateRawGeoServicesPointPayload_FlatRows_AvoidsPerRowDocumentAllocations(string json)
     {
-        const string json = """{"n":-17.59,"label":"sample"}""";
         var features = Page(json);
         var control = Page(new string(' ', json.Length));
         _ = Encode(features);
@@ -45,6 +49,20 @@ public sealed class FeatureServerRawPointEncodingTests
 
         // Equal input lengths reserve the same payload buffer. Allow one page of scratch space.
         (withAttributes - withoutAttributes).Should().BeLessThan(16 * 1024);
+    }
+
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_DateFields_NormalizesEpochsAndPreservesInvalidValues()
+    {
+        const string json = """
+            {"created_at":"1970-01-01T00:00:01Z","updated_at":"1970-01-01T01:00:02\u002B01:00",
+             "created_at":-0,"updated_at":1.25e+02,"created_at":"not<valid","updated_at":"00007"}
+            """;
+        const string expected = """
+            {"created_at":1000,"updated_at":2000,"created_at":0,"updated_at":1.25e+02,"created_at":"not\u003Cvalid","updated_at":7,"objectid":37}
+            """;
+        using var payload = JsonDocument.Parse(Encode(Page(json)));
+        payload.RootElement.GetProperty("features")[999].GetProperty("attributes").GetRawText().Should().Be(expected);
     }
 
     [UnitTest]
