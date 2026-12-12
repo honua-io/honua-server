@@ -50,7 +50,7 @@ public sealed class CrossProtocolIsolationTests
             new("SpatialAnalytics", "GeoServices", MaxFileCount: 5),
 
             // Tech debt — burn down when STAC adapts to a shared catalog/metadata service.
-            new("Stac", "Ogc", MaxFileCount: 7),
+            new("Stac", "Ogc", MaxFileCount: 6),
         };
 
     private sealed record CrossProtocolAllowance(string From, string To, int MaxFileCount);

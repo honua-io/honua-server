@@ -2597,9 +2597,9 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
                 Enabled = true
             };
 
-            var publishResponse = await _client.PostAsync(
-                $"/api/v1/admin/connections/{externalConnectionId}/layers",
-                JsonContent.Create(publishRequest, options: _jsonOptions));
+            using var publishContent = JsonContent.Create(publishRequest, options: _jsonOptions);
+            using var publishResponse = await _client.PostAsync(
+                $"/api/v1/admin/connections/{externalConnectionId}/layers", publishContent);
 
             var publishPayload = await publishResponse.Content.ReadAsStringAsync();
             publishResponse.StatusCode.Should().Be(HttpStatusCode.Created, $"response: {publishPayload}");
