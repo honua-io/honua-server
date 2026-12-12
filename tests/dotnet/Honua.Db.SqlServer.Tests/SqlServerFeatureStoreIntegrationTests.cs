@@ -305,7 +305,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
     private static Feature Row(long id, string name)
         => Feature.Create(id, null, ImmutableDictionary<string, object?>.Empty.Add("name", name));
 
-    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')")
+    private IFeatureWriter FilteredWriter(string expression = "name IN ('Alpha','Charlie')", int? storageSrid = null)
     {
         var options = Options.Create(new SqlServerOptions { EnableTransactionalEditing = true });
         var connection = new DataConnection { Provider = DataProviderNames.SqlServer, SecretType = "aws", SecretRef = "aws:secretsmanager:test" };
@@ -318,7 +318,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
         };
         var provider = new SqlServerFeatureStore(access, null, new LayerReadSecurityResolver(null, null, null, null),
             new FilterExpressionService(new FilterExpressionTranslator(new SqlServerFilterTranslator())));
-        var binding = CreateBinding(provider, _tableName);
+        var binding = CreateBinding(provider, _tableName, storageSrid);
         var resource = binding.Resource with { PermanentFilter = new MetadataV2PermanentFilter { Expression = expression } };
         return Assert.IsAssignableFrom<IFeatureWriter>(provider.CreateWriterForBinding(binding with { Connection = connection, Resource = resource }));
     }
@@ -330,7 +330,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
         await command.ExecuteNonQueryAsync();
     }
 
-    private static FeatureProviderBinding CreateBinding(SqlServerFeatureStore provider, string tableName)
+    private static FeatureProviderBinding CreateBinding(SqlServerFeatureStore provider, string tableName, int? storageSrid = null)
     {
         var service = new MetadataV2Service
         {
@@ -363,6 +363,7 @@ public sealed partial class SqlServerFeatureStoreIntegrationTests : IAsyncLifeti
             Spatial = new MetadataV2ObjectSpatial
             {
                 SpatialReference = MetadataV2SpatialReference.Wgs84,
+                StorageCrs = storageSrid is null ? null : new MetadataV2SpatialReference { Srid = storageSrid },
                 GeometryType = MetadataV2GeometryType.Point,
                 PrimaryGeometryField = "shape"
             }

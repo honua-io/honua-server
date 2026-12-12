@@ -194,11 +194,12 @@ internal static partial class SqlServerFeatureQueryBuilder
 
     private static void GuardUnsupportedOutputSrid(SqlServerLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid is > 0 && mapping.Srid is > 0 && query.OutputSrid.Value != mapping.Srid.Value)
+        // Without an explicit output CRS the response is labelled with the layer's advertised CRS.
+        var requested = query.OutputSrid is > 0 ? query.OutputSrid : mapping.AdvertisedSrid ?? query.SpatialReferenceSrid;
+        if (requested is > 0 && !mapping.MatchesStorageSrid(requested.Value))
         {
             throw new NotSupportedException(
-                $"Output SRID transforms are not supported by the SQL Server provider " +
-                $"(layer SRID is {mapping.Srid.Value}, requested {query.OutputSrid.Value}). " +
+                $"Output SRID {requested.Value} does not match the SQL Server layer's storage SRID. " +
                 "Request features in the layer's storage SRID or use a PostGIS-backed layer.");
         }
     }
@@ -413,6 +414,10 @@ internal static partial class SqlServerFeatureQueryBuilder
         {
             SpatialRelationship.Intersects =>
                 $"{geomCol}.STIntersects({filterExpr}) = 1",
+            // A single envelope around both halves would also cover the gap across Greenwich.
+            SpatialRelationship.EnvelopeIntersects when filter.AntimeridianSplit =>
+                $"({geomCol}.STEnvelope().STIntersects({filterExpr}.STGeometryN(1).STEnvelope()) = 1 OR " +
+                $"{geomCol}.STEnvelope().STIntersects({filterExpr}.STGeometryN(2).STEnvelope()) = 1)",
             SpatialRelationship.EnvelopeIntersects =>
                 $"{geomCol}.STEnvelope().STIntersects({filterExpr}.STEnvelope()) = 1",
             // Keep the indexed table column as the method receiver so SQL Server utilizes its

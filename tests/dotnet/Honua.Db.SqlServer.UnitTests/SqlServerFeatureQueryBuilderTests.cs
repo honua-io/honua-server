@@ -849,6 +849,29 @@ public class SqlServerFeatureQueryBuilderTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
+    public void BuildGeometryQueries_UnknownStorageSrid_RejectsRequestedOutput()
+    {
+        var mapping = BuildMapping(srid: null);
+        var query = new FeatureQuery { OutputSrid = 3857 };
+
+        Assert.Throws<NotSupportedException>(() => SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns));
+        Assert.Throws<NotSupportedException>(() => SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query));
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
+    public void BuildSelectQuery_WebMercatorAlias_UsesStorageCoordinates()
+    {
+        var mapping = BuildMapping(srid: 3857);
+        var query = new FeatureQuery { OutputSrid = 102100 };
+
+        var result = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, _attributeColumns);
+
+        Assert.Contains("[shape].STAsBinary()", result.Sql, StringComparison.Ordinal);
+    }
+
+    [global::Xunit.Trait("Tier", "Fast")]
+    [Fact]
     public void BuildSelectQuery_OutputSridMatchingLayer_Succeeds()
     {
         var mapping = BuildMapping(srid: 4326);

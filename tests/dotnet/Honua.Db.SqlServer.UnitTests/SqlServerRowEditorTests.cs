@@ -107,6 +107,24 @@ public sealed class SqlServerRowEditorTests
     }
 
     [Fact]
+    public void BindGeometry_MismatchedEwkbSrid_DoesNotBindRelabelledCoordinates()
+    {
+        var mapping = BuildMapping(SqlServerGeometryColumnType.Geometry);
+        using var command = new SqlCommand();
+        var input = CreatePointWkb(new PointWkbSpec
+        {
+            RawType = 0x20000001u,
+            Srid = 3857u,
+            Ordinates = 2,
+            X = 1000,
+            Y = 2000
+        });
+
+        Assert.Throws<NotSupportedException>(() => SqlServerRowEditor.BindGeometry(command, mapping, input));
+        Assert.Empty(command.Parameters);
+    }
+
+    [Fact]
     public void BindGeometry_EwkbPointZmWithSrid_Emits2dOgcWkb()
     {
         var input = CreatePointWkb(new PointWkbSpec

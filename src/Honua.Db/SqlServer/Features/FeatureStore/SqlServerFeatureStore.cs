@@ -274,7 +274,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
                 $"SQL Server provider binding targets storage layer {binding.StorageLayerId}, not requested layer {layerId}.");
         }
 
-        var mapping = SqlServerLayerMapping.FromStorage(layerId, binding.StorageMapping);
+        var mapping = SqlServerLayerMapping.FromStorage(layerId, binding.StorageMapping, binding.Resource.ReadSrid());
         var attributeColumns = binding.Resource.SchemaFields
             .Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)
                 && !f.Name.Equals(mapping.PrimaryKeyColumn, StringComparison.OrdinalIgnoreCase))

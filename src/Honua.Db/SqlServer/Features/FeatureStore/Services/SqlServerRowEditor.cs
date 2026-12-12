@@ -185,7 +185,14 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         }
         if (layer.Mapping.QuotedGeometryColumn is { } geo && (feature.Geometry != null || (!create && !feature.PreserveOmittedGeometry)))
         {
-            columns.Add(geo, BindGeometry(command, layer.Mapping, feature.Geometry));
+            try
+            {
+                columns.Add(geo, BindGeometry(command, layer.Mapping, feature.Geometry));
+            }
+            catch (NotSupportedException)
+            {
+                return null;
+            }
         }
         else if (feature.Geometry != null)
         {
@@ -266,7 +273,11 @@ internal sealed class SqlServerRowEditor(SqlTransaction transaction, SqlServerEd
         {
             return "NULL";
         }
-        var wkb = SqlServerGeographyWinding.NormalizeTo2dWkb(geometry, mapping.GeometryColumnType);
+        if (mapping.AdvertisedSrid is > 0 && !mapping.MatchesStorageSrid(mapping.AdvertisedSrid.Value))
+        {
+            throw new NotSupportedException("SQL Server geometry edits require matching advertised and storage SRIDs.");
+        }
+        var wkb = SqlServerGeographyWinding.NormalizeTo2dWkb(geometry, mapping.GeometryColumnType, mapping.Srid ?? 0);
         command.Parameters.Add("@shape", SqlDbType.VarBinary, -1).Value = WkbSridNormalizer.RemoveEmbeddedSrid(wkb);
         command.Parameters.Add("@srid", SqlDbType.Int).Value = mapping.Srid ?? 0;
         return $"{mapping.GeometryTypeToken}::STGeomFromWKB(@shape,@srid)";
