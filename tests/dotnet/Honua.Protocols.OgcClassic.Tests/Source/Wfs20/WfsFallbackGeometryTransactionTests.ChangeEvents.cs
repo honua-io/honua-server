@@ -4,23 +4,20 @@
 using System.Net;
 using System.Xml.Linq;
 using FluentAssertions;
-using Honua.Infrastructure.Events;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
-using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
 public sealed partial class WfsFallbackGeometryTransactionTests
 {
-    private readonly IFeatureChangeEventPublisher _publisher = Substitute.For<IFeatureChangeEventPublisher>();
-
     [IntegrationTest]
     [Operation(Operations.Create, Operations.Update, Operations.Delete)]
     [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
     public async Task Transaction_CreateUpdateDelete_PublishesCommittedChanges()
     {
+        var since = DateTimeOffset.UtcNow;
         var inserted = await SendAsync(LegacyTransaction("""
             <Insert><native_edits:native_rich_edits_wfs>
               <native_edits:name>Field observation</native_edits:name><native_edits:rank>1</native_edits:rank>
@@ -46,11 +43,8 @@ public sealed partial class WfsFallbackGeometryTransactionTests
         command.Parameters.AddWithValue("id", id);
         ((long)(await command.ExecuteScalarAsync())!).Should().Be(0);
 
-        var changes = _publisher.ReceivedCalls()
-            .Where(call => call.GetMethodInfo().Name == nameof(IFeatureChangeEventPublisher.PublishAsync))
-            .Select(call => (FeatureChangeEventRequest)call.GetArguments()[0]!).ToArray();
+        var changes = await _fixture.ReadCommittedFeatureChangesAsync(0, id, since);
         changes.Select(change => change.Operation).Should().Equal("create", "update", "delete");
-        changes.Should().OnlyContain(change => change.ObjectId == id && change.LayerId == 0);
         changes.Should().OnlyContain(change => !string.IsNullOrWhiteSpace(change.RequestId));
     }
 }

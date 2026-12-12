@@ -248,6 +248,7 @@ internal static class WebAppFixturePostgresWiringMixin
             testConfiguration,
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
         UseFixtureSchemaGuardBypass(services);
+        KeepOutboxOnlyWithChangeLog(services, connectionString);
 
         OverrideNonMultiplexingDataSource(services, connectionString);
         BindFixtureAttachmentStore(services);
@@ -296,6 +297,7 @@ internal static class WebAppFixturePostgresWiringMixin
             testConfiguration,
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
         UseFixtureSchemaGuardBypass(services);
+        KeepOutboxOnlyWithChangeLog(services, connectionString);
 
         OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 64);
         BindFixtureAttachmentStore(services);
@@ -347,6 +349,41 @@ internal static class WebAppFixturePostgresWiringMixin
             attachmentLimits: serviceProvider.GetService<IOptions<LimitsOptions>>()?.Value.Attachments
                 ?? new AttachmentLimits(),
             migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!));
+    }
+
+    // An edit's outbox row joins the change-log row its trigger wrote in the same transaction. A shared
+    // database whose seeds never built the install's change log cannot take that join, so its hosts
+    // keep publishing inline the way a provider without an outbox does.
+    private static void KeepOutboxOnlyWithChangeLog(IServiceCollection services, string connectionString)
+    {
+        if (DatabaseCarriesChangeLog(connectionString))
+        {
+            return;
+        }
+
+        services.RemoveAll<IOutboxCapabilityProvider>();
+        services.AddSingleton<IOutboxCapabilityProvider, NoChangeLogOutbox>();
+    }
+
+    private static bool DatabaseCarriesChangeLog(string connectionString)
+    {
+        using var connection = new NpgsqlConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT to_regclass('honua.feature_change_outbox') IS NOT NULL
+               AND to_regclass('honua.sync_generation') IS NOT NULL
+               AND to_regprocedure('honua.track_feature_changes()') IS NOT NULL
+               AND to_regprocedure('honua.publish_feature_change_prefix()') IS NOT NULL
+            """;
+        return (bool)command.ExecuteScalar()!;
+    }
+
+    private sealed class NoChangeLogOutbox : IOutboxCapabilityProvider
+    {
+        public bool SupportsTransactionalOutbox => false;
+
+        public string? CapabilityLimitationDescription => "The test database carries no feature change log.";
     }
 
     private static void UseFixtureSchemaGuardBypass(IServiceCollection services)

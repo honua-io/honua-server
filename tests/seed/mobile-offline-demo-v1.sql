@@ -60,6 +60,16 @@ CREATE TABLE IF NOT EXISTS honua.features (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- A real install logs every edit to the change log, which the edit's outbox row joins.
+DO $$
+BEGIN
+    IF to_regprocedure('honua.track_feature_changes()') IS NOT NULL THEN
+        DROP TRIGGER IF EXISTS trigger_track_feature_changes ON honua.features;
+        CREATE TRIGGER trigger_track_feature_changes AFTER INSERT OR UPDATE OR DELETE ON honua.features
+            FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
+    END IF;
+END $$;
+
 DELETE FROM honua.features
 WHERE layer_id IN (68910, 68920)
    OR objectid IN (6891001, 6891002, 6891003, 6892001, 6892002);

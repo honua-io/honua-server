@@ -20,6 +20,39 @@ public static class WebAppFixtureExtensions
         });
     }
 
+    /// <summary>
+    /// The feature changes a PostgreSQL install committed for one feature at or after
+    /// <paramref name="since"/>, in commit order: the outbox rows the dispatcher publishes.
+    /// </summary>
+    public static async Task<IReadOnlyList<CommittedFeatureChange>> ReadCommittedFeatureChangesAsync(
+        this WebAppFixture fixture,
+        int layerId,
+        long objectId,
+        DateTimeOffset since)
+    {
+        ArgumentNullException.ThrowIfNull(fixture);
+
+        await using var connection = await fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT operation, request_id
+            FROM honua.feature_change_outbox
+            WHERE layer_id = @layerId AND object_id = @objectId AND created_at >= @since
+            ORDER BY created_at, outbox_id
+            """;
+        command.Parameters.AddWithValue("layerId", layerId);
+        command.Parameters.AddWithValue("objectId", objectId);
+        command.Parameters.AddWithValue("since", since);
+        var changes = new List<CommittedFeatureChange>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            changes.Add(new CommittedFeatureChange(reader.GetString(0), reader.GetString(1)));
+        }
+
+        return changes;
+    }
+
     public static async Task<long> InsertFeatureAsync(
         this WebAppFixture fixture,
         int layerId,
@@ -117,3 +150,5 @@ public static class WebAppFixtureExtensions
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 }
+
+public sealed record CommittedFeatureChange(string Operation, string RequestId);
