@@ -14,7 +14,7 @@ aliases:
 sources:
   -
     id: "contract"
-    resource: "/studio/mcp-tools.md"
+    resource: "/adr/0081-supersede-studio-skills-primary-agent-sdk.md"
 workflow:
   profile: "honua.gis-workflow/v1"
   intent: "Create or update a Map with explicit drawing order, styles, and a checked preview."
@@ -55,15 +55,6 @@ workflow:
   actions:
     -
       id: "compose"
-      interfaces:
-        -
-          kind: "mcp"
-          operation: "honua_studio_add_layer"
-          contract: "/studio/mcp-tools.md"
-        -
-          kind: "mcp"
-          operation: "honua_studio_set_layer_style"
-          contract: "/studio/mcp-tools.md"
       verb: "compose_drawing_layer"
       inputs:
         -

@@ -49,15 +49,6 @@ workflow:
   actions:
     -
       id: "inspect"
-      interfaces:
-        -
-          kind: "mcp"
-          operation: "honua_studio_get_version"
-          contract: "/studio/mcp-tools.md"
-        -
-          kind: "mcp"
-          operation: "honua_validate_package"
-          contract: "/guides/connect/ai-agents-mcp.md"
       verb: "validate_publication_intent"
       inputs:
         -
@@ -90,8 +81,8 @@ workflow:
       interfaces:
         -
           kind: "mcp"
-          operation: "honua_studio_propose_publication"
-          contract: "/studio/mcp-tools.md"
+          operation: "honua_publish_map"
+          contract: "/guides/connect/ai-agents-mcp.md"
       verb: "submit_publication"
       inputs:
         -
