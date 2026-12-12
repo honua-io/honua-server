@@ -15,6 +15,7 @@ using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
+using SkiaSharp;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
@@ -64,6 +65,38 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Protocol(TestProtocols.MapServer)]
+    [Operation(Operations.Export)]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
+    public async Task MapExport_MultiplePointPages_DrawsBothPagesWithOneOrderedRead()
+    {
+        var schema = _fixture.CurrentSchema!;
+        var graph = BuildSourceTableGraph(schema);
+        var service = graph.Services.Single() with
+        {
+            Protocols = [MetadataV2ServiceProtocols.MapServer],
+            Settings = new MetadataV2ServiceSettings { MaxFeaturesPerLayer = 1 }
+        };
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(graph with { Services = [service] }, schema: schema);
+
+        using var listener = CaptureCommands();
+        using var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{ServiceName}/MapServer/export?bbox=-40,-40,40,40&bboxSR=4326&imageSR=4326" +
+            "&size=160,160&format=png32&transparent=true&layers=show:1&f=image");
+        response.EnsureSuccessStatusCode();
+        response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        using var bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+        bitmap.GetPixel(100, 40).Alpha.Should().BePositive();
+        bitmap.GetPixel(60, 120).Alpha.Should().BePositive();
+        bitmap.GetPixel(80, 80).Alpha.Should().Be(0);
+
+        var reads = _commands.Where(sql => sql.Contains(SourceTable, StringComparison.Ordinal) &&
+            sql.Contains("ST_AsBinary", StringComparison.OrdinalIgnoreCase));
+        reads.Should().ContainSingle().Which.Should().ContainEquivalentOf("ORDER BY");
+    }
 
     [IntegrationTest]
     [Protocol(TestProtocols.Wfs20)]
@@ -165,13 +198,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_FullSourcePage_CountsMatchesOnlyOnce(string format)
     {
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == "Npgsql",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-        };
-        ActivitySource.AddActivityListener(listener);
-        _commands.Clear();
+        using var listener = CaptureCommands();
 
         var body = await ReadAsync(
             $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&COUNT=1&SORTBY=objectid{format}");
@@ -217,6 +244,18 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
         string PointProperty(string position)
             => $"""<{ServiceName}:geom><gml:Point srsName="{crs}" xmlns:gml="http://www.opengis.net/gml/3.2"><gml:pos>{position}</gml:pos></gml:Point></{ServiceName}:geom>""";
+    }
+
+    private ActivityListener CaptureCommands()
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+        };
+        ActivitySource.AddActivityListener(listener);
+        _commands.Clear();
+        return listener;
     }
 
     private async Task<string> ReadAsync(string url)

@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -74,14 +75,36 @@ internal static partial class RasterMapRenderingPipeline
         }
 
         var source = new LayerFeatureSource { Reader = draw.Reader, LayerId = draw.LayerId, Query = draw.Query };
+        // A layer-bound reader can stream the ordered points in one query. Full providers
+        // may implement streaming with their own smaller LIMIT/OFFSET queries.
+        var batches = draw.GeometryType == MetadataV2GeometryType.Point &&
+            draw.StylePlan.StyleLayers.Length <= 1 && draw.Query.ExcludeAttributes &&
+            draw.Query.OrderBy is { IsDefaultOrEmpty: false } &&
+            draw.Reader is IStreamingFeatureStore stream && draw.Reader is not IFeatureDataProvider
+                ? StreamPointBatchesAsync(source, stream, cancellationToken)
+                : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
         var featureCount = 0;
-        await foreach (var features in ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken).ConfigureAwait(false))
+        await foreach (var features in batches.ConfigureAwait(false))
         {
             featureCount += features.Length;
             RenderLayerToCanvas(draw.Canvas, features, draw.StylePlan.StyleLayers, draw.Transform, draw.GeometryType, draw.Zoom);
         }
 
         return featureCount;
+    }
+
+    private static async IAsyncEnumerable<ImmutableArray<Feature>> StreamPointBatchesAsync(
+        LayerFeatureSource source,
+        IStreamingFeatureStore stream,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        // Point generalization is local to a draw batch, so keep the same page boundaries.
+        var pageSize = Math.Max(1, source.Query.Limit ?? MaxFeaturesPerLayer);
+        var points = stream.StreamFeaturesAsync(source.LayerId, source.Query with { Limit = null }, cancellationToken);
+        await foreach (var page in points.Chunk(pageSize).WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            yield return ApplyRasterFieldMasks(source.Query, ImmutableCollectionsMarshal.AsImmutableArray(page));
+        }
     }
 
     // Each style layer is a pass over the whole layer (a road casing under its centre line), so a
