@@ -289,13 +289,28 @@ public sealed class PublishMapToolTests
         AuthorizationResult authorizationResult,
         TenantContextOptions? tenantOptions = null)
     {
-        var authService = Substitute.For<IAuthorizationService>();
-        authService.AuthorizeAsync(
-                Arg.Any<ClaimsPrincipal>(),
-                Arg.Any<object?>(),
-                Arg.Any<string>())
-            .Returns(authorizationResult);
+        var identity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "admin-user"),
+            new Claim(ClaimTypes.Role, "admin")
+        ], "TestAuth");
 
+        return new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(identity),
+            RequestServices = BuildServices(publicationService, authorizationResult, tenantOptions),
+            TraceIdentifier = "trace-publish-map"
+        };
+    }
+
+    private static ServiceProvider BuildServices(
+        IContentPublicationService? publicationService,
+        AuthorizationResult authorizationResult,
+        TenantContextOptions? tenantOptions)
+    {
+        var authService = Substitute.For<IAuthorizationService>();
+        authService.AuthorizeAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<object?>(), Arg.Any<string>())
+            .Returns(authorizationResult);
         var approvalEvaluator = Substitute.For<IOperatorApprovalEvaluator>();
         approvalEvaluator.Evaluate(Arg.Any<ClaimsPrincipal>(), Arg.Any<OperatorAuthorizationRequest>())
             .Returns(ApprovalRequirement.NotRequired());
@@ -316,17 +331,6 @@ public sealed class PublishMapToolTests
             services.AddSingleton(publicationService);
         }
 
-        var identity = new ClaimsIdentity(
-        [
-            new Claim(ClaimTypes.NameIdentifier, "admin-user"),
-            new Claim(ClaimTypes.Role, "admin")
-        ], "TestAuth");
-
-        return new DefaultHttpContext
-        {
-            User = new ClaimsPrincipal(identity),
-            RequestServices = services.BuildServiceProvider(),
-            TraceIdentifier = "trace-publish-map"
-        };
+        return services.BuildServiceProvider();
     }
 }

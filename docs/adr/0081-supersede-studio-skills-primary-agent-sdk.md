@@ -1,3 +1,8 @@
+---
+type: reference
+title: "ADR-0081: Supersede Studio and App-Building MCP Interfaces"
+description: "Architecture decision retiring Studio and app-building MCP tools in favor of compile-gated SDK Skills and honua_publish_map."
+---
 # ADR-0081: Supersede Studio and App-Building MCP Interfaces; Adopt Compile-Gated SDK Skills as the Primary Agent-Enabling Standard
 
 ## Status

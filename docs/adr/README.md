@@ -1,3 +1,8 @@
+---
+type: index
+title: "Architecture Decision Records"
+description: "Index of Honua Server Architecture Decision Records."
+---
 # Architecture Decision Records
 
 | ADR | Title | Status |

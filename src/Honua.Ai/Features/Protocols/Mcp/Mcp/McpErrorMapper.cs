@@ -197,18 +197,7 @@ internal static class McpErrorMapper
 
         RasterRenderingUnavailableException or SourceSchemaDriftException => MapFailedPrecondition(ex),
 
-        ContentPublicationDependencyException dependencyEx when dependencyEx.StatusCode == StatusCodes.Status503ServiceUnavailable => new McpJsonRpcError
-        {
-            Code = JsonRpcServerError,
-            Message = dependencyEx.Message,
-            Data = new McpErrorData
-            {
-                Code = Codes.Unavailable,
-                Retryable = false
-            }
-        },
-
-        ContentPublicationDependencyException dependencyEx => MapFailedPrecondition(dependencyEx),
+        ContentPublicationDependencyException dependencyEx => MapContentPublicationDependency(dependencyEx),
 
         DataConnectionInactiveException => new McpJsonRpcError
         {
@@ -266,6 +255,20 @@ internal static class McpErrorMapper
         Message = exception.Message,
         Data = new McpErrorData { Code = Codes.FailedPrecondition }
     };
+
+    private static McpJsonRpcError MapContentPublicationDependency(ContentPublicationDependencyException exception)
+        => exception.StatusCode == StatusCodes.Status503ServiceUnavailable
+            ? new McpJsonRpcError
+            {
+                Code = JsonRpcServerError,
+                Message = exception.Message,
+                Data = new McpErrorData
+                {
+                    Code = Codes.Unavailable,
+                    Retryable = false
+                }
+            }
+            : MapFailedPrecondition(exception);
 
     private static McpJsonRpcError MapAdmission(GeoprocessingAdmissionException exception) => new()
     {
