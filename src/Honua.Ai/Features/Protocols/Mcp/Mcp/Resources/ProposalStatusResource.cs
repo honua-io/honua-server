@@ -84,15 +84,6 @@ internal sealed class ProposalStatusResource : IMcpResource
         }
 
         var isProposer = McpProposalOwnership.IsProposer(httpContext, principal, proposal);
-        if (proposal.OperationId == "studio.content.create-publication-request" && !isProposer)
-        {
-            throw new GeoprocessingAuthorizationException(
-                requiresAuthentication: false,
-                message: "The caller is not authorized to read this Studio publication proposal.",
-                resourceType: OperatorResourceType.StudioDraft,
-                operation: OperatorOperation.Read);
-        }
-
         if (!isProposer)
         {
             await EnsureNonProposerAuthorizedAsync(httpContext, proposal, cancellationToken).ConfigureAwait(false);
@@ -108,8 +99,6 @@ internal sealed class ProposalStatusResource : IMcpResource
                 ?? throw new InvalidOperationException("The canonical operation instance store is unavailable."))
                 .GetAsync(operationInstanceId, cancellationToken).ConfigureAwait(false)
             : null;
-        var isStudioPublication = proposal.OperationId == "studio.content.create-publication-request";
-        var isActive = isStudioPublication && proposal.Status == OperationProposalStatus.Succeeded;
         var execution = OperationProposalExecutionView.From(proposal, operation);
         var resource = new McpProposalResource
         {
@@ -118,7 +107,7 @@ internal sealed class ProposalStatusResource : IMcpResource
             AuditId = proposal.Audit.AuditId,
             CorrelationId = proposal.Audit.CorrelationId,
             Kind = proposal.Kind.ToString(),
-            Status = isActive ? "Active" : execution.Status,
+            Status = execution.Status,
             Summary = proposal.Plan.Summary,
             RiskLevel = proposal.Plan.RiskLevel.ToString(),
             Diff = proposal.Plan.Diff,
@@ -130,12 +119,6 @@ internal sealed class ProposalStatusResource : IMcpResource
             RequiresReproposal = RequiresReproposal(execution),
             ExecutionOperationId = proposal.ExecutionOperationId,
             ResourceIds = isProposer && ReportsResourceIds(proposal, operation) ? operation!.ResourceIds : null,
-            PublicationId = isActive && operation?.ResourceIds.TryGetValue("publicationId", out var publicationId) == true
-                ? publicationId
-                : null,
-            ActiveUrl = isActive && operation?.ResourceIds.TryGetValue("activeUrl", out var activeUrl) == true
-                ? activeUrl
-                : null,
             CreatedAt = proposal.CreatedAt,
             UpdatedAt = execution.UpdatedAt,
         };
@@ -151,12 +134,9 @@ internal sealed class ProposalStatusResource : IMcpResource
                 LayerPublicationBaseChanged.ProposalReason,
                 StringComparison.Ordinal);
 
-    // The proposer reads back what its approved call created: a Studio item, a published service
-    // layer, or the result of an approved agent tool call (the ingested table or the cancelled job).
     private static bool ReportsResourceIds(OperationProposal proposal, OperationHandle? operation)
         => proposal.Status == OperationProposalStatus.Succeeded
-            && proposal.OperationId is "studio.draft.create" or "studio.draft.save-version" or "studio.content.reopen-version"
-                or McpApprovedToolCall.OperationId or PublishServiceTool.PublishOperationId
+            && proposal.OperationId is McpApprovedToolCall.OperationId or PublishServiceTool.PublishOperationId
             && operation?.Status == OperationHandleStatus.Completed
             && operation.OperationId == proposal.OperationId
             && string.Equals(operation.TenantId, proposal.TenantId, StringComparison.Ordinal);

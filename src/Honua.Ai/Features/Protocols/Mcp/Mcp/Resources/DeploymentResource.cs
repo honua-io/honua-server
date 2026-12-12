@@ -73,12 +73,6 @@ internal sealed class DeploymentResource : IMcpResource
             throw new GeoprocessingNotFoundException($"Deployment '{deploymentId}' not found.");
         }
 
-        if (!await StudioDeploymentReadAuthority.CanReadAsync(
-                httpContext, deployment, cancellationToken).ConfigureAwait(false))
-        {
-            throw new GeoprocessingNotFoundException($"Deployment '{deploymentId}' not found.");
-        }
-
         McpLog.DeploymentRead(_logger, deploymentId, deployment.Status.ToString());
 
         var view = ToView(deployment);
@@ -95,13 +89,6 @@ internal sealed class DeploymentResource : IMcpResource
         SourceKind = deployment.Source.Kind.ToString(),
         SourceId = deployment.Source.SourceId,
         SourceResourceUri = ResolveSourceResourceUri(deployment.Source),
-        StudioItemId = deployment.Source.StudioItemId,
-        StudioVersionId = deployment.Source.StudioVersionId,
-        StudioContentHash = deployment.Source.StudioContentHash,
-        StudioOwnerId = deployment.Source.StudioOwnerId,
-        StudioPublicationRequestId = deployment.Source.StudioPublicationRequestId,
-        StudioRollbackRequestId = deployment.Source.StudioRollbackRequestId,
-        StudioFamily = deployment.Source.StudioFamily?.ToString(),
         TargetId = deployment.Target.TargetId,
         TargetKind = deployment.Target.Kind.ToString(),
         HostingMode = deployment.Target.HostingMode.ToString(),
@@ -136,11 +123,23 @@ internal sealed class DeploymentResource : IMcpResource
         }
     };
 
+    internal static IReadOnlyList<Deployment> FilterPublished(IReadOnlyList<Deployment> deployments)
+    {
+        var published = new List<Deployment>(deployments.Count);
+        for (var i = 0; i < deployments.Count; i++)
+        {
+            if (deployments[i].PublicationState == DeploymentPublicationState.Published)
+            {
+                published.Add(deployments[i]);
+            }
+        }
+
+        return published;
+    }
+
     private static string? ResolveSourceResourceUri(DeploymentSource source) => source.Kind switch
     {
         DeploymentSourceKind.PublishedService => McpResourceUris.PublishedServiceUri(source.SourceId),
-        DeploymentSourceKind.Map => McpResourceUris.MapUri(source.SourceId),
-        DeploymentSourceKind.App => McpResourceUris.AppUri(source.SourceId),
         _ => null
     };
 }

@@ -128,6 +128,11 @@ public sealed class WebAppFixture : IAsyncLifetime
         await (_databaseOwner is { } owner ? _postgres.InitializeOnDatabaseOfAsync(owner)
             : _usePrivateDatabase ? _postgres.InitializePrivateDatabaseAsync(nameof(WebAppFixture))
             : _postgres.InitializeAsync());
+        if (_databaseOwner is null && !_usePrivateDatabase)
+        {
+            await FeatureChangeLogBootstrap.EnsureAsync(_postgres);
+        }
+
         await InitializeIsolatedHostAsync();
     }
 

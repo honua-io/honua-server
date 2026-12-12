@@ -9,6 +9,7 @@ using Honua.Core.Features.FileImport.Abstractions;
 using Honua.Core.Features.HealthCheck.Abstractions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Attachments;
@@ -131,6 +132,9 @@ internal static class WebAppFixturePostgresWiringMixin
         services.RemoveAll<ICrsDetectionService>();
         services.RemoveAll<IFileImportService>();
         services.RemoveAll<ISqlFilterTranslator>();
+        // The composition root's no-op outbox would win over AddPostgreSqlServices' TryAdd, so a
+        // PostgreSQL test host would skip the outbox row a real install writes in every edit transaction.
+        services.RemoveAll<IOutboxCapabilityProvider>();
     }
 
     // The edited-extent pass runs outside any test's schema, so a shared host would write its graph

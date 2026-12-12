@@ -4,7 +4,6 @@
 using System.Text.RegularExpressions;
 
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Studio.Domain;
 
 namespace Honua.Core.Features.Metadata.Domain.V2;
 
@@ -127,13 +126,6 @@ public static partial class MetadataV2GraphValidator
             {
                 errors.Add($"{entityKind} metadata id is required.");
                 continue;
-            }
-
-            if (entityKind == "service"
-                && !StudioCatalogSourceIdentity.TryCreate(id, int.MaxValue, out _))
-            {
-                errors.Add(
-                    $"service metadata id '{id}' exceeds the Studio catalog key limit of {StudioCatalogSourceIdentity.MaxLength} characters.");
             }
 
             if (!entityIds.Add(id))

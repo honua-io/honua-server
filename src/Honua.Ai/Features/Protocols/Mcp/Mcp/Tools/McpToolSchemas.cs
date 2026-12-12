@@ -182,71 +182,62 @@ internal static class McpToolSchemas
     // field required and set additionalProperties:true, so a standard-conformant
     // client composes a map/app from any subset of the composition selectors. The
     // live schemas mirror that exactly. Under ADR-0076 they do not
-    // publish the Honua prompt/provider/model extension inputs: draft creation is
-    // deterministic, so there is nothing for a prompt to drive. sourceBindings
-    // items stay open (as in the standard) because the canonical SourceBinding
-    // member set is validated by the shared draft factory, not by the schema.
-    private const string CreateMapArgumentSchemaJson = """
+    private const string PublishMapArgumentSchemaJson = """
         {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "templateId": {
+            "title": {
               "type": "string",
-              "description": "Registry-defined MapTemplate identifier seeding the composition (e.g. analysis_default)."
+              "description": "Human-readable title for the published map route."
             },
-            "sourceBindings": {
-              "type": "array",
-              "description": "Protocol-aware bindings of map layers to data sources (canonical SourceBinding entries: sourceId, protocol, url, serviceId, layerId, filter, metadata). A studioSourceId needs no url.",
-              "items": { "type": "object", "additionalProperties": true }
-            },
-            "styleId": {
+            "routeSlug": {
               "type": "string",
-              "description": "StyleRef selection (style_…) applied to the composition."
+              "description": "Optional URL slug for the hosted route (/api/v1/published/{routeSlug}). Derived from title when omitted."
             },
-            "themeId": {
+            "sourceContentId": {
               "type": "string",
-              "description": "ThemeSpec selection (theme_…) applied to the composition."
+              "description": "Optional source content identifier linked to this publication."
             },
-            "initialView": {
+            "contentPayload": {
+              "type": ["object", "string"],
+              "description": "Map document or MapLibre style JSON payload to hash and publish."
+            },
+            "visibility": {
+              "type": "string",
+              "enum": ["private", "organization", "team", "public"],
+              "description": "Publication visibility policy. Defaults to private."
+            },
+            "defaultViewBbox": {
               "type": "object",
-              "additionalProperties": true,
-              "description": "Initial view geometry: bbox ordered [minLon, minLat, maxLon, maxLat] and CRS (EPSG:<code>, an OGC CRS URI/URN, or an integer EPSG code). CRS defaults to EPSG:4326.",
+              "additionalProperties": false,
+              "description": "Caller-supplied initial map viewport bounding box.",
+              "required": ["minX", "minY", "maxX", "maxY"],
               "properties": {
-                "bbox": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
-                "crs": { "type": ["string", "integer"] }
+                "crs": { "type": "string", "description": "Caller-supplied coordinate reference system (defaults to EPSG:4326)." },
+                "minX": { "type": "number", "description": "Caller-supplied western bounding-box coordinate." },
+                "minY": { "type": "number", "description": "Caller-supplied southern bounding-box coordinate." },
+                "maxX": { "type": "number", "description": "Caller-supplied eastern bounding-box coordinate." },
+                "maxY": { "type": "number", "description": "Caller-supplied northern bounding-box coordinate." }
               }
-            }
-          }
-        }
-        """;
-
-    private const string CreateAppArgumentSchemaJson = """
-        {
-          "type": "object",
-          "additionalProperties": true,
-          "properties": {
-            "templateId": {
-              "type": "string",
-              "description": "App-template registry identifier (surfaced through App.templateId)."
             },
-            "targetSdk": {
-              "type": "string",
-              "description": "Target SDK declaration. V1 default is honua-sdk-js."
-            },
-            "mapId": {
-              "type": "string",
-              "description": "Map (map_…) bound into the application."
-            },
-            "boundArtifactIds": {
+            "dependencies": {
               "type": "array",
-              "items": { "type": "string" },
-              "description": "ArtifactRef identifiers (artifact_…) required at runtime."
-            },
-            "runtimeConfig": {
-              "type": "object",
-              "additionalProperties": true,
-              "description": "Runtime configuration values projected into the created application."
+              "description": "Caller-supplied upstream service, layer, or dataset dependency references.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "refId"],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["service", "dataset", "layer", "published-service", "deployment", "map"],
+                    "description": "Caller-supplied dependency kind."
+                  },
+                  "refId": { "type": "string", "description": "Caller-supplied dependency identifier or serviceId from honua_list_layers." },
+                  "label": { "type": "string", "description": "Optional caller-supplied display label for the dependency." }
+                }
+              }
             }
           }
         }
@@ -271,53 +262,9 @@ internal static class McpToolSchemas
         }
         """;
 
-    private const string PackageReviewArgumentSchemaJson = """
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "contractVersion": {
-              "type": "string",
-              "description": "Package-review contract version. Current value is honua.package_review.v1."
-            },
-            "packageFamily": {
-              "type": "string",
-              "description": "Supported values are query, analysis_plan, map, dashboard_report, form, app, workflow, gp, and etl. Missing or unknown values are returned as canonical missing_package_family or unsupported_package_family findings rather than rejected by the schema."
-            },
-            "packageId": { "type": "string" },
-            "requestedAction": { "type": "string" },
-            "format": { "type": "string" },
-            "packagePayload": {
-              "type": ["object", "array", "string", "number", "boolean", "null"],
-              "description": "Opaque package payload inspected only by the matching package-family adapter."
-            },
-            "requirements": {
-              "type": ["object", "null"],
-              "description": "Shared data binding, permission, schema, CRS, capability, dependency, and approval requirements. An explicit null is normalized to an empty requirement set."
-            },
-            "estimate": {
-              "type": "object",
-              "description": "Optional upstream estimate echoed in the shared package-review response."
-            },
-            "includePreviewPlan": { "type": "boolean" },
-            "includePassFindings": { "type": "boolean" },
-            "resourceRefs": {
-              "type": ["object", "null"],
-              "additionalProperties": { "type": "string" },
-              "description": "Safe caller-visible resource references. An explicit null is normalized to an empty map."
-            }
-          }
-        }
-        """;
-
     public static readonly JsonElement PlanAnalysisArgumentSchema = Parse(PlanAnalysisArgumentSchemaJson);
 
-    public static readonly JsonElement CreateMapArgumentSchema = Parse(CreateMapArgumentSchemaJson);
-
-    public static readonly JsonElement CreateAppArgumentSchema = Parse(CreateAppArgumentSchemaJson);
-
-    // packageFamily is not marked required because the service reports a missing or unknown family as a finding the tool exists to inspect.
-    public static readonly JsonElement PackageReviewArgumentSchema = Parse(PackageReviewArgumentSchemaJson);
+    public static readonly JsonElement PublishMapArgumentSchema = Parse(PublishMapArgumentSchemaJson);
 
     // planId and steps are not required on the validate schema because the validator reports those gaps as structured violations.
     public static readonly JsonElement PlanArgumentSchema = Parse(BuildPlanArgumentSchema(requireExecutableShape: false, includeIdempotencyKey: false));

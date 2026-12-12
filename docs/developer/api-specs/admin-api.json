@@ -3659,7 +3659,11 @@
                   },
                   "LoadMode": {
                     "type": "string",
-                    "enum": ["CreateOnly", "Append", "Replace"],
+                    "enum": [
+                      "CreateOnly",
+                      "Append",
+                      "Replace"
+                    ],
                     "default": "CreateOnly",
                     "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
                   },
@@ -5370,159 +5374,6 @@
                 }
               }
             }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          }
-        }
-      }
-    },
-    "/maps": {
-      "post": {
-        "tags": [
-          "Maps"
-        ],
-        "summary": "Publish Map",
-        "description": "Creates a Studio Map draft, saves an immutable version, and creates its publication request.",
-        "operationId": "publishMap",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "map"
-                ],
-                "properties": {
-                  "map": {
-                    "type": "object",
-                    "required": [
-                      "mapId",
-                      "format"
-                    ],
-                    "properties": {
-                      "mapId": {
-                        "type": "string",
-                        "minLength": 1,
-                        "pattern": "\\S"
-                      },
-                      "format": {
-                        "type": "string",
-                        "enum": [
-                          "honua_map.v1"
-                        ]
-                      }
-                    },
-                    "additionalProperties": true
-                  },
-                  "workspaceId": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "warningAcknowledgement": {
-                    "type": "string"
-                  },
-                  "intent": {
-                    "type": "object",
-                    "additionalProperties": true
-                  }
-                }
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "description": "Map saved as an immutable version and its publication proposed for approval.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "mapId",
-                    "itemId",
-                    "versionId",
-                    "contentHash",
-                    "map",
-                    "publicationStatus",
-                    "proposalId",
-                    "operationInstanceId",
-                    "correlationId"
-                  ],
-                  "properties": {
-                    "mapId": {
-                      "type": "string"
-                    },
-                    "itemId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "versionId": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "contentHash": {
-                      "type": "string"
-                    },
-                    "map": {
-                      "type": "object",
-                      "required": [
-                        "mapId",
-                        "format"
-                      ],
-                      "properties": {
-                        "mapId": {
-                          "type": "string",
-                          "minLength": 1,
-                          "pattern": "\\S"
-                        },
-                        "format": {
-                          "type": "string",
-                          "enum": [
-                            "honua_map.v1"
-                          ]
-                        }
-                      },
-                      "additionalProperties": true
-                    },
-                    "publicationStatus": {
-                      "type": "string",
-                      "enum": [
-                        "AwaitingApproval"
-                      ]
-                    },
-                    "proposalId": {
-                      "type": "string"
-                    },
-                    "operationInstanceId": {
-                      "type": "string"
-                    },
-                    "auditId": {
-                      "type": "string",
-                      "nullable": true
-                    },
-                    "correlationId": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -27018,9 +26869,34 @@
         "description": "Fetches a tile of the default basemap from the configured provider and returns it, so the provider token never leaves the server. Only the configured URL is fetched; the caller chooses only the tile coordinates. Upstream failures, non-image responses and tiles over 4 MiB answer 502.",
         "operationId": "getDefaultBasemapTile",
         "parameters": [
-          { "name": "z", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0, "maximum": 24 } },
-          { "name": "x", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } },
-          { "name": "y", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 0 } }
+          {
+            "name": "z",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24
+            }
+          },
+          {
+            "name": "x",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -27870,7 +27746,11 @@
           },
           "loadMode": {
             "type": "string",
-            "enum": ["CreateOnly", "Append", "Replace"],
+            "enum": [
+              "CreateOnly",
+              "Append",
+              "Replace"
+            ],
             "default": "CreateOnly",
             "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
           },
@@ -27931,7 +27811,11 @@
           },
           "loadMode": {
             "type": "string",
-            "enum": ["CreateOnly", "Append", "Replace"],
+            "enum": [
+              "CreateOnly",
+              "Append",
+              "Replace"
+            ],
             "default": "CreateOnly",
             "description": "Without a load mode the upload creates a new table and answers 409 import.target_exists when the table already exists. Append adds the rows to it; Replace replaces its rows."
           }

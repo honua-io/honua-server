@@ -116,24 +116,6 @@ public sealed class RedisOffDirectPublishTests
     }
 
     [UnitTest]
-    public async Task RedisOffProduction_StudioPublicationRequest_KeepsTypedRedisRefusal()
-    {
-        await using var provider = ComposeRedisOffProduction(PublishingService(), new CapturingAuditLog(), AdminAllowPolicy());
-        await using var scope = provider.CreateAsyncScope();
-        var invoker = scope.ServiceProvider.GetRequiredService<IOperationInvoker>();
-
-        var refusal = await Assert.ThrowsAsync<CapabilityUnavailableException>(() => invoker.SubmitAsync(
-            new OperationRequest
-            {
-                OperationId = StudioDraftOperations.CreatePublicationRequest,
-                Parameters = new Dictionary<string, string?>(StringComparer.Ordinal),
-            },
-            Caller(AdminRole)));
-
-        refusal.MissingDependency.Should().Be(CapabilityUnavailableCodes.SystemDatabaseDependency);
-    }
-
-    [UnitTest]
     public async Task RedisOffProduction_PolicyAllowedGovernedAdminCall_KeepsTypedRedisRefusal()
     {
         await using var provider = ComposeRedisOffProduction(PublishingService(), new CapturingAuditLog(), AdminAllowPolicy());
@@ -232,8 +214,6 @@ public sealed class RedisOffDirectPublishTests
 
     [Theory]
     [InlineData("control-plane.geoprocess")]
-    [InlineData(StudioDraftOperations.Create)]
-    [InlineData(StudioDraftOperations.CreatePublicationRequest)]
     [InlineData("admin.layer.style.set")]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]

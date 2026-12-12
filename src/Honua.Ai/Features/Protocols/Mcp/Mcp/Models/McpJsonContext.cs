@@ -3,7 +3,6 @@
 
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Honua.Core.Features.PackageReview.Domain;
 using Honua.Core.Features.Reporting.Domain;
 
 namespace Honua.Ai.Protocols.Mcp.Models;
@@ -79,13 +78,10 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(McpIngestJobArtifactArgument))]
 [JsonSerializable(typeof(McpIngestJobArtifactOutput))]
 [JsonSerializable(typeof(McpIngestRowError))]
-[JsonSerializable(typeof(McpCreateMapArgument))]
-[JsonSerializable(typeof(McpCreateAppArgument))]
-[JsonSerializable(typeof(McpSourceBindingArgument))]
-[JsonSerializable(typeof(McpInitialViewArgument))]
-[JsonSerializable(typeof(McpMapDraftOutput))]
-[JsonSerializable(typeof(McpAppDraftOutput))]
-[JsonSerializable(typeof(McpPackageDraftFinding))]
+[JsonSerializable(typeof(McpPublishMapArgument))]
+[JsonSerializable(typeof(McpPublishMapBboxArgument))]
+[JsonSerializable(typeof(McpPublishMapDependencyArgument))]
+[JsonSerializable(typeof(McpPublishMapOutput))]
 [JsonSerializable(typeof(McpProposalResource))]
 [JsonSerializable(typeof(McpToolErrorOutput))]
 [JsonSerializable(typeof(McpPlanAnalysisArgument))]
@@ -122,9 +118,6 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(McpDeploymentSummary))]
 [JsonSerializable(typeof(McpDeploymentListView))]
 [JsonSerializable(typeof(McpDeploymentTransitionView))]
-[JsonSerializable(typeof(McpMapAppView))]
-[JsonSerializable(typeof(McpMapAppSummary))]
-[JsonSerializable(typeof(McpMapAppListView))]
 [JsonSerializable(typeof(McpAnalysisReport))]
 [JsonSerializable(typeof(McpAnalysisReportRenderUris))]
 [JsonSerializable(typeof(AnalysisReportSection))]
@@ -134,8 +127,6 @@ namespace Honua.Ai.Protocols.Mcp.Models;
 [JsonSerializable(typeof(IReadOnlyList<McpContentBlock>))]
 [JsonSerializable(typeof(IReadOnlyList<McpResourceContent>))]
 [JsonSerializable(typeof(IReadOnlyList<McpValidationViolation>))]
-[JsonSerializable(typeof(PackageReviewRequest))]
-[JsonSerializable(typeof(PackageReviewResponse))]
 [JsonSerializable(typeof(McpStartProcessArgument))]
 [JsonSerializable(typeof(McpStartProcessOutput))]
 [JsonSerializable(typeof(McpSearchStacArgument))]

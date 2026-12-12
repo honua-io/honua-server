@@ -25,10 +25,9 @@ public sealed class PackageReviewVocabularyTests
 
     [Theory]
     [Trait("Tier", "Fast")]
-    [InlineData("honua_create_map", "create_map")]
-    [InlineData("honua_create_app", "create_app")]
-    [InlineData("honua_validate_package", "validate_content")]
-    [InlineData("honua_preview_package", "preview_content")]
+    [InlineData("honua_publish_map", "publish_map")]
+    [InlineData("honua_publish_service", "publish_service")]
+    [InlineData("honua_publish_result", "publish_result")]
     public void CapabilityTools_UseCanonicalNames(string tool, string standardName)
     {
         var descriptor = new CapabilityRegistry().Find(CapabilityRegistry.McpToolIdPrefix + tool["honua_".Length..]);
@@ -38,8 +37,8 @@ public sealed class PackageReviewVocabularyTests
 
     [Theory]
     [Trait("Tier", "Fast")]
-    [InlineData("maps", "mapId")]
-    [InlineData("apps", "appId")]
+    [InlineData("published-services", "serviceId")]
+    [InlineData("deployments", "deploymentId")]
     public void CapabilityResources_UseCanonicalNames(string family, string id)
     {
         var descriptor = new CapabilityRegistry().Find(CapabilityRegistry.McpResourceIdPrefix + family);

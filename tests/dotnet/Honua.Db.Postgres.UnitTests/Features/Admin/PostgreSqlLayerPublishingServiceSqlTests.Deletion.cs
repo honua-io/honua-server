@@ -3,7 +3,6 @@
 
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Db.Postgres.Features.Admin;
 using Xunit;
 
@@ -70,20 +69,6 @@ public sealed partial class PostgreSqlLayerPublishingServiceSqlTests
 
         PostgreSqlLayerPublishingService.FindRemainingRelationshipReferences(graph, plan)
             .Should().ContainSingle().Which.Should().BeEquivalentTo(new { Kind = "relationship", Id = "rel-1", Name = "roads/owner" });
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public void LayerDeletion_StudioQuery_NamesEveryDeletedPublicationAndTheBareIdOfAnEmptiedService()
-    {
-        var graph = CreateTwoServiceDeletionGraph();
-        var scope = new PostgreSqlLayerPublishingService.LayerDeletionScope(new HashSet<int> { 7 }, _sourceScope);
-        var plan = PostgreSqlLayerPublishingService.PlanLayerDeletionGraph(graph, scope);
-
-        var query = PostgreSqlLayerPublishingService.BuildStudioReferenceQuery(graph, plan);
-
-        query.Locators.Should().BeEquivalentTo([new StudioSourceLocator("service-a", 0), new StudioSourceLocator("service-b", 0)]);
-        query.SourceIds.Should().BeEquivalentTo("service-a/0", "service-b/0", "service-a");
     }
 
     [Trait("Tier", "Fast")]

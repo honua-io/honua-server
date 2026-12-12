@@ -65,7 +65,7 @@ public sealed class AgentRouteAdmissionMiddlewareTests
 
     [UnitTest]
     public void IsRefused_AgentChangingARouteWithAnotherPolicy_ReturnsFalse()
-        => AgentRouteAdmissionMiddleware.IsRefused(Context("POST", Endpoint("/api/v{version:apiVersion}/studio/package-drafts", new AuthorizeAttribute("StudioLifecycle")), Agent()))
+        => AgentRouteAdmissionMiddleware.IsRefused(Context("POST", Endpoint("/api/v{version:apiVersion}/agent/workspaces", new AuthorizeAttribute("CustomPolicy")), Agent()))
             .Should().BeFalse();
 
     [UnitTest]

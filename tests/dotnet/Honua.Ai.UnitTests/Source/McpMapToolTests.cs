@@ -8,14 +8,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Honua.Ai.Protocols.Mcp;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.MapTools;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Resources;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.Ai.Protocols.Mcp.Views;
 using Honua.Core.Features.Authorization.Abstractions;
-using CoreCatalogSourceIdentity = Honua.Core.Features.Studio.Domain.StudioCatalogSourceIdentity;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -54,75 +52,6 @@ public sealed partial class McpMapToolTests
     private const int StorageLayerId = 42;
 
     private readonly IGeoprocessingJobService _jobService = Substitute.For<IGeoprocessingJobService>();
-
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    [InlineData("svc-parcels", 0, "svc-parcels/0")]
-    [InlineData("svc/Harbor:O'ahu!*()", 12, "svc%2FHarbor%3AO'ahu!*()/12")]
-    [InlineData("Mānoa 50%", 3, "M%C4%81noa%2050%25/3")]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_list_layers")]
-    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public void CatalogIdentity_MatchesExistingStudioUriComponentContract(string serviceId, int serviceLayerIndex, string expected)
-    {
-        StudioCatalogSourceIdentity.Create(serviceId, serviceLayerIndex).Should().Be(expected);
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_list_layers")]
-    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public void CatalogIdentity_PublishedUnicodeServiceName_FitsTheLayerSourceSchema()
-    {
-        var serviceId = "svc-publish-" + new string('\u4e00', 64);
-        var sourceId = StudioCatalogSourceIdentity.Create(serviceId, int.MaxValue);
-        var schemaMax = StudioMcpSchemas.AddLayerArgumentSchema
-            .GetProperty("properties")
-            .GetProperty("layer")
-            .GetProperty("properties")
-            .GetProperty("sourceId")
-            .GetProperty("maxLength")
-            .GetInt32();
-
-        schemaMax.Should().Be(CoreCatalogSourceIdentity.MaxLength);
-        sourceId.Should().StartWith("svc-publish-");
-        sourceId.Should().EndWith("/" + int.MaxValue.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        sourceId.Length.Should().BeLessOrEqualTo(schemaMax);
-        sourceId.Should().Be(CoreCatalogSourceIdentity.Create(serviceId, int.MaxValue));
-    }
-
-    [Fact]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    [Operation(Operations.Query)]
-    [Endpoint("POST /mcp tools/call honua_list_layers")]
-    [InterfaceOperation(TestProtocols.Mcp, "tools/call")]
-    public void CatalogIdentity_LongerUnicodeServices_StayInsideTheSchemaWithoutColliding()
-    {
-        var first = new string('\u4e00', 80);
-        var second = new string('\u4e8c', 80);
-        var firstLayer = StudioCatalogSourceIdentity.Create(first, 1);
-        var secondLayer = StudioCatalogSourceIdentity.Create(second, 1);
-        var otherLayer = StudioCatalogSourceIdentity.Create(first, 2);
-        var limit = CoreCatalogSourceIdentity.MaxLength;
-
-        firstLayer.Length.Should().BeLessOrEqualTo(limit);
-        secondLayer.Length.Should().BeLessOrEqualTo(limit);
-        otherLayer.Length.Should().BeLessOrEqualTo(limit);
-        firstLayer.Should().Be(Uri.EscapeDataString(first) + "/1");
-        secondLayer.Should().Be(Uri.EscapeDataString(second) + "/1");
-        otherLayer.Should().Be(Uri.EscapeDataString(first) + "/2");
-        firstLayer.Should().NotBe(secondLayer);
-        firstLayer.Should().NotBe(otherLayer);
-
-        var oversized = new string('\u4e00', (CoreCatalogSourceIdentity.MaxLength / 9) + 2);
-        CoreCatalogSourceIdentity.TryCreate(oversized, 0, out _).Should().BeFalse();
-        var create = () => CoreCatalogSourceIdentity.Create(oversized, 0);
-        create.Should().Throw<ArgumentException>();
-    }
 
     [Theory]
     [Trait("Category", "Unit")]
@@ -273,7 +202,6 @@ public sealed partial class McpMapToolTests
         var layer = structured.GetProperty("layers")[0];
         layer.GetProperty("serviceId").GetString().Should().Be(ServiceId);
         layer.GetProperty("serviceLayerIndex").GetInt32().Should().Be(LayerIndex);
-        layer.GetProperty("studioSourceId").GetString().Should().Be("svc-parcels/0");
         StructuredContentShouldMatchOutputSchema(result, McpToolOutputSchemas.ListLayersOutputSchema);
         layer.GetProperty("geometryType").GetString().Should().Be(nameof(MetadataV2GeometryType.Polygon));
         layer.GetProperty("extent").GetProperty("minX").GetDouble().Should().Be(-10);
@@ -515,7 +443,6 @@ public sealed partial class McpMapToolTests
         structured.GetProperty("serviceId").GetString().Should().Be(ServiceId);
         structured.GetProperty("serviceLayerIndex").GetInt32().Should().Be(LayerIndex);
         structured.TryGetProperty("layerId", out _).Should().BeFalse();
-        structured.GetProperty("studioSourceId").GetString().Should().Be("svc-parcels/0");
         StructuredContentShouldMatchOutputSchema(result, new DescribeLayerTool(
             NullLogger<DescribeLayerTool>.Instance).Describe().OutputSchema!.Value);
         structured.GetProperty("geometryType").GetString().Should().Be(nameof(MetadataV2GeometryType.Polygon));

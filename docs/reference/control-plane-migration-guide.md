@@ -8,6 +8,15 @@ description: "How to generate a client from the checked-in admin OpenAPI contrac
 This guide covers migration for the Honua control-plane (admin) API only. For SDK support windows and
 release-channel expectations, see [Server + SDK compatibility](../concepts/ecosystem.md).
 
+## Retirement of Studio APIs and `POST /api/v1/admin/maps` (ADR-0081)
+
+Per [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md), the Studio control-plane surface (`/api/v1/studio/*`, `/api/v1/studio/ai/*`, and Studio collaboration endpoints), `docs/developer/api-specs/studio-api.json`, and the Studio-backed `POST /api/v1/admin/maps` (`publishMap`) endpoint are removed without aliases.
+
+- Build custom map and application experiences directly against the Honua SDKs and SDK Skills instead of server-hosted Studio drafts.
+- Publish hosted map documents via `POST /api/v1/console/publications` or the `honua_publish_map` MCP tool (backed by the canonical content publication registry and served at `GET /api/v1/published/{*routeSlug}`).
+- Native Forms (`/api/v1/admin/forms`, `/api/v1/forms`), Analysis content (`/api/v1/analysis/**`), Layers, Services, Styles, and Console publications remain intact.
+- Forward-only migration `263_RetireStudioTables.sql` drops retired `studio_*`, `saved_map_*`, and `package_drafts` tables and removes retired `studio_published_version` / `studio_published_route` rows from `promotion_deployments`.
+
 ## Import load mode
 
 File imports no longer accept `OverwriteExisting`. There is no alias.

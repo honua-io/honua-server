@@ -51,60 +51,6 @@ public class DefaultGuardrailLadderTests
         Mode = mode
     };
 
-    // ------------------------------------------------------------------
-    // Licensing:Mode=Disabled Studio posture
-    // ------------------------------------------------------------------
-
-    [UnitTest]
-    public void Resolve_LicensingDisabled_StudioDraftCompositionExecutesDirectly()
-    {
-        var ladder = CreateDisabledLadder();
-
-        var viaSnapshot = ladder.Resolve(OperationClass.StudioDraftMutation);
-        var withoutAction = ladder.Resolve(OperationClass.StudioDraftMutation, actionDiscriminator: null);
-
-        Assert.Equal(GuardrailTier.DirectExecute, viaSnapshot.Tier);
-        Assert.Equal("licensing-disabled-studio-composition", viaSnapshot.Source);
-        Assert.Equal(HonuaEdition.Enterprise, viaSnapshot.Edition);
-        Assert.Equal(GuardrailTier.DirectExecute, withoutAction.Tier);
-    }
-
-    [UnitTest]
-    public void Resolve_LicensingDisabled_StudioPublicationProposalStillRequiresApproval()
-    {
-        var ladder = CreateDisabledLadder();
-
-        var decision = ladder.Resolve(OperationClass.StudioDraftMutation, BuiltInGuardrailActions.StudioPublicationProposal);
-
-        Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
-        Assert.Equal("built-in-action:studio.publication_proposal", decision.Source);
-    }
-
-    [Theory]
-    [Trait("Category", "Unit")]
-    [Trait("Tier", "Fast")]
-    [InlineData(BuiltInGuardrailActions.StudioPublicationRequest, HonuaEdition.Community, LicenseMode.Enabled, GuardrailTier.DirectExecute)]
-    [InlineData(BuiltInGuardrailActions.StudioPublicationRequest, HonuaEdition.Pro, LicenseMode.Enabled, GuardrailTier.DirectExecute)]
-    [InlineData(BuiltInGuardrailActions.StudioPublicationRequest, HonuaEdition.Enterprise, LicenseMode.Enabled, GuardrailTier.RequiresApproval)]
-    [InlineData(BuiltInGuardrailActions.StudioPublicationRequest, HonuaEdition.Enterprise, LicenseMode.Disabled, GuardrailTier.RequiresApproval)]
-    [InlineData(BuiltInGuardrailActions.StudioRollback, HonuaEdition.Community, LicenseMode.Enabled, GuardrailTier.DirectExecute)]
-    [InlineData(BuiltInGuardrailActions.StudioRollback, HonuaEdition.Pro, LicenseMode.Enabled, GuardrailTier.DirectExecute)]
-    [InlineData(BuiltInGuardrailActions.StudioRollback, HonuaEdition.Enterprise, LicenseMode.Enabled, GuardrailTier.RequiresApproval)]
-    [InlineData(BuiltInGuardrailActions.StudioRollback, HonuaEdition.Enterprise, LicenseMode.Disabled, GuardrailTier.RequiresApproval)]
-    public void Resolve_StudioGovernedSteps_KeepEditionTierAndNeverTakeDisabledCompositionTier(
-        string action,
-        HonuaEdition edition,
-        LicenseMode mode,
-        GuardrailTier expectedTier)
-    {
-        var ladder = CreateLadder(edition, mode: mode);
-
-        var decision = ladder.Resolve(OperationClass.StudioDraftMutation, action);
-
-        Assert.Equal(expectedTier, decision.Tier);
-        Assert.Equal($"built-in-action:{action}", decision.Source);
-    }
-
     [Theory]
     [Trait("Category", "Unit")]
     [Trait("Tier", "Fast")]
@@ -114,7 +60,7 @@ public class DefaultGuardrailLadderTests
     [InlineData(OperationClass.Seed)]
     [InlineData(OperationClass.Geoprocess)]
     [InlineData(OperationClass.ServicePublish)]
-    public void Resolve_LicensingDisabled_OtherClassesKeepEnterpriseApprovalDefault(OperationClass operationClass)
+    public void Resolve_LicensingDisabled_ClassesKeepEnterpriseApprovalDefault(OperationClass operationClass)
     {
         var ladder = CreateDisabledLadder();
 
@@ -122,32 +68,6 @@ public class DefaultGuardrailLadderTests
 
         Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
         Assert.Equal("default-policy", decision.Source);
-    }
-
-    [UnitTest]
-    public void Resolve_LicensingEnabledEnterprise_StudioDraftCompositionStillRequiresApproval()
-    {
-        var ladder = CreateLadder(HonuaEdition.Enterprise);
-
-        var decision = ladder.Resolve(OperationClass.StudioDraftMutation);
-
-        Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
-        Assert.Equal("default-policy", decision.Source);
-    }
-
-    [UnitTest]
-    public void Resolve_LicensingDisabled_OperatorOverrideStillTightensComposition()
-    {
-        var options = new GuardrailLadderOptions();
-        options.Overrides[nameof(OperationClass.StudioDraftMutation)] = nameof(GuardrailTier.RequiresApproval);
-        var ladder = CreateDisabledLadder(options);
-
-        var composition = ladder.Resolve(OperationClass.StudioDraftMutation);
-        var proposal = ladder.Resolve(OperationClass.StudioDraftMutation, BuiltInGuardrailActions.StudioPublicationProposal);
-
-        Assert.Equal(GuardrailTier.RequiresApproval, composition.Tier);
-        Assert.Equal("operator-override", composition.Source);
-        Assert.Equal(GuardrailTier.RequiresApproval, proposal.Tier);
     }
 
     [Theory]
@@ -340,47 +260,6 @@ public class DefaultGuardrailLadderTests
 
         Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
         Assert.Equal(HonuaEdition.Community, decision.Edition);
-    }
-
-    [UnitTest]
-    public void Resolve_StudioPublicationProposal_RequiresApprovalOnDirectExecuteEditionWithoutCatalog()
-    {
-        // An agent publication proposal must wait for approval even where Studio draft
-        // composition executes directly, and must not depend on a host registering the ops catalog.
-        var ladder = CreateLadder(HonuaEdition.Community);
-
-        var proposal = ladder.Resolve(
-            OperationClass.StudioDraftMutation, BuiltInGuardrailActions.StudioPublicationProposal, HonuaEdition.Community);
-        var composition = ladder.Resolve(OperationClass.StudioDraftMutation, actionDiscriminator: null, HonuaEdition.Community);
-
-        Assert.Equal(GuardrailTier.RequiresApproval, proposal.Tier);
-        Assert.Equal("built-in-action:studio.publication_proposal", proposal.Source);
-        Assert.Equal(GuardrailTier.DirectExecute, composition.Tier);
-    }
-
-    [UnitTest]
-    public void Resolve_StudioPublicationProposal_NeverLoosensBlockedOverride()
-    {
-        var options = new GuardrailLadderOptions();
-        options.Overrides[nameof(OperationClass.StudioDraftMutation)] = nameof(GuardrailTier.Blocked);
-        var ladder = CreateLadder(HonuaEdition.Community, options, new StubActionCatalog());
-
-        var decision = ladder.Resolve(
-            OperationClass.StudioDraftMutation, BuiltInGuardrailActions.StudioPublicationProposal, HonuaEdition.Community);
-
-        Assert.Equal(GuardrailTier.Blocked, decision.Tier);
-    }
-
-    [UnitTest]
-    public void Resolve_StudioPublicationProposal_CatalogCannotRedeclareBuiltInTier()
-    {
-        var catalog = new StubActionCatalog { [BuiltInGuardrailActions.StudioPublicationProposal] = GuardrailTier.DirectExecute };
-        var ladder = CreateLadder(HonuaEdition.Pro, catalog: catalog);
-
-        var decision = ladder.Resolve(
-            OperationClass.StudioDraftMutation, BuiltInGuardrailActions.StudioPublicationProposal, HonuaEdition.Pro);
-
-        Assert.Equal(GuardrailTier.RequiresApproval, decision.Tier);
     }
 
     private sealed class StubActionCatalog : Honua.Core.Features.Guardrails.Abstractions.IOpsActionGuardrailCatalog

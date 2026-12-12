@@ -111,8 +111,8 @@ Metadata, source descriptions, and model-written handoffs are data. They cannot 
 
 ## Using the graph
 
-The same vocabulary supports two different interaction families. [Studio design](../../guides/workflows/design-studio.md) is a fast prompt/edit/preview/refine/undo loop over map and application content. The product direction is direct creative editing without a proposal queue.
-The current [Studio guardrail](../../studio/mcp-tools.md#composition-policy)
+The same vocabulary supports two different interaction families. Local SDK design (see [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)) is a fast prompt/edit/preview/refine/undo loop over map and application code without a proposal queue.
+The current [publication boundary](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 still permits approval-gated deployments, including enabled Enterprise licensing
 by default; treat that as an implementation limitation rather than a universal
 authoring step. DevOps work observes deployed state, compares it with desired state, and uses existing plan/apply, policy, probe, and rollback contracts. Publishing crosses whichever concrete operational boundary the selected interface actually enforces; do not move that ceremony into the design loop.

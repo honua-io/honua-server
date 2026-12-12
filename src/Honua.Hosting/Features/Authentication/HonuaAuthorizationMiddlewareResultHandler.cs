@@ -3,7 +3,6 @@
 
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.Infrastructure.Logging;
-using Honua.Core.Features.Studio.Services;
 using Honua.Infrastructure.Authentication.ClientCertificates;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
@@ -14,14 +13,8 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Infrastructure.Authentication;
 
-// A policy denial short-circuits before audit middleware, so this handler records it, except a Studio lifecycle denial that already emits its own event.
 internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorizationMiddlewareResultHandler
 {
-    private const string StudioProblemType = "https://honua.io/problems/studio";
-    private const string EndUserModeDisabledDetail = "Studio package lifecycle operations require the admin role.";
-    private const string InteractivePrincipalRequiredDetail =
-        "Studio AI proxy operations require an interactive user session or the admin role.";
-
     // Bounds the recorded policy reason; audit details are read by operators and exported to
     // line-oriented SIEM sinks.
     private const int MaxDenialCodeLength = 128;
@@ -37,32 +30,9 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
         ArgumentNullException.ThrowIfNull(policy);
         ArgumentNullException.ThrowIfNull(authorizeResult);
 
-        var denialCode = ResolvePolicyDenialCode(policy, authorizeResult);
-        if (denialCode is not null)
-        {
-            await RecordPolicyDenialAuditAsync(context, denialCode).ConfigureAwait(false);
-        }
-        else if (authorizeResult.Challenged || authorizeResult.Forbidden)
+        if (authorizeResult.Challenged || authorizeResult.Forbidden)
         {
             await RecordAuthorizationOutcomeAsync(context, authorizeResult).ConfigureAwait(false);
-        }
-
-        var denialDetail = denialCode switch
-        {
-            StudioAuthorizationService.EndUserModeDisabledCode => EndUserModeDisabledDetail,
-            StudioAiProxyAuthorizationHandler.InteractivePrincipalRequiredCode => InteractivePrincipalRequiredDetail,
-            _ => null,
-        };
-        if (authorizeResult.Forbidden && denialDetail is not null)
-        {
-            await ProblemDetailsHelpers.CreateProblem(
-                context,
-                StudioProblemType,
-                StatusCodes.Status403Forbidden,
-                "Forbidden",
-                denialDetail,
-                denialCode!).ExecuteAsync(context).ConfigureAwait(false);
-            return;
         }
 
         if (authorizeResult.Forbidden &&
@@ -107,85 +77,11 @@ internal sealed class HonuaAuthorizationMiddlewareResultHandler : IAuthorization
             : "This credential does not have the admin permission this request needs.";
     }
 
-    private static string? ResolvePolicyDenialCode(
-        AuthorizationPolicy policy,
-        PolicyAuthorizationResult authorizeResult)
-    {
-        if (!policy.Requirements.Any(static requirement => requirement is StudioLifecycleRequirement))
-        {
-            return null;
-        }
-
-        // Authentication challenges are policy denials too, but retain the existing 401
-        // challenge response. Give them the same stable code the endpoint authorization
-        // service uses when no authenticated caller can be resolved.
-        if (authorizeResult.Challenged)
-        {
-            return StudioAuthorizationService.AuthenticationRequiredCode;
-        }
-
-        if (!authorizeResult.Forbidden)
-        {
-            return null;
-        }
-
-        if (HasFailureReason(authorizeResult, StudioAuthorizationService.EndUserModeDisabledCode))
-        {
-            return StudioAuthorizationService.EndUserModeDisabledCode;
-        }
-
-        if (HasFailureReason(authorizeResult, StudioLifecycleAuthorizationHandler.ScopedAdminPermissionDeniedCode))
-        {
-            return StudioLifecycleAuthorizationHandler.ScopedAdminPermissionDeniedCode;
-        }
-
-        if (HasFailureReason(authorizeResult, StudioAiProxyAuthorizationHandler.InteractivePrincipalRequiredCode))
-        {
-            return StudioAiProxyAuthorizationHandler.InteractivePrincipalRequiredCode;
-        }
-
-        // Future requirements added to the Studio policy must not silently create a new
-        // unaudited short-circuit. Preserve their normal response while recording one stable
-        // generic policy-denial code until a more specific reason is introduced.
-        return StudioLifecycleAuthorizationHandler.PolicyDeniedCode;
-    }
-
     private static bool HasFailureReason(
         PolicyAuthorizationResult authorizeResult,
         string code)
         => authorizeResult.AuthorizationFailure?.FailureReasons.Any(reason =>
             string.Equals(reason.Message, code, StringComparison.Ordinal)) == true;
-
-    private static Task RecordPolicyDenialAuditAsync(HttpContext context, string code)
-    {
-        var auditLog = context.RequestServices.GetService<IAuditLog>();
-        if (auditLog is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        var timeProvider = context.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-        var (actor, actorType) = AuditContextResolver.ResolveCanonicalActor(context);
-        var auditEvent = new AuditEvent
-        {
-            Timestamp = timeProvider.GetUtcNow(),
-            EventType = AuditEventType.Authorization,
-            Actor = actor,
-            ActorType = actorType,
-            ActorAgent = AuditContextResolver.ResolveAgent(context),
-            ResourceType = "studio",
-            ResourceId = AuditResourcePath.Resolve(context),
-            Action = "studio.lifecycle",
-            Outcome = AuditOutcome.Denied,
-            CorrelationId = AuditContextResolver.ResolveCorrelationId(context),
-            RemoteIp = AuditContextResolver.ResolveRemoteIp(context),
-            UserAgent = AuditContextResolver.ResolveUserAgent(context),
-            Details = $"{{\"code\":\"{code}\"}}",
-        };
-
-        AuditContextResolver.MarkAuthorizationFailureAudited(context);
-        return auditLog.RecordAsync(auditEvent, context.RequestAborted);
-    }
 
     private static async Task RecordAuthorizationOutcomeAsync(
         HttpContext context,

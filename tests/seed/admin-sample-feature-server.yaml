@@ -23,6 +23,22 @@ sql:
           updated_at TIMESTAMPTZ DEFAULT NOW()
       );
 
+  # A real install logs every edit to the change log, which the edit's outbox row joins.
+  - |
+      DO $$
+      BEGIN
+          IF to_regprocedure('honua.track_feature_changes()') IS NOT NULL
+             AND NOT EXISTS (
+                 SELECT 1 FROM pg_trigger
+                 WHERE tgrelid = 'honua.features'::regclass AND tgname = 'trigger_track_feature_changes') THEN
+              CREATE TRIGGER trigger_track_feature_changes
+                  AFTER INSERT OR UPDATE OR DELETE ON honua.features
+                  FOR EACH ROW
+                  WHEN (current_setting('honua.snapshot_load', true) IS DISTINCT FROM 'on')
+                  EXECUTE FUNCTION honua.track_feature_changes();
+          END IF;
+      END $$;
+
   - |
       DELETE FROM honua.features
       WHERE layer_id IN (3000, 3001, 3002)

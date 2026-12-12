@@ -32,8 +32,6 @@ namespace Honua.PackageReview;
 [JsonSerializable(typeof(AnalysisPlanStepPackagePayload))]
 [JsonSerializable(typeof(Dictionary<string, RasterSourceDescriptor>))]
 [JsonSerializable(typeof(JsonElement))]
-[JsonSerializable(typeof(PackageReviewEndpoints.MapPublishRequest))]
-[JsonSerializable(typeof(PackageReviewEndpoints.MapPublishResponse))]
 internal sealed partial class PackageReviewJsonContext : JsonSerializerContext
 {
 }

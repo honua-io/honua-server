@@ -11,7 +11,7 @@ namespace Honua.Db.Postgres.Features.Infrastructure;
 
 // Value names the relation by database, server instance (postmaster start time) and relation
 // oid; Schema is where that relation lives.
-internal sealed record ServerFeatureTableIdentity(string? Value, string? Schema = null);
+internal sealed record ServerFeatureTableIdentity(string? Value, string? Schema = null, string? Database = null);
 
 // The shared features table is identified by where the server's own connection resolves it, not
 // by name: a customer table that is merely called `features`, in another schema or database,
@@ -29,6 +29,12 @@ internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serve
              FROM pg_catalog.pg_class AS relation
              JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
              WHERE relation.oid = to_regclass(@table))
+        FROM pg_database AS database
+        WHERE database.datname = current_database();
+        """;
+
+    private const string DatabaseIdentitySql = """
+        SELECT database.oid::bigint, pg_postmaster_start_time()
         FROM pg_database AS database
         WHERE database.datname = current_database();
         """;
@@ -56,6 +62,30 @@ internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serve
             command.Parameters.Add(parameter);
             return await ReadIdentityAsync(command, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    // Identifies the server's own PostgreSQL database by (database oid, postmaster start time),
+    // even when the configured metadata schema does not hold a features table.
+    internal async Task<bool> IsServerDatabaseAsync(
+        NpgsqlConnection connection, CancellationToken cancellationToken)
+    {
+        var server = await CaptureAsync(cancellationToken).ConfigureAwait(false);
+        if (server.Database is null)
+        {
+            return false;
+        }
+
+        await using var command = new NpgsqlCommand(DatabaseIdentitySql, connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var reached = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{reader.GetInt64(0)}:{reader.GetFieldValue<DateTime>(1):O}");
+        return string.Equals(reached, server.Database, StringComparison.Ordinal);
     }
 
     // The server's table under the name this connection reaches it by, or null when the
@@ -119,16 +149,23 @@ internal sealed class ServerFeatureTable(IAdoNetDatabaseConnectionProvider serve
         DbCommand command, CancellationToken cancellationToken)
     {
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.IsDBNull(2))
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return new ServerFeatureTableIdentity(null);
         }
 
+        var database = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{reader.GetInt64(0)}:{reader.GetFieldValue<DateTime>(1):O}");
+        if (reader.IsDBNull(2))
+        {
+            return new ServerFeatureTableIdentity(null, Database: database);
+        }
+
         return new ServerFeatureTableIdentity(
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"{reader.GetInt64(0)}:{reader.GetFieldValue<DateTime>(1):O}:{reader.GetInt64(2)}"),
-            reader.GetString(3));
+            string.Create(CultureInfo.InvariantCulture, $"{database}:{reader.GetInt64(2)}"),
+            reader.GetString(3),
+            database);
     }
 
     internal static string Qualify(string? schema, string table = DatabaseSchema.FeaturesTable)

@@ -52,7 +52,6 @@ Use the same words in the Console, Studio, SDKs, guides, error messages, APIs, d
 | [DevOps workflow](devops-language.md) | Planning, applying, verifying, and recovering a deployment change. |
 | [Workflow](workflow-language.md) | Steps connecting an intended outcome to supported actions and recovery, described by a workflow contract. |
 | [Workflow contract](semantic-contracts.md) | The inputs, effects, recovery, and evidence for a supported workflow. |
-| [Studio editor](studio-workspace.md) | The editing canvas, selection, preview, and history around a Map or App Draft. |
 | [Data source](data-source.md) | Contextual language for the origin of data. Name the actual object Connection, Dataset, or Layer. |
 | [Project language](project.md) | An informal description of related work. Use Folder for Service grouping and Map or App for saved Studio content. |
 | [Storage binding (internal only)](storage-binding.md) | The link from a Dataset to physical data, recording a Connection, locator, provider, and storage capabilities. Its storage handle differs from the Dataset ID and Service-local Layer ID. |
@@ -134,7 +133,6 @@ Use [workflow guides](../../guides/workflows/README.md) to connect concepts to o
 - [Session and handoff](session.md)
 - [Sharing and audience](sharing.md)
 - [Storage binding](storage-binding.md)
-- [Studio editor](studio-workspace.md)
 - [Style and labels](style.md)
 - [Task and operation](task.md)
 - [Understanding everyday GIS requests](intent-interpretation.md)
