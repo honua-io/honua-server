@@ -1435,6 +1435,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return field?.Type ?? (IsObjectIdField(fieldName) ? MetadataV2FieldType.BigInteger : null);
     }
 
+    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter) =>
+        filter.SpatialRelationship == SpatialRelationship.Intersects &&
+        filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
+        (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
+        IsFiniteRange(filter.EnvelopeMinX, filter.EnvelopeMaxX) && IsFiniteRange(filter.EnvelopeMinY, filter.EnvelopeMaxY) &&
+        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
+
+    private static bool IsFiniteRange(double? min, double? max) =>
+        min is { } start && max is { } end && double.IsFinite(start) && double.IsFinite(end) && start < end;
+
+    private static PointEnvelopeSql BindEnvelope(SpatialFilter filter, SqlBuilder sql) =>
+        new((sql.AddParameter(filter.EnvelopeMinX!.Value), sql.AddParameter(filter.EnvelopeMinY!.Value)),
+            (sql.AddParameter(filter.EnvelopeMaxX!.Value), sql.AddParameter(filter.EnvelopeMaxY!.Value)));
+
     private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
     {
         var filter = query.SpatialFilter!.Value;
@@ -1442,6 +1456,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         if (filter.SpatialRelationship == SpatialRelationship.NearestNeighbor)
         {
             return $"{geometryColumn} IS NOT NULL";
+        }
+
+        if (CanUseExactPointEnvelope(query, filter))
+        {
+            var bounds = BindEnvelope(filter, sql);
+            return bounds.Intersects(geometryColumn, bounds.MakeEnvelope(_storageSrid), _storageSrid);
         }
 
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
@@ -1483,12 +1503,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             filter.EnvelopeMaxX.HasValue &&
             filter.EnvelopeMaxY.HasValue)
         {
-            var minX = sql.AddParameter(filter.EnvelopeMinX.Value);
-            var minY = sql.AddParameter(filter.EnvelopeMinY.Value);
-            var maxX = sql.AddParameter(filter.EnvelopeMaxX.Value);
-            var maxY = sql.AddParameter(filter.EnvelopeMaxY.Value);
             var srid = filter.Srid ?? _advertisedSrid;
-            var envelope = $"ST_MakeEnvelope({minX}, {minY}, {maxX}, {maxY}, {srid})";
+            var envelope = BindEnvelope(filter, sql).MakeEnvelope(srid);
             if (filter.EnvelopeMaxX.Value <= filter.EnvelopeMinX.Value ||
                 filter.EnvelopeMaxY.Value <= filter.EnvelopeMinY.Value)
             {
