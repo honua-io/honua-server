@@ -16,6 +16,19 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
     [Fact]
+    public async Task StreamRasterGeometryBatchesAsync_ShortPage_ReleasesConnectionBeforeDrawing()
+    {
+        var connections = new FixtureConnectionProvider(_fixture.ConnectionString);
+        var reader = CreateReader(connectionProvider: connections);
+        var query = new FeatureQuery { ExcludeAttributes = true, Offset = 0, OrderBy = [OrderByClause.Asc("objectid")] };
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
+
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        stream.Current.Select(point => point.Id).Should().Equal(1, 2);
+        connections.LastOpenedConnection!.State.Should().Be(System.Data.ConnectionState.Closed);
+    }
+
+    [Fact]
     public async Task StreamRasterGeometryBatchesAsync_OrderedGeometry_ReadsKeysWithoutAttributesAndHonorsCancellation()
     {
         var query = new FeatureQuery

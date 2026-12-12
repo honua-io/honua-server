@@ -23,27 +23,35 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeomet
         }
 
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
-        await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
-        var options = new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease)
-        {
-            Projection = FeatureSelectProjection.RasterGeometry
-        };
-        await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
         ImmutableArray<Feature> batch;
-        do
+        await using (var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false))
         {
-            batch = await ReadRasterGeometryBatchAsync(session.Reader!, batchSize, cancellationToken).ConfigureAwait(false);
-            if (!batch.IsEmpty)
+            var options = new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease)
             {
+                Projection = FeatureSelectProjection.RasterGeometry
+            };
+            await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+            while (true)
+            {
+                batch = await ReadRasterGeometryBatchAsync(session.Reader!, batchSize, cancellationToken).ConfigureAwait(false);
+                if (batch.Length < batchSize)
+                {
+                    break;
+                }
                 yield return batch;
             }
-        }
-        while (batch.Length == batchSize);
 
-        await session.DisposeQueryAsync().ConfigureAwait(false);
-        if (budget is not null)
+            await session.DisposeQueryAsync().ConfigureAwait(false);
+            if (budget is not null)
+            {
+                await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        // A short page has exhausted the reader. Release its connection slot before drawing it.
+        if (!batch.IsEmpty)
         {
-            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
+            yield return batch;
         }
     }
 
