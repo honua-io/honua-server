@@ -43,18 +43,27 @@ public sealed partial class ProposalEndpointsTests
     public async Task AgentAuthority_AgentCannotChangeOrDeleteAnExistingCeiling()
     {
         var ceiling = NewAuthorityCeiling();
+        var ceilingQuery = $"?principalId={ceiling.PrincipalId}&tenantId=public";
         using var seeded = await _client.PutAsJsonAsync(AuthorityUrl, ceiling);
         seeded.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        using var agent = await CreateKeyClientAsync("authority-agent", AgentKeyPermissions);
-        using var changed = await agent.PutAsJsonAsync(AuthorityUrl, ceiling with { Enabled = false });
-        await AssertAgentApprovalRefusalAsync(changed, AdminRouteGuidance, AdminRoutePolicyRef);
-        // Literal route: the endpoint-registry drift scan matches same-method requests by source path.
-        using var removed = await agent.DeleteAsync(
-            $"/api/v1/admin/agent-authority?principalId={ceiling.PrincipalId}&tenantId=public");
-        await AssertAgentApprovalRefusalAsync(removed, AdminRouteGuidance, AdminRoutePolicyRef);
-        var stored = await _client.GetFromJsonAsync<AgentAuthorityCeiling>(
-            AuthorityUrl + $"?principalId={ceiling.PrincipalId}&tenantId=public");
-        stored.Should().BeEquivalentTo(ceiling);
+        try
+        {
+            using var agent = await CreateKeyClientAsync("authority-agent", AgentKeyPermissions);
+            using var changed = await agent.PutAsJsonAsync(AuthorityUrl, ceiling with { Enabled = false });
+            await AssertAgentApprovalRefusalAsync(changed, AdminRouteGuidance, AdminRoutePolicyRef);
+            // Literal route: the endpoint-registry drift scan matches same-method requests by source path.
+            using var removed = await agent.DeleteAsync(
+                $"/api/v1/admin/agent-authority?principalId={ceiling.PrincipalId}&tenantId=public");
+            await AssertAgentApprovalRefusalAsync(removed, AdminRouteGuidance, AdminRoutePolicyRef);
+            var stored = await _client.GetFromJsonAsync<AgentAuthorityCeiling>(AuthorityUrl + ceilingQuery);
+            stored.Should().BeEquivalentTo(ceiling);
+        }
+        finally
+        {
+            // Ceilings are protected under this host's keys in the shared system schema; a host with
+            // its own key ring cannot read the collection while this one remains.
+            using var cleanup = await _client.DeleteAsync(AuthorityUrl + ceilingQuery);
+        }
     }
 
     [IntegrationTest]
