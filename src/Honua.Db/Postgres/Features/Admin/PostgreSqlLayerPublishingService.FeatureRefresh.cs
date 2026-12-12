@@ -201,11 +201,11 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
             .ConfigureAwait(false);
-        // A layer over another database reads its live source and keeps no snapshot rows.
+        // A layer over another database reads its live source and keeps no snapshot rows, but its key is still checked.
         var materializedCount = databases.SourceIsCatalog
             ? await RebuildSnapshotRowsAsync(databases.Source, new SnapshotRebuild(metadata, snapshotAttributes, connectionId), cancellationToken)
                 .ConfigureAwait(false)
-            : 0;
+            : await RequireUniqueLiveSourceKeyAsync(databases.Source, metadata, cancellationToken).ConfigureAwait(false);
 
         var refreshed = new MaterializedFeatureRefreshResult
         {
@@ -221,6 +221,17 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return await RefreshCommittedSnapshotExtentsAsync(
             databases, new CommittedSnapshot(new DataExtentTarget(metadata.LayerId, connectionId), refreshed), cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    private async Task<int> RequireUniqueLiveSourceKeyAsync(
+        NpgsqlConnection source, MaterializeRefreshMetadata metadata, CancellationToken cancellationToken)
+    {
+        await using var transaction = await source.BeginTransactionAsync(
+            System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
+        await RequireUniqueSourceKeyInTransactionAsync(
+                transaction, new SourceKeyCandidate(metadata.Schema, metadata.Table, metadata.PrimaryKeyColumn), cancellationToken)
+            .ConfigureAwait(false);
+        return 0;
     }
 
     private sealed record SnapshotRebuild(MaterializeRefreshMetadata Layer, List<SnapshotAttribute> Attributes, Guid? ConnectionId);

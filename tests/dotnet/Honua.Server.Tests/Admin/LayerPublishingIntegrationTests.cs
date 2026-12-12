@@ -2568,7 +2568,7 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    public async Task PublishLayer_WithExternalConnectionWithoutMirroredRegistryRecord_ReturnsCreated()
+    public async Task PublishLayer_WithExternalConnectionWithoutMirroredRegistryRecord_ReturnsCreatedAndStaysOffOtherRoutes()
     {
         var externalDatabaseName = await CreateConnectionDatabaseAsync();
         var externalTableName = $"layer_ext_{Guid.NewGuid():N}";
@@ -2603,6 +2603,11 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
 
             var publishPayload = await publishResponse.Content.ReadAsStringAsync();
             publishResponse.StatusCode.Should().Be(HttpStatusCode.Created, $"response: {publishPayload}");
+            var layerId = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(publishPayload, _jsonOptions)!.Data!.StorageLayerId;
+            using var disable = JsonContent.Create(new LayerEnabledRequest { Enabled = false }, options: _jsonOptions);
+            using var otherRoute = await _client.PutAsync(
+                $"/api/v1/admin/connections/{_connectionId}/layers/{layerId}/enabled?serviceName={_serviceName}", disable);
+            otherRoute.StatusCode.Should().Be(HttpStatusCode.NotFound, await otherRoute.Content.ReadAsStringAsync());
         }
         finally
         {

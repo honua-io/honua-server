@@ -143,6 +143,28 @@ internal sealed partial class PostgreSqlLayerPublishingService
         return new ForeignCatalog(foreignConnectionId, catalog);
     }
 
+    private sealed record LayersOnRoute(Guid? ForeignConnectionId, IReadOnlyCollection<int> LayerIds);
+
+    // A route through one connection reaches only the layers over that connection's database.
+    private async Task RequireLayersOnRouteAsync(
+        NpgsqlTransaction catalogTransaction, LayersOnRoute route, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            $"""
+            SELECT EXISTS (
+                SELECT 1 FROM {LayersTable}
+                WHERE layer_id = ANY(@layerIds) AND source_connection_id IS DISTINCT FROM @sourceConnectionId)
+            """,
+            catalogTransaction.Connection,
+            catalogTransaction);
+        command.Parameters.AddWithValue("@layerIds", route.LayerIds.ToArray());
+        AddSourceConnectionParameter(command, route.ForeignConnectionId);
+        if (await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true)
+        {
+            throw new LayerPublishingException(LayerPublishingErrorKind.NotFound, "The requested resource was not found.");
+        }
+    }
+
     // Matches the catalog rows of layers over this source: NULL for the server's own database.
     private static void AddSourceConnectionParameter(NpgsqlCommand command, Guid? foreignConnectionId)
         => command.Parameters.Add(new NpgsqlParameter("@sourceConnectionId", NpgsqlDbType.Uuid)

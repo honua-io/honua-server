@@ -730,6 +730,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, [layerId]), cancellationToken)
+            .ConfigureAwait(false);
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             new HashSet<int> { layerId }, connectionId, cancellationToken).ConfigureAwait(false);
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);
@@ -1000,6 +1002,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
 
+        await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, [layerId]), cancellationToken)
+            .ConfigureAwait(false);
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             new HashSet<int> { layerId }, connectionId, cancellationToken).ConfigureAwait(false);
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);
@@ -1060,6 +1064,8 @@ internal sealed partial class PostgreSqlLayerPublishingService(
                 cancellationToken)
             .ConfigureAwait(false);
 
+        await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, layerIds), cancellationToken)
+            .ConfigureAwait(false);
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             layerIds.ToHashSet(), connectionId, cancellationToken).ConfigureAwait(false);
 
