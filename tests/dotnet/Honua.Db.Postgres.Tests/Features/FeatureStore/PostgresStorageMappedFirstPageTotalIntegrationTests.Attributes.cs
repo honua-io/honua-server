@@ -10,6 +10,28 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
     [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_ProjectedCoordinates_TransformsOnceAndPreservesEmptyPoints()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = new FeatureQuery
+        {
+            Limit = 3,
+            ObjectIds = [52L, 900L, 901L],
+            ExcludeAttributes = true,
+            OutputSrid = 32631
+        };
+
+        var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
+
+        page.Items.Select(item => item.Id).Should().Equal(52L, 900L, 901L);
+        page.Items[0].X.Should().BeApproximately(277438.2635, 0.001);
+        page.Items[0].Y.Should().BeApproximately(110597.9725, 0.001);
+        page.Items.Skip(1).Should().OnlyContain(item => item.X == null && item.Y == null);
+        var sql = (await PreparedStatementsAsync()).Single(statement => statement.Contains("ST_Transform(", StringComparison.Ordinal));
+        sql.Split("ST_Transform(", StringSplitOptions.None).Should().HaveCount(2, "a point needs only one transform");
+    }
+
+    [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_FlatColumns_UsesCompactJsonInCanonicalKeyOrder()
     {
         var reader = CreateReader("points", Reads.OnePass,

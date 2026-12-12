@@ -89,19 +89,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
         var pointGeometry = _geometryColumn is not null && !query.ExcludeGeometry ? BuildPointGeometryExpression(query) : null;
         var isPointCondition = $"GeometryType({_geometryColumn}::geometry) = 'POINT'";
-        var xSelect = pointGeometry is null
-            ? "NULL::double precision"
-            : $"CASE WHEN {isPointCondition} THEN ST_X({pointGeometry}) ELSE NULL END";
-        var ySelect = pointGeometry is null
-            ? "NULL::double precision"
-            : $"CASE WHEN {isPointCondition} THEN ST_Y({pointGeometry}) ELSE NULL END";
+        // The binary PostgreSQL point carries both doubles. Evaluate the finite
+        // checks and optional coordinate transformation once per returned point.
+        var coordinates = pointGeometry is null
+            ? "NULL::pg_catalog.point"
+            : $"CASE WHEN {isPointCondition} THEN ({pointGeometry})::pg_catalog.point END";
 
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT {_primaryKeyColumn}::bigint AS objectid,
                    {publicIdSelect} AS public_id,
                    {attributesSelect} AS attributes,
-                   {xSelect} AS x,
-                   {ySelect} AS y
+                   {coordinates} AS xy
             """);
 
         if (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query))
@@ -229,8 +227,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
         var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
-        double? x = reader.IsDBNull(3) ? null : reader.GetDouble(3);
-        double? y = reader.IsDBNull(4) ? null : reader.GetDouble(4);
-        return RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, x, y);
+        NpgsqlTypes.NpgsqlPoint? point = reader.IsDBNull(3) ? null : reader.GetFieldValue<NpgsqlTypes.NpgsqlPoint>(3);
+        return RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, point?.X, point?.Y);
     }
 }
