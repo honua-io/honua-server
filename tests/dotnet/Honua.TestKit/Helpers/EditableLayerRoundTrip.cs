@@ -11,6 +11,7 @@ using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Server.Features.Admin.Models;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -62,7 +63,9 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await Host.InitializeAsync();
-        await MigrateMetadataDatabaseAsync();
+        // A real install's startup migrations create the attachment family; the test host skips them
+        // and publishing only reads the connected database, so the private database needs it here.
+        await ServerTestData.EnsureFixtureAttachmentsAsync(Host.Postgres, "honua");
         await Host.Postgres.ExecuteDdlUnderLockAsync($"""
             CREATE TABLE public.{_sourceTable} (
                 id SERIAL PRIMARY KEY,
@@ -72,18 +75,6 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
             INSERT INTO public.{_sourceTable} (name, geom) VALUES ('seed', ST_SetSRID(ST_Point(-157.85, 21.30), 4326));
             """);
         Layer = await PublishAsync();
-    }
-
-    // The server migrates its metadata database at startup, which the test host skips.
-    private async Task MigrateMetadataDatabaseAsync()
-    {
-        var connectionString = Host.Services.GetRequiredService<IAdoNetDatabaseConnectionProvider>().GetConnectionString();
-        var result = await Host.Services.GetRequiredService<IDatabaseMigrationRunner>()
-            .RunMigrationsAsync(connectionString, typeof(Honua.Server.Startup.ServerCoreSchemaMigrations).Assembly);
-        if (!result.Successful)
-        {
-            throw new InvalidOperationException($"Migrating the fixture metadata database failed: {result.ErrorMessage}", result.Error);
-        }
     }
 
     public async Task DisposeAsync()
