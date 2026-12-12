@@ -477,6 +477,44 @@ public sealed class CustomCodeArtifactEndpointsTests : IAsyncLifetime
             Arg.Any<CancellationToken>());
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /api/geoprocessing/jobs/{jobId}/attempts/{attempt}/weights/{artifactId}")]
+    public async Task DownloadWeights_RequiresBoundAttemptCredentialAndStreamsPinnedObject()
+    {
+        var weightsBytes = Encoding.UTF8.GetBytes("honua-pinned-weights-bytes");
+        var expectedSha = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(weightsBytes));
+        const string objectKey = "models/clay/clay-v1.5.ckpt";
+        _objects[objectKey] = weightsBytes;
+
+        var original = _records["broker-job"];
+        var parameters = new Dictionary<string, string>(original.Spec.Parameters)
+        {
+            [CustomCodeJobContract.WeightsArtifactParam] = "clay-v1.5",
+            [CustomCodeJobContract.WeightsObjectKeyParam] = objectKey,
+            [CustomCodeJobContract.WeightsSha256Param] = expectedSha,
+        };
+        _records["broker-job"] = original with { Spec = original.Spec with { Parameters = parameters } };
+
+        try
+        {
+            using var missingCred = await _admin.GetAsync("/api/geoprocessing/jobs/broker-job/attempts/1/weights/clay-v1.5");
+            missingCred.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+            using var wrongArtifact = await _worker.GetAsync("/api/geoprocessing/jobs/broker-job/attempts/1/weights/other-model");
+            wrongArtifact.StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+            using var ok = await _worker.GetAsync("/api/geoprocessing/jobs/broker-job/attempts/1/weights/clay-v1.5");
+            ok.StatusCode.Should().Be(HttpStatusCode.OK, await ok.Content.ReadAsStringAsync());
+            ok.Headers.GetValues("X-Honua-Expected-Sha256").Should().ContainSingle().Which.Should().Be(expectedSha);
+            (await ok.Content.ReadAsByteArrayAsync()).Should().Equal(weightsBytes);
+        }
+        finally
+        {
+            _records["broker-job"] = original;
+            _objects.TryRemove(objectKey, out _);
+        }
+    }
+
     private sealed class PrivateDownloadStream(byte[] bytes) : MemoryStream(bytes)
     {
         private const string ScratchPrefix = "honua-custom-code-download-";

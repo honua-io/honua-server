@@ -243,7 +243,7 @@ internal static class FeatureRegistrationExtensions
         services.AddSpec(configuration);
         services.AddEnhancedAdminServices();
         services.AddMetadataReleaseServices();
-        // RBAC-aware ArcGIS Portal item projector consumed by the Portal/Sharing
+        // RBAC-aware GSR Portal item projector consumed by the Portal/Sharing
         // REST read surface.
         services.AddPortalItemProjection();
         services.AddStudioPackageLifecycle(configuration);
@@ -453,7 +453,7 @@ internal static class FeatureRegistrationExtensions
 #if !HONUA_EXCLUDE_ODATA
         if (enabledProtocols.Contains("odata"))
         {
-            endpoints.MapODataEndpoints();
+            endpoints.MapODataSurface();
         }
 #endif
 #if !HONUA_EXCLUDE_STAC

@@ -1028,7 +1028,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     // The same date attribute can be persisted as an ISO-8601 string (seeded rows)
-    // or as epoch-milliseconds rendered as text (Esri applyEdits). A bare
+    // or as epoch-milliseconds rendered as text (GSR applyEdits). A bare
     // `::timestamptz` cast on epoch-ms text raises SQLSTATE 22008. Detect the
     // numeric form and convert via to_timestamp; otherwise cast the ISO text.
     private static string WrapEpochAwareTimestamp(string textExpression)
@@ -1384,8 +1384,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 // The translator emits `attributes ->> 'field'` text accessors for filter
                 // operands. For numeric/temporal/boolean/uuid fields the empty-string-to-NULL
                 // coercion is required so a downstream `::numeric`/`::timestamptz` cast does
-                // not choke on empty text (and so Esri's "empty numeric == null" semantics
-                // hold). For text/string fields it must NOT be applied: Esri and PostgreSQL
+                // not choke on empty text (and so the GSR "empty numeric == null" semantics
+                // hold). For text/string fields it must NOT be applied: GSR and PostgreSQL
                 // treat an empty string as a non-NULL value, so wrapping a string column in
                 // NULLIF(..., '') would make `field IS NOT NULL` (and `field = ''`) silently
                 // drop empty-string rows, diverging from the source service.
@@ -1425,7 +1425,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         return filter.SpatialRelationship switch
         {
-            // Esri semantics (mirroring the canonical FeatureQueryBuilder path):
+            // GSR semantics (mirroring the canonical FeatureQueryBuilder path):
             // esriSpatialRelWithin  => filter geometry is within the feature geometry
             //                          => ST_Within(filter, feature).
             // esriSpatialRelContains => filter geometry contains the feature geometry

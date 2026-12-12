@@ -71,7 +71,7 @@ internal sealed partial class FeatureServerEditsHandler(
     {
         var httpContext = _httpContextAccessor.HttpContext!;
 
-        // FeatureServer editing is a Pro entitlement scoped to the Esri GeoServices
+        // FeatureServer editing is a Pro entitlement scoped to the GSR GeoServices
         // surface only — open-protocol edits are Community. All FeatureServer write
         // entrypoints (applyEdits/add/update/delete and service-level applyEdits) funnel through
         // this shared handler, so the gate is enforced once here for the whole GeoServices surface.
@@ -214,7 +214,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
             // Metadata capabilities are an editing contract, not merely advisory text. Reject
             // an edit kind that the published service did not declare instead of allowing the
-            // handler to expose a broader surface than Esri clients were told exists.
+            // handler to expose a broader surface than GSR clients were told exists.
             var undeclaredOperation = request.Adds?.Length > 0 && !FeatureServerEndpoints.ServiceSupportsOperationV2(service, "Create", publication)
                 ? "Create"
                 : request.Updates?.Length > 0 && !FeatureServerEndpoints.ServiceSupportsOperationV2(service, "Update", publication)
@@ -312,7 +312,7 @@ internal sealed partial class FeatureServerEditsHandler(
                     FeatureServerLog.ApplyEditsIdempotencyConflict(_logger, serviceId, layerId);
                     // Routed through the shared error helper rather than the previous
                     // Results.Conflict(new { error = "..." }) so the conflict is shaped like every
-                    // other GeoServices error (Esri envelope carrying code 409) and is serialized by
+                    // other GeoServices error (GSR envelope carrying code 409) and is serialized by
                     // a source-generated context. The anonymous type it replaces cannot be
                     // serialized at all once reflection-based serialization is off — Honua.Server
                     // sets JsonSerializerIsReflectionEnabledByDefault=false — so this branch's
@@ -801,7 +801,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 // that could never execute; access .Value.Id directly instead.
                 // Collaborative-editing lease enforcement: reject the slot when
                 // another editor holds an active lock on this feature. Emitted as the stable
-                // per-feature FeatureLocked code so an Esri client can branch on it, and
+                // per-feature FeatureLocked code so a GSR client can branch on it, and
                 // recorded as a validation error so rollbackOnFailure=true fails the whole
                 // batch. Either way the stored row is left exactly as the holder left it.
                 if (await EvaluateEditLockAsync(context.LockScope, objectId, "update", cancellationToken)
@@ -1879,7 +1879,7 @@ internal sealed partial class FeatureServerEditsHandler(
 
         if (feature.Geometry != null)
         {
-            // Enforce the layer's declared geometry type. ArcGIS rejects a feature whose
+            // Enforce the layer's declared geometry type. GSR rejects a feature whose
             // geometry shape does not match the layer's geometryType (e.g. a polygon sent to
             // an esriGeometryPoint layer). Without this the WKB converter would happily store
             // the mismatched shape, silently corrupting the layer's geometry homogeneity.
@@ -1889,7 +1889,7 @@ internal sealed partial class FeatureServerEditsHandler(
                 throw new ArgumentException(geometryTypeError);
             }
 
-            // Layer 1: Validate Esri JSON input
+            // Layer 1: Validate GSR JSON input
             var esriValidation = _geometryServices.ValidateEsriJson(feature.Geometry);
             if (!esriValidation.IsValid)
             {
@@ -2369,7 +2369,7 @@ internal sealed partial class FeatureServerEditsHandler(
         }
     }
 
-    // An ArcGIS layer stores one geometry family, so a classified shape from another family fails that feature.
+    // A GSR layer stores one geometry family, so a classified shape from another family fails that feature.
     private static bool IsGeometryTypeCompatible(
         GeoServicesGeometry geometry,
         MetadataV2GeometryType layerGeometryType,
@@ -2389,7 +2389,7 @@ internal sealed partial class FeatureServerEditsHandler(
         if (inputType is null)
         {
             // Could not classify (e.g. empty geometry object); leave shape validation to the
-            // downstream Esri-JSON / WKB validators rather than rejecting here.
+            // downstream GSR JSON / WKB validators rather than rejecting here.
             return true;
         }
 

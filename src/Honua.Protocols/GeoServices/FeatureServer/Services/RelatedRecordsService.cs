@@ -61,14 +61,19 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
     private readonly IRelationshipStore _relationshipStore;
     private readonly GeometryLimits _geometryLimits;
     private readonly int _maxRecordCount;
+    private readonly EffectiveLimits? _effectiveLimits;
 
-    public RelatedRecordsService(IRelationshipStore relationshipStore, IOptions<LimitsOptions> limitsOptions)
+    public RelatedRecordsService(
+        IRelationshipStore relationshipStore, IOptions<LimitsOptions> limitsOptions, EffectiveLimits? effectiveLimits = null)
     {
+        _effectiveLimits = effectiveLimits;
         _relationshipStore = relationshipStore ?? throw new ArgumentNullException(nameof(relationshipStore));
         _geometryLimits = limitsOptions?.Value?.Geometry ?? new GeometryLimits();
         var maxRecordCount = limitsOptions?.Value?.Query?.MaxRecordCount ?? 0;
         _maxRecordCount = maxRecordCount > 0 ? maxRecordCount : new QueryLimits().MaxRecordCount;
     }
+
+    private int MaxRecordCount => _effectiveLimits?.Current.Query.MaxRecordCount ?? _maxRecordCount;
 
     public RelatedQuery BuildRelatedQuery(
         QueryRelatedRecordsParameters queryParams,
@@ -90,7 +95,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
             SqlFilter = sqlFilter,
             // One global window across every origin. An omitted resultRecordCount uses
             // maxRecordCount; the stores probe one extra row and set HasMoreResults.
-            Limit = queryParams.ReturnCountOnly ? null : queryParams.ResultRecordCount ?? _maxRecordCount,
+            Limit = queryParams.ReturnCountOnly ? null : queryParams.ResultRecordCount ?? MaxRecordCount,
             Offset = queryParams.ReturnCountOnly ? null : queryParams.ResultOffset
         };
 
@@ -156,7 +161,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
             outFieldSet = new HashSet<string>(outFields.Value, StringComparer.OrdinalIgnoreCase);
         }
 
-        // Esri spec: the field definitions for the returned attributes are carried
+        // GSR spec: the field definitions for the returned attributes are carried
         // once at the response top level. Build them from the related layer schema
         // using the same field projection the main query response uses.
         var relatedFields = QueryFormatter.BuildQueryFields(
@@ -183,7 +188,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
         var temporalFieldTypes = GeoServicesFieldConventions.ResolveTemporalFieldTypes(relatedResource);
 
         // Geometry metadata (geometryType / spatialReference / hasZ / hasM) is emitted
-        // once at the response top level per the Esri queryRelatedRecords contract, and
+        // once at the response top level per the GSR queryRelatedRecords contract, and
         // only when geometry is actually returned (layers, returnGeometry=true).
         var canonicalGeometryType = relatedResource.ReadGeometryType();
         var resourceHasGeometry = canonicalGeometryType != MetadataV2GeometryType.None
@@ -242,7 +247,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
         }
 
         // Each bucket keeps the store's row order, which applies orderByFields before the page window.
-        // Create a related record group for each requested object ID. Per the Esri
+        // Create a related record group for each requested object ID. Per the GSR
         // queryRelatedRecords contract, relatedRecords is a FLAT array of records
         // (each {attributes, geometry}); the JS SDK reads relatedRecords.length.
         // With returnCountOnly the group carries only the related-record count.
@@ -398,7 +403,7 @@ internal sealed class RelatedRecordsService : IRelatedRecordsService
                           IsVisibleRelatedAttribute(kvp.Key, allDeclaredAttributeFields, visibleDeclaredAttributeFields))
             .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
 
-        // Esri's related-record contract always carries the destination layer's
+        // the GSR related-record contract always carries the destination layer's
         // object id, even when outFields names a narrower attribute projection.
         if (!attributes.ContainsKey(objectIdFieldName))
         {

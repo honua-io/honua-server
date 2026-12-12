@@ -282,7 +282,7 @@ public static class CurveGeometryConverter
         var isMinor = ReadFlag(a[2], "minor");
         var isClockwise = ReadFlag(a[3], "clockwise");
 
-        // Four elements are Esri's center-form circular arc and seven elements carry the
+        // Four elements are the GSR center-form circular arc and seven elements carry the
         // complete elliptic-arc definition. Five/six-element probe payloads are accepted as
         // the circular form because they do not contain enough metadata to define an ellipse.
         var rotation = 0.0;
@@ -378,14 +378,14 @@ public static class CurveGeometryConverter
         var clockwise = counterClockwise - (2.0 * Math.PI);
         var directed = isClockwise ? clockwise : counterClockwise;
 
-        // At exactly pi the two arcs have the same length, so both Esri minor/major flags are
+        // At exactly pi the two arcs have the same length, so both GSR minor/major flags are
         // geometrically valid. Preserve the declared orientation without rejecting either flag.
         if (Math.Abs(Math.Abs(directed) - Math.PI) <= 1e-12)
         {
             return directed;
         }
 
-        // Other valid Esri inputs carry mutually consistent minor and clockwise flags. Keep the
+        // Other valid GSR inputs carry mutually consistent minor and clockwise flags. Keep the
         // declared orientation and let the minor flag serve as a consistency check without
         // changing the endpoint.
         var expectedMinor = Math.Abs(directed) <= Math.PI + 1e-12;

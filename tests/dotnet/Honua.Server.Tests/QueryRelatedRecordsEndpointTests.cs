@@ -82,7 +82,7 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
         queryResponse!.RelatedRecordGroups.Should().NotBeNull();
         queryResponse.RelatedRecordGroups.Should().HaveCount(2); // Two object IDs requested
 
-        // Esri queryRelatedRecords contract: field/geometry metadata is at the
+        // GSR queryRelatedRecords contract: field/geometry metadata is at the
         // response top level, and each group's relatedRecords is a flat array.
         queryResponse.Fields.Should().NotBeNull();
         queryResponse.Fields.Should().Contain(f => f.Name == "objectid");
@@ -110,7 +110,7 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
     public async Task QueryRelatedRecords_RelatedRecordsIsFlatArrayPerEsriSpec()
     {
         // The relatedRecords member must be a FLAT array of records (the
-        // ArcGIS Maps SDK for JavaScript reads relatedRecords.length), not a nested
+        // GSR client SDKs reads relatedRecords.length), not a nested
         // FeatureSet object. Assert the raw JSON shape rather than the typed model.
         var response = await GetWithRetryAsync(
             $"/rest/services/{TestServiceId}/FeatureServer/{TestLayerId}/queryRelatedRecords?objectIds=1&relationshipId={TestRelationshipId}");
@@ -121,7 +121,7 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
         using var jsonDoc = JsonDocument.Parse(content);
         var root = jsonDoc.RootElement;
 
-        // Field/geometry metadata lives at the top level per the Esri spec.
+        // Field/geometry metadata lives at the top level per the GSR spec.
         root.GetProperty("fields").ValueKind.Should().Be(JsonValueKind.Array);
         root.GetProperty("objectIdFieldName").GetString().Should().Be("objectid");
 
@@ -914,7 +914,7 @@ public sealed partial class QueryRelatedRecordsEndpointTests : IClassFixture<Que
 
         queryResponse.Should().NotBeNull();
 
-        // outSR is reflected in the top-level spatialReference per the Esri spec.
+        // outSR is reflected in the top-level spatialReference per the GSR spec.
         queryResponse!.SpatialReference.Should().NotBeNull();
         queryResponse.SpatialReference!.Wkid.Should().Be(4326);
     }

@@ -10,7 +10,7 @@ public class EsriProjectedCrsNamesTests
     [Fact]
     public void TryGet_WithAmbiguousProjectedName_ReturnsFalse()
     {
-        // The name is an ESRI alias of two deprecated projected codes, so it is not a unique match.
+        // The name is a GSR alias of two deprecated projected codes, so it is not a unique match.
         EsriProjectedCrsNames.TryGet("NAD_1983_CSRS_MTM_2_SCoPQ").Should().BeNull();
     }
 }

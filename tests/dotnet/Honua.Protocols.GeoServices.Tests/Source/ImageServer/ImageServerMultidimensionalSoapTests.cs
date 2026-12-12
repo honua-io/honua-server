@@ -183,7 +183,7 @@ public sealed class ImageServerMultidimensionalSoapTests
         """<?xml version="1.0" encoding="utf-8" ?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:tns="http://www.esri.com/schemas/ArcGIS/10.8"><soap:Body><tns:GetMultidimensionalInfo></tns:GetMultidimensionalInfo></soap:Body></soap:Envelope>""";
     private const string CapturedDesktopRequestSha256 = "6905eea88938ed1e916ad9bc82de521929db6278ced75fd5131109587dc77b5a";
 
-    // Keys the Esri reference SeaTemperature ImageServer returned to the desktop client in the same capture.
+    // Keys the GSR reference SeaTemperature ImageServer returned to the desktop client in the same capture.
     private static readonly string[] ReferenceVariableKeys = ["Unit", "Description"];
     private static readonly string[] ReferenceDimensionKeys =
         ["Description", "Unit", "Count", "Minimum", "Maximum", "Interval", "IntervalUnit", "HasRegularIntervals", "HasRanges"];

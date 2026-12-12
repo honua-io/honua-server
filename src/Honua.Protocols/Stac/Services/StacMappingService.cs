@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
@@ -33,6 +34,13 @@ internal sealed class StacMappingService
     private static readonly JsonElement JsonNullElement = JsonElement.Parse("null");
     private static readonly ImmutableArray<string> DataAssetRoles = ImmutableArray.Create("data");
     private static readonly ImmutableArray<string> CogAssetRoles = ImmutableArray.Create("data", "cloud-optimized");
+
+    // STAC common metadata whose item schema types the value, so a null there fails validation; other
+    // null-valued fields are returned as null like every other read protocol returns them.
+    private static readonly FrozenSet<string> CommonMetadataRejectingNull = FrozenSet.ToFrozenSet(
+        ["title", "description", "keywords", "roles", "license", "providers", "platform", "instruments",
+            "constellation", "mission", "gsd", "created", "updated"],
+        StringComparer.OrdinalIgnoreCase);
 
     internal readonly record struct StacItemMappingOptions
     {
@@ -406,7 +414,7 @@ internal sealed class StacMappingService
                 FeatureAttributeVisibility.IsInternalAttribute(key) ||
                 hiddenFields.Contains(key) ||
                 (selectedPropertiesLookup is not null && !selectedPropertiesLookup.Contains(key)) ||
-                (kvp.Value is null && selectedPropertiesLookup is null))
+                (kvp.Value is null && CommonMetadataRejectingNull.Contains(key)))
             {
                 continue;
             }

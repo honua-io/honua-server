@@ -60,6 +60,10 @@ internal sealed class McpProposalResource
     [JsonPropertyName("executionOperationId")]
     public string? ExecutionOperationId { get; set; }
 
+    // True when resolutionReason says the target changed and the agent must propose again.
+    [JsonPropertyName("requiresReproposal")]
+    public bool RequiresReproposal { get; set; }
+
     [JsonPropertyName("publicationId")]
     public string? PublicationId { get; set; }
 
@@ -269,6 +273,18 @@ internal sealed class McpProvenance
 
     [JsonPropertyName("generatedArtifactIds")]
     public IReadOnlyList<string> GeneratedArtifactIds { get; set; } = [];
+
+    [JsonPropertyName("releaseLockDigest")]
+    public string? ReleaseLockDigest { get; set; }
+
+    [JsonPropertyName("runtimeImageDigest")]
+    public string? RuntimeImageDigest { get; set; }
+
+    [JsonPropertyName("weightsSha256")]
+    public string? WeightsSha256 { get; set; }
+
+    [JsonPropertyName("computeDevice")]
+    public string? ComputeDevice { get; set; }
 }
 
 internal sealed class McpProvenanceSource

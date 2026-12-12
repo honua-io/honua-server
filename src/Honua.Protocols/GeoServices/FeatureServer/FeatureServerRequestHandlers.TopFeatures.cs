@@ -161,7 +161,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // returnIdsOnly mirrors the normal layer query: return only the objectId-set
-        // form ({ objectIdFieldName, objectIds }). The ArcGIS API for Python's
+        // form ({ objectIdFieldName, objectIds }). The GSR API for Python's
         // query_top_features() always sends it, so it must produce the id payload
         // rather than 400.
         if (!TryParseBoolValue(values, "returnIdsOnly", false, out var returnIdsOnly, out var idsError))
@@ -171,7 +171,7 @@ internal static partial class FeatureServerEndpoints
                 [idsError ?? "returnIdsOnly must be a boolean."]);
         }
 
-        // returnGeometry defaults to true (Esri default); an explicit false omits the
+        // returnGeometry defaults to true (GSR default); an explicit false omits the
         // geometry from each feature, matching the normal query operation.
         if (!TryParseBoolValue(values, "returnGeometry", true, out var returnGeometry, out var geometryError))
         {
@@ -261,7 +261,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // outSR reprojects output geometry to the requested WKID (bare WKID or a
-        // spatialReference JSON object). Honored so Esri clients that request a
+        // spatialReference JSON object). Honored so GSR clients that request a
         // display SRID receive correctly-projected geometry.
         if (!TryParseTopFeaturesOutputSrid(GetValueString(values, "outSR"), out var outputSrid, out var outSrError))
         {
@@ -365,8 +365,8 @@ internal static partial class FeatureServerEndpoints
                 topFeaturesIsPretty);
         }
 
-        // returnCountOnly: Esri's queryTopFeatures honors this and returns the
-        // top-feature count, not a FeatureSet. The ArcGIS API for Python issues
+        // returnCountOnly: the GSR queryTopFeatures honors this and returns the
+        // top-feature count, not a FeatureSet. The GSR API for Python issues
         // it as the first step of query_top_features paging; ignoring it left the
         // SDK with a null total and a TypeError in its paginator.
         if (returnCountOnly)
@@ -386,7 +386,7 @@ internal static partial class FeatureServerEndpoints
             ? [.. query.OutFields.Value]
             : (string[]?)null;
 
-        // f=pbf returns the FeatureResult arm of the FeatureCollectionPBuffer; ArcGIS
+        // f=pbf returns the FeatureResult arm of the FeatureCollectionPBuffer; GSR
         // queryTopFeatures supports pbf, so emit protobuf rather than rejecting it.
         if (topFeaturesIsPbf)
         {
@@ -439,7 +439,7 @@ internal static partial class FeatureServerEndpoints
             : result;
 
     private static QueryLimits ResolveQueryLimits(HttpContext context)
-        => context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        => EffectiveLimits.For(context.RequestServices).Query;
 
     internal static QueryResponse BuildTopFeaturesJsonResponse(
         QueryResult<Feature> result,

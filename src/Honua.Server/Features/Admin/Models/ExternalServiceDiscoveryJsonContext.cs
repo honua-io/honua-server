@@ -8,7 +8,7 @@ namespace Honua.Server.Features.Admin.Models;
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    // Remote ArcGIS services occasionally emit NaN/Infinity (as named literals or strings) for empty-layer
+    // Remote GSR services occasionally emit NaN/Infinity (as named literals or strings) for empty-layer
     // extents; tolerate them rather than failing the whole discovery.
     NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals | JsonNumberHandling.AllowReadingFromString)]
 [JsonSerializable(typeof(ExternalServiceDiscoveryRequest))]

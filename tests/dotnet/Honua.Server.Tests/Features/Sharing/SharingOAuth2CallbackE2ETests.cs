@@ -47,7 +47,7 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
                 builder.UseSetting("Authentication:PortalToken:RequireHttps", "false");
 
-                // Allow-list the ArcGIS client redirect (open-redirect mitigation).
+                // Allow-list the GSR client redirect (open-redirect mitigation).
                 builder.UseSetting("Authentication:PortalToken:OAuth2:AllowedRedirectUris:0", RedirectUri);
                 builder.UseSetting("Authentication:PortalToken:OAuth2:AllowedRedirectUris:1", OtherAllowedRedirectUri);
 
@@ -123,7 +123,7 @@ public sealed class SharingOAuth2CallbackE2ETests : IAsyncLifetime
 
         // 2. callback: the mock IdP returns to Honua with a code + the combined state.
         //    The broker exchanges the IdP code (stub returns a signed id_token),
-        //    verifies the principal and nonce, and redirects to the allow-listed ArcGIS
+        //    verifies the principal and nonce, and redirects to the allow-listed GSR
         //    redirect_uri with a Honua-minted authorization code.
         var callbackUrl = QueryHelpers.AddQueryString("/sharing/rest/oauth2/callback", new Dictionary<string, string?>
         {

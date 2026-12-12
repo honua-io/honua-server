@@ -447,7 +447,7 @@ public sealed class GeometryServiceEditOperationsTests
     {
         // The reshaper runs from the bottom-left corner to the bottom-right corner through
         // the interior, close to the three-side boundary. That longer boundary encloses
-        // area 0.25; the short bottom edge plus the reshaper encloses 0.75. Esri keeps the
+        // area 0.25; the short bottom edge plus the reshaper encloses 0.75. GSR keeps the
         // longer boundary, so the larger face is the part that is removed.
         var body = """
         {

@@ -12,7 +12,7 @@ You'll have a published layer serving vector tiles, a seeded tile cache, and (op
 
 **Prerequisites:** A running server ([quickstart](../../get-started/quickstart.md)), admin credentials ([authentication](../secure/authentication.md)), and a published layer ([Publish layers](publish-layers.md)).
 
-Every published layer serves Mapbox Vector Tiles immediately; tile operations jobs manage the cache and produce PMTiles archives asynchronously.
+Every published layer serves MVT vector tiles immediately; tile operations jobs manage the cache and produce PMTiles archives asynchronously.
 
 The examples use `layerId: 1`; replace it with your published layer's numeric id everywhere, including URL paths. Replace `{serviceId}` with the id of the service that contains that layer. The example bounding box must also overlap your data.
 

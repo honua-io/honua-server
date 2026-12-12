@@ -17,7 +17,7 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Servic
 public sealed class GeometryValidatorTests
 {
     [Fact]
-    public void ValidateEsriJson_RingClosureWithinTolerance_DoesNotWarn()
+    public void ValidateGsrJson_RingClosureWithinTolerance_DoesNotWarn()
     {
         var options = Options.Create(new LimitsOptions
         {
@@ -50,7 +50,7 @@ public sealed class GeometryValidatorTests
     }
 
     [Fact]
-    public void ValidateEsriJson_RingClosureOutsideTolerance_Warns()
+    public void ValidateGsrJson_RingClosureOutsideTolerance_Warns()
     {
         var options = Options.Create(new LimitsOptions
         {

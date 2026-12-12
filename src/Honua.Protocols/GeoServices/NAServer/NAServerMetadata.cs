@@ -104,7 +104,7 @@ internal static class NAServerMetadata
             return null;
         }
 
-        // Shaped after a real ArcGIS Enterprise 11.5 analysis layer: travel modes carry
+        // Shaped after a real GSR portal 11.5 analysis layer: travel modes carry
         // an ordinal itemId here (the 16-character id lives in GetTravelModes),
         // defaultTravelMode is that ordinal, network classes describe their fields as
         // fieldName/defaultValue/candidateFields, and the locate settings name the
@@ -333,8 +333,8 @@ internal static class NAServerMetadata
         var layer = ResolveLayer(serviceName, toolName);
         var limitsFor = layer is not null && layer.IsSupported(capabilities) ? layer.Name : string.Empty;
 
-        // Esri publishes toolInfo as an embedded JSON object, exactly the shape an
-        // ArcGIS Enterprise 11.5 NetworkAnalysisUtilities service answers with:
+        // GSR publishes toolInfo as an embedded JSON object, exactly the shape an
+        // GSR portal 11.5 NetworkAnalysisUtilities service answers with:
         // isPortal, networkDataset {attributeParameterValues, defaultCostAttribute,
         // defaultRestrictions, networkAttributes, trafficSupport} and serviceLimits.
         // That reference omits networkSources even with includeNetworkSourceInfo=true,
@@ -447,7 +447,7 @@ internal static class NAServerMetadata
             ["buildTime"] = 0,
             ["state"] = "esriNDSStateBuilt",
             // The analysis layer resource speaks the esriNA* enumeration vocabulary a
-            // real ArcGIS Server layer uses (esriNADTDouble, esriNAUMinutes, ...).
+            // real the reference GSR server layer uses (esriNADTDouble, esriNAUMinutes, ...).
             ["networkAttributes"] = BuildNetworkAttributes(esriVocabulary: true),
             ["networkSources"] = BuildNetworkSources(dataset),
         };
@@ -627,7 +627,7 @@ internal static class NAServerMetadata
         {
             ["name"] = FindRoutesTask,
             ["displayName"] = "Find Routes",
-            ["description"] = "Routes through stops in input order, reporting travel time in minutes. Other units and stop optimization are unsupported. This synchronous subset does not establish full arcpy.nax compatibility.",
+            ["description"] = "Routes through stops in input order, reporting travel time in minutes. Other units and stop optimization are unsupported. This synchronous subset does not establish full desktop network-analysis scripting compatibility.",
             ["category"] = "network-analysis",
             ["helpUrl"] = "",
             ["executionType"] = "esriExecutionTypeSynchronous",

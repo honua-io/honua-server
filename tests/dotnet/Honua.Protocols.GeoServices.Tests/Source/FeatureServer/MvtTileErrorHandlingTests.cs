@@ -135,7 +135,7 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
         var response = await _fixture.Client.GetAsync("/tiles/99999/1/0/0.mvt");
 
         // Assert
-        // /tiles is not an Esri protocol surface, so unlike
+        // /tiles is not a GSR protocol surface, so unlike
         // /rest/services it must return a real HTTP 404 with an RFC 7807
         // problem+json body rather than the GeoServices 200-envelope.
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -173,7 +173,7 @@ public class MvtTileErrorHandlingTests : IClassFixture<WebAppFixture>
     public async Task GetTile_ErrorResponseFormat_DivergesFromGeoServicesRestByDesign()
     {
         // The /tiles surface is a real HTTP-status protocol, not an
-        // Esri GeoServices surface, so its 404 must NOT match the GeoServices REST
+        // GSR GeoServices surface, so its 404 must NOT match the GeoServices REST
         // 200-envelope shape — this test locks in the intentional divergence (the
         // opposite of the old "ConsistentWith..." assertion this replaces).
 

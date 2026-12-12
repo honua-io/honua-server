@@ -132,7 +132,7 @@ public sealed class PortalAccessProjectionTests
     [InlineData(PortalAccessLevel.Public, "public")]
     [InlineData(PortalAccessLevel.Organization, "org")]
     [InlineData(PortalAccessLevel.Private, "private")]
-    public void ToWireName_EmitsEsriTokens(PortalAccessLevel level, string expected)
+    public void ToWireName_EmitsGsrTokens(PortalAccessLevel level, string expected)
     {
         level.ToWireName().Should().Be(expected);
     }

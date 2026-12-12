@@ -59,7 +59,7 @@ public sealed class MapServerIdentifyEndpointTests : MapServerEndpointTestBase
         identify.Results!.Length.Should().BeGreaterThan(0);
     }
 
-    // QGIS 3.44.3 and Esri's Identify documentation use unquoted x/y keys.
+    // QGIS 3.44.3 and the GSR Identify documentation use unquoted x/y keys.
     [IntegrationTheory]
     [InlineData("{x: -122.5, y: 37.5}", false)]
     [InlineData("{x: -122.5, y: 37.5}", true)]
@@ -577,7 +577,7 @@ public sealed class MapServerIdentifyEndpointTests : MapServerEndpointTestBase
     [Endpoint("GET /rest/services/{serviceId}/MapServer/find")]
     public async Task MapServer_Find_WithEmptySearchFields_ReturnsFindResults()
     {
-        // Esri clients (ArcGIS API for Python) send searchFields= empty, which must
+        // GSR clients (GSR API for Python) send searchFields= empty, which must
         // not 500.
         var response = await Fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/find?searchText=a&layers=0&searchFields=&returnGeometry=true&f=json");

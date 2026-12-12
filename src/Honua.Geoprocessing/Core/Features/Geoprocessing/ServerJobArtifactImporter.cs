@@ -405,17 +405,27 @@ internal static partial class ServerJobArtifactImporter
         }
 
         var raw = job.ArtifactReferences[ordinal - 1];
-        if (!SupportsImportEnvelope(raw))
-        {
-            throw new GeoprocessingValidationException(
-                "The job artifact is not an inline feature document or a verified shared feature stream. URIs and filesystem paths are not import sources.");
-        }
-
         var digest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(raw)));
         if (!string.Equals(digest, reference.ReferenceSha256, StringComparison.Ordinal))
         {
-            throw new GeoprocessingPreconditionFailedException(
-                "The artifact reference does not match the completed job output.");
+            var matched = job.ArtifactReferences.FirstOrDefault(candidate =>
+                string.Equals(
+                    Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(candidate))),
+                    reference.ReferenceSha256,
+                    StringComparison.Ordinal));
+            if (matched is null)
+            {
+                throw new GeoprocessingPreconditionFailedException(
+                    "The artifact reference does not match the completed job output.");
+            }
+
+            raw = matched;
+        }
+
+        if (!SupportsImportEnvelope(raw))
+        {
+            throw new GeoprocessingValidationException(
+                "The job artifact is not an inline feature document, verified brokered GeoJSON artifact, or shared feature stream. URIs and filesystem paths are not import sources.");
         }
 
         FileStream? stream = null;
@@ -431,7 +441,8 @@ internal static partial class ServerJobArtifactImporter
                 services.GetService<IGeoprocessingFeatureStreamReader>(),
                 maximumBytes,
                 MaximumInlineBytes,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                services.GetService<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>()).ConfigureAwait(false);
             if (summary.SpatialReference.State == "mixed" || summary.FeatureCount <= 0)
             {
                 throw new GeoprocessingValidationException(
@@ -468,7 +479,16 @@ internal static partial class ServerJobArtifactImporter
         => !string.IsNullOrWhiteSpace(reference)
             && (reference.StartsWith(FeatureCollectionArtifact.DataUriPrefix, StringComparison.Ordinal)
                     && reference.Length <= FeatureCollectionArtifact.DataUriPrefix.Length + (MaximumInlineBytes + 2) / 3 * 4
-                || DurableFeatureStream.TryParse(reference, out _));
+                || DurableFeatureStream.TryParse(reference, out _)
+                || IsImportableCustomGeoJsonArtifact(reference));
+
+    private static bool IsImportableCustomGeoJsonArtifact(string reference)
+        => Honua.Geoprocessing.CustomCode.CustomCodeArtifactDescriptor.TryParse(reference, out var custom)
+            && custom is not null
+            && string.Equals(custom.State, "available", StringComparison.Ordinal)
+            && !string.Equals(custom.Name, Honua.Geoprocessing.CustomCode.HarnessEvents.FileName, StringComparison.Ordinal)
+            && (custom.Name.EndsWith(".geojson", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(custom.ContentType, "application/geo+json", StringComparison.OrdinalIgnoreCase));
 
     private static bool TryParseArtifactOrdinal(DatasetImportServerJobArtifactReference reference, out int ordinal)
     {

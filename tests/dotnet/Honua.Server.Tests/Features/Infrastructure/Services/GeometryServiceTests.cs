@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
@@ -52,7 +53,7 @@ public sealed class GeometryServiceTests
     [Fact]
     public void ConvertWkbToGeoJson_WithClockwiseExteriorPolygon_EmitsCounterClockwiseExterior()
     {
-        // Stored clockwise-exterior polygon (common via Esri applyEdits / shapefile imports).
+        // Stored clockwise-exterior polygon (common via GSR applyEdits / shapefile imports).
         var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(srid: 4326);
         var cwPolygon = factory.CreatePolygon(new Coordinate[]
         {
@@ -69,6 +70,19 @@ public sealed class GeometryServiceTests
         geoJson.Should().NotBeNull();
         var readBack = (Polygon)new GeoJsonReader().Read<Geometry>(geoJson!);
         Orientation.IsCCW(readBack.ExteriorRing.CoordinateSequence).Should().BeTrue();
+    }
+
+    [UnitTest]
+    public void ConvertWkbToGeoJson_WithPointZ_KeepsTheHeight()
+    {
+        var wkb = new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: true, emitM: false)
+            .Write(new Point(new CoordinateZ(-157.8583, 21.3069, 4.5)));
+
+        var geoJson = _service.ConvertWkbToGeoJson(wkb);
+
+        using var document = System.Text.Json.JsonDocument.Parse(geoJson!);
+        document.RootElement.GetProperty("coordinates").EnumerateArray().Select(static ordinate => ordinate.GetDouble())
+            .Should().Equal(-157.8583, 21.3069, 4.5);
     }
 
     [Fact]

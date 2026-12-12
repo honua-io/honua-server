@@ -81,7 +81,7 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     public async Task MapServer_Export_WithEmptyShowSelection_RendersEveryLayer()
     {
         // Layers=show: was rejected with "layers parameter contains an empty
-        // layer id." That is exactly what stock QGIS sends when its ArcGIS REST Server
+        // layer id." That is exactly what stock QGIS sends when its GeoServices REST Server
         // connection is pointed at a MapServer's "(All layers)" entry - captured from
         // QGIS 3.44.14's own arcgismapserver provider, which means "no restriction" by
         // it. The service's layers each render individually, and an empty layers= already
@@ -153,13 +153,13 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
     public async Task MapServer_Export_WithJpgPngFormat_ReturnsPngImage()
     {
         // Format=jpgpng was rejected with "Output format 'jpgpng' is not
-        // supported." That is the Image Encoding QGIS's ArcGIS REST Server connection
+        // supported." That is the Image Encoding QGIS's GeoServices REST Server connection
         // defaults to, so a stock QGIS user adding a Honua MapServer saw an empty canvas
         // and "Error 400: Bad Request" while identify, legend and the service document
         // all worked - found by driving QGIS 3.44.14 against the certification fixture.
         //
         // ImageServerExportHandler.TryResolveOutputFormat already accepted jpgpng and
-        // normalised it to PNG. The two services must not disagree about a format Esri
+        // normalised it to PNG. The two services must not disagree about a format GSR
         // defines identically for both, so MapServer now does the same: PNG preserves
         // transparency and is the safe lossless choice for the combined token.
         var response = await Fixture.Client.GetAsync(
@@ -170,26 +170,29 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         (await response.Content.ReadAsByteArrayAsync()).Should().HaveCountGreaterThan(100);
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData("bbox=garbage")]
+    [InlineData("bbox=-180,-90,180,90&size=wide")]
+    [InlineData("bbox=-180,-90,180,90&bboxSR=bogus")]
+    [InlineData("bbox=-180,-90,180,90&format=bogus")]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapServer_Export_WithMalformedBbox_AsImage_ReturnsBadRequest()
+    public async Task MapServer_Export_WithInvalidParameter_AsImage_ReturnsStandardEnvelopeWithHttp400(string parameters)
     {
-        // a binary image export (f=image) whose bbox cannot be parsed must be
-        // rejected with a real HTTP 4xx. An image client expects raster bytes and cannot
-        // interpret a 200 "success" carrying a JSON error envelope, so the malformed request
-        // has to surface as a genuine failure rather than the 200 JSON error body.
+        // An image client expects raster bytes and cannot interpret a 200 "success" carrying a
+        // JSON error envelope, so f=image refuses with a real HTTP 400 and the same envelope f=json gives.
         var response = await Fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?bbox=garbage&f=image");
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/export?{parameters}&f=image");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-
-        // The body is still the GeoServices {"error":{"code":400,...}} envelope.
         var content = await response.Content.ReadAsStringAsync();
         response.Content.Headers.ContentType?.MediaType.Should().Contain("json");
         using var document = JsonDocument.Parse(content);
-        document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(content);
+        var error = document.RootElement.GetProperty("error");
         error.GetProperty("code").GetInt32().Should().Be(400);
+        error.EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo(["code", "message", "details"], content);
+        error.GetProperty("details").EnumerateArray().Select(detail => detail.GetString())
+            .Should().Contain(detail => detail!.StartsWith("CorrelationId: ", StringComparison.Ordinal), content);
     }
 
     [IntegrationTest]
@@ -688,7 +691,7 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
             bytes.Should().NotBeNull();
             using var archive = new ZipArchive(new MemoryStream(bytes!), ZipArchiveMode.Read);
 
-            // Esri exploded-cache layout: conf.xml + _alllayers/Lzz/Rrrrrrrrr/Cccccccc.png
+            // GSR exploded-cache layout: conf.xml + _alllayers/Lzz/Rrrrrrrrr/Cccccccc.png
             archive.Entries.Should().Contain(entry => entry.FullName.EndsWith("/conf.xml", StringComparison.Ordinal));
             archive.Entries.Should().Contain(entry => entry.FullName.EndsWith("/conf.cdi", StringComparison.Ordinal));
             var tileEntry = archive.Entries.FirstOrDefault(entry =>
@@ -978,7 +981,7 @@ public sealed class MapServerExportEndpointTests : MapServerEndpointTestBase
         content.Should().NotContain("System.Text.Json");
     }
 
-    // Accept the Esri layerDefs array form [{"layerId":N,"where":...}].
+    // Accept the GSR layerDefs array form [{"layerId":N,"where":...}].
     [IntegrationTest]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]

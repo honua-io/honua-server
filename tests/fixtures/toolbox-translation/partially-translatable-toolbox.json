@@ -3,7 +3,7 @@
   "artifactVersion": "1.0",
   "toolboxName": "PartialOverlayToolbox",
   "sourceFormat": "pyt",
-  "sourceLabel": "partial_overlay.pyt",
+  "sourceLabel": "partial-overlay-toolbox",
   "tools": [
     {
       "toolName": "IntersectWithReport",

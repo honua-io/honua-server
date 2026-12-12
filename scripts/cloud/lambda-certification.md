@@ -470,7 +470,7 @@ it.
 
 ## A GeoServices refusal has to say what the server refused, and why
 
-The Esri GeoServices contract answers **every** operation failure with HTTP 200 and the failure
+The GSR GeoServices contract answers **every** operation failure with HTTP 200 and the failure
 only in the body: `{"error":{"code":N,"message":...,"details":[...]}}`. A serving assertion that
 reads the status alone therefore reads a refused edit as a pass, and one that reads the status and
 the code alone cannot separate an invalid geometry from an unknown layer, a read-only layer, a
@@ -528,7 +528,7 @@ The envelope is not the only place a GeoServices edit reports a refusal. `applyE
 standalone `addFeatures`/`updateFeatures`/`deleteFeatures` endpoints answer a **per-feature**
 failure inside the results array instead: HTTP 200, a well-formed document, **no top-level
 `error`**, and `addResults[i].success = false` with the reason in `addResults[i].error`. The
-standalone endpoints default to `rollbackOnFailure=true` (ArcGIS spec), so a single rejected
+standalone endpoints default to `rollbackOnFailure=true` (GSR spec), so a single rejected
 feature comes back as a rolled-back result and nothing is written.
 
 That shape passes every check `ok()` makes — the status is the expected one, the body is a JSON
@@ -567,7 +567,7 @@ serving-create: phase=deployed path=/rest/services/test_service/FeatureServer/10
 | `count` / `kind` | How many slots the server answered with, and the JSON kind when `addResults` was not an array at all (`null` and a non-array both report `count:null`). The assertion requires exactly one. |
 | `success` / `successType` | The slot's own verdict and the JSON type it arrived in. `type(True) is int` is false in Python, so a boolean in the `objectId` position fails the assertion the same way a string does; the type is reported rather than inferred. |
 | `objectId` / `objectIdType` | The identity the lane has to read back and delete. `none` and `NoneType` mean the server returned a successful create it cannot address. An object id is a server-assigned row id, not a credential, so it is reported by value as well as by type. |
-| `errorCode` / `errorDescription` | The stable per-feature code (`GeoServicesEditErrorCodes`, the Esri-conventional `1000+` range) and the server's own description, bounded and passed through the same redaction as every other echoed diagnostic. |
+| `errorCode` / `errorDescription` | The stable per-feature code (`GeoServicesEditErrorCodes`, the GSR-conventional `1000+` range) and the server's own description, bounded and passed through the same redaction as every other echoed diagnostic. |
 
 At most eight slots are echoed and every field is bounded, so a large batch cannot turn a
 diagnostic into a log dump. The request body is never printed: it travels with the

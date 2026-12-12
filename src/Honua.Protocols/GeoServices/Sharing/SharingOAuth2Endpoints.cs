@@ -584,7 +584,7 @@ internal static class SharingOAuth2Endpoints
             clientSecret ??= basicClientSecret;
         }
 
-        // ArcGIS clients omit grant_type when sending a refresh_token; default
+        // GSR clients omit grant_type when sending a refresh_token; default
         // accordingly so the legacy refresh shape still works.
         if (string.IsNullOrWhiteSpace(grantType) && !string.IsNullOrWhiteSpace(refreshToken))
         {
@@ -682,7 +682,7 @@ internal static class SharingOAuth2Endpoints
 
     private static string ResolveBinding(HttpContext context, string? redirectUri)
     {
-        // Bind the issued token to the redirect host (the ArcGIS client origin) when
+        // Bind the issued token to the redirect host (the GSR client origin) when
         // available, falling back to the request referer, then the client IP-as-host
         // so the token still validates on the request path.
         if (!string.IsNullOrWhiteSpace(redirectUri))

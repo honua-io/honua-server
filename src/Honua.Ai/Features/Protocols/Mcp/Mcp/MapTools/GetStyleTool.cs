@@ -5,7 +5,6 @@ using System.Text.Json;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Styling.Abstractions;
-using Honua.Core.Features.Styling.Domain;
 using Honua.Geoprocessing;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
@@ -69,7 +68,8 @@ internal sealed class GetStyleTool : IMcpTool
 
         var argument = McpToolHelpers.ParseArguments(arguments, MapToolJsonContext.Default.McpGetStyleArgument);
 
-        var styleCatalog = httpContext.RequestServices.GetService<IStyleCatalog>()
+        // The same style catalog OGC API - Styles and the Console Styles page read.
+        var projection = httpContext.RequestServices.GetService<IOgcStyleProjection>()
             ?? throw new GeoprocessingStoreUnavailableException("The style catalog is not available on this server.");
 
         // List mode: no styleId and no layer address -> discovery catalog.
@@ -77,7 +77,9 @@ internal sealed class GetStyleTool : IMcpTool
         var hasLayer = !string.IsNullOrWhiteSpace(argument.ServiceId) || argument.ServiceLayerIndex is not null;
         if (!hasStyleId && !hasLayer)
         {
-            var styles = await styleCatalog.ListStylesAsync(cancellationToken).ConfigureAwait(false);
+            var styles = await StyledLayerAccess.ReadableAsync(
+                httpContext, await projection.ListStylesAsync(cancellationToken).ConfigureAwait(false), cancellationToken)
+                .ConfigureAwait(false);
             return McpToolHelpers.SuccessUntrustedResult(
                 BuildListOutput(styles),
                 MapToolJsonContext.Default.McpGetStyleOutput,
@@ -86,17 +88,22 @@ internal sealed class GetStyleTool : IMcpTool
 
         var styleId = hasStyleId
             ? argument.StyleId!.Trim()
-            : await ResolveLayerStyleIdAsync(httpContext, styleCatalog, argument, cancellationToken).ConfigureAwait(false);
+            : await ResolveLayerStyleIdAsync(httpContext, argument, cancellationToken).ConfigureAwait(false);
 
-        var record = await styleCatalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false)
-            ?? throw new GeoprocessingNotFoundException($"Style '{styleId}' was not found in the style catalog.");
+        var style = await StyledLayerAccess.CanReadAsync(httpContext, styleId, cancellationToken).ConfigureAwait(false)
+            ? await projection.GetStyleMetadataAsync(styleId, cancellationToken).ConfigureAwait(false)
+            : null;
+        if (style is null)
+        {
+            throw new GeoprocessingNotFoundException($"Style '{styleId}' was not found in the style catalog.");
+        }
 
         var encoding = ParseEncoding(argument.Encoding);
-        var includeStylesheet = argument.IncludeStylesheet ?? false;
-        var output = await BuildStyleOutputAsync(httpContext, record, encoding, includeStylesheet, cancellationToken)
-            .ConfigureAwait(false);
+        var inlineBody = argument.IncludeStylesheet ?? false
+            ? await ResolveVisibleStylesheetAsync(httpContext, style.StyleId, encoding).ConfigureAwait(false)
+            : null;
         return McpToolHelpers.SuccessUntrustedResult(
-            output,
+            BuildStyleOutput(style, encoding, inlineBody),
             MapToolJsonContext.Default.McpGetStyleOutput,
             SummarizeStyleOutput);
     }
@@ -131,9 +138,9 @@ internal sealed class GetStyleTool : IMcpTool
             encodingNote);
     }
 
+    // A style bound through the catalog wins; otherwise the layer presents its own collection style.
     private static async Task<string> ResolveLayerStyleIdAsync(
         HttpContext httpContext,
-        IStyleCatalog styleCatalog,
         McpGetStyleArgument argument,
         CancellationToken cancellationToken)
     {
@@ -144,99 +151,73 @@ internal sealed class GetStyleTool : IMcpTool
             httpContext, snapshot, argument.ServiceId, argument.ServiceLayerIndex, AuthorizationOperation.Metadata, cancellationToken)
             .ConfigureAwait(false);
 
-        var styles = await styleCatalog.GetStylesForLayerAsync(layer.StorageLayerId, cancellationToken).ConfigureAwait(false);
-        if (styles.Count == 0)
+        var bound = httpContext.RequestServices.GetService<IStyleCatalog>() is { } styleCatalog
+            ? await styleCatalog.GetStylesForLayerAsync(layer.StorageLayerId, cancellationToken).ConfigureAwait(false)
+            : [];
+        if (bound.Count > 0)
         {
-            throw new GeoprocessingNotFoundException(
-                $"Layer {argument.ServiceLayerIndex} on service '{argument.ServiceId}' has no style bound. "
-                + "Apply one with honua_apply_style_preset.");
+            return bound[0].StyleId;
         }
 
-        // Ordinal 0 (first) is the primary/default style by convention.
-        return styles[0].StyleId;
+        return !string.IsNullOrWhiteSpace(layer.Resource.Metadata.Name)
+            ? layer.Resource.Metadata.Name
+            : throw new GeoprocessingNotFoundException(
+                $"Layer {argument.ServiceLayerIndex} on service '{argument.ServiceId}' has no style bound. "
+                + "Apply one with honua_apply_style_preset.");
     }
 
     // The stylesheet without rules, layers or classes that read a field withheld from this caller.
     private static async Task<string?> ResolveVisibleStylesheetAsync(
-        HttpContext httpContext, StyleCatalogRecord record, OgcStyleEncoding encoding)
+        HttpContext httpContext, string styleId, OgcStyleEncoding encoding)
     {
-        var projection = httpContext.RequestServices.GetService<IOgcStyleProjection>();
-        var cancellationToken = httpContext.RequestAborted;
-        // Canonical MapLibre style is stored on the record; other encodings
-        // are derived by the projection, which is not composed here.
-        var sheet = projection is not null
-            ? await projection.GetStylesheetAsync(record.StyleId, encoding, cancellationToken).ConfigureAwait(false)
-            : encoding == OgcStyleEncoding.MapboxStyle && record.MapLibreStyleJson is { } stored
-                ? new OgcStylesheet(stored, "application/vnd.mapbox.style+json", encoding)
-                : null;
+        var projection = httpContext.RequestServices.GetRequiredService<IOgcStyleProjection>();
+        var sheet = await projection.GetPublishedStylesheetAsync(styleId, encoding, httpContext.RequestAborted).ConfigureAwait(false);
         return sheet is null
             ? null
-            : await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, record.StyleId, sheet).ConfigureAwait(false);
+            : await StyleDocumentWithheldFields.WithoutWithheldStylesheetAsync(httpContext, styleId, sheet).ConfigureAwait(false);
     }
 
-    private static async Task<McpGetStyleOutput> BuildStyleOutputAsync(
-        HttpContext httpContext,
-        StyleCatalogRecord record,
-        OgcStyleEncoding selected,
-        bool includeStylesheet,
-        CancellationToken cancellationToken)
-    {
-        var encodings = new List<McpStyleEncodingRef>(SupportedEncodings.Length);
-        foreach (var (encoding, wire, mediaType) in SupportedEncodings)
+    private static McpGetStyleOutput BuildStyleOutput(OgcStyleMetadata style, OgcStyleEncoding selected, string? selectedBody)
+        => new()
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            string? inlineBody = null;
-            if (includeStylesheet && encoding == selected)
+            StyleId = style.StyleId,
+            Title = style.Title,
+            Description = style.Description,
+            StyleVersion = style.VersionNumber(),
+            Encodings = SupportedEncodings.Select(supported =>
             {
-                inlineBody = await ResolveVisibleStylesheetAsync(httpContext, record, encoding).ConfigureAwait(false);
-            }
-
-            encodings.Add(new McpStyleEncodingRef
-            {
-                Encoding = wire,
-                MediaType = mediaType,
-                InlineBody = inlineBody,
-                StorageRef = inlineBody is null ? $"honua://styles/{record.StyleId}" : null
-            });
-        }
-
-        return new McpGetStyleOutput
-        {
-            StyleId = record.StyleId,
-            Title = record.Title,
-            Description = record.Description,
-            StyleVersion = record.StyleVersion,
-            Encodings = encodings
+                var inlineBody = supported.Encoding == selected ? selectedBody : null;
+                return new McpStyleEncodingRef
+                {
+                    Encoding = supported.Wire,
+                    MediaType = supported.MediaType,
+                    InlineBody = inlineBody,
+                    StorageRef = inlineBody is null ? $"honua://styles/{style.StyleId}" : null
+                };
+            }).ToArray()
         };
-    }
 
-    private static McpGetStyleOutput BuildListOutput(IReadOnlyList<StyleCatalogRecord> styles)
-    {
-        var summaries = new McpStyleSummary[styles.Count];
-        for (var i = 0; i < styles.Count; i++)
+    private static McpGetStyleOutput BuildListOutput(IReadOnlyList<OgcStyleSummary> styles)
+        => new()
         {
-            var style = styles[i];
-            summaries[i] = new McpStyleSummary
+            Styles = styles.Select(style => new McpStyleSummary
             {
                 StyleId = style.StyleId,
                 Title = style.Title,
                 Uri = $"honua://styles/{style.StyleId}"
-            };
-        }
-
-        return new McpGetStyleOutput { Styles = summaries };
-    }
+            }).ToArray()
+        };
 
     private static OgcStyleEncoding ParseEncoding(string? encoding)
     {
         if (string.IsNullOrWhiteSpace(encoding))
         {
-            return OgcStyleEncoding.MapboxStyle;
+            return OgcStyleEncoding.GlStyle;
         }
 
         return encoding.Trim().ToLowerInvariant() switch
         {
-            "mapbox-style" => OgcStyleEncoding.MapboxStyle,
+            "mapbox-style" => OgcStyleEncoding.GlStyle,
             "sld-1.0.0" => OgcStyleEncoding.Sld10,
             "sld-1.1.0" => OgcStyleEncoding.Sld11,
             "esri-drawing-info" => OgcStyleEncoding.GeoServicesDrawingInfo,
@@ -250,7 +231,7 @@ internal sealed class GetStyleTool : IMcpTool
     // in advertise order: canonical MapLibre first, then the derived encodings.
     private static readonly (OgcStyleEncoding Encoding, string Wire, string MediaType)[] SupportedEncodings =
     [
-        (OgcStyleEncoding.MapboxStyle, "mapbox-style", "application/vnd.mapbox.style+json"),
+        (OgcStyleEncoding.GlStyle, "mapbox-style", "application/vnd.mapbox.style+json"),
         (OgcStyleEncoding.GeoServicesDrawingInfo, "esri-drawing-info", "application/vnd.esri.drawinginfo+json"),
         (OgcStyleEncoding.Sld10, "sld-1.0.0", "application/vnd.ogc.sld+xml;version=1.0"),
         (OgcStyleEncoding.Sld11, "sld-1.1.0", "application/vnd.ogc.sld+xml;version=1.1"),

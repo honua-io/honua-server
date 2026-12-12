@@ -350,7 +350,7 @@ public sealed class VersionManagementServerEndpointTests
         first.StatusCode.Should().Be(HttpStatusCode.OK,
             "first create should succeed; body: {0}", await first.Content.ReadAsStringAsync());
 
-        // Second create with the same name must return 409 with an Esri-style error body.
+        // Second create with the same name must return 409 with a GSR-style error body.
         var second = await PostFormAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/VersionManagementServer/create",
             ("versionName", "admin.dup_name_test"), ("accessPermission", "private"), ("f", "json"));

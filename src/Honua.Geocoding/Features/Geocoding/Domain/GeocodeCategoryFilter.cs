@@ -41,7 +41,7 @@ public static class GeocodeCategoryFilter
             return true;
         }
 
-        // Esri groups the point/street/subaddress family under the "Address" category. Recognise
+        // GSR groups the point/street/subaddress family under the "Address" category. Recognise
         // that grouping so a client filtering on category=Address still receives address-typed
         // results that providers label more specifically (PointAddress, StreetAddress, ...).
         if (string.Equals(requested, "Address", StringComparison.OrdinalIgnoreCase))

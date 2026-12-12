@@ -78,8 +78,8 @@ public static partial class OgcStylesEndpoints
             .WithDisplayName("Get Stylesheet")
             .WithName("GetStylesheet")
             .WithSummary("Get a stylesheet")
-            .WithDescription("Returns the stylesheet for a style. The encoding is selected by the Accept header: MapLibre/Mapbox JSON (default), derived SLD 1.0/1.1, or derived Esri drawingInfo.")
-            .Produces<object>(StatusCodes.Status200OK, MediaTypes.MapboxStyle)
+            .WithDescription("Returns the stylesheet for a style. The encoding is selected by the Accept header: MapLibre JSON (default), derived SLD 1.0/1.1, or derived Esri drawingInfo.")
+            .Produces<object>(StatusCodes.Status200OK, MediaTypes.GlStyle)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.Sld10)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.Sld11)
             .Produces(StatusCodes.Status200OK, contentType: MediaTypes.GeoServicesDrawingInfo)
@@ -290,7 +290,7 @@ public static partial class OgcStylesEndpoints
 
         // MapLibre sources/sprite/glyphs must be absolute (TileJSON 3.0.0 §3.2);
         // the derived SLD and drawingInfo encodings carry no endpoint URLs.
-        var content = stylesheet.Encoding == OgcStyleEncoding.MapboxStyle
+        var content = stylesheet.Encoding == OgcStyleEncoding.GlStyle
             ? StyleEndpointUrlResolver.Resolve(visibleContent, StyleUrlContext.From(context))
             : visibleContent;
 
@@ -392,14 +392,7 @@ public static partial class OgcStylesEndpoints
             return null;
         }
 
-        var publication = snapshot.Graph.Publications
-            .Where(candidate => snapshot.ResolveResource(candidate)?.Metadata.Id == resource.Metadata.Id)
-            .Where(snapshot.IsRoutable)
-            .OrderByDescending(candidate => candidate.IsPrimary)
-            .FirstOrDefault();
-        var service = publication is not null && snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var resolvedService)
-            ? resolvedService
-            : null;
+        var service = StyledLayerAccess.PublishingService(snapshot, resource);
 
         if (!TenantScopeHelpers.IsTenantVisible(context, resource, service))
         {
@@ -457,11 +450,11 @@ public static partial class OgcStylesEndpoints
         var contentType = context.Request.ContentType;
         var isEsri = IsEsriDrawingInfoContentType(contentType);
         if (string.IsNullOrWhiteSpace(contentType)
-            || (!IsMapboxStyleContentType(contentType) && !isEsri))
+            || (!IsGlStyleContentType(contentType) && !isEsri))
         {
             return StandardErrorHelpers.CreateUnsupportedMediaType(
                 context,
-                "manage-styles accepts MapLibre/Mapbox style JSON (application/vnd.mapbox.style+json or application/json) or Esri drawingInfo (application/vnd.esri.drawinginfo+json).");
+                "manage-styles accepts MapLibre style JSON (application/vnd.mapbox.style+json or application/json) or Esri drawingInfo (application/vnd.esri.drawinginfo+json).");
         }
 
         var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
@@ -557,11 +550,11 @@ public static partial class OgcStylesEndpoints
 
         var contentType = context.Request.ContentType;
         if (string.IsNullOrWhiteSpace(contentType)
-            || !IsMapboxStyleContentType(contentType))
+            || !IsGlStyleContentType(contentType))
         {
             return StandardErrorHelpers.CreateUnsupportedMediaType(
                 context,
-                "manage-styles create accepts only MapLibre/Mapbox style JSON (application/vnd.mapbox.style+json or application/json).");
+                "manage-styles create accepts only MapLibre style JSON (application/vnd.mapbox.style+json or application/json).");
         }
 
         var bodyRead = await RequestBodySizeGuard.ReadUtf8TextAsync(
@@ -707,8 +700,8 @@ public static partial class OgcStylesEndpoints
         links.Add(Link.Create(
             href: stylesheetHref,
             rel: RelationTypes.Stylesheet,
-            type: MediaTypes.MapboxStyle,
-            title: "MapLibre/Mapbox stylesheet"));
+            type: MediaTypes.GlStyle,
+            title: "MapLibre stylesheet"));
         links.Add(Link.Create(
             href: stylesheetHref,
             rel: RelationTypes.Stylesheet,
@@ -734,7 +727,7 @@ public static partial class OgcStylesEndpoints
 
     private static bool TryNegotiateEncoding(HttpContext context, out OgcStyleEncoding encoding)
     {
-        encoding = OgcStyleEncoding.MapboxStyle;
+        encoding = OgcStyleEncoding.GlStyle;
 
         var accept = context.Request.Headers.Accept;
         if (accept.Count == 0)
@@ -745,7 +738,7 @@ public static partial class OgcStylesEndpoints
         var preferences = new Dictionary<OgcStyleEncoding, (int Specificity, double Quality)>();
         ReadOnlySpan<OgcStyleEncoding> supportedEncodings =
         [
-            OgcStyleEncoding.MapboxStyle,
+            OgcStyleEncoding.GlStyle,
             OgcStyleEncoding.Sld10,
             OgcStyleEncoding.Sld11,
             OgcStyleEncoding.GeoServicesDrawingInfo
@@ -776,12 +769,12 @@ public static partial class OgcStylesEndpoints
                     if (quality > 0d
                         && TryMatchRepresentationParameters(
                             media,
-                            OgcStyleEncoding.MapboxStyle,
+                            OgcStyleEncoding.GlStyle,
                             out var matchedParameterCount))
                     {
                         RecordPreference(
                             preferences,
-                            OgcStyleEncoding.MapboxStyle,
+                            OgcStyleEncoding.GlStyle,
                             specificity: 20 + matchedParameterCount,
                             quality);
                     }
@@ -840,7 +833,7 @@ public static partial class OgcStylesEndpoints
                 {
                     // A concrete emitted representation is more specific than the
                     // application/json compatibility alias. This lets an explicit
-                    // Mapbox q=0 exclusion veto the alias while a positive alias still
+                    // GL style q=0 exclusion veto the alias while a positive alias still
                     // outranks application/* and */* ranges. An SLD version parameter
                     // further narrows the representation and must beat an unversioned
                     // range that maps to the same encoding.
@@ -885,11 +878,11 @@ public static partial class OgcStylesEndpoints
         string mediaType,
         out OgcStyleEncoding encoding)
     {
-        encoding = OgcStyleEncoding.MapboxStyle;
+        encoding = OgcStyleEncoding.GlStyle;
         switch (mediaType)
         {
             case "application/vnd.mapbox.style+json":
-                encoding = OgcStyleEncoding.MapboxStyle;
+                encoding = OgcStyleEncoding.GlStyle;
                 return true;
             case "application/vnd.esri.drawinginfo+json":
                 encoding = OgcStyleEncoding.GeoServicesDrawingInfo;
@@ -968,7 +961,7 @@ public static partial class OgcStylesEndpoints
         }
     }
 
-    private static bool IsMapboxStyleContentType(string contentType)
+    private static bool IsGlStyleContentType(string contentType)
     {
         if (!MediaTypeHeaderValue.TryParse(contentType, out var media))
         {

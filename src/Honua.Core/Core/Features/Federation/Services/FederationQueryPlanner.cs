@@ -24,7 +24,7 @@ internal sealed class FederationQueryPlanner : IFederationQueryPlanner
             SupportsPagingPushdown = true,
         },
 
-        // Esri ArcGIS REST query accepts a SQL-like WHERE, an envelope, ORDER BY, and
+        // GSR GeoServices REST query accepts a SQL-like WHERE, an envelope, ORDER BY, and
         // result paging, but only envelope-grade spatial relationships and no first-class
         // temporal-interval predicate, so exact spatial relationships and temporal filters
         // are refined locally.

@@ -82,6 +82,8 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
         var activeGlobal = 0;
         var activeInPartition = 0;
         var activeCostWeightInPartition = 0.0;
+        var activeGpuGlobal = 0;
+        var activeGpuInPartition = 0;
 
         if (_jobStore != null)
         {
@@ -94,7 +96,9 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
                 // same fail-closed rule the shared rate limit follows.
                 if (options.MaxConcurrentJobsGlobal > 0
                     || options.MaxConcurrentJobsPerPartition > 0
-                    || options.MaxCostWeightPerPartition > 0)
+                    || options.MaxCostWeightPerPartition > 0
+                    || (request.IsGpuJob && (options.MaxConcurrentGpuJobsGlobal > 0
+                        || options.MaxConcurrentGpuJobsPerPartition > 0)))
                 {
                     return Deny(
                         ExecutionAdmissionDimension.Backpressure,
@@ -116,6 +120,12 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
                     continue;
                 }
 
+                var isGpu = IsActiveGpuJob(job);
+                if (isGpu)
+                {
+                    activeGpuGlobal++;
+                }
+
                 if (!MatchesPartition(job, request.PartitionKey))
                 {
                     continue;
@@ -123,6 +133,10 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
 
                 activeInPartition++;
                 activeCostWeightInPartition += ReadCostWeight(job);
+                if (isGpu)
+                {
+                    activeGpuInPartition++;
+                }
             }
         }
         else
@@ -164,6 +178,30 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
                 $"Partition active job limit reached ({activeInPartition}/{options.MaxConcurrentJobsPerPartition}).",
                 options.DefaultRetryAfterSeconds,
                 snapshot, request, activity, partitionTag, principalTag);
+        }
+
+        // 2b. GPU Concurrency — dedicated global & per-partition ceilings so one tenant cannot saturate GPU Spot capacity.
+        if (request.IsGpuJob)
+        {
+            if (options.MaxConcurrentGpuJobsGlobal > 0 && activeGpuGlobal >= options.MaxConcurrentGpuJobsGlobal)
+            {
+                return Deny(
+                    ExecutionAdmissionDimension.Backpressure,
+                    "backpressure:gpu:global",
+                    $"Global active GPU job limit reached ({activeGpuGlobal}/{options.MaxConcurrentGpuJobsGlobal}).",
+                    options.DefaultRetryAfterSeconds,
+                    snapshot, request, activity, partitionTag, principalTag);
+            }
+
+            if (options.MaxConcurrentGpuJobsPerPartition > 0 && activeGpuInPartition >= options.MaxConcurrentGpuJobsPerPartition)
+            {
+                return Deny(
+                    ExecutionAdmissionDimension.Concurrency,
+                    "concurrency:gpu:per-partition",
+                    $"Partition active GPU job limit reached ({activeGpuInPartition}/{options.MaxConcurrentGpuJobsPerPartition}).",
+                    options.DefaultRetryAfterSeconds,
+                    snapshot, request, activity, partitionTag, principalTag);
+            }
         }
 
         // 3. Rate â€” per-principal sliding-window submissions.
@@ -336,6 +374,18 @@ internal sealed class ExecutionAdmissionEvaluator : IExecutionAdmissionEvaluator
         }
 
         return 1.0; // Assume a standard-cost job when unlabeled.
+    }
+
+    private static bool IsActiveGpuJob(ExecutionJobRecord job)
+    {
+        if (string.Equals(job.Spec.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return job.Spec.Parameters.TryGetValue("batch.gpu_count", out var raw)
+            && int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var gpuCount)
+            && gpuCount > 0;
     }
 
     private static double ResolveCostWeight(ExecutionAdmissionRequest request)

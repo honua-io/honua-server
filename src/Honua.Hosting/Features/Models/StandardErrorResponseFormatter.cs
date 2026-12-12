@@ -298,9 +298,9 @@ internal static class StandardErrorResponseFormatter
         var details = BuildGeoServicesDetails(context, errorResponse, options);
 
         // PA-167: Use explicit GeoServices body code when provided (e.g. 498 InvalidToken / 499 TokenRequired).
-        // Otherwise map HTTP 401 → 499 (TokenRequired) per the Esri ArcGIS REST API spec; all other codes
+        // Otherwise map HTTP 401 → 499 (TokenRequired) per the GSR GeoServices REST API spec; all other codes
         // map 1-to-1 from the HTTP status. The HTTP 401 body code of plain 401 is never emitted in
-        // conformant Esri responses — clients rely on 498/499 to trigger credential-prompt flows.
+        // conformant GSR responses — clients rely on 498/499 to trigger credential-prompt flows.
         // HTTP 501 maps to body code 501 (NotImplemented) so not-implemented operations stay
         // distinguishable from a 500 server fault; see GeoServicesErrorCodes.FromHttpStatusCode.
         var bodyCode = options.GeoServicesBodyCode ?? (
@@ -327,7 +327,7 @@ internal static class StandardErrorResponseFormatter
         // the body; policies that deliberately cache a deterministic refusal read the code back.
         BypassOutputCacheOnErrorEnvelopePolicy.MarkErrorEnvelope(context, bodyCode);
 
-        // Honua normally carries GeoServices errors in an HTTP 200 ArcGIS envelope.
+        // Honua normally carries GeoServices errors in an HTTP 200 GSR envelope.
         // QGIS's FeatureServer edit provider treats a 200 response without edit results as
         // success, even when it contains error.code=403. Explicitly registered mutation
         // endpoints therefore retain the envelope and also expose authorization denial in

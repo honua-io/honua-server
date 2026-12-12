@@ -69,6 +69,21 @@ internal static class TwoHostFeatureHarness
         }
     }
 
+    // Each test starts fresh hosts whose relay is positioned live-only, so no change has yet
+    // crossed task B's relay, session broadcast or SSE write path. One unmeasured edit takes the
+    // first-use cost (code generation, metadata and pool warm-up) out of the latency sample.
+    public static async Task WarmRelayAsync(
+        WebAppFixture subscriberTask, Func<Task> edit, CancellationToken cancellationToken)
+    {
+        var relay = Relay(subscriberTask);
+        var start = relay.Position;
+        await edit();
+        while (relay.Position <= start)
+        {
+            await Task.Delay(20, cancellationToken);
+        }
+    }
+
     public static async Task<long> AddAsync(HttpClient client, string name, CancellationToken cancellationToken)
     {
         var json = $$$"""{"adds":[{"attributes":{"name":"{{{name}}}"},"geometry":{"x":-122.4194,"y":37.7749}}]}""";

@@ -15,7 +15,7 @@ Uploaded via `POST /api/v1/admin/import/upload` (or `upload-url`, with `preview`
 | Format | Extensions | Notes |
 | --- | --- | --- |
 | GeoJSON | `.geojson`, `.json` | FeatureCollection, Feature, or bare geometry. |
-| Esri JSON | `.esrijson` | GeoServices REST JSON feature set. |
+| GSR JSON | `.esrijson` | GeoServices REST JSON feature set. |
 | Shapefile | `.zip` | Must be a zip containing `.shp`/`.dbf` (plus `.shx`/`.prj`); bare `.shp` uploads are rejected. |
 | GeoPackage | `.gpkg` | OGC SQLite-based format. BOOLEAN, DATE and DATETIME column types are preserved on import/export. DATETIME output uses UTC timestamps ending in `Z` and retains fractional precision; timestamps without an offset are treated as UTC. GeoServices epoch-millisecond date values are converted to UTC without rounding fractional milliseconds. DATE values use `yyyy-MM-dd`; DATETIME input must include the ISO date and time components. Invalid logical or temporal values produce validation errors. Source attributes named `fid` or `geom` retain their names; generated structural columns use unused names. |
 | GPX | `.gpx` | GPS exchange format. Track segment boundaries are preserved as separate lines; singleton segments remain points, with a geometry collection for mixed tracks. Track and route elevations are preserved as Z ordinates; absent elevation remains absent, and invalid elevation rejects the import. |
@@ -81,7 +81,7 @@ FlatGeobuf responses include a readable header even when no rows match. The head
 
 #### GeoParquet runtime requirement
 
-`f=parquet` (and OData `$format=parquet`) is encoded by the native ParquetSharp Arrow library (`ParquetSharpNative`). It ships only glibc binaries (`linux-x64`, `linux-arm64`) and needs `libatomic.so.1`. Every published server image is glibc-based and includes that library: the native-AOT serving image (`docker/Dockerfile.aot`, Ubuntu 26.04 `runtime-deps:11.0.1-resolute-chiseled` / `11.0.1-resolute-chiseled-extra`, RID `linux-x64`/`linux-arm64`), the Lambda native-AOT image, and the JIT image. Each image build fails if the library cannot resolve its dependencies, and the nightly AOT build requests `f=parquet` from the candidate before it publishes any tag. A custom Alpine/musl build (RID `linux-musl-x64`) cannot load the library. Instead of an unhandled HTTP 500, the server detects the native-load failure and returns a clean **HTTP 501 Not Implemented** capability response (`GeoParquet (f=parquet) output is unavailable on this runtime image...`). `f=arrow` is unaffected because GeoArrow is encoded with the pure-managed Apache.Arrow IPC writer. To serve GeoParquet from a custom image, build it on glibc and install `libatomic1`. OData `$format=parquet` keeps a Z ordinate when the stored WKB declares one. Measures are omitted. FeatureServer `f=parquet` still follows the request `returnZ` flag. GeoParquet time-of-day columns are Arrow Time64 values with microsecond resolution, matching PostgreSQL `time`. GeoArrow time columns use that same type.
+`f=parquet` (and OData `$format=parquet`) is encoded by the managed Parquet.Net library, so GeoParquet output needs no native library and works on every runtime image, including a custom Alpine/musl build. The footer stores the Arrow schema (`ARROW:schema`), so Arrow readers restore the UTC time zone and the `geoarrow.wkb` geometry extension type. The nightly AOT build requests `f=parquet` from the candidate before it publishes any tag. OData `$format=parquet` keeps a Z ordinate when the stored WKB declares one. Measures are omitted. FeatureServer `f=parquet` still follows the request `returnZ` flag. GeoParquet time-of-day columns are Arrow Time64 values with microsecond resolution, matching PostgreSQL `time`. GeoArrow time columns use that same type.
 
 ### OGC API Features (`/ogc/features/collections/{id}/items`, `f=` parameter or `Accept`)
 
@@ -139,7 +139,7 @@ file-export writer.
 
 | Surface | Output |
 | --- | --- |
-| Vector tiles (`/ogc/tiles`, TileJSON) | Mapbox Vector Tiles (protobuf), extent 4096, buffer 256. |
+| Vector tiles (`/ogc/tiles`, TileJSON) | MVT vector tiles (protobuf), extent 4096, buffer 256. |
 | MapServer `/export`, WMS `GetMap` | Rendered map images. |
 | ImageServer `/exportImage`, OGC API Coverages, WCS 2.0.1 | Raster/coverage output. |
 | MapServer KML (`generateKml`) | KML / KMZ. |

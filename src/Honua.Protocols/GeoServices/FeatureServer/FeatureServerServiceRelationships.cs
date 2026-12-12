@@ -51,7 +51,7 @@ internal static partial class FeatureServerEndpoints
             var role = MapEsriRelationshipRole(relationship.Role);
             if (role is not ("esriRelRoleOrigin" or "esriRelRoleDestination"))
             {
-                // Other canonical vocabularies do not establish Esri origin/destination roles.
+                // Other canonical vocabularies do not establish GSR origin/destination roles.
                 continue;
             }
 

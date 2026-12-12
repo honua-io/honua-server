@@ -87,7 +87,7 @@ public static class SpatialReferenceExtensions
     public static bool RequiresTransformation(this SpatialReference from, SpatialReference to)
         => from.Wkid != to.Wkid;
 
-    // ArcGIS well-known ids 102100, 102113, 900913, and 3785 are the same coordinate system as EPSG:3857 and normalize to it.
+    // GSR well-known ids 102100, 102113, 900913, and 3785 are the same coordinate system as EPSG:3857 and normalize to it.
     public static int NormalizeWebMercatorSrid(int srid)
         => srid switch
         {

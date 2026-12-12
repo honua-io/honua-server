@@ -1466,6 +1466,25 @@ assert_descriptor \
   "false" \
   "OData Core"
 
+# The cross-protocol read parity suite (Features.ProtocolParity) runs in Server Features
+# Miscellaneous 8, so a change to one protocol's read, query or serialization source alone
+# must select that shard. Its capacity siblings carry the same paths, as every split child does.
+for changed in \
+  src/Honua.Protocols/OgcApi/Features/OgcFeaturesQueryHandler.Csv.cs \
+  src/Honua.Protocols/OgcClassic/Wfs20/Services/Wfs20Handler.GetFeature.cs \
+  src/Honua.Protocols/OData/Features/ODataStreamingQueryHandler.Writing.cs \
+  src/Honua.Protocols/Stac/Services/StacMappingService.cs \
+  src/Honua.Protocols/GeoServices/FeatureServer/Services/QueryFormatters.cs \
+  src/Honua.Server/Features/Protocols/Grpc/GrpcConversionHelpers.cs \
+  src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs; do
+  assert_descriptor "protocol-read-source-runs-parity-${changed##*/}" "${changed}" \
+    "targeted" false "Server Features Miscellaneous 8"
+done
+assert_excludes_shard \
+  "protocol-edit-source-skips-parity" \
+  "src/Honua.Protocols/OgcApi/Features/OgcFeaturesTransactionHandler.cs" \
+  "Server Features Miscellaneous 8"
+
 # oauth: the GeoServices Sharing source (src/Honua.Protocols/GeoServices/
 # Sharing/) is owned by the Server Features Miscellaneous catch-all (Features.Sharing.*),
 # the Admin OAuth endpoints by the Admin & Console shard (Features.Admin.*), and

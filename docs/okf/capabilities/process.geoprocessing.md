@@ -17,9 +17,9 @@ Submit and poll geoprocessing tasks through the Esri GeoServices GPServer surfac
 | Category | Process |
 | Edition | Community |
 | Status | preview |
-| Surface maturity | 20 preview |
-| Registry entries | 20 |
-| Proving tests | 261 |
+| Surface maturity | 21 preview |
+| Registry entries | 21 |
+| Proving tests | 262 |
 
 The facts above come from the server's capability registry and capability matrix, which are generated from the server's own route catalog and test evidence rather than from prose.
 
