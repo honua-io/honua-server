@@ -1165,9 +1165,9 @@ internal sealed partial class Wfs20Handler
             var attributeFields = GetProjectedAttributeFields(descriptor.Resource, query).ToArray();
             var includeGeometry = HasGeometry(descriptor.Resource);
             var rows = result.Items
-                .Select(feature => BuildCsvRow(new WfsCsvShape(descriptor, attributeFields, includeGeometry), feature))
+                .Select(feature => BuildCsvRow(new WfsCsvShape(descriptor, attributeFields) { IncludeGeometry = includeGeometry }, feature))
                 .ToList();
-            var csv = WriteCsv(new WfsCsvColumns([.. attributeFields.Select(static field => field.Name)], includeGeometry), rows);
+            var csv = WriteCsv(new WfsCsvColumns([.. attributeFields.Select(static field => field.Name)]) { IncludeGeometry = includeGeometry }, rows);
 
             return new PagedGetFeatureResult(
                 Results.Content(csv, MediaTypes.Csv, Encoding.UTF8),
@@ -1250,18 +1250,29 @@ internal sealed partial class Wfs20Handler
                 .Where(name => !attributeHeaders.Contains(name, StringComparer.OrdinalIgnoreCase)));
 
             var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
-            var shape = new WfsCsvShape(plan.Descriptor, attributeFields, geometryRequested);
+            var shape = new WfsCsvShape(plan.Descriptor, attributeFields) { IncludeGeometry = geometryRequested };
             rows.AddRange(result.Items.Select(feature => BuildCsvRow(shape, feature)));
         }
 
-        var csv = WriteCsv(new WfsCsvColumns(attributeHeaders, geometryRequested), rows);
+        var csv = WriteCsv(new WfsCsvColumns(attributeHeaders) { IncludeGeometry = geometryRequested }, rows);
         return (Results.Content(csv, MediaTypes.Csv, Encoding.UTF8), rows.Count);
     }
 
-    private sealed record WfsCsvRow(string TypeName, string Id, Dictionary<string, string?> Attributes, string? Geometry);
+    private sealed record WfsCsvRow
+    {
+        public required string TypeName { get; init; }
 
-    private sealed record WfsCsvShape(
-        WfsFeatureTypeDescriptor Descriptor, IReadOnlyList<MetadataV2Field> AttributeFields, bool IncludeGeometry);
+        public required string Id { get; init; }
+
+        public required Dictionary<string, string?> Attributes { get; init; }
+
+        public string? Geometry { get; init; }
+    }
+
+    private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, IReadOnlyList<MetadataV2Field> AttributeFields)
+    {
+        public bool IncludeGeometry { get; init; }
+    }
 
     private WfsCsvRow BuildCsvRow(WfsCsvShape shape, Feature feature)
     {
@@ -1275,20 +1286,25 @@ internal sealed partial class Wfs20Handler
 
         // The CSV geometry column is GeoJSON, which is always longitude,latitude
         // (RFC 7946 §3.1.1); OutputAxisOrder applies only to GML serialization.
-        return new WfsCsvRow(
-            shape.Descriptor.QualifiedName,
-            BuildFeatureId(shape.Descriptor, feature.Id),
-            attributes,
-            shape.IncludeGeometry ? SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth) : null);
+        return new WfsCsvRow
+        {
+            TypeName = shape.Descriptor.QualifiedName,
+            Id = BuildFeatureId(shape.Descriptor, feature.Id),
+            Attributes = attributes,
+            Geometry = shape.IncludeGeometry ? SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth) : null,
+        };
     }
 
     // The type name, feature id and geometry columns take the first free name, so an attribute named
     // id or geometry keeps its own column and every header stays unique.
-    private sealed record WfsCsvColumns(IReadOnlyList<string> AttributeHeaders, bool IncludeGeometry);
+    private sealed record WfsCsvColumns(IReadOnlyList<string> AttributeHeaders)
+    {
+        public bool IncludeGeometry { get; init; }
+    }
 
     private static string WriteCsv(WfsCsvColumns columns, IEnumerable<WfsCsvRow> rows)
     {
-        var (attributeHeaders, includeGeometry) = columns;
+        var (attributeHeaders, includeGeometry) = (columns.AttributeHeaders, columns.IncludeGeometry);
         var usedNames = new HashSet<string>(attributeHeaders, StringComparer.OrdinalIgnoreCase);
         var headers = new List<string>
         {

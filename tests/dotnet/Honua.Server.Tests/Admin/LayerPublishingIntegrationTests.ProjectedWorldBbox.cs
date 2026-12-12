@@ -94,10 +94,10 @@ public sealed partial class LayerPublishingIntegrationTests
 
         using (var grpc = LayerGrpcClient.Create(_fixture))
         {
-            (await grpc.CountIntersectingAsync(_serviceName, index, ProtoGeometry(WorldPolygon), 4326))
+            (await grpc.CountIntersectingWgs84Async(_serviceName, index, ProtoGeometry(WorldPolygon)))
                 .Should().Be(1, "a gRPC world polygon");
-            (await grpc.CountIntersectingAsync(
-                _serviceName, index, ProtoGeometry("POLYGON((-180 0,0 0,0 90,-180 90,-180 0))"), 4326))
+            (await grpc.CountIntersectingWgs84Async(
+                _serviceName, index, ProtoGeometry("POLYGON((-180 0,0 0,0 90,-180 90,-180 0))")))
                 .Should().Be(1, "a gRPC hemisphere polygon");
         }
 
