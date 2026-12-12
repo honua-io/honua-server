@@ -1108,8 +1108,8 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            var fallbackResult = await reader.QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
-            foreach (var feature in fallbackResult.Items)
+            var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
+            foreach (var feature in rows)
             {
                 features.Add(CreateGeoJsonFeature(
                     feature,
@@ -1263,9 +1263,9 @@ internal sealed partial class Wfs20Handler
 
             var alignedFields = headers.Select(header => byName.GetValueOrDefault(header)).ToArray();
             var shape = new WfsCsvShape(plan.Descriptor, alignedFields) { IncludeGeometry = includeGeometry };
-            var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
-            AppendCsvRows(csv, shape, result.Items);
-            count += result.Items.Length;
+            var rows = await QuerySourceRowsAsync(plan, plan.Query, cancellationToken).ConfigureAwait(false);
+            AppendCsvRows(csv, shape, rows);
+            count += rows.Length;
         }
 
         return (Results.Content(csv.ToString(), MediaTypes.Csv, Encoding.UTF8), count);
@@ -2144,6 +2144,24 @@ internal sealed partial class Wfs20Handler
         return read.UseInjectedReader ? _featureReader : read.Reader;
     }
 
+    private async Task<ImmutableArray<Feature>> QuerySourceRowsAsync(
+        LayerQueryPlan plan,
+        FeatureQuery query,
+        CancellationToken cancellationToken)
+    {
+        // Planning already counted the matches for paging and numberMatched.
+        var reader = ReaderFor(plan);
+        var layerId = plan.Descriptor.StorageLayerId;
+        if (reader is IPagedFeatureReader pages && query.Limit is > 0 and < int.MaxValue)
+        {
+            var page = await pages.QueryPageAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+            return page.Items;
+        }
+
+        var result = await reader.QueryAsync(layerId, query, cancellationToken).ConfigureAwait(false);
+        return result.Items;
+    }
+
     private async Task<ImmutableArray<GmlFeature>> QueryGmlFeaturesAsync(
         LayerQueryPlan plan,
         CancellationToken cancellationToken)
@@ -2160,10 +2178,9 @@ internal sealed partial class Wfs20Handler
             return result.Items;
         }
 
-        var features = await reader.QueryAsync(plan.Descriptor.StorageLayerId, query, cancellationToken)
-            .ConfigureAwait(false);
-        var builder = ImmutableArray.CreateBuilder<GmlFeature>(features.Items.Length);
-        foreach (var feature in features.Items)
+        var features = await QuerySourceRowsAsync(plan, query, cancellationToken).ConfigureAwait(false);
+        var builder = ImmutableArray.CreateBuilder<GmlFeature>(features.Length);
+        foreach (var feature in features)
         {
             builder.Add(GmlFeature.Create(
                 feature.Id,

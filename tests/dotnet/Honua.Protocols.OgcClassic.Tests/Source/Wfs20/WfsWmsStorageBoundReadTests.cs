@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Xml;
@@ -142,6 +143,47 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         ((string?)projected.Attribute(gml + "id")).Should().Be(id);
         projected.Elements().Select(element => element.Name).Should().Equal(featureNamespace + "name");
         projected.Element(featureNamespace + "name")!.Value.Should().Be(name);
+    }
+
+    [IntegrationTheory]
+    [InlineData("")]
+    [InlineData("&OUTPUTFORMAT=application/json")]
+    [InlineData("&OUTPUTFORMAT=text/csv")]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_FullSourcePage_CountsMatchesOnlyOnce(string format)
+    {
+        var counts = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.GetTagItem("db.query.text") is string sql &&
+                    sql.Contains(SourceTable, StringComparison.Ordinal) &&
+                    sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase))
+                {
+                    Interlocked.Increment(ref counts);
+                }
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+
+        var body = await ReadAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&COUNT=1&SORTBY=objectid{format}");
+
+        body.Should().Contain(Marker).And.NotContain("outside");
+        if (format.Length == 0)
+        {
+            var collection = XDocument.Parse(body).Root!;
+            collection.Attribute("numberMatched")!.Value.Should().Be("2");
+            collection.Attribute("numberReturned")!.Value.Should().Be("1");
+            collection.Attribute("next")!.Value.Should().ContainEquivalentOf("startIndex=1");
+        }
+
+        counts.Should().Be(1, "the plan already includes the exact total");
     }
 
     private async Task<string> ReadAsync(string url)
