@@ -491,7 +491,9 @@ internal sealed partial class StreamingFileImportService
                 if (dataCommitted && !discardsCreatedTarget)
                 {
                     await ImportSourceNames.RecordAsync(
-                        connection, (targetSchema, allowedTableName), columnNames.RenamedProperties, CancellationToken.None);
+                        connection,
+                        new ImportSourceNames.RenamedColumns(targetSchema, allowedTableName, columnNames.RenamedProperties),
+                        CancellationToken.None);
                 }
 
                 // After promotion, so the warnings match the columns the table publishes.

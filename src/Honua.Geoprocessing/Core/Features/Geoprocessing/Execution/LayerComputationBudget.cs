@@ -18,7 +18,8 @@ internal static class LayerComputationBudget
 
     // Cascaded union, topology-preserving simplification, buffering and STR-tree indexed joins
     // all sort or index their vertices, so their work grows as n * log2(n). Pathological overlap
-    // that defeats the index is bounded by MaxLayerExecutionSeconds, not by this admission check.
+    // that defeats the index is bounded by MaxLayerVertices, which caps the input of any single
+    // topology call; MaxLayerExecutionSeconds is checked between calls, not inside one.
     internal static long EstimateTopologyWork(long vertices)
     {
         if (vertices <= 1)

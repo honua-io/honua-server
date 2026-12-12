@@ -20,25 +20,23 @@ internal static class ImportSourceNames
         WHERE col_description(c.oid, a.attnum) IS NULL
         """;
 
-    public static async Task RecordAsync(
-        NpgsqlConnection connection,
-        (string Schema, string Table) target,
-        IReadOnlyList<(string Source, string Published)> renamed,
-        CancellationToken cancellationToken)
+    internal sealed record RenamedColumns(string Schema, string Table, IReadOnlyList<(string Source, string Published)> Names);
+
+    public static async Task RecordAsync(NpgsqlConnection connection, RenamedColumns renamed, CancellationToken cancellationToken)
     {
-        if (renamed.Count == 0)
+        if (renamed.Names.Count == 0)
         {
             return;
         }
 
-        var statements = new List<string>(renamed.Count);
+        var statements = new List<string>(renamed.Names.Count);
         await using (var select = new NpgsqlCommand(CommentStatementsSql, connection))
         {
             select.Parameters.AddWithValue("prefix", CommentPrefix);
-            select.Parameters.AddWithValue("sources", renamed.Select(static pair => pair.Source).ToArray());
-            select.Parameters.AddWithValue("published", renamed.Select(static pair => pair.Published).ToArray());
-            select.Parameters.AddWithValue("schema", target.Schema);
-            select.Parameters.AddWithValue("table", target.Table);
+            select.Parameters.AddWithValue("sources", renamed.Names.Select(static pair => pair.Source).ToArray());
+            select.Parameters.AddWithValue("published", renamed.Names.Select(static pair => pair.Published).ToArray());
+            select.Parameters.AddWithValue("schema", renamed.Schema);
+            select.Parameters.AddWithValue("table", renamed.Table);
             await using var reader = await select.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
