@@ -28,7 +28,8 @@ internal static class SkiaFeatureDrawing
 
         try
         {
-            var count = CollectRenderablePoints(features, transform, rented, PointGeneralizationPixels);
+            using var cells = CreatePointCells(canvas, features.Count, PointGeneralizationPixels);
+            var count = CollectRenderablePoints(features, transform, rented, cells);
             if (count == 0)
             {
                 return;
@@ -76,11 +77,9 @@ internal static class SkiaFeatureDrawing
 
         try
         {
-            var count = CollectRenderablePoints(
-                features,
-                transform,
-                rented,
-                Math.Max(PointGeneralizationPixels, circleStyle.Radius));
+            var cellSize = Math.Max(PointGeneralizationPixels, circleStyle.Radius);
+            using var cells = CreatePointCells(canvas, features.Count, cellSize);
+            var count = CollectRenderablePoints(features, transform, rented, cells);
             if (count == 0)
             {
                 return;
@@ -316,15 +315,18 @@ internal static class SkiaFeatureDrawing
     private static bool ShouldBatchCirclePoints(int originalCount, int renderedCount)
         => originalCount >= PointGeneralizationThreshold && (renderedCount * 20) <= (originalCount * 19);
 
+    private static PointCellSet? CreatePointCells(SKCanvas canvas, int featureCount, float cellSize)
+        => featureCount >= PointGeneralizationThreshold
+            ? new PointCellSet(canvas.DeviceClipBounds, cellSize)
+            : null;
+
     private static int CollectRenderablePoints(
         IReadOnlyList<Feature> features,
         Func<double, double, SKPoint> transform,
         SKPoint[] rented,
-        float generalizationPixels)
+        PointCellSet? seenCells)
     {
         var count = 0;
-        var generalize = features.Count >= PointGeneralizationThreshold;
-        var seenCells = generalize ? new HashSet<long>() : null;
 
         foreach (var feature in features)
         {
@@ -333,7 +335,7 @@ internal static class SkiaFeatureDrawing
                 continue;
             }
 
-            if (seenCells is not null && !seenCells.Add(GetPointCellKey(point, generalizationPixels)))
+            if (seenCells is not null && !seenCells.Add(point))
             {
                 continue;
             }
@@ -342,12 +344,5 @@ internal static class SkiaFeatureDrawing
         }
 
         return count;
-    }
-
-    private static long GetPointCellKey(SKPoint point, float cellSize)
-    {
-        var cellX = (int)MathF.Floor(point.X / cellSize);
-        var cellY = (int)MathF.Floor(point.Y / cellSize);
-        return ((long)cellX << 32) | (uint)cellY;
     }
 }
