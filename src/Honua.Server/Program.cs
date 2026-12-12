@@ -37,6 +37,7 @@ using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.CloudDemo;
 using Honua.Server.Features.Collaboration;
+using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Console;
 using Honua.Infrastructure.Logging;
 using Honua.Io.Export;
@@ -989,6 +990,7 @@ builder.Services.AddRealtimeFanout(
     builder.Configuration,
     Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration));
 // ---- End block
+builder.Services.AddFeatureLockCollaboration();
 
 // Tile-operation job service + warming/background hosted services are registered by
 // AddHonuaImportExportAndTileOperations above.
