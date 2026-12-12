@@ -572,7 +572,7 @@ public sealed class OgcFeaturesStringIdentifierEndpointTests
 
     private static WebApplicationFactory<Program> CreateFactory(IFeatureReader? reader = null)
     {
-        return new TestWebApplicationFactory().WithWebHostBuilder(builder =>
+        return TestWebApplicationFactory.CreateForEnvironment("Test", builder =>
         {
             builder.ConfigureTestServices(services =>
             {
