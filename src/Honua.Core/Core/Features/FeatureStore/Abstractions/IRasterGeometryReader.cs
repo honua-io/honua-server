@@ -6,10 +6,9 @@ using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
-/// <summary>Layer-bound reader for drawing geometry with no attribute-dependent styling.</summary>
+// Layer-bound. The feature ID is validated, but the attribute dictionary is empty.
 public interface IRasterGeometryReader
 {
-    /// <summary>Streams ordered draw batches with validated feature IDs and empty attribute dictionaries.</summary>
     IAsyncEnumerable<ImmutableArray<Feature>> StreamRasterGeometryBatchesAsync(
         FeatureQuery query,
         int batchSize,
