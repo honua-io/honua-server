@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.OData.Models;
 
@@ -92,6 +93,10 @@ internal static class ODataGeometryConverter
         {
             var wkb = geometryService.ConvertGeoJsonToWkb(geoJson, srid);
             return GeometryConversionResult.Success(wkb);
+        }
+        catch (GeometryLimitExceededException ex)
+        {
+            return GeometryConversionResult.Failure(ex.Message);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or JsonException or InvalidOperationException or NotSupportedException)
         {

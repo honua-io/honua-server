@@ -515,6 +515,10 @@ internal sealed partial class OgcFeaturesGeometryServices
 
             return (true, ntsGeometry, null);
         }
+        catch (Honua.Core.Features.Geometry.Domain.GeometryLimitExceededException ex)
+        {
+            return (false, null, ex.Message);
+        }
         catch (Exception ex) when (ex is ArgumentException or ParseException or FormatException or JsonException)
         {
             return (false, null, "Invalid geometry.");
