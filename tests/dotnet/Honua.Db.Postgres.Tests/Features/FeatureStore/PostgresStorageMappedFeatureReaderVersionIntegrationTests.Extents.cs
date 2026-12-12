@@ -36,6 +36,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegration
         extent.Should().Be(FeatureExtent.Create(-4, -2, 8, 9, 4326));
         estimates.Extent.Should().Be(extent);
         estimates.EstimatedCount.Should().Be(6);
+        (await reader.GetExtentAsync(1, new FeatureQuery { ObjectIds = [6] })).Should().BeNull();
+
         await using var connection = await fixture.GetConnectionAsync(_schema);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT last_value FROM perimeter_calls";

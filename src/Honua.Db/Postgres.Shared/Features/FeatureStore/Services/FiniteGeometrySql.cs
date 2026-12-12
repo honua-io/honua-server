@@ -27,11 +27,14 @@ internal static class FiniteGeometrySql
     // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
     // empty geometry sums to NULL and is kept.
     public static string IsFinite(string column)
+        => $"CASE ST_GeometryType({column}) WHEN 'ST_Point' THEN {IsFinitePoint(column)} "
+            + $"ELSE {IsFiniteNonPoint(column)} END";
+
+    private static string IsFiniteNonPoint(string column)
         => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
             + $"+ ST_XMin({column}) + ST_XMax({column}) + ST_YMin({column}) + ST_YMax({column}) "
             + $"+ ST_ZMin({column}) + ST_ZMax({column}) "
             + $"+ CASE ST_GeometryType({column}) "
-            + $"WHEN 'ST_Point' THEN {PointOrdinateSum(column)} "
             + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) + ST_Y(ST_Centroid({column})) "
             + "ELSE 0 END) * 0, 0) = 0";
 

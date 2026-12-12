@@ -392,11 +392,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 FROM {BuildFeatureSource(query, sql)}
             """);
         AppendFilter(sql, query);
-        // Estimates count every visible row. ST_Extent already ignores null geometries.
-        if (!includeCount)
-        {
-            sql.Append(CultureInfo.InvariantCulture, $" {BuildWhereJoiner(sql)} {geometryExpression} IS NOT NULL");
-        }
+        // ST_Extent skips null geometries. Filtering them here would evaluate the guard twice.
         sql.Append(CultureInfo.InvariantCulture, ") AS extent_query");
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
