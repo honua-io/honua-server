@@ -219,7 +219,7 @@ public static partial class MetadataV2GraphValidator
             EnsureFieldDeclared(errors, resource, subtypes.SubtypeField, "subtypes.subtypeField");
         }
 
-        // Per-subtype field overrides must reference declared fields so an Esri client
+        // Per-subtype field overrides must reference declared fields so a GSR client
         // never receives an override for an attribute the layer does not expose.
         foreach (var subtype in subtypes.Subtypes)
         {

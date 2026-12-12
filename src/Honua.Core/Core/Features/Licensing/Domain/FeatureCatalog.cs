@@ -91,6 +91,8 @@ public static class FeatureCatalog
 
     public const string AiGroundingKey = "ai.grounding";
 
+    public const string GpuGeoprocessingKey = "gp.gpu-packs";
+
     public const string PluginSdkKey = "plugin.sdk";
 
     public const string BatchGeocodingKey = "geocoding.batch";
@@ -187,7 +189,7 @@ public static class FeatureCatalog
         new("routing.solve", "Network Routing", Categories.Routing,
             HonuaEdition.Pro, "Solve multi-stop routes with the configured routing engine (MCP honua_solve_route and future gated surfaces)."),
 
-        // Identity — Community (ArcGIS Portal interop)
+        // Identity — Community (GSR Portal interop)
         new("identity.portal-token", "ArcGIS Portal Token Issuance", Categories.Identity,
             HonuaEdition.Community, "Expose POST/GET /sharing/rest/generateToken so Esri clients can authenticate against Honua-secured /rest/services."),
         new("identity.portal-sharing", "ArcGIS Portal Sharing Read Surface", Categories.Identity,
@@ -301,7 +303,7 @@ public static class FeatureCatalog
         new("printing.layout-templates", "Print Layout Templates", Categories.Printing,
             HonuaEdition.Pro, "Use full print layout templates beyond MAP_ONLY."),
 
-        // Editing — Pro (Esri GeoServices FeatureServer write surface only; open-protocol
+        // Editing — Pro (GSR GeoServices FeatureServer write surface only; open-protocol
         // editing via OGC API Features, WFS-T, OData, and gRPC is Community and ungated)
         new(FeatureServerEditsKey, "FeatureServer Editing", Categories.Editing,
             HonuaEdition.Pro, "Create, update, and delete features through the Esri GeoServices FeatureServer write surface — applyEdits, addFeatures, updateFeatures, deleteFeatures, and calculate."),
@@ -315,6 +317,8 @@ public static class FeatureCatalog
             HonuaEdition.Pro, "Apply executable specs and submit MCP plan execution jobs from agentic tooling."),
         new(AiGroundingKey, "Spec Grounding Mutations", Categories.Ai,
             HonuaEdition.Pro, "Ground natural-language turns into validated spec mutation plans."),
+        new(GpuGeoprocessingKey, "Managed GPU Geoprocessing Packs", Categories.Analytics,
+            HonuaEdition.Pro, "Run release-pinned Earth Observation and GeoAI GPU packs (such as NVIDIA GeoNeMo) across MCP, OGC API Processes, and GeoServices GPServer on scale-to-zero GPU compute."),
 
         // Scene — Enterprise (CityGML/BIM ingest + Building Scene Layer publishing)
         new(SceneBimIngestKey, "CityGML/BIM Scene Ingest", Categories.Scene,

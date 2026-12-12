@@ -35922,7 +35922,7 @@
           },
           "preferredPalette": {
             "type": "string",
-            "description": "Palette name override. Supported values: Viridis, CartoBold, RdBu. Unrecognized values are ignored and the server auto-selects."
+            "description": "Palette name override. Supported values: Viridis, Bold, RdBu. Unrecognized values are ignored and the server auto-selects."
           },
           "classCount": {
             "type": "integer",

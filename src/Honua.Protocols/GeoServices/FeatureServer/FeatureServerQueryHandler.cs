@@ -490,7 +490,7 @@ internal sealed partial class FeatureServerQueryHandler(
             // returnCountOnly/returnIdsOnly/returnExtentOnly produce scalar/structural results,
             // not a GeoJSON FeatureCollection. The format validator allow-lists geojson for the
             // query operation, but these secondary modes cannot honor it — return a clean 400
-            // rather than silently downgrading to an Esri-JSON 200.
+            // rather than silently downgrading to a GSR JSON 200.
             if (string.Equals(format, "geojson", StringComparison.OrdinalIgnoreCase) &&
                 (validatedParams.ReturnCountOnly || validatedParams.ReturnIdsOnly || validatedParams.ReturnExtentOnly))
             {
@@ -748,7 +748,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
             var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(queryLayer.Resource);
 
-            // Esri parity: returnExtentOnly combined with returnCountOnly must return
+            // GSR parity: returnExtentOnly combined with returnCountOnly must return
             // {extent, count}, so the extent-only branch (which already emits both)
             // takes precedence over the count-only branch.
             if (validatedParams.ReturnCountOnly && !validatedParams.ReturnExtentOnly)
@@ -801,7 +801,7 @@ internal sealed partial class FeatureServerQueryHandler(
                     queryLayer.StorageLayerId,
                     query,
                     cancellationToken).ConfigureAwait(false);
-                // Esri's returnExtentOnly response is {extent, count}; report the number of
+                // the GSR returnExtentOnly response is {extent, count}; report the number of
                 // features that contributed to the computed envelope alongside the extent.
                 var extentCount = await _queryExecutor.CountAsync(
                     queryLayer.Service,
@@ -870,7 +870,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 long[] objectIds;
                 var idsExceededTransferLimit = false;
 
-                // A provider reader that cannot stream (federated ArcGIS REST) answers ids from
+                // A provider reader that cannot stream (federated GeoServices REST) answers ids from
                 // QueryObjectIdsAsync under a hard ceiling instead of materialising every full
                 // feature with geometry. Other readers also use their ids-only path.
                 var boundedIds = await _queryExecutor.TryQueryNonStreamingObjectIdsAsync(
@@ -937,7 +937,7 @@ internal sealed partial class FeatureServerQueryHandler(
             var isGeobuf = string.Equals(format, "geobuf", StringComparison.OrdinalIgnoreCase);
             var isParquet = string.Equals(format, "parquet", StringComparison.OrdinalIgnoreCase);
             var isArrow = string.Equals(format, "arrow", StringComparison.OrdinalIgnoreCase);
-            // Esri coordinate quantization applies to GeoServices JSON and PBF. Parse it
+            // GSR coordinate quantization applies to GeoServices JSON and PBF. Parse it
             // before choosing streaming so both encoders receive the same transform.
             var isGeoJson = string.Equals(format, "geojson", StringComparison.OrdinalIgnoreCase);
             var isEsriJson = !isPbf && !isFgb && !isGeobuf && !isParquet && !isArrow && !isGeoJson;
@@ -1090,7 +1090,7 @@ internal sealed partial class FeatureServerQueryHandler(
                         .Where(f => f.Length > 0)
                         .ToArray();
                     // An input that collapses to an empty array after parsing (e.g. "outFields=,,")
-                    // must be treated as "all fields" per Esri semantics, NOT as "no fields".
+                    // must be treated as "all fields" per GSR semantics, NOT as "no fields".
                     outFields = parsed.Length == 0 ? null : parsed;
                 }
                 var shouldApplyDistinct = validatedParams.ReturnDistinctValues && outFields is { Length: > 0 };
@@ -1741,7 +1741,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
 
         // Resolve the datum transformation that drives the layerSR -> outSR reprojection.
-        // Honors a client-supplied datumTransformation, otherwise applies the Esri default
+        // Honors a client-supplied datumTransformation, otherwise applies the GSR default
         // for the pair; an unknown/unsupported request fails explicitly (never silent).
         // An explicit WKID names a geographic pair. Projected endpoints resolve to that
         // geodetic base before catalog lookup so the pipeline is applied, not rejected.
@@ -2745,7 +2745,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // Parameters that change *result semantics* — rejecting them is correct because
     // silently ignoring would return output that differs from what the client asked for.
     //
-    // Compatibility parameters that ArcGIS clients routinely send by default
+    // Compatibility parameters that GSR clients routinely send by default
     // (gdbVersion, quantizationParameters, datumTransformation, unknown resultType)
     // are silently accepted to preserve interop; a fail-closed response here would
     // break out-of-the-box connections from desktop and browser GSR clients.
@@ -2755,7 +2755,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
         // returnExceededLimitFeatures is accepted and ignored: Honua already reports
         // exceededTransferLimit when more rows exist within the page, so the flag needs no
-        // special handling. The ArcGIS Maps SDK for .NET ServiceFeatureTable.QueryFeaturesAsync
+        // special handling. The GSR client SDK ServiceFeatureTable.QueryFeaturesAsync
         // always sends it, so rejecting it broke every .NET FeatureServer client.
         //
         // returnTrueCurves is accepted as a no-op on OUTPUT. True-curve INPUT (curvePaths/
@@ -2763,7 +2763,7 @@ internal sealed partial class FeatureServerQueryHandler(
         // CurveGeometryConverter before storage, and NTS/WKB cannot represent a
         // true curve, so stored geometry is always linear and cannot be losslessly re-curved.
         // Honua therefore still advertises supportsTrueCurve=false and emits linearized geometry;
-        // ArcGIS clients may still include the flag on otherwise ordinary feature queries.
+        // GSR clients may still include the flag on otherwise ordinary feature queries.
 
         if (unsupported.Count == 0)
         {
@@ -2775,7 +2775,7 @@ internal sealed partial class FeatureServerQueryHandler(
         return false;
     }
 
-    // Accepting sqlFormat=native never enables provider-native SQL: standard, native, and none all parse the where clause in the standardized ArcGIS-SQL dialect, and only an unrecognized token is rejected.
+    // Accepting sqlFormat=native never enables provider-native SQL: standard, native, and none all parse the where clause in the standardized GSR-SQL dialect, and only an unrecognized token is rejected.
     private static bool TryValidateSqlFormat(QueryParameters queryParams, out string? errorMessage)
     {
         errorMessage = null;
@@ -2846,7 +2846,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 StatisticType.Sum or StatisticType.Avg or StatisticType.Stddev or StatisticType.Var => MetadataV2FieldType.Double,
                 _ => source.Type
             };
-            // Esri's statistics response uses integer counts, double-valued numeric
+            // the GSR statistics response uses integer counts, double-valued numeric
             // aggregates and the source type for MIN/MAX. An aggregate over an OID
             // is an ordinary numeric result column, never a synthetic object ID.
             var output = source with
@@ -2894,7 +2894,7 @@ internal sealed partial class FeatureServerQueryHandler(
         }
     }
 
-    // Statistics rows and ordinary feature rows share one Esri projection. The
+    // Statistics rows and ordinary feature rows share one GSR projection. The
     // conversion is applied in this handler rather than in the shared formatter;
     // nothing about it prevents moving it there. Ordinary rows need it for the same
     // reason statistics rows do: see GeoServicesAttributeProjection.
@@ -3104,7 +3104,7 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             // The aggregate referenced by HAVING must also be requested in
-            // outStatistics; ArcGIS clients always pair the two and it lets us
+            // outStatistics; GSR clients always pair the two and it lets us
             // reuse the resolved field-type hint for correct numeric casting.
             var matchingStat = statistics.FirstOrDefault(s =>
                 s.StatisticType == statisticType &&
@@ -3636,7 +3636,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // with whitespace on both sides). Quoted literals stay intact, including a
     // doubled quote escape and the letters AND inside the literal. OR is
     // intentionally unsupported; aggregate group filters are conjunctive in the
-    // Esri contract.
+    // GSR contract.
     private static List<string> SplitHavingConjunctions(string having)
     {
         var parts = new List<string>();

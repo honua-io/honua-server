@@ -77,7 +77,7 @@ public sealed class NAServerMetadataTests
     }
 
     [UnitTest]
-    public void FindRoutes_IsResolvedByName_AndAdvertisesEsriParameterNames()
+    public void FindRoutes_IsResolvedByName_AndAdvertisesGsrParameterNames()
     {
         // GSR clients that compose FindRoutes themselves do not call NAServer/Route/solve.
         // They resolve the ready-to-use routing tool on the utility service and refuse the

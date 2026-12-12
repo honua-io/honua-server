@@ -29,7 +29,7 @@ internal sealed partial class GeoServicesRestClient
 {
     private const string DisallowedNetworkAddressMessage = "ArcGIS service URL resolves to a disallowed network address.";
 
-    // A slow ArcGIS endpoint must not exhaust the local socket pool during import discovery.
+    // A slow GSR endpoint must not exhaust the local socket pool during import discovery.
     private const int MaxConnectionsPerArcGisHost = 32;
 
     private static readonly PinnedDnsFailureMessages PinnedConnectionFailures = new(
@@ -80,7 +80,7 @@ internal sealed partial class GeoServicesRestClient
 
         var layers = new List<GeoservicesLayerInfo>();
 
-        // Esri lists nonspatial resources separately, but they use the same
+        // GSR lists nonspatial resources separately, but they use the same
         // metadata/query endpoints and must be available to the import planner.
         var resources = (serviceResponse.Layers ?? [])
             .Concat(serviceResponse.Tables ?? [])
@@ -448,7 +448,7 @@ internal sealed partial class GeoServicesRestClient
             Where = whereClause ?? "1=1",
             OutFields = outFields != null ? string.Join(",", outFields) : "*",
             ReturnGeometry = true,
-            // Esri omits elevation and measures unless explicitly requested,
+            // GSR omits elevation and measures unless explicitly requested,
             // even when the layer advertises them. Preserve both on every page.
             ReturnZ = true,
             ReturnM = true,
@@ -808,7 +808,7 @@ internal sealed record GeoServicesQueryResult
     public int? SpatialReferenceWkid { get; init; }
 }
 
-// JSON response models for ArcGIS REST API
+// JSON response models for GeoServices REST API
 #pragma warning disable CA1812 // Internal class is never instantiated (used for JSON deserialization)
 
 internal sealed record GeoServicesSourceFeature

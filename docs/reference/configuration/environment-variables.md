@@ -352,7 +352,7 @@ Request-rate limiting belongs at your edge proxy, load balancer, or WAF. The ser
 | `RateLimiting__Throttles__SingleSignOnPerMinute` | `300` | Single sign-on start (authorize URL), code exchange and the browser sign-in callback, per source address. |
 | `RateLimiting__Throttles__BearerIssuancePerMinute` | `60` | Console operator bearer issuance, per signed-in user. |
 | `RateLimiting__Throttles__InvalidCredentialPerMinute` | `1000` | Requests carrying an invalid MCP bearer, portal token or job capability, per source address. |
-| `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | ArcGIS portal `generateToken`, per source address. |
+| `RateLimiting__Throttles__PortalTokenPerMinute` | `300` | GSR portal `generateToken`, per source address. |
 | `RateLimiting__Throttles__AiChatPerMinute` | `30` | Studio AI chat, per user. |
 
 Why the general defaults are this high: a desktop GIS paging through a layer asks for one page after another as fast as the server answers, and a web map with ten layers sends a query or tile request per layer on every pan and zoom. Several people behind one office address share an anonymous budget. Limits sized for an API (around 100 queries a minute) refuse that traffic; the defaults above leave room for it while still bounding a single runaway client.

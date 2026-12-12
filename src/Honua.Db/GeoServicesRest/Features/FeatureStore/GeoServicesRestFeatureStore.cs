@@ -382,7 +382,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
     {
         // Storage binding options may carry an explicit `arcgisLayerId` when the
         // Honua catalog re-numbers layers. When absent, the canonical
-        // StorageLayerId already lines up with the ArcGIS layer index — both
+        // StorageLayerId already lines up with the GSR layer index — both
         // are zero-based integers on the same axis.
         if (binding.StorageBinding.Options.TryGetValue("arcgisLayerId", out var raw))
         {

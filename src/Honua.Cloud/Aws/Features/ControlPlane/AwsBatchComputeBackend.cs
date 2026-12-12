@@ -342,8 +342,15 @@ internal sealed partial class AwsBatchComputeBackend(
 
     public async Task<IReadOnlyDictionary<string, string>?> PrepareSubmissionAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
     {
+        var isGpuProfile = string.Equals(job.Spec.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal);
         if (job.Audit.CustomCodeOwnerScope is not { } owner)
         {
+            if (isGpuProfile)
+            {
+                throw new InvalidOperationException(
+                    "Managed GPU pack execution requires a server-prepared capability owner scope.");
+            }
+
             return null;
         }
         if (scopedTokenIssuer is null)
@@ -403,6 +410,17 @@ internal sealed partial class AwsBatchComputeBackend(
         }
     }
 
+    public async Task OnPreparationDiscardedAsync(ExecutionJobRecord job, IReadOnlyDictionary<string, string>? prepared, CancellationToken cancellationToken)
+    {
+        if (job.Audit.CustomCodeOwnerScope is not null && scopedTokenIssuer is not null &&
+            prepared is not null &&
+            prepared.TryGetValue(JobTokenParameter, out var token) &&
+            !string.IsNullOrWhiteSpace(token))
+        {
+            await scopedTokenIssuer.RevokeAsync(token, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     public async Task<BatchComputeSubmissionResult> StartAsync(
         ExecutionJobRecord job,
         CancellationToken cancellationToken = default)
@@ -450,6 +468,27 @@ internal sealed partial class AwsBatchComputeBackend(
             };
         }
 
+        var isGpuProfile = string.Equals(job.Spec.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal);
+        if (isGpuProfile && job.Audit.CustomCodeOwnerScope is null)
+        {
+            return new BatchComputeSubmissionResult
+            {
+                Status = ExecutionJobStatus.Failed,
+                Message = "Managed GPU pack execution requires a server-prepared capability owner scope and cannot fall back to unisolated Batch execution."
+            };
+        }
+
+        var isManagedGpuPack = isGpuProfile && job.Audit.CustomCodeOwnerScope is not null;
+        var isolationMode = isManagedGpuPack
+            ? BatchIsolationMode.CredentialFreeManagedGpu
+            : (job.Audit.CustomCodeOwnerScope is not null
+                ? BatchIsolationMode.CredentialFreeFargate
+                : BatchIsolationMode.None);
+        var gpuCount = TryParseInt(parameters, AwsBatchParameterKeys.GpuCount);
+        var retryAttempts = isManagedGpuPack || job.Audit.CustomCodeOwnerScope is not null
+            ? 1
+            : TryParseInt(parameters, AwsBatchParameterKeys.RetryAttempts);
+
         var jobName = BuildJobName(job.OperationId, job.AttemptCount);
         var submission = new AwsBatchJobSubmission
         {
@@ -458,12 +497,14 @@ internal sealed partial class AwsBatchComputeBackend(
             JobQueue = jobQueue,
             EnvironmentOverrides = environmentOverrides,
             RequireCredentialFreeCustomCode = job.Audit.CustomCodeOwnerScope is not null,
+            IsolationMode = isolationMode,
             ExpectedCustomCodeImage = job.Spec.Artifact,
+            ExpectedGpuCount = isManagedGpuPack ? gpuCount : null,
             Vcpus = TryParseInt(parameters, AwsBatchParameterKeys.Vcpus),
             MemoryMib = TryParseInt(parameters, AwsBatchParameterKeys.MemoryMib),
-            GpuCount = TryParseInt(parameters, AwsBatchParameterKeys.GpuCount),
+            GpuCount = gpuCount,
             AttemptDurationSeconds = TryParseInt(parameters, AwsBatchParameterKeys.TimeoutSeconds) ?? AttemptDurationFor(job),
-            RetryAttempts = job.Audit.CustomCodeOwnerScope is not null ? 1 : TryParseInt(parameters, AwsBatchParameterKeys.RetryAttempts),
+            RetryAttempts = retryAttempts,
             ShareIdentifier = GetOptionalParameter(parameters, AwsBatchParameterKeys.ShareIdentifier),
             Tags = BuildStackTags(job.OperationId)
         };
@@ -491,7 +532,9 @@ internal sealed partial class AwsBatchComputeBackend(
             return new BatchComputeSubmissionResult
             {
                 Status = ExecutionJobStatus.Failed,
-                Message = "Custom-code provider definition does not satisfy the credential-free Fargate boundary."
+                Message = isManagedGpuPack
+                    ? "Managed GPU pack provider definition does not satisfy the credential-free managed GPU boundary."
+                    : "Custom-code provider definition does not satisfy the credential-free Fargate boundary."
             };
         }
         catch (Exception ex) when (IsProviderRequestException(ex, cancellationToken) && IsSubmissionOutcomeUncertain(ex))
@@ -519,6 +562,10 @@ internal sealed partial class AwsBatchComputeBackend(
             // uncertain and takes the branch above, so only resolved service-level
             // rejections reach this catch.
             Log.BatchJobSubmissionFailed(logger, job.OperationId, jobName, ProviderError(ex));
+            if (resolvedParameters is not null && scopedTokenIssuer is not null)
+            {
+                await scopedTokenIssuer.RevokeAsync(resolvedParameters[JobTokenParameter], CancellationToken.None).ConfigureAwait(false);
+            }
 
             return new BatchComputeSubmissionResult
             {

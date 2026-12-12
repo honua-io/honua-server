@@ -158,9 +158,9 @@ internal sealed class FileFormatDetectionService : IFileFormatDetectionService
     {
         var trimmed = textContent.TrimStart();
 
-        // Esri JSON detection MUST run before GeoJSON: an Esri feature set is a JSON object
-        // whose features carry an "attributes" object and an Esri geometry ("rings"/"paths"/
-        // "points"/"x","y"), plus Esri markers such as "geometryType":"esriGeometry..." or
+        // GSR JSON detection MUST run before GeoJSON: a GSR feature set is a JSON object
+        // whose features carry an "attributes" object and a GSR geometry ("rings"/"paths"/
+        // "points"/"x","y"), plus GSR markers such as "geometryType":"esriGeometry..." or
         // "spatialReference". These payloads must never fall through to the GeoJSON branch and
         // be silently misinterpreted.
         if (trimmed.StartsWith('{') && LooksLikeEsriJson(trimmed))
@@ -255,11 +255,11 @@ internal sealed class FileFormatDetectionService : IFileFormatDetectionService
         return baseType is >= 1 and <= 7;
     }
 
-    // An Esri feature set uses attributes and Esri geometry shapes and never carries a GeoJSON Feature or FeatureCollection type.
+    // A GSR feature set uses attributes and GSR geometry shapes and never carries a GeoJSON Feature or FeatureCollection type.
     private static bool LooksLikeEsriJson(string trimmed)
     {
         // A GeoJSON document is unambiguously identified by its "type" discriminator; if present,
-        // this is not Esri JSON.
+        // this is not GSR JSON.
         if (trimmed.Contains("\"type\"", StringComparison.Ordinal) &&
             (trimmed.Contains("\"FeatureCollection\"", StringComparison.Ordinal) ||
              trimmed.Contains("\"Feature\"", StringComparison.Ordinal)))

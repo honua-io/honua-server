@@ -210,7 +210,7 @@ internal sealed class QueryFormatter
         }
 
         var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        // Esri convention: wkid echoes the client's requested identifier while latestWkid
+        // GSR convention: wkid echoes the client's requested identifier while latestWkid
         // carries the canonical EPSG code. When the client requested a Web Mercator alias
         // (e.g. outSR=102100) that normalized to EPSG:3857, echo {wkid:102100, latestWkid:3857}.
         // Absent an aliased request, both fields carry the canonical SRID.
@@ -639,12 +639,12 @@ internal sealed class QueryFormatter
     {
         var isGeometry = IsGeometryField(field);
         // The layer's object-id field must be typed esriFieldTypeOID regardless of its
-        // SQL type so Esri clients can locate the OID field by type.
+        // SQL type so GSR clients can locate the OID field by type.
         var isObjectId = field.Name.Equals(objectIdFieldName, StringComparison.OrdinalIgnoreCase);
         var geoServicesType = isObjectId
             ? "esriFieldTypeOID"
             : GeoServicesFieldConventions.MapFieldType(field.Type);
-        // Decided from the MAPPED Esri type, not the logical one: a Json or Time column is
+        // Decided from the MAPPED GSR type, not the logical one: a Json or Time column is
         // published as esriFieldTypeString and needs a positive length just as much as a
         // String column does. Keying off MetadataV2FieldType.String left those two with a
         // null length in query responses while the layer resource gave them 256.
@@ -657,7 +657,7 @@ internal sealed class QueryFormatter
             Alias = field.Alias ?? field.Title ?? field.Name,
             // GSR clients (desktop scripting, .NET SDK) require a positive length on string fields;
             // a null length is mapped to 0 and breaks inserts. Fall back to the
-            // Esri-conventional default when the column declares none.
+            // GSR-conventional default when the column declares none.
             Length = isString ? GeoServicesFieldConventions.ResolveStringFieldLength(field.Length) : field.Length,
             Nullable = field.Nullable && !isObjectId,
             Editable = field.Editable && !isGeometry && !isObjectId,
@@ -670,7 +670,7 @@ internal sealed class QueryFormatter
     private static bool IsGeometryField(MetadataV2Field field)
         => field.Type is MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography;
 
-    // Clients treat a provider type name in sqlType as unreadable, so the query response uses the same Esri enumeration as the layer resource.
+    // Clients treat a provider type name in sqlType as unreadable, so the query response uses the same GSR enumeration as the layer resource.
     private static string GeoServicesSqlType(MetadataV2Field field)
         => GeoServicesFieldConventions.MapSqlType(field.Type);
 
@@ -714,7 +714,7 @@ internal sealed class QueryFormatter
 
     internal static GeoJsonGeometry ConvertGeometryToGeoJsonGeometry(Geometry geometry)
     {
-        // A multipart Esri geometry surfaces here as an NTS GeometryCollection whose
+        // A multipart GSR geometry surfaces here as an NTS GeometryCollection whose
         // members are all the same single-part type. RFC 7946 §3.1.4–3.1.7 requires a
         // homogeneous multipart geometry to be tagged MultiPoint / MultiLineString /
         // MultiPolygon, not GeometryCollection — strict consumers (QGIS, ogr2ogr) switch
@@ -828,9 +828,9 @@ internal sealed class QueryFormatter
         var rings = new List<double[][]>();
 
         // RFC 7946 §3.1.6 (right-hand rule): exterior rings MUST be counter-clockwise
-        // and holes clockwise. Stored geometry commonly carries the Esri convention
+        // and holes clockwise. Stored geometry commonly carries the GSR convention
         // (CW exteriors) unchanged from applyEdits, so normalize here — the mirror
-        // image of GeoServicesGeometryConverter.BuildRingCoordinates on the Esri-JSON path.
+        // image of GeoServicesGeometryConverter.BuildRingCoordinates on the GSR JSON path.
         if (polygon.ExteriorRing != null && !polygon.ExteriorRing.IsEmpty)
         {
             rings.Add(BuildGeoJsonRingCoordinates(polygon.ExteriorRing, counterClockwise: true));
@@ -1109,8 +1109,8 @@ internal sealed class StreamingQueryFormatter
 
         writer.WriteEndArray();
 
-        // Always emit exceededTransferLimit (including false). Esri's GeoServices query
-        // contract always returns this field; omitting the false case made the ArcGIS API
+        // Always emit exceededTransferLimit (including false). the GSR GeoServices query
+        // contract always returns this field; omitting the false case made the GSR API
         // for Python paginator dereference a missing value (fetched >= None -> TypeError).
         writer.WriteBoolean("exceededTransferLimit", hasMoreResults());
 
@@ -1286,7 +1286,7 @@ internal sealed class StreamingQueryFormatter
             writer.WriteNumber(objectIdFieldName, GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName));
         }
 
-        // The materialized GeoServices formatter exposes Esri's conventional
+        // The materialized GeoServices formatter exposes the GSR conventional
         // uppercase OBJECTID alias when all fields are requested. Keep the streaming
         // path byte-for-byte equivalent for that common default projection.
         if (outFieldLookup is null &&

@@ -192,7 +192,7 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
                          ("{\"mosaicMethod\":\"esriMosaicNorthwest\"}", "20"),
                          // ByAttribute OBJECTID ascending: the lowest OBJECTID ("west") wins.
                          ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"OBJECTID\",\"ascending\":true}", "20"),
-                         // ByAttribute OBJECTID descending (Esri default): the highest OBJECTID wins.
+                         // ByAttribute OBJECTID descending (GSR default): the highest OBJECTID wins.
                          ("{\"mosaicMethod\":\"esriMosaicAttribute\",\"sortField\":\"OBJECTID\"}", "5")
                      })
             {
@@ -215,7 +215,7 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
     }
 
     // A real 4-band PostGIS raster with constant bands 17, 22.5, 39, 45 over lon/lat [0, 2].
-    // Identifying the Web Mercator point for (0.5°, 1.5°) must return the Esri "v1, v2, v3, v4"
+    // Identifying the Web Mercator point for (0.5°, 1.5°) must return the GSR "v1, v2, v3, v4"
     // value and label the location with the request's spatial reference (3857), not a bare x/y.
     [IntegrationTest]
     [Endpoint("GET /rest/services/{id}/ImageServer/identify")]
@@ -314,9 +314,9 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
                 $"/rest/services/{WebAppFixture.TestLayerId}/ImageServer/identify" +
                 "?geometry=1.5,1&geometryType=esriGeometryPoint&time=2024-01-20T00:00:00Z&f=json");
 
-            // ArcGIS ImageServer identify returns a 200 NoData document (not a 404) when the
+            // GSR ImageServer identify returns a 200 NoData document (not a 404) when the
             // location does not intersect any raster for the active spatial/temporal selection,
-            // matching getSamples. Returning 404 here breaks the ArcGIS JS/Python SDK identify call.
+            // matching getSamples. Returning 404 here breaks the GSR JS/Python SDK identify call.
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             json.RootElement.GetProperty("value").GetString().Should().Be("NoData");
@@ -478,7 +478,7 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
     [Operation(Operations.Export)]
     public async Task ExportImage_WithBboxBeyondRasterFootprint_CoversRequestedBboxWithNoDataOutsideData()
     {
-        // Esri clients stretch exported pixels across the requested bbox. Seeded rasters
+        // GSR clients stretch exported pixels across the requested bbox. Seeded rasters
         // cover x[0,4] y[0,2] (west 20, overlap-newest 5, east 40). At 80x40, bbox
         // [-4,-2,4,2] gives 0.1-degree pixels: data occupies the upper-right 40x20
         // quarter (800 pixels), with NoData everywhere else.
@@ -552,7 +552,7 @@ public sealed class ImageServerMosaicIntegrationTests : IClassFixture<WebAppFixt
     [Operation(Operations.Identify)]
     public async Task Identify_WithEsriEpochMillisecondTime_SelectsSameSliceAsIsoInstant()
     {
-        // Time-aware Esri clients send epoch milliseconds, the form timeInfo.timeExtent
+        // Time-aware GSR clients send epoch milliseconds, the form timeInfo.timeExtent
         // advertises. 2024-01-20 selects the newest batch at or before it, east (Jan 15), which is
         // the only raster at x=2.5 in that batch (value 40).
         var fixture = await CreateFixtureAsync(HonuaEdition.Pro);

@@ -2,7 +2,7 @@
 # Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 """
-Tests for MVT (Mapbox Vector Tile) endpoint.
+Tests for MVT (vector tile) endpoint.
 
 Endpoint: GET /tiles/{layerId}/{z}/{x}/{y}.mvt
 """

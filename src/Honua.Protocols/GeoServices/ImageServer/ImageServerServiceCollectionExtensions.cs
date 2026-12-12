@@ -20,8 +20,8 @@ internal static class ImageServerServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         // Opt-in WebMercatorQuad tileInfo advertising. Defaults OFF to keep the
-        // dynamic ImageServer contract the ArcGIS Maps SDK for .NET
-        // native runtime requires; deployments serving tiled Esri clients enable it
+        // dynamic ImageServer contract the GSR client SDKs
+        // native runtime requires; deployments serving tiled GSR clients enable it
         // via GeoServices:ImageServer:TileMetadata:Enabled.
         // An out-of-range MaxLevel would advertise tileInfo lods the tile grid cannot serve,
         // so the host refuses to start instead.
@@ -96,7 +96,7 @@ internal static class ImageServerServiceCollectionExtensions
         // behind one dependency so ImageServerProjectHandler stays within the collaborator limit.
         services.TryAddScoped<ImageServerCoordinateProjection>();
 
-        // Shared Esri datum-transformation catalog (WKID -> PROJ pipeline) used by the
+        // Shared GSR datum-transformation catalog (WKID -> PROJ pipeline) used by the
         // project operation. TryAdd keeps a single instance shared with the FeatureServer
         // registration regardless of protocol registration order.
         services.TryAddSingleton<IDatumTransformationCatalog>(static _ => GeoServicesDatumTransformationCatalog.Create());

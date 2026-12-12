@@ -42,7 +42,7 @@ class TestApplyEditsAdd:
     ):
         """Add a single feature via applyEdits."""
         point = geometry_generator.point("new_feature")
-        esri_point = point.to_esri_json()
+        esri_point = point.to_gsr_json()
 
         adds = [
             {
@@ -79,7 +79,7 @@ class TestApplyEditsAdd:
         for i in range(3):
             point = geometry_generator.point(f"feature_{i}", lon=-122.4 + i * 0.01)
             adds.append({
-                "geometry": point.to_esri_json(),
+                "geometry": point.to_gsr_json(),
                 "attributes": {"name": f"Feature {i}"},
             })
 
@@ -126,7 +126,7 @@ class TestApplyEditsAdd:
     ):
         """Add a polygon feature."""
         polygon = geometry_generator.polygon_simple()
-        esri_polygon = polygon.to_esri_json()
+        esri_polygon = polygon.to_gsr_json()
 
         adds = [
             {
@@ -159,7 +159,7 @@ class TestApplyEditsUpdate:
         point = geometry_generator.point("update_test")
         adds = [
             {
-                "geometry": point.to_esri_json(),
+                "geometry": point.to_gsr_json(),
                 "attributes": {"name": "Original Name"},
             }
         ]
@@ -213,7 +213,7 @@ class TestApplyEditsUpdate:
         point1 = geometry_generator.point("geom_update", lon=-122.4)
         adds = [
             {
-                "geometry": point1.to_esri_json(),
+                "geometry": point1.to_gsr_json(),
                 "attributes": {"name": "Geometry Update Test"},
             }
         ]
@@ -236,7 +236,7 @@ class TestApplyEditsUpdate:
         point2 = geometry_generator.point("new_location", lon=-122.5)
         updates = [
             {
-                "geometry": point2.to_esri_json(),
+                "geometry": point2.to_gsr_json(),
                 "attributes": {"OBJECTID": object_id},
             }
         ]
@@ -295,7 +295,7 @@ class TestApplyEditsDelete:
         point = geometry_generator.point("delete_test")
         adds = [
             {
-                "geometry": point.to_esri_json(),
+                "geometry": point.to_gsr_json(),
                 "attributes": {"name": "To Be Deleted"},
             }
         ]
@@ -341,7 +341,7 @@ class TestApplyEditsDelete:
         for i in range(3):
             point = geometry_generator.point(f"delete_{i}", lon=-122.4 + i * 0.01)
             adds.append({
-                "geometry": point.to_esri_json(),
+                "geometry": point.to_gsr_json(),
                 "attributes": {"name": f"Delete Me {i}"},
             })
 
@@ -411,8 +411,8 @@ class TestApplyEditsCombined:
         point2 = geometry_generator.point("delete_target", lon=-122.42)
 
         setup_adds = [
-            {"geometry": point1.to_esri_json(), "attributes": {"name": "Update Target"}},
-            {"geometry": point2.to_esri_json(), "attributes": {"name": "Delete Target"}},
+            {"geometry": point1.to_gsr_json(), "attributes": {"name": "Update Target"}},
+            {"geometry": point2.to_gsr_json(), "attributes": {"name": "Delete Target"}},
         ]
 
         setup_response = http_client.post(
@@ -441,7 +441,7 @@ class TestApplyEditsCombined:
             f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}/applyEdits",
             data={
                 "adds": json.dumps([
-                    {"geometry": new_point.to_esri_json(), "attributes": {"name": "New Feature"}}
+                    {"geometry": new_point.to_gsr_json(), "attributes": {"name": "New Feature"}}
                 ]),
                 "updates": json.dumps([
                     {"attributes": {"OBJECTID": update_id, "name": "Updated"}}
@@ -476,7 +476,7 @@ class TestApplyEditsErrors:
             data={"adds": "not valid json", "f": "json"},
         )
         # PA-070/PA-117 (#2418): GeoServices REST signals errors with HTTP 200 and
-        # an {"error": {"code": N}} body. Esri still returns an error object for
+        # an {"error": {"code": N}} body. GSR still returns an error object for
         # unparseable input, so a bare success can never satisfy this assertion.
         assert_geoservices_error(response, body_codes={400})
 
@@ -490,7 +490,7 @@ class TestApplyEditsErrors:
     ):
         """applyEdits on invalid layer should return error."""
         point = geometry_generator.point("test")
-        adds = [{"geometry": point.to_esri_json(), "attributes": {"name": "Test"}}]
+        adds = [{"geometry": point.to_gsr_json(), "attributes": {"name": "Test"}}]
 
         response = http_client.post(
             f"/rest/services/{test_service_id}/FeatureServer/99999/applyEdits",

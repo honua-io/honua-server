@@ -98,7 +98,7 @@ internal sealed partial class OgcStyleProjection
     {
         ArgumentNullException.ThrowIfNull(request);
         var styleId = request.StyleId;
-        var sheet = await GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.MapboxStyle, cancellationToken)
+        var sheet = await GetPublishedStylesheetAsync(styleId, OgcStyleEncoding.GlStyle, cancellationToken)
             .ConfigureAwait(false);
         if (sheet?.CanonicalMapLibreJson is not { Length: > 0 } canonical)
         {

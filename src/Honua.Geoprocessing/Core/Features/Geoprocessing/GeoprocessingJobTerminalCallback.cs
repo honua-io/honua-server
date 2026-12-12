@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.ControlPlane;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
@@ -11,6 +12,7 @@ using Honua.Core.Features.Geoprocessing.Abstractions;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Geoprocessing.CustomCode;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -26,7 +28,8 @@ internal sealed partial class GeoprocessingJobTerminalCallback(
     ILogger<GeoprocessingJobTerminalCallback> logger,
     IScopedJobTokenIssuer? scopedJobTokenIssuer = null,
     GeoprocessingRasterOutputRegistrar? outputRegistrar = null,
-    IExecutionJobStore? executionJobStore = null) : IJobTerminalCallback
+    IExecutionJobStore? executionJobStore = null,
+    ITenantUsageMeter? tenantUsageMeter = null) : IJobTerminalCallback
 {
     private TimeSpan ProgressRetention => executorOptions.CurrentValue.ResultRetention;
 
@@ -53,6 +56,10 @@ internal sealed partial class GeoprocessingJobTerminalCallback(
         // no-op. Done first and best-effort so a revoke failure never blocks the
         // terminal progress/result-package sync below.
         await TryRevokeCustomCodeTokenAsync(job, cancellationToken).ConfigureAwait(false);
+        if (!isReplay)
+        {
+            RecordGpuComputeUsage(job);
+        }
 
         // Tracks whether persisting analysis-content artifacts failed. A successful job
         // must not be reported as Completed when its referenced artifacts are missing from
@@ -280,6 +287,41 @@ internal sealed partial class GeoprocessingJobTerminalCallback(
                 Log.StatusCorrectionNotifyFailed(logger, failed.OperationId, ex);
             }
         }
+    }
+
+    private void RecordGpuComputeUsage(ExecutionJobRecord job)
+    {
+        var isGpuProfile = string.Equals(job.Spec.RuntimeProfile, RuntimeProfiles.GpuPack, StringComparison.Ordinal);
+        var parsedGpuCount = 0;
+        var hasGpuCount = job.Spec.Parameters.TryGetValue(GpResourceProfile.BatchGpuCountKey, out var rawGpuCount)
+            && int.TryParse(rawGpuCount, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out parsedGpuCount)
+            && parsedGpuCount > 0;
+        if (!isGpuProfile && !hasGpuCount)
+        {
+            return;
+        }
+
+        var gpuCount = hasGpuCount ? parsedGpuCount : 1;
+        var completedAt = job.CompletedAt ?? DateTimeOffset.UtcNow;
+        var wallSeconds = Math.Max(0.0, (completedAt - job.CreatedAt).TotalSeconds);
+        var processId = job.Spec.Parameters.GetValueOrDefault(ExecutionJobParameterKeys.GeoprocessingProcessDefinitions)
+            ?? job.Spec.WorkloadName
+            ?? "unknown";
+        var tenantId = job.Audit.SubmitterSecurityContext?.TenantId
+            ?? job.Audit.CustomCodeOwnerScope?.TenantId
+            ?? job.Spec.Parameters.GetValueOrDefault(ExecutionAdmissionEvaluator.PartitionKeyParameterKey)
+            ?? "default";
+        var status = job.Status.ToString();
+
+        GpuTelemetry.RecordComputeSeconds(processId, gpuCount, wallSeconds, status);
+        tenantUsageMeter?.RecordGpuCompute(new TenantGpuComputeUsage(
+            tenantId,
+            job.OperationId,
+            processId,
+            gpuCount,
+            wallSeconds,
+            status,
+            job.AttemptCount));
     }
 
     private async Task TryRevokeCustomCodeTokenAsync(ExecutionJobRecord job, CancellationToken cancellationToken)

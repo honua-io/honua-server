@@ -1,0 +1,26 @@
+name: Vendor terms
+
+# The shared GSR vendor-name gate. The classifier, the wire-identifier vocabulary and this
+# repository's baseline live in honua-release at the pinned commit, so a change here cannot
+# loosen them. A file carrying more avoidable uses than its baseline fails; lower the baseline
+# in honua-release after a cleanup. Competitor names are checked by repository hygiene.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  push:
+    branches: [trunk]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  vendor-terms:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    uses: honua-io/honua-release/.github/workflows/gate-vendor-terms.yml@36320b18569e24fd9fc6309c4d50a4c5752c5123 # GSR vendor-term gate
+    with:
+      tools_ref: 36320b18569e24fd9fc6309c4d50a4c5752c5123

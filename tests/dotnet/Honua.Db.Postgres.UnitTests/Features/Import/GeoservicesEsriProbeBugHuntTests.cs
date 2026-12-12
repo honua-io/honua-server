@@ -46,7 +46,7 @@ public sealed class GeoservicesEsriProbeBugHuntTests
         {
             var x = vertex[0].GetDouble();
             var y = vertex[1].GetDouble();
-            // Esri c[1] is an interior point: this circle has center (0.5, 0.5).
+            // GSR c[1] is an interior point: this circle has center (0.5, 0.5).
             Assert.Equal(0.5, ((x - 0.5) * (x - 0.5)) + ((y - 0.5) * (y - 0.5)), precision: 6);
         }
     }

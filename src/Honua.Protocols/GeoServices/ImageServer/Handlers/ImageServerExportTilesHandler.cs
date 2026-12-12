@@ -157,7 +157,7 @@ internal sealed class ImageServerExportTilesHandler
         scope.WithTag(HonuaTelemetry.Tags.Operation, "exportTiles");
 
         // Explicit Compact Cache V2 / TPKX negotiation submits a durable asynchronous job and
-        // returns an ArcGIS { jobId, jobStatus } envelope. All other requests keep the existing
+        // returns a GSR { jobId, jobStatus } envelope. All other requests keep the existing
         // synchronous flat-ZIP / exploded-TPK behavior byte-for-byte.
         if (IsCompactV2Requested(values) && _tileExportJobService is not null)
         {
@@ -210,7 +210,7 @@ internal sealed class ImageServerExportTilesHandler
         try
         {
             // Render each populated tile once; flatten into a {z}/{x}/{y}.ext ZIP
-            // or package into the Esri exploded-cache TPK layout via the shared writer.
+            // or package into the GSR exploded-cache TPK layout via the shared writer.
             async IAsyncEnumerable<TilePackageWriter.PackagedTile> ReadTilesAsync(
                 [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
             {

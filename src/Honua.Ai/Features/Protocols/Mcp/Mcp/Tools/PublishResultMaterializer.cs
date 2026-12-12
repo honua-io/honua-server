@@ -52,7 +52,12 @@ internal static class PublishResultMaterializer
     private const string AudienceProbeActor = "publish-result-audience";
 
     public static bool IsInlineArtifact(ArtifactRef artifact)
-        => ServerJobArtifactImporter.SupportsImportEnvelope(artifact.Uri);
+        => ServerJobArtifactImporter.SupportsImportEnvelope(artifact.Uri)
+            || (artifact.Kind == ArtifactKind.FeatureLayer
+                && artifact.Metadata.TryGetValue("customArtifact", out var flag)
+                && string.Equals(flag, "true", StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(artifact.ContentType, "application/geo+json", StringComparison.OrdinalIgnoreCase)
+                    || artifact.Metadata.GetValueOrDefault("name")?.EndsWith(".geojson", StringComparison.OrdinalIgnoreCase) == true));
 
     public static async Task EnsureAudienceNotWidenedAsync(
         HttpContext httpContext,

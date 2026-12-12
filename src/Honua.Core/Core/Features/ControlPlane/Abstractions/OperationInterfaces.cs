@@ -187,6 +187,9 @@ public interface IBatchComputeSubmissionPreparer
 
     Task OnPreparationCommittedAsync(ExecutionJobRecord previous, ExecutionJobRecord prepared, CancellationToken cancellationToken)
         => Task.CompletedTask;
+
+    Task OnPreparationDiscardedAsync(ExecutionJobRecord job, IReadOnlyDictionary<string, string>? prepared, CancellationToken cancellationToken)
+        => Task.CompletedTask;
 }
 
 public interface IBatchComputeBackend

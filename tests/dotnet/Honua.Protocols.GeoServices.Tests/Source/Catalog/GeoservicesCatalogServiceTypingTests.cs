@@ -80,7 +80,7 @@ public sealed class GeoservicesCatalogServiceTypingTests : IClassFixture<Geoserv
         var services = await GetServicesByNameAsync(_fixture, MultiTypeServiceName);
 
         // A service reachable as both FeatureServer and MapServer is listed once per
-        // type (Esri Services Directory semantics), not collapsed to its primary
+        // type (GSR Services Directory semantics), not collapsed to its primary
         // protocol only.
         services.Should().Contain(type => type == "FeatureServer");
         services.Should().Contain(type => type == "MapServer");
@@ -383,7 +383,7 @@ public sealed class GeoservicesCatalogServiceTypingTests : IClassFixture<Geoserv
                 layerIndex: 701, serviceLocalId: "701",
                 publicationType: MetadataV2LayerType.EsriImageLayer);
 
-        // Service reachable under multiple Esri types -> one entry per type.
+        // Service reachable under multiple GSR types -> one entry per type.
         builder
             .AddResource("res-typing-multi", "Multi Layer", MetadataV2ObjectType.FeatureDataset,
                 fields: [new() { Name = "shape", Type = MetadataV2FieldType.Geometry }],
