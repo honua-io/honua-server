@@ -686,7 +686,7 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             ? Results.Problem(
                 statusCode: StatusCodes.Status409Conflict,
                 title: "Conflict",
-                detail: "The feature changed during the update. Read the current resource and retry the update.")
+                detail: EditOperationResult.ConcurrentChangeMessage)
             : Results.Problem(
                 statusCode: StatusCodes.Status412PreconditionFailed,
                 title: "Precondition Failed",

@@ -269,7 +269,6 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         // Geometry and attributes go through FeatureMutationValidator before the write.
 
         var prepared = await PrepareGrpcEditAsync(new EditCall(request, layer, context)).ConfigureAwait(false);
-        var editBatch = prepared.Batch;
         var globalIds = prepared.GlobalIds;
 
         var idempotencyKey = request.IdempotencyKey?.Trim();
@@ -298,8 +297,9 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             return FilterResultGlobalIds(globalIds, keyedEdit.Response);
         }
 
-        prepared = await PrepareGrpcTargetsAsync(prepared, CallerEditStamp(context)).ConfigureAwait(false);
-        editBatch = prepared.Batch;
+        var untargeted = prepared;
+        var editStamp = CallerEditStamp(context);
+        prepared = await PrepareGrpcTargetsAsync(untargeted, editStamp).ConfigureAwait(false);
         globalIds = prepared.GlobalIds;
         var requestBatch = prepared.RequestBatch;
         var gate = prepared.Gate!;
@@ -342,10 +342,10 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             }
             else
             {
-                result = await _featureWriter.ApplyEditsAsync(
-                    layer.StorageLayerId,
-                    gate.Written,
-                    context.CancellationToken).ConfigureAwait(false);
+                (prepared, result) = await WriteUnkeyedEditAsync(untargeted, prepared, editStamp).ConfigureAwait(false);
+                globalIds = prepared.GlobalIds;
+                requestBatch = prepared.RequestBatch;
+                gate = prepared.Gate!;
             }
         }
         catch (OperationCanceledException) when (keyedEdit is not null)
