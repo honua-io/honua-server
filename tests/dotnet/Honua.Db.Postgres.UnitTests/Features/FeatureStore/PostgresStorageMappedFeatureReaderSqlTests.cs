@@ -801,8 +801,8 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     {
         var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000 });
 
-        sql.Should().Contain($"CASE WHEN GeometryType(\"geom\"::geometry) = 'POINT' THEN ST_X({FiniteGeometrySql.NullIfNonFinitePoint("\"geom\"::geometry")})",
-            "ST_X refuses any shape but a point, so the point guard runs only after the type check");
+        sql.Should().Contain($"CASE WHEN GeometryType(\"geom\"::geometry) = 'POINT' THEN ({FiniteGeometrySql.NullIfNonFinitePoint("\"geom\"::geometry")})::pg_catalog.point END AS xy",
+            "the finite-coordinate guard must run only for points before casting both coordinates");
         sql.Should().NotContain("ST_3DPerimeter", "its planner cost moves a page of points onto a parallel plan");
         sql.Should().NotContain("ST_Centroid");
     }
