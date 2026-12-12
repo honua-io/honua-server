@@ -75,7 +75,7 @@
     "max_shard_minutes": 10,
     "max_total_minutes": 45
   },
-  "_always_on_run_all_comment": "Test classes whose owning shards join every capped run_all selection in PR Gate (scripts/ci/compute-affected-shards.py resolve_run_all_pins). These tests cross every protocol, so no changed-file signal ranks their shards and the cap drops them; a TestKit change that broke the write round-trips merged with 9 of 188 shards run. Each name resolves through the coverage guard's filter evaluator to the shards that actually run it, so a shard split or rename moves the pin with it; a name that no shard runs fails the selector. Pinned shards run on top of the cap and outside pr_time_budget.",
+  "_always_on_run_all_comment": "Test classes whose owning shards join every capped run_all selection in PR Gate (scripts/ci/compute-affected-shards.py resolve_run_all_pins). These tests cross every protocol, so no changed-file signal ranks their shards and the cap would drop them. Each name resolves through the coverage guard's filter evaluator to the shards that actually run it, so a shard split or rename moves the pin with it; a name that no shard runs fails the selector. Pinned shards run on top of the cap and outside pr_time_budget.",
   "always_on_run_all": [
     "FeatureServerWriteRoundTripTests",
     "OgcFeaturesWriteRoundTripTests",

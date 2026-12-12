@@ -107,10 +107,9 @@ ORDERING ("largest-impact first")
 PINNED SHARDS RUN ON TOP OF A CAPPED RUN_ALL
     A `run_all` answer has no routing signal for the tests that cross every
     protocol: the write round-trips and the read-parity suite. Ranked like any
-    other shard they fall past the cap, and a change that broke them merged
-    green. The shard map's `always_on_run_all` names those test classes; the
-    shards whose filters run them join every `run_all` selection on top of the
-    cap and outside the time budget. A named class that no shard runs fails
+    other shard they fall past the cap. The shard map's `always_on_run_all`
+    names those test classes; the shards whose filters run them join every
+    `run_all` selection on top of the cap and outside the time budget. A named class that no shard runs fails
     the selector, so a rename cannot silently drop the pin.
 
 CROSS-CUTTING CODE RUNS EVERY SHARD
