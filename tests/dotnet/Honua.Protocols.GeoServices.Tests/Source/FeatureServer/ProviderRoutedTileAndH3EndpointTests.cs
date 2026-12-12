@@ -243,7 +243,9 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
         public ITileProvider FallbackTileProvider { get; } = Substitute.For<ITileProvider>();
         public ITileProvider SecondaryTileProvider { get; } = Substitute.For<ITileProvider>();
         public ITileProvider PrimaryTileProvider { get; } = Substitute.For<ITileProvider>();
-        public IFeatureReader SecondaryReader { get; } = Substitute.For<IFeatureReader>();
+        public IFeatureReader SecondaryReader { get; } = Substitute.For<IFeatureReader, IPagedRawGeoServicesFeatureStore>();
+        public IFeatureReader PrimaryReader { get; } = Substitute.For<IFeatureReader>();
+        public ISecureConnectionRegistry ConnectionRegistry { get; } = Substitute.For<ISecureConnectionRegistry>();
         public IFeatureReader FallbackReader { get; } = Substitute.For<IFeatureReader>();
 
         public Fixture()
@@ -259,7 +261,9 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
             provider.Capabilities.Returns(FeatureProviderCapabilities.ReadWritePostgis);
             provider.Reader.Returns(SecondaryReader);
             ((IBindableFeatureDataProvider)provider).CreateReaderForBinding(Arg.Any<FeatureProviderBinding>())
-                .Returns(SecondaryReader);
+                .Returns(call => call.Arg<FeatureProviderBinding>().StorageBinding.Metadata.Id == "binding-primary"
+                    ? PrimaryReader
+                    : SecondaryReader);
             ((IBindableTileProvider)provider).CreateTileProviderForBinding(Arg.Any<FeatureProviderBinding>())
                 .Returns(call => ((FeatureProviderBinding)call[0]).StorageBinding.Metadata.Id switch
                 {
@@ -275,11 +279,10 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
                 .Returns(Task.FromException<ImmutableArray<IReadOnlyDictionary<string, object?>>>(
                     new NotSupportedException("provider-secret")));
 
-            var connectionRegistry = Substitute.For<ISecureConnectionRegistry>();
-            connectionRegistry.GetConnectionAsync("routed-connection", Arg.Any<CancellationToken>())
+            ConnectionRegistry.GetConnectionAsync("routed-connection", Arg.Any<CancellationToken>())
                 .Returns(CreateConnection(_connectionId));
             var router = new FeatureProviderQueryRouter(
-                connectionRegistry,
+                ConnectionRegistry,
                 new FeatureDataProviderRegistry([provider]));
 
             var graphProvider = BuildGraphProvider();
@@ -361,13 +364,19 @@ public sealed partial class ProviderRoutedTileAndH3EndpointTests :
                 new MetadataV2Field { Name = "observed_at", Type = MetadataV2FieldType.DateTime }
             };
 
+            var point = new MetadataV2ObjectSpatial
+            {
+                GeometryType = MetadataV2GeometryType.Point,
+                SpatialReference = MetadataV2SpatialReference.Wgs84
+            };
+
             return new TestMetadataV2GraphBuilder()
                 .AddConnection("routed-connection", "routed", provider: DataProviderNames.Postgis)
-                .AddResource("resource-secondary", "secondary", fields: fields)
+                .AddResource("resource-secondary", "secondary", fields: fields, spatial: point)
                 .AddStorageBinding(
                     "binding-secondary", "resource-secondary", "public.secondary",
                     connectionId: "routed-connection", storageLayerId: 41)
-                .AddResource("resource-primary", "primary", fields: fields)
+                .AddResource("resource-primary", "primary", fields: fields, spatial: point)
                 .AddStorageBinding(
                     "binding-primary", "resource-primary", "public.primary",
                     connectionId: "routed-connection", storageLayerId: 42)

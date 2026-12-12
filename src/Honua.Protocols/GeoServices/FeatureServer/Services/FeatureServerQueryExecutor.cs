@@ -160,39 +160,6 @@ internal sealed partial class FeatureServerQueryExecutor
         }
     }
 
-    private static async Task<(ReadOnlyMemory<byte> Payload, int Count)> QueryRawGeoServicesPointJsonWithValidationAsync(
-        IFeatureReader reader,
-        int layerId,
-        FeatureQuery query,
-        MetadataV2Object resource,
-        bool returnGeometry,
-        int? outputSrid,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (reader is not IPagedRawGeoServicesFeatureStore rawGeoServicesFeatureStore)
-            {
-                throw new InvalidOperationException("Raw GeoServices output is not supported by the configured feature store.");
-            }
-
-            var result = await rawGeoServicesFeatureStore.QueryGeoServicesRawPointPageAsync(
-                layerId,
-                query,
-                cancellationToken).ConfigureAwait(false);
-
-            return (CreateRawGeoServicesPointPayload(result, resource, returnGeometry, outputSrid), result.Items.Length);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new InvalidOperationException("Invalid query.", ex);
-        }
-        catch (FormatException ex)
-        {
-            throw new InvalidOperationException("Invalid query format.", ex);
-        }
-    }
-
     internal static ReadOnlyMemory<byte> CreateRawGeoServicesPointPayload(
         PagedQueryResult<RawGeoServicesFeature> result,
         MetadataV2Object resource,

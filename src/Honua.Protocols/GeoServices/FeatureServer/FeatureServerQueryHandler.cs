@@ -72,7 +72,16 @@ internal sealed partial class FeatureServerQueryHandler(
         MetadataV2Layer Publication,
         MetadataV2Object Resource,
         int PublicLayerId,
-        int StorageLayerId);
+        int StorageLayerId)
+    {
+        public V2LayerQueryTarget Target => new()
+        {
+            Service = Service,
+            Resource = Resource,
+            Publication = Publication,
+            StorageLayerId = StorageLayerId
+        };
+    }
 
     public async Task<IResult> HandleQueryFeaturesAsync(
         string serviceId,
@@ -888,13 +897,7 @@ internal sealed partial class FeatureServerQueryHandler(
                 else
                 {
                     var probed = await _queryExecutor.QueryObjectIdsWithLimitProbeAsync(
-                        new V2LayerQueryTarget
-                        {
-                            Service = queryLayer.Service,
-                            Resource = queryLayer.Resource,
-                            Publication = queryLayer.Publication,
-                            StorageLayerId = queryLayer.StorageLayerId
-                        },
+                        queryLayer.Target,
                         query,
                         cancellationToken).ConfigureAwait(false);
                     objectIds = probed.ObjectIds.IsDefault ? [] : probed.ObjectIds.ToArray();
@@ -1101,29 +1104,16 @@ internal sealed partial class FeatureServerQueryHandler(
                 // The raw point fast path emits a pre-serialized compact JSON payload; f=pjson
                 // needs indentation, so skip the fast path and fall through to the materialized
                 // formatter where the pretty flag is honored.
+                var rawStart = Stopwatch.GetTimestamp();
                 if (quantizationTransform is null &&
                     !prettyJson &&
                     requestedOutSrAlias is null &&
                     CanUseRawGeoServicesPointFastPath(queryLayer.Resource, validatedParams, query, outputSrid, format) &&
-                    await _queryExecutor.SupportsRawGeoServicesPointOutputAsync(
-                        queryLayer.Service,
-                        queryLayer.Resource,
-                        queryLayer.Publication,
-                        queryLayer.StorageLayerId,
-                        cancellationToken).ConfigureAwait(false))
+                    await _queryExecutor.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+                        queryLayer.Target, query, cancellationToken).ConfigureAwait(false) is { } rawResult)
                 {
-                    var rawStopwatch = Stopwatch.StartNew();
-                    var (payload, featureCount) = await _queryExecutor.QueryRawGeoServicesPointJsonWithValidationAsync(
-                        queryLayer.Service,
-                        queryLayer.Resource,
-                        queryLayer.Publication,
-                        queryLayer.StorageLayerId,
-                        query,
-                        validatedParams.ReturnGeometry,
-                        outputSrid,
-                        cancellationToken).ConfigureAwait(false);
-                    rawStopwatch.Stop();
-                    FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, rawStopwatch.Elapsed.TotalMilliseconds);
+                    var (payload, featureCount) = rawResult;
+                    FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, Stopwatch.GetElapsedTime(rawStart).TotalMilliseconds);
                     FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, featureCount, featureCount);
                     HonuaTelemetry.SetSuccess(featureActivity, featureCount);
 

@@ -245,23 +245,6 @@ internal sealed partial class FeatureServerQueryExecutor
         return reader is IFlatGeobufFeatureStore;
     }
 
-    public async Task<bool> SupportsRawGeoServicesPointOutputAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
-        CancellationToken cancellationToken)
-    {
-        var reader = await ResolveReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
-            FeatureProviderReadOperation.Query,
-            cancellationToken).ConfigureAwait(false);
-        return reader is IPagedRawGeoServicesFeatureStore;
-    }
-
     public async Task<bool> SupportsDistinctValuesAsync(
         MetadataV2Service service,
         MetadataV2Object resource,
@@ -279,31 +262,38 @@ internal sealed partial class FeatureServerQueryExecutor
         return reader is IDistinctFeatureReader;
     }
 
-    public async Task<(ReadOnlyMemory<byte> Payload, int Count)> QueryRawGeoServicesPointJsonWithValidationAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
+    public async Task<(ReadOnlyMemory<byte> Payload, int Count)?> TryQueryRawGeoServicesPointJsonWithValidationAsync(
+        V2LayerQueryTarget target,
         FeatureQuery query,
-        bool returnGeometry,
-        int? outputSrid,
         CancellationToken cancellationToken)
     {
         var reader = await ResolveReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
+            target.Service,
+            target.Resource,
+            target.Publication,
+            target.StorageLayerId,
             FeatureProviderReadOperation.Query,
             cancellationToken).ConfigureAwait(false);
-        return await QueryRawGeoServicesPointJsonWithValidationAsync(
-            reader,
-            storageLayerId,
-            query,
-            resource,
-            returnGeometry,
-            outputSrid,
-            cancellationToken).ConfigureAwait(false);
+        if (reader is not IPagedRawGeoServicesFeatureStore rawStore)
+        {
+            return null;
+        }
+
+        try
+        {
+            var result = await rawStore.QueryGeoServicesRawPointPageAsync(
+                target.StorageLayerId, query, cancellationToken).ConfigureAwait(false);
+            var payload = CreateRawGeoServicesPointPayload(result, target.Resource, !query.ExcludeGeometry, query.OutputSrid);
+            return (payload, result.Items.Length);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException("Invalid query.", ex);
+        }
+        catch (FormatException ex)
+        {
+            throw new InvalidOperationException("Invalid query format.", ex);
+        }
     }
 
     public async Task StreamIdsAsync(
