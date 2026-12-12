@@ -18,11 +18,11 @@ public sealed class GmlGeometryIdsTests
             "<gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing><gml:posList>2 2 2 3 3 3 2 2</gml:posList>" +
             "</gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>";
 
-        var result = GmlGeometryIds.Assign(markup, "parcels.7.geom");
+        var result = GmlGeometryIds.Assign(markup, "parcels.7-geom");
 
-        result.Should().StartWith("<gml:MultiSurface gml:id=\"parcels.7.geom\" srsName=");
-        result.Should().Contain("<gml:Polygon gml:id=\"parcels.7.geom.1\">");
-        result.Should().Contain("<gml:Polygon gml:id=\"parcels.7.geom.2\">");
+        result.Should().StartWith("<gml:MultiSurface gml:id=\"parcels.7-geom\" srsName=");
+        result.Should().Contain("<gml:Polygon gml:id=\"parcels.7-geom-1\">");
+        result.Should().Contain("<gml:Polygon gml:id=\"parcels.7-geom-2\">");
         result.Should().NotContain("<gml:LinearRing gml:id");
     }
 
@@ -34,11 +34,11 @@ public sealed class GmlGeometryIdsTests
             "<gml:pos>1 2</gml:pos></gml:Point></gml:pointMember><gml:pointMember><gml:Point gml:id=\"geom.70.9\"/>" +
             "</gml:pointMember></gml:MultiPoint>";
 
-        var result = GmlGeometryIds.Assign(markup, "pts.9.geom");
+        var result = GmlGeometryIds.Assign(markup, "pts.9-geom");
 
         result.Should().Be(
-            "<gml:MultiPoint gml:id=\"pts.9.geom\" srsName=\"EPSG:4326\"><gml:pointMember><gml:Point gml:id=\"pts.9.geom.1\">" +
-            "<gml:pos>1 2</gml:pos></gml:Point></gml:pointMember><gml:pointMember><gml:Point gml:id=\"pts.9.geom.2\"/>" +
+            "<gml:MultiPoint gml:id=\"pts.9-geom\" srsName=\"EPSG:4326\"><gml:pointMember><gml:Point gml:id=\"pts.9-geom-1\">" +
+            "<gml:pos>1 2</gml:pos></gml:Point></gml:pointMember><gml:pointMember><gml:Point gml:id=\"pts.9-geom-2\"/>" +
             "</gml:pointMember></gml:MultiPoint>");
     }
 }

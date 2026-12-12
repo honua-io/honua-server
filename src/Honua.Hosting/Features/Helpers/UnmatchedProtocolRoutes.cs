@@ -44,27 +44,19 @@ internal static class UnmatchedProtocolRoutes
     private static RouteMatch MatchRoutes(HttpContext context, string prefix)
     {
         var dataSource = context.RequestServices.GetRequiredService<EndpointDataSource>();
-        var constraintResolver = context.RequestServices.GetRequiredService<IInlineConstraintResolver>();
         var allowed = new List<string>();
         string? malformedParameter = null;
         foreach (var endpoint in dataSource.Endpoints.OfType<RouteEndpoint>())
         {
             var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods;
             if (methods is not { Count: > 0 }
-                || endpoint.RoutePattern.RawText is not { } rawText
-                || !rawText.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                || endpoint.RoutePattern.RawText?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) != true
+                || MatchPath(context, endpoint.RoutePattern) is not { } match)
             {
                 continue;
             }
 
-            var values = new RouteValueDictionary();
-            if (!new TemplateMatcher(new RouteTemplate(endpoint.RoutePattern), new RouteValueDictionary())
-                    .TryMatch(context.Request.Path, values))
-            {
-                continue;
-            }
-
-            if (FirstFailedConstraint(context, endpoint.RoutePattern, values, constraintResolver) is { } failed)
+            if (match.FailedParameter is { } failed)
             {
                 malformedParameter ??= failed;
                 continue;
@@ -78,27 +70,25 @@ internal static class UnmatchedProtocolRoutes
             : new RouteMatch(allowed, malformedParameter);
     }
 
-    private static string? FirstFailedConstraint(
-        HttpContext context,
-        RoutePattern pattern,
-        RouteValueDictionary values,
-        IInlineConstraintResolver constraintResolver)
+    // Null when the template does not fit the path; otherwise the first parameter whose constraint
+    // rejects its segment, or no parameter when every constraint accepts.
+    private static PathMatch? MatchPath(HttpContext context, RoutePattern pattern)
     {
-        foreach (var (parameter, policies) in pattern.ParameterPolicies)
+        var values = new RouteValueDictionary();
+        if (!new TemplateMatcher(new RouteTemplate(pattern), new RouteValueDictionary()).TryMatch(context.Request.Path, values))
         {
-            foreach (var policy in policies)
-            {
-                if (policy.Content is { } content
-                    && constraintResolver.ResolveConstraint(content) is { } constraint
-                    && !constraint.Match(context, null, parameter, values, RouteDirection.IncomingRequest))
-                {
-                    return parameter;
-                }
-            }
+            return null;
         }
 
-        return null;
+        var constraintResolver = context.RequestServices.GetRequiredService<IInlineConstraintResolver>();
+        var failed = pattern.ParameterPolicies.FirstOrDefault(entry => entry.Value.Any(policy =>
+            policy.Content is { } content
+            && constraintResolver.ResolveConstraint(content) is { } constraint
+            && !constraint.Match(context, null, entry.Key, values, RouteDirection.IncomingRequest)));
+        return new PathMatch(failed.Key);
     }
+
+    private readonly record struct PathMatch(string? FailedParameter);
 
     private readonly record struct RouteMatch(List<string> AllowedMethods, string? MalformedParameter);
 }

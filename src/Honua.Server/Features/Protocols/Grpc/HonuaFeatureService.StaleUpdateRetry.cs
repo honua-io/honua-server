@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Edit;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.FeatureStore.Domain;
 
 namespace Honua.Server.Features.Protocols.Grpc;
@@ -24,6 +25,9 @@ internal sealed partial class HonuaFeatureService
         var call = untargeted.Call;
         for (var attempt = 1; ; attempt++)
         {
+            // Each attempt consumes the scope's per-row change flags, so every write gets a fresh one.
+            using var outboxScope = FeatureMutationOutboxScope.BeginIfNotNull(
+                await ResolveEditOutboxAsync(prepared).ConfigureAwait(false));
             var result = await _featureWriter.ApplyEditsAsync(
                 call.Layer.StorageLayerId,
                 prepared.Gate!.Written,

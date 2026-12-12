@@ -17,6 +17,7 @@ public sealed partial class GrpcFeatureServiceTests
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     [Operation(Operations.ApplyEdits)]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
     public async Task ApplyEdits_UnconditionalUpdateLosingTheSnapshotRace_RereadsAndLastWriterWins()
     {
         var before = StoredRow("before");
@@ -47,6 +48,7 @@ public sealed partial class GrpcFeatureServiceTests
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     [Operation(Operations.ApplyEdits)]
+    [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
     public async Task ApplyEdits_SnapshotGuardFailureInAMixedBatch_ReportsAConcurrentChangeNotACallerPrecondition()
     {
         _featureReader

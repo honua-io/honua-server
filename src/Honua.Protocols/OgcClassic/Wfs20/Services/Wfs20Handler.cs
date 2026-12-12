@@ -1360,7 +1360,7 @@ internal sealed partial class Wfs20Handler
             BuildFeatureId(plan.Descriptor, feature.Id));
 
     private static string GeometryMarkup(string geometryGml, string featureGmlId)
-        => GmlGeometryIds.Assign(geometryGml, featureGmlId + ".geom");
+        => GmlGeometryIds.Assign(geometryGml, featureGmlId + "-geom");
 
     private static void WriteFeature(XmlWriter writer, LayerQueryPlan plan, GmlFeature feature, bool includeMemberWrapper)
     {

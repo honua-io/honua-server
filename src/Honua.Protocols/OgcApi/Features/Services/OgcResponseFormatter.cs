@@ -853,7 +853,7 @@ internal static partial class OgcResponseFormatter
     private static string EnsureGmlGeometryId(string geometryMarkup, string? featureId)
         => string.IsNullOrWhiteSpace(featureId)
             ? geometryMarkup
-            : GmlGeometryIds.Assign(geometryMarkup, GmlGeometryIds.ToNcName("geom_" + featureId.Trim().Replace(':', '_').Replace('.', '_')));
+            : GmlGeometryIds.Assign(geometryMarkup, "geom_" + featureId.Trim().Replace(':', '_').Replace('.', '_'));
 
     // XML attribute-value normalisation turns a literal tab or line break into a space, so they are written as
     // character references to reach the reader unchanged.
