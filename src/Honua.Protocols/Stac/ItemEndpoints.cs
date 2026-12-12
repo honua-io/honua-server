@@ -11,7 +11,6 @@ using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Stac;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
-using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
 using Microsoft.AspNetCore.Mvc;
