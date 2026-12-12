@@ -168,9 +168,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
             INNER JOIN information_schema.columns source
                 ON source.table_schema = layer.table_schema
                AND source.table_name = layer.table_name
-            CROSS JOIN LATERAL (
-                SELECT col_description(format('%I.%I', layer.table_schema, layer.table_name)::regclass, source.ordinal_position::int)
-                    AS comment) marked
+            CROSS JOIN LATERAL (SELECT col_description(
+                format('%I.%I', layer.table_schema, layer.table_name)::regclass, source.ordinal_position::int) AS comment) marked
             WHERE layer.layer_id = ANY(@layerIds)
               AND (marked.comment = @marker OR starts_with(marked.comment, @marker || @markSeparator))
             ORDER BY layer.layer_id, source.ordinal_position;
@@ -182,18 +181,23 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var keptComment = reader.IsDBNull(6) ? null : reader.GetString(6);
-            marked.Marks.Add(new MarkedColumn(reader.GetString(1), reader.GetString(2), reader.GetString(3)) { KeptComment = keptComment });
-            if (!reader.GetBoolean(5))
-            {
-                marked.Unpublished.Add(new AddedField(reader.GetInt32(0), reader.GetString(3), PublishFieldTypePolicy.MapPostgresType(reader.GetString(4)))
-                {
-                    SourceTitle = SourceTitleIn(keptComment),
-                });
-            }
+            AddMarkedColumn(marked, reader);
         }
 
         return marked;
+    }
+
+    private static void AddMarkedColumn(MarkedColumns marked, NpgsqlDataReader row)
+    {
+        var keptComment = row.IsDBNull(6) ? null : row.GetString(6);
+        marked.Marks.Add(new MarkedColumn(row.GetString(1), row.GetString(2), row.GetString(3)) { KeptComment = keptComment });
+        if (!row.GetBoolean(5))
+        {
+            marked.Unpublished.Add(new AddedField(row.GetInt32(0), row.GetString(3), PublishFieldTypePolicy.MapPostgresType(row.GetString(4)))
+            {
+                SourceTitle = SourceTitleIn(keptComment),
+            });
+        }
     }
 
     private static string? SourceTitleIn(string? comment)
