@@ -111,7 +111,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private readonly record struct FeatureReadOpenOptions(
         FeatureReadPagingMode PagingMode,
         FeatureReadPlanMode PlanMode,
-        NpgsqlConnectionLease? BorrowedConnection = null);
+        NpgsqlConnectionLease? BorrowedConnection = null)
+    {
+        public FeatureSelectProjection Projection { get; init; }
+    }
 
     private async Task<FeatureReadSession> OpenFeatureReadSessionAsync(
         FeatureQuery query,
@@ -120,7 +123,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
         var allowSerialPlan = options.PlanMode == FeatureReadPlanMode.AllowSerial;
-        var sql = BuildSessionSelect(query, options.PagingMode);
+        var sql = options.Projection == FeatureSelectProjection.RasterGeometry
+            ? BuildFeatureSelectCore(query, probeLimit, TryGetSmallintComparison(query), options.Projection)
+            : BuildSessionSelect(query, options.PagingMode);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var session = new FeatureReadSession(lease, ownership)
@@ -187,7 +192,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
                     if (sql.SmallintComparison is not null)
                     {
-                        sql = BuildFeatureSelectCore(query, probeLimit, comparison: null);
+                        sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, options.Projection);
                     }
 
                     if (useSerialPlan)

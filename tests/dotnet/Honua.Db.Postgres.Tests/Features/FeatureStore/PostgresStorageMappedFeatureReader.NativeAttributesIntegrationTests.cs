@@ -15,6 +15,28 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
+    [Fact]
+    public async Task StreamRasterGeometryBatchesAsync_OrderedGeometry_ReadsKeysWithoutAttributesAndHonorsCancellation()
+    {
+        var query = new FeatureQuery
+        {
+            ExcludeAttributes = true,
+            Offset = 0,
+            OrderBy = [new OrderByClause("objectid", ascending: false)]
+        };
+        using var cancellation = new CancellationTokenSource();
+        await using var stream = CreateReader().StreamRasterGeometryBatchesAsync(query, 1, cancellation.Token).GetAsyncEnumerator();
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        var point = stream.Current.Should().ContainSingle().Which;
+        point.Id.Should().Be(2);
+        point.Attributes.Should().BeEmpty();
+        point.Geometry.Should().NotBeNull();
+
+        await cancellation.CancelAsync();
+        Func<Task> next = async () => { await stream.MoveNextAsync(); };
+        await next.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

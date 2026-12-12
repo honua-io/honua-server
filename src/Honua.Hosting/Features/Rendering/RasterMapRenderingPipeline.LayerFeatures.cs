@@ -81,7 +81,7 @@ internal static partial class RasterMapRenderingPipeline
             draw.StylePlan.StyleLayers.Length <= 1 && draw.Query.ExcludeAttributes &&
             draw.Query.OrderBy is { IsDefaultOrEmpty: false } &&
             draw.Reader is IStreamingFeatureStore stream && draw.Reader is not IFeatureDataProvider
-                ? StreamPointBatchesAsync(source, stream, cancellationToken)
+                ? StreamPointBatchesAsync(draw, stream, cancellationToken)
                 : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
         var featureCount = 0;
         await foreach (var features in batches.ConfigureAwait(false))
@@ -94,7 +94,7 @@ internal static partial class RasterMapRenderingPipeline
     }
 
     private static async IAsyncEnumerable<ImmutableArray<Feature>> StreamPointBatchesAsync(
-        LayerFeatureSource source,
+        RasterLayerDraw source,
         IStreamingFeatureStore stream,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
@@ -102,6 +102,18 @@ internal static partial class RasterMapRenderingPipeline
         var pageSize = Math.Max(1, source.Query.Limit ?? MaxFeaturesPerLayer);
         // An explicit offset keeps the paged reader's primary-key tie-breaker for equal sort values.
         var query = source.Query with { Limit = null, Offset = source.Query.Offset ?? 0 };
+        // Only default and constant symbols can forgo the synthesized object ID attributes.
+        if (stream is IRasterGeometryReader geometry &&
+            (source.StylePlan.StyleLayers.Length == 0 || source.StylePlan.SimpleCircleStyle is not null) &&
+            !query.Distinct && !query.IncludeReadStateToken && query.SpatialFilter is not { ReturnDistance: true })
+        {
+            await foreach (var page in geometry.StreamRasterGeometryBatchesAsync(query, pageSize, cancellationToken).ConfigureAwait(false))
+            {
+                yield return ApplyRasterFieldMasks(source.Query, page);
+            }
+            yield break;
+        }
+
         var points = stream.StreamFeaturesAsync(source.LayerId, query, cancellationToken);
         await foreach (var page in points.Chunk(pageSize).WithCancellation(cancellationToken).ConfigureAwait(false))
         {

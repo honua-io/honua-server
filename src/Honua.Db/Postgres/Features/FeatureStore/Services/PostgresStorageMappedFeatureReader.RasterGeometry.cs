@@ -1,0 +1,64 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Features.FeatureStore.Services;
+
+internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeometryReader
+{
+    public async IAsyncEnumerable<ImmutableArray<Feature>> StreamRasterGeometryBatchesAsync(
+        FeatureQuery query,
+        int batchSize,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+        if (!query.ExcludeAttributes || query.Distinct || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true })
+        {
+            throw new NotSupportedException("Raster geometry batches require a geometry-only feature query.");
+        }
+
+        query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
+        await using var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false);
+        var options = new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease)
+        {
+            Projection = FeatureSelectProjection.RasterGeometry
+        };
+        await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
+        ImmutableArray<Feature> batch;
+        do
+        {
+            batch = await ReadRasterGeometryBatchAsync(session.Reader!, batchSize, cancellationToken).ConfigureAwait(false);
+            if (!batch.IsEmpty)
+            {
+                yield return batch;
+            }
+        }
+        while (batch.Length == batchSize);
+
+        await session.DisposeQueryAsync().ConfigureAwait(false);
+        if (budget is not null)
+        {
+            await budget.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<ImmutableArray<Feature>> ReadRasterGeometryBatchAsync(
+        NpgsqlDataReader reader, int batchSize, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var rows = new PooledFeatureBuffer();
+        while (rows.Count < batchSize && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var id = ReadKey(reader);
+            var geometry = reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1);
+            rows.Add(Feature.Create(id, geometry));
+        }
+
+        return rows.ToImmutable(rows.Count);
+    }
+}

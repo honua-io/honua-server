@@ -14,6 +14,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         Default,
         Json,
+        RasterGeometry,
         ManagedSnapshot,
         FirstPageWithTotal
     }

@@ -76,18 +76,20 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
-    [IntegrationTest]
+    [IntegrationTheory]
+    [InlineData(1)]
+    [InlineData(10000)]
     [Protocol(TestProtocols.MapServer)]
     [Operation(Operations.Export)]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/export")]
-    public async Task MapExport_MultiplePointPages_DrawsBothPagesWithOneOrderedRead()
+    public async Task MapExport_PointPages_DrawsAllPointsWithOneOrderedGeometryRead(int pageSize)
     {
         var schema = _fixture.CurrentSchema!;
         var graph = BuildSourceTableGraph(schema);
         var service = graph.Services.Single() with
         {
             Protocols = [MetadataV2ServiceProtocols.MapServer],
-            Settings = new MetadataV2ServiceSettings { MaxFeaturesPerLayer = 1 }
+            Settings = new MetadataV2ServiceSettings { MaxFeaturesPerLayer = pageSize }
         };
         _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
             .SetGraph(graph with { Services = [service] }, schema: schema);
@@ -107,6 +109,8 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
             sql.Contains("ST_AsBinary", StringComparison.OrdinalIgnoreCase));
         reads.Should().ContainSingle("the renderer should read the source once. SQL was {0}", string.Join('\n', _commands))
             .Which.Should().ContainEquivalentOf("ORDER BY")
+            .And.ContainEquivalentOf("AS objectid", "the reader must still validate each source key")
+            .And.NotContainEquivalentOf("AS attributes", "the default symbol needs only geometry")
             .And.ContainEquivalentOf("OFFSET", "an explicit zero offset retains the primary-key tie-breaker")
             .And.NotContainEquivalentOf("LIMIT");
     }
