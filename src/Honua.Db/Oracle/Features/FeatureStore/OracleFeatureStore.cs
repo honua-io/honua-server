@@ -257,7 +257,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
 
         var mapping = OracleLayerMapping.FromStorage(layerId, binding.StorageMapping);
 
-        // IP / clean-room enforcement: refuse non-SDO_GEOMETRY columns and ArcSDE-versioned
+        // IP / clean-room enforcement: refuse non-SDO_GEOMETRY columns and enterprise geodatabase-versioned
         // tables before any read SQL runs. Result is cached per storage layer.
         await _spatialGuard.EnsureStandardSpatialAsync(mapping, _boundConnection, cancellationToken).ConfigureAwait(false);
 

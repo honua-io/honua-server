@@ -48,7 +48,7 @@ internal static partial class PrintingToolsEndpoints
             .WithTags("PrintingTools");
 
         // Synchronous execute
-        // PUBLIC by design: GeoServices Esri-style Export Web Map Task POST
+        // PUBLIC by design: GSR-style Export Web Map Task POST
         // mirrors the GET form. The handler enforces edition gating via
         // LicenseGate and resolves the caller principal through HttpContext.User
         // for per-feature access checks. Marked AllowAnonymous so the audit
@@ -112,7 +112,7 @@ internal static partial class PrintingToolsEndpoints
             .WithDescription("Returns the download URL for the output file of a completed print job")
             .WithTags("PrintingTools");
 
-        // Get Layout Templates Info Task (separate GP task per Esri contract)
+        // Get Layout Templates Info Task (separate GP task per GSR contract)
         endpoints.MapGet($"{TemplatesTaskRoute}/execute",
                 static (HttpContext context, CancellationToken cancellationToken) => HandleGetLayoutTemplatesInfo(context, cancellationToken))
             .WithDisplayName("Get Layout Templates Info")

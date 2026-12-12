@@ -63,7 +63,7 @@ internal static partial class AttachmentEndpoints
             .WithSummary("Get attachment infos for a specific feature")
             .WithDescription("Returns the canonical attachment infos resource for a feature")
             .WithTags("FeatureServer", "Attachments")
-            // GET and POST both, like queryAttachments above. The Esri REST contract is that a
+            // GET and POST both, like queryAttachments above. The GSR REST contract is that a
             // resource answers either verb, and desktop GSR clients list a feature's attachments with
             // POST: a GET-only mapping answered that POST with a 405 envelope, which they read as
             // a successful response carrying no attachmentInfos and reported "Attachments (0)"
@@ -73,7 +73,7 @@ internal static partial class AttachmentEndpoints
             // deleteAttachments must be visible to the very next get_list for the same OID.
             // The anonymous-only output-cache base policy would otherwise cache the empty
             // list returned before an add (the layer tag is not evicted on attachment edits),
-            // so the ArcGIS SDK add(oid) -> get_list(oid) -> download(oid,id) round-trip
+            // so the GSR SDK add(oid) -> get_list(oid) -> download(oid,id) round-trip
             // returns a stale []. Opt this read out of output caching.
             .CacheOutput(policy => policy.NoCache());
 
@@ -168,7 +168,7 @@ internal static partial class AttachmentEndpoints
             values = FeatureServerEndpoints.ToCaseInsensitiveDictionary(context.Request.Query);
         }
 
-        // globalIds is a documented Esri parameter, but Honua attachments are keyed by
+        // globalIds is a documented GSR parameter, but Honua attachments are keyed by
         // integer object IDs only (no global/GUID identity column), so we cannot resolve
         // it. Reject explicitly rather than silently ignore so clients do not assume a
         // global-id filter was applied.
@@ -189,7 +189,7 @@ internal static partial class AttachmentEndpoints
         // Cap objectIds to MaxRecordCount to prevent an unbounded N+1 query fan-out
         // (one attachmentStore.ListAsync per id). Mirrors the ResolveMaxRelatedRecordsObjectIdCount
         // cap used on queryRelatedRecords.
-        var queryLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query;
+        var queryLimits = EffectiveLimits.For(context.RequestServices).Query;
         var maxObjectIdCount = Math.Max(1, queryLimits.MaxRecordCount);
         if (featureIds.Length > maxObjectIdCount)
         {
@@ -296,7 +296,7 @@ internal static partial class AttachmentEndpoints
         CancellationToken cancellationToken)
     {
         // Stay below Oracle's 1000-item IN limit, SQL Server's 2100 total parameters,
-        // and the federated ArcGIS reader's 2000-ID limit, with room for filter values.
+        // and the federated GSR reader's 2000-ID limit, with room for filter values.
         const int parentBatchSize = 500;
         var allowed = new HashSet<long>();
         var queries = featureIds.Chunk(parentBatchSize).Select(batch => new FeatureQuery

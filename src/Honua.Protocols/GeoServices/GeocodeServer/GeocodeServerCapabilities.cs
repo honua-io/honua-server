@@ -34,7 +34,7 @@ internal static class GeocodeServerCapabilities
         }
 
         // Batch support is described by locatorProperties, not an undocumented
-        // capability token. Esri's batch-capable services use these three tokens.
+        // capability token. the GSR batch-capable services use these three tokens.
         return string.Join(',', availableCapabilities);
     }
 }

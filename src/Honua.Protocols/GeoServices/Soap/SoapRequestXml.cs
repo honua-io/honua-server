@@ -57,7 +57,7 @@ internal static class SoapRequestXml
         })
         {
             // Both adapters support one optional Header followed by one Body.
-            // ArcGIS operation namespaces vary by client version, so their
+            // GSR operation namespaces vary by client version, so their
             // names and typed/bounded arguments remain the adapter's contract.
             // Skip those subtrees explicitly, including client xsi:type payloads.
             var schema = $$"""

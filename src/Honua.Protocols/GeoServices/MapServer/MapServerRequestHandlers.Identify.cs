@@ -23,7 +23,6 @@ using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.MapServer.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.ServiceDefaults;
-using Microsoft.Extensions.Options;
 using NetTopologySuite.IO;
 using static Honua.Infrastructure.Helpers.DelimitedParameterHelpers;
 using Honua.Protocols.GeoServices.FeatureServer.Services;
@@ -259,7 +258,7 @@ internal static partial class MapServerEndpoints
             }
 
             // GeoServices mapExtent is always xmin,ymin,xmax,ymax in CRS x/y (EastNorth) order.
-            // Esri clients never send lat/lon-first extents; using the geographic CRS axis
+            // GSR clients never send lat/lon-first extents; using the geographic CRS axis
             // order (NorthEast) silently transposes extents where |lon|<=90.
             if (!TryParseBbox(
                     normalizedMapExtent,
@@ -288,7 +287,7 @@ internal static partial class MapServerEndpoints
 
             var geometryConverter = context.RequestServices.GetRequiredService<IGeometryConverter>();
             var filterExpressionService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var maxIdentifyResults = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Query.MaxRecordCount;
+            var maxIdentifyResults = EffectiveLimits.For(context.RequestServices).Query.MaxRecordCount;
 
             var linearUnitFactor = await CoordinateTransformer.TryResolveLinearUnitFactorAsync(
                 context.RequestServices.GetService<ICrsRegistry>(),
@@ -1041,7 +1040,7 @@ internal static partial class MapServerEndpoints
 
         // publishedLayers is ordered ascending by PublicLayerId (layer 0 = topmost TOC entry).
         // TopLayerFirst:true keeps that ascending order so Top mode probes layer 0 first,
-        // matching Esri's "top" identify semantics (return results from the topmost visible layer).
+        // matching the GSR "top" identify semantics (return results from the topmost visible layer).
         return new IdentifyLayerSelection(
             mode,
             candidates.Select(l => new IdentifyRenderLayer(l, l.PublicLayerId, null)).ToArray(),

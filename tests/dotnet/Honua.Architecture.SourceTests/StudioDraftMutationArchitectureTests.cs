@@ -20,6 +20,8 @@ public sealed class StudioDraftMutationArchitectureTests
             root, "src", "Honua.Server", "Features", "Studio", "StudioPackageEndpoints.Revisions.cs"));
         var lifecycleTools = File.ReadAllText(Path.Join(
             root, "src", "Honua.Ai", "Features", "Protocols", "Mcp", "Mcp", "Studio", "StudioDraftLifecycleTools.cs"));
+        var draftCreation = File.ReadAllText(Path.Join(
+            root, "src", "Honua.Ai", "Features", "Protocols", "Mcp", "Mcp", "Studio", "StudioDraftToolBase.Create.cs"));
 
         Assert.DoesNotContain("service.CreateDraftAsync(", endpoints, StringComparison.Ordinal);
         Assert.DoesNotContain("service.UpdateDraftAsync(", endpoints, StringComparison.Ordinal);
@@ -27,6 +29,7 @@ public sealed class StudioDraftMutationArchitectureTests
         Assert.DoesNotContain("service.DeleteDraftAsync(", endpoints, StringComparison.Ordinal);
         Assert.DoesNotContain("service.SaveDraftAsVersionAsync(", endpoints, StringComparison.Ordinal);
         Assert.DoesNotContain("lifecycleService.CreateDraftAsync(", lifecycleTools, StringComparison.Ordinal);
+        Assert.DoesNotContain("lifecycleService.CreateDraftAsync(", draftCreation, StringComparison.Ordinal);
         Assert.Contains("mutationRuntime.CreateAsync(", endpoints, StringComparison.Ordinal);
         Assert.Contains("mutationRuntime.UpdateAsync(", endpoints, StringComparison.Ordinal);
         Assert.Contains("mutationRuntime.RestoreRevisionAsync(", revisionEndpoints, StringComparison.Ordinal);
@@ -35,7 +38,8 @@ public sealed class StudioDraftMutationArchitectureTests
         Assert.Contains("mutationRuntime.CreatePublicationRequestAsync(", endpoints, StringComparison.Ordinal);
         Assert.Contains("mutationRuntime.ReopenVersionAsync(", endpoints, StringComparison.Ordinal);
         Assert.Contains("mutationRuntime.RollbackAsync(", endpoints, StringComparison.Ordinal);
-        Assert.Contains("mutationRuntime.CreateAsync(", lifecycleTools, StringComparison.Ordinal);
+        Assert.Contains("await CreateDraftAsync(", lifecycleTools, StringComparison.Ordinal);
+        Assert.Contains("mutationRuntime.CreateAsync(", draftCreation, StringComparison.Ordinal);
 
         var toolBase = File.ReadAllText(Path.Join(
             root, "src", "Honua.Ai", "Features", "Protocols", "Mcp", "Mcp", "Studio", "StudioDraftToolBase.cs"));
@@ -53,6 +57,7 @@ public sealed class StudioDraftMutationArchitectureTests
             "src/Honua.Server/Features/Studio/StudioPackageEndpoints.Revisions.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioDraftLifecycleTools.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioDraftToolBase.cs",
+            "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioDraftToolBase.Create.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioCompositionTools.cs",
             "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioProposePublicationTool.cs",
         };

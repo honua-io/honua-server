@@ -138,7 +138,7 @@ public sealed class ClientCompatSeedSequenceTests : IAsyncLifetime
         // Regression for the PyQGIS nightly: the certification layer binds to the shared
         // `features` table, whose physical layout stores attributes in the `attributes`
         // JSONB column and geometry in the `geometry` column (keyed by `layer_id`). The
-        // resource's schema fields name the geometry field `shape` (the Esri-style client
+        // resource's schema fields name the geometry field `shape` (the GSR-style client
         // facing name) and tag it `geometry.primary`. Without explicit storage-binding
         // options, FeatureStorageMapping.FromMetadata falls back to the `geometry.primary`
         // field name (`shape`) and to bare per-field column projection, producing Postgres

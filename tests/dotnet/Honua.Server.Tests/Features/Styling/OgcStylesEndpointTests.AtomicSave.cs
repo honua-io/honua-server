@@ -75,7 +75,7 @@ public sealed partial class OgcStylesEndpointTests
             await Task.Delay(TimeSpan.FromMilliseconds(750));
             waiting.IsCompleted.Should().BeFalse("a conditional save waits for the target's save lock");
 
-            using var other = new StringContent(NamedStyleJson("landed-first"), Encoding.UTF8, MapboxStyleMediaType);
+            using var other = new StringContent(NamedStyleJson("landed-first"), Encoding.UTF8, GlStyleMediaType);
             (await client.PutAsync(review.Path, other)).StatusCode.Should().Be(HttpStatusCode.NoContent);
         }
 
@@ -127,7 +127,7 @@ public sealed partial class OgcStylesEndpointTests
         var checkedVersion = (await projection.GetWriteTargetAsync(styleId))?.Version;
         checkedVersion.Should().NotBeNull();
 
-        using (var interleaved = new StringContent(NamedStyleJson("interleaved"), Encoding.UTF8, MapboxStyleMediaType))
+        using (var interleaved = new StringContent(NamedStyleJson("interleaved"), Encoding.UTF8, GlStyleMediaType))
         {
             (await client.PutAsync(path, interleaved)).StatusCode.Should().Be(HttpStatusCode.NoContent, styleId);
         }
@@ -175,7 +175,7 @@ public sealed partial class OgcStylesEndpointTests
 
     private static async Task<HttpStatusCode> SendConditionalPutAsync(HttpClient client, StyleReview review, string name)
     {
-        using var content = new StringContent(NamedStyleJson(name), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(NamedStyleJson(name), Encoding.UTF8, GlStyleMediaType);
         using var request = new HttpRequestMessage(HttpMethod.Put, review.Path) { Content = content };
         request.Headers.TryAddWithoutValidation("If-Match", review.EntityTag);
         request.Headers.TryAddWithoutValidation("X-Honua-Style-Impact", review.ImpactHash);
@@ -186,7 +186,7 @@ public sealed partial class OgcStylesEndpointTests
     private static async Task<string> CreateCatalogStyleAsync(HttpClient client)
     {
         var styleId = $"atomic-{Guid.NewGuid():N}";
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/ogc/styles") { Content = content };
         request.Headers.TryAddWithoutValidation("X-Style-Id", styleId);
         using var response = await client.SendAsync(request);

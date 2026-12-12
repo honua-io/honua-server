@@ -14,7 +14,7 @@ using Honua.ServiceDefaults;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
 
-// Contingent values, shared templates, HTML pop-ups, and the image resource return an empty spec-shaped document so Esri clients see that no such configuration exists.
+// Contingent values, shared templates, HTML pop-ups, and the image resource return an empty spec-shaped document so GSR clients see that no such configuration exists.
 internal static partial class FeatureServerEndpoints
 {
     private static async Task<IResult> HandleQueryContingentValues(
@@ -35,7 +35,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         // Resolve the service and its accessible layers through the shared validation/access
-        // pipeline, then project each layer's Metadata v2 contingent value groups onto the Esri
+        // pipeline, then project each layer's Metadata v2 contingent value groups onto the GSR
         // queryContingentValues definition shape. Layers without contingent values, and services
         // with none at all, yield an empty contingentValuesDefinitions collection.
         var (accessibleLayers, accessError) = await ResolveAccessibleServiceLayersAsync(serviceId, context);
@@ -219,7 +219,7 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
-        // The Esri image resource streams an author-attached image for a feature. Honua
+        // The GSR image resource streams an author-attached image for a feature. Honua
         // has no per-feature image asset store at the service level, so there is no image
         // to return. Respond honestly (rather than fabricating a placeholder image).
         scope.WithTag("honua.result", "not_supported");

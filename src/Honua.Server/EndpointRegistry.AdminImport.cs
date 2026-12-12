@@ -90,7 +90,7 @@ public static partial class EndpointRegistry
         new("POST", "/api/v1/admin/import/reports/{reportId}/acknowledge"),
         new("GET", "/api/v1/admin/import/attention"),
 
-        // v1 admin ArcGIS migration evidence endpoints
+        // v1 admin GSR migration evidence endpoints
         new("GET", "/api/v1/admin/import/geoservices-rest/migrations"),
         new("POST", "/api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest"),
         new("GET", "/api/v1/admin/import/geoservices-rest/migrations/{runId}/manifest"),
@@ -152,7 +152,7 @@ public static partial class EndpointRegistry
         // v1 admin import endpoints (OGC WMTS tile cache export)
         new("POST", "/api/v1/admin/import/ogc-tiles/export"),
 
-        // Esri tile/vector-tile cache package import + serving binding
+        // GSR tile/vector-tile cache package import + serving binding
         new("POST", "/api/v1/admin/import/tile-package"),
         new("GET", "/tiles/imported/{tileCacheId}"),
         new("GET", "/tiles/imported/{tileCacheId}/{z}/{x}/{y}"),

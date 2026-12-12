@@ -174,7 +174,7 @@ public static class AttributeRuleEngine
 
     private static bool AppliesTo(MetadataV2AttributeRule rule, AttributeRuleEditEvent editEvent)
     {
-        // An empty triggering-events set fires on every editing event (Esri default).
+        // An empty triggering-events set fires on every editing event (GSR default).
         if (rule.TriggeringEvents.Count == 0)
         {
             return editEvent != AttributeRuleEditEvent.Delete || rule.Type != MetadataV2AttributeRuleType.Calculation;

@@ -9,8 +9,8 @@ namespace Honua.Protocols.GeoServices.MapServer.Models;
 
 internal sealed class MapServerResponse
 {
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
 
     [JsonPropertyName("serviceDescription")]
@@ -281,8 +281,8 @@ internal sealed class MapServerTableInfo
 
 internal sealed class MapServerLayerResponse
 {
-    // No ArcGIS Server version (currentVersion/fullVersion) is advertised. Honua is an
-    // independent GeoServices REST server and must not impersonate a specific ArcGIS Server
+    // No the reference GSR server version (currentVersion/fullVersion) is advertised. Honua is an
+    // independent GeoServices REST server and must not impersonate a specific the reference GSR server
     // release. Do NOT add a currentVersion/fullVersion field (guarded by NoGeoServicesServerVersionTests).
 
     [JsonPropertyName("id")]
@@ -360,7 +360,7 @@ internal sealed class MapServerLayerResponse
     [JsonPropertyName("definitionExpression")]
     public string? DefinitionExpression { get; init; }
 
-    // Supported query formats are a comma-separated string because Esri clients split the value.
+    // Supported query formats are a comma-separated string because GSR clients split the value.
     [JsonPropertyName("supportedQueryFormats")]
     public string? SupportedQueryFormats { get; init; }
 

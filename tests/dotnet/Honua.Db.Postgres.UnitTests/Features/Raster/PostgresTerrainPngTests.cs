@@ -39,7 +39,7 @@ public sealed class PostgresTerrainPngTests
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 139, 114, 255
         });
 
-        // Stock QGIS 3.44.14 MapTiler interpretation uses alpha to distinguish
+        // Stock QGIS 3.44.14 Terrain-RGB interpretation uses alpha to distinguish
         // missing data, then applies this RGB decoding formula to opaque pixels.
         for (var index = 0; index < elevations.Length; index++)
         {

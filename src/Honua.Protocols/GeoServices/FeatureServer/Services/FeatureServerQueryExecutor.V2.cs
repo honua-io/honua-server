@@ -326,7 +326,7 @@ internal sealed partial class FeatureServerQueryExecutor
 
         if (routedReader is not null and not IStreamingFeatureStore)
         {
-            // A reader that cannot stream (federated ArcGIS REST, warehouse providers) must
+            // A reader that cannot stream (federated GeoServices REST, warehouse providers) must
             // not be wrapped in MaterializingFeatureStream here: with no limit that pulls
             // every full feature, geometry included, into memory before the first id is
             // written. Ask the reader for object ids only, under a hard ceiling.
@@ -585,7 +585,7 @@ internal sealed partial class FeatureServerQueryExecutor
             return _streamingFeatureStore;
         }
 
-        // Federated readers such as ArcGIS REST implement IFeatureReader and page
+        // Federated readers such as GeoServices REST implement IFeatureReader and page
         // through QueryAsync / QueryObjectIdsAsync. They are not IStreamingFeatureStore.
         // Materialize that page instead of failing the request.
         return reader as IStreamingFeatureStore ?? new MaterializingFeatureStream(reader);

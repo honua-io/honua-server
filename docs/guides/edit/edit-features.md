@@ -8,7 +8,7 @@ resource: "honua://capability/editing.featureserver-edits"
 
 Insert, update, and delete features over HTTP using whichever protocol your client already speaks: GeoServices FeatureServer, OGC API Features, or OData v4.
 
-**Prerequisites:** A running Honua server with an editable PostgreSQL-backed layer (DuckDB, SQL Server, and Oracle providers are read-only) and a JavaScript project with `@arcgis/core` installed. If the layer's access policy restricts writes, configure the ArcGIS Maps SDK with a credential carrying a write grant — see [Control access](../secure/access-control.md).
+**Prerequisites:** A running Honua server with an editable PostgreSQL-backed layer (DuckDB, SQL Server, and Oracle providers are read-only) and a JavaScript project with `@arcgis/core` installed. If the layer's access policy restricts writes, configure the GSR client SDKs with a credential carrying a write grant — see [Control access](../secure/access-control.md).
 
 A layer published with the default settings is read-only (its FeatureServer metadata lists only `Query`). To accept edits, publish it into the managed feature store with `"storageMode": "managed"` and the edit capabilities, for example `"capabilities": ["Query", "Create", "Update", "Delete"]`; see [editable layers](../../reference/admin-api/connections-and-layers.md#editable-layers). The layer metadata's `capabilities` then lists `Create`, `Update` and `Delete`, and the managed store assigns the object ids.
 
@@ -96,7 +96,7 @@ await layer.applyEdits({
 
 OGC API Features takes `Content-Type: application/geo+json` bodies for `POST` and `PUT`, and `application/merge-patch+json` for `PATCH` (another type returns `415`); a successful insert returns `201 Created` with a `Location` header pointing at the new item. `PUT` replaces the feature: in OGC API Features and OData an attribute you leave out becomes null, and an OData `PUT` without `Geometry` clears the geometry. `updateFeatures` and `PATCH` leave omitted attributes unchanged. OData follows standard v4 semantics, including atomicity groups inside `$batch`. WFS 2.0 `Transaction` (`POST /wfs`) is also supported for XML-based clients.
 
-> SDK: the Honua and ArcGIS Maps SDKs call `applyEdits` for you; point them at `/rest/services/{service}/FeatureServer` on the deployment origin.
+> SDK: the Honua and GSR client SDKs call `applyEdits` for you; point them at `/rest/services/{service}/FeatureServer` on the deployment origin.
 
 ## Verify
 

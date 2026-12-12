@@ -248,7 +248,7 @@ public sealed class CalculateFieldExecutionProofTests : IAsyncLifetime
             population.ValueKind.Should().Be(JsonValueKind.Number, $"{row} population must stay numeric");
             population.GetInt32().Should().Be(expected[i].Population, $"{row} population");
 
-            // Esri JSON may carry an empty attribute as null or omit it.
+            // GSR JSON may carry an empty attribute as null or omit it.
             var notes = attributes.TryGetProperty("notes", out var notesElement) ? notesElement : default;
             if (expected[i].Notes is null)
             {

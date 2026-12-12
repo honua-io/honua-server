@@ -389,7 +389,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
         var graphOutcomes = new Dictionary<string, GraphRelationshipOutcome>(StringComparer.Ordinal);
         var v1Requests = new List<MigrationRelationshipApplyRequest>(simpleRequests);
 
-        // honua.relationships.relationship_type stores the Esri role, not composite
+        // honua.relationships.relationship_type stores the GSR role, not composite
         // ownership. A v1-only write would publish the relationship as simple.
         if (compositeRequests.Count > 0 && graphStore is null)
         {
@@ -822,7 +822,7 @@ internal sealed partial class PostgresMigrationCatalogWriter : IMigrationCatalog
                 continue;
             }
 
-            // The same ArcGIS relationship id is translated onto both ends. Duplicate
+            // The same GSR relationship id is translated onto both ends. Duplicate
             // detection is per origin resource, so the reciprocal request is kept.
             var scope = RelationshipScope(request);
             if (!seenOnOrigin.Add(scope))

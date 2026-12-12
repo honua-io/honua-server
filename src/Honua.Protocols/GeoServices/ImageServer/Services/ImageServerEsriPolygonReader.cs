@@ -6,7 +6,7 @@ using NetTopologySuite.Geometries;
 
 namespace Honua.Protocols.GeoServices.ImageServer.Services;
 
-// Reads an Esri JSON envelope or single-part polygon for the ImageServer operations that take
+// Reads a GSR JSON envelope or single-part polygon for the ImageServer operations that take
 // an area of interest. subject names the geometry in the error message.
 internal static class ImageServerEsriPolygonReader
 {
@@ -28,7 +28,7 @@ internal static class ImageServerEsriPolygonReader
         }
 
         // Polygon form (rings). The first ring is the exterior shell; subsequent rings are treated
-        // as holes (the common single-part Esri polygon). Multi-part exterior rings beyond the
+        // as holes (the common single-part GSR polygon). Multi-part exterior rings beyond the
         // first are not decomposed.
         if (geometry.TryGetProperty("rings", out var ringsElement) && ringsElement.ValueKind == JsonValueKind.Array)
         {
@@ -83,7 +83,7 @@ internal static class ImageServerEsriPolygonReader
             coordinates.Add(new Coordinate(pair[0].GetDouble(), pair[1].GetDouble()));
         }
 
-        // Esri rings are closed; defensively close an open ring so NTS accepts it.
+        // GSR rings are closed; defensively close an open ring so NTS accepts it.
         if (coordinates.Count >= 3 && !coordinates[0].Equals2D(coordinates[^1]))
         {
             coordinates.Add(coordinates[0].Copy());

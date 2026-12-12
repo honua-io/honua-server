@@ -5,7 +5,7 @@ name: honua-proj-grids
 #
 # The default Honua runtime/test PostGIS images (postgis/postgis:*) ship only the
 # minimal Debian libproj-data subset, so the canonical NADCON/NADCON5/NTv2/GEOID
-# grid files the Esri-default datum transformations depend on are absent. This
+# grid files the GSR-default datum transformations depend on are absent. This
 # compose builds the docker/proj-grids image (PostGIS + the baked PROJ grids) so
 # grid-gated reprojection resolves at full accuracy through the shared
 # DatumTransformSql chokepoint.

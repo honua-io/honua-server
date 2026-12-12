@@ -89,8 +89,7 @@ internal static partial class LayerPublishJobWork
             publishRequest = LayerPublishRequestMapper.CreateDomain(
                 payload.Request, payload.ConnectionId, payload.TenantId);
             publishRequest.ConnectionEndpointFingerprint = payload.ConnectionEndpointFingerprint;
-            publishRequest.ExpectedMetadataRevision = payload.ExpectedMetadataRevision;
-            publishRequest.ExpectedMetadataEtag = payload.ExpectedMetadataEtag;
+            publishRequest.ExpectedPublicationScope = payload.ExpectedPublicationScope;
             if (payload.ConnectionEndpointFingerprint is not null)
             {
                 var source = payload.CommittedSinkPublication

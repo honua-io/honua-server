@@ -2,7 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 //
 // VectorTileServer tileMap (sparse tile-availability index). The service
-// descriptor advertises "tilemap" as its tileMap pointer; ArcGIS clients call this route to
+// descriptor advertises "tilemap" as its tileMap pointer; GSR clients call this route to
 // learn which tiles in a block exist before requesting them. This file fills the foundation
 // 501 stub WITHOUT editing the shared VectorTileServerEndpoints.cs; the route
 // registration stays here.
@@ -43,7 +43,7 @@ internal static partial class VectorTileServerEndpoints
             .Produces(404)
             .Produces(422);
 
-        // The tileMap root resource. ArcGIS clients sometimes GET the bare `tilemap` pointer
+        // The tileMap root resource. GSR clients sometimes GET the bare `tilemap` pointer
         // advertised by the service descriptor before walking the {z}/{y}/{x}/{dim}/{dim}
         // blocks; return the top-of-pyramid availability block so the resource resolves.
         endpoints.MapGet("/rest/services/{serviceId}/VectorTileServer/tilemap",
@@ -122,7 +122,7 @@ internal static partial class VectorTileServerEndpoints
             var maxLod = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles.MaxTileZoom;
 
             // A tileMap request whose LOD lies outside the service tiling scheme cannot be
-            // satisfied — Esri returns an error rather than an all-zero block. Reject it as a
+            // satisfied — GSR returns an error rather than an all-zero block. Reject it as a
             // unprocessable request so clients distinguish "level not served" from "tiles not present".
             if (z > maxLod)
             {

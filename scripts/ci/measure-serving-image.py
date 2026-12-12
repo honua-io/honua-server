@@ -31,7 +31,7 @@ STORE_FILES = (
     'Honua.Databricks.dll', 'Honua.GeoServicesRest.dll',
 )
 FORMAT_FILES = (
-    'app/ParquetSharpNative.so', 'app/libe_sqlite3.so', 'app/libSkiaSharp.so',
+    'app/libe_sqlite3.so', 'app/libSkiaSharp.so',
 )
 NON_PRODUCTION_SETTINGS = (
     'appsettings.Development.json',

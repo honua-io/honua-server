@@ -93,4 +93,6 @@ internal static class ProcessValueDomains
     // Not published as AllowedValues, because the executor also accepts op=expression, which this set omits.
     internal static readonly IReadOnlyList<string> ComputedFieldOp =
         ["concat", "add", "subtract", "multiply", "divide", "const"];
+
+    internal static readonly IReadOnlyList<string> ComputeTier = ["auto", "cpu", "gpu"];
 }

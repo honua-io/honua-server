@@ -495,7 +495,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         {
             SpatialRelationship.Intersects or SpatialRelationship.EnvelopeIntersects =>
                 $"ST_INTERSECTS({geomCol}, {filterExpr})",
-            // Esri semantics: esriSpatialRelWithin = filter geometry is within feature geometry;
+            // GSR semantics: esriSpatialRelWithin = filter geometry is within feature geometry;
             // esriSpatialRelContains = filter geometry contains feature geometry. Lead with the
             // filter geometry to match the canonical PostGIS reference. Reversing the
             // operands inverts the relationship and returns the wrong (typically empty) result set.

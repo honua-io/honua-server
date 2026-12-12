@@ -140,7 +140,7 @@ internal sealed class GeometryServiceHandler(
             }
 
             // The service descriptor advertises maxBufferCount; enforce it against the
-            // RESULT count (geometries x distances) per Esri semantics, not just each
+            // RESULT count (geometries x distances) per GSR semantics, not just each
             // input list, so one request cannot trigger up to 10^6 buffer operations.
             if ((long)geomStrings.Length * distances.Length > requestLimits.MaxGeometriesPerRequest)
             {
@@ -155,7 +155,7 @@ internal sealed class GeometryServiceHandler(
                 GeometryServiceRequestParser.GetValue(values, "unionResults"));
             var geodesic = GeometryServiceRequestParser.ParseBool(
                 GeometryServiceRequestParser.GetValue(values, "geodesic"));
-            // Esri buffer spec: when 'unit' is omitted the distance units derive from
+            // GSR buffer spec: when 'unit' is omitted the distance units derive from
             // bufferSR, else inSR — outSR never participates in unit derivation (it
             // only selects the buffering/output SR below).
             var distanceUnitToMetersFactor = await ResolveDistanceUnitToMetersFactorAsync(
@@ -259,7 +259,7 @@ internal sealed class GeometryServiceHandler(
                 return CreateError(context, 400, "Parameter 'geometries' must contain at least one geometry.");
             }
 
-            // ArcGIS simplify uses "sr" not "inSR"
+            // GSR simplify uses "sr" not "inSR"
             var (sr, srError) = await ResolveRequiredSpatialReferenceAsync(values, "sr", ct);
             if (srError is not null)
             {
@@ -572,9 +572,9 @@ internal sealed class GeometryServiceHandler(
     public async Task<IResult> HandleClipAsync(HttpContext context, CancellationToken ct)
     {
         // The GeoServices clip operation clips each input geometry to an "envelope"
-        // parameter (Esri envelope JSON: {xmin,ymin,xmax,ymax,spatialReference}). This
+        // parameter (GSR envelope JSON: {xmin,ymin,xmax,ymax,spatialReference}). This
         // differs from the other binary ops, which take a "geometry" operand. The shared
-        // geometry converter already materializes an Esri envelope into a polygon, so we
+        // geometry converter already materializes a GSR envelope into a polygon, so we
         // reuse the binary-operation pipeline with the envelope as the clipping operand.
         return await HandleBinaryGeometryOperationAsync(
             context,
@@ -1052,7 +1052,7 @@ internal sealed class GeometryServiceHandler(
                 return CreateError(context, 400, segmentError);
             }
 
-            // Esri densify spec: when geodesic=true, maxSegmentLength is expressed in
+            // GSR densify spec: when geodesic=true, maxSegmentLength is expressed in
             // lengthUnit (meters when omitted) rather than SR units; when geodesic=false
             // (or omitted) maxSegmentLength is in SR units and lengthUnit is ignored.
             // geodesic=true: maxSegmentLength is a ground length. Vertices are inserted
@@ -1608,7 +1608,7 @@ internal sealed class GeometryServiceHandler(
                 bevelRatio = parsedBevel;
             }
 
-            // Esri offset spec: offsetUnit is the unit OF the supplied distance; when
+            // GSR offset spec: offsetUnit is the unit OF the supplied distance; when
             // omitted, units derive from sr. The offset itself is computed in the SR's
             // native units, so convert supplied-unit -> meters -> native units rather
             // than feeding a meters value to planar NTS math (100 ft on sr=4326 must
@@ -2206,7 +2206,7 @@ internal sealed class GeometryServiceHandler(
         var raw = GeometryServiceRequestParser.GetValue(values, "conversionType");
         if (string.IsNullOrWhiteSpace(raw))
         {
-            // Esri defaults to MGRS when conversionType is omitted.
+            // GSR defaults to MGRS when conversionType is omitted.
             return ("MGRS", null);
         }
 
@@ -2221,7 +2221,7 @@ internal sealed class GeometryServiceHandler(
             return ("USNG", null);
         }
 
-        // UTM, GARS, and GEOREF are recognized Esri conversion types but are not yet
+        // UTM, GARS, and GEOREF are recognized GSR conversion types but are not yet
         // implemented; return a clear 400 rather than a 500.
         if (string.Equals(normalized, "UTM", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(normalized, "GARS", StringComparison.OrdinalIgnoreCase) ||
@@ -2425,7 +2425,7 @@ internal sealed class GeometryServiceHandler(
     // dividing the area. Returns the original geometry unchanged when no cut occurs.
     private static Geometry[] CutGeometry(Geometry target, Geometry cutter)
     {
-        // Esri /cut returns no pieces (and no cutIndexes) when the cutter does not actually
+        // GSR /cut returns no pieces (and no cutIndexes) when the cutter does not actually
         // cut the target. ST_Crosses mirrors PostGIS ST_Split semantics: a cutter that only
         // touches or misses the target produces no cut (avoids the false-positive cutIndex).
         if (!target.Crosses(cutter))
@@ -2496,7 +2496,7 @@ internal sealed class GeometryServiceHandler(
 
     // Trims a polyline at its intersection with the trim line, or extends the polyline's
     // terminal segment to reach the trim line when they do not currently intersect.
-    // Esri keeps the part to the left of the oriented trim line.
+    // GSR keeps the part to the left of the oriented trim line.
     internal static Geometry TrimOrExtend(Geometry polyline, Geometry trimLine)
     {
         var factory = polyline.Factory;
@@ -2714,9 +2714,9 @@ internal sealed class GeometryServiceHandler(
 
         // For polygons an offset is the buffer of the area by the (signed) distance.
         // For polylines, OffsetCurve produces a line offset to one side of the input
-        // line(s), which is the polyline semantics ArcGIS exposes for offset. NTS
+        // line(s), which is the polyline semantics GSR exposes for offset. NTS
         // (like PostGIS ST_OffsetCurve) treats a positive distance as the LEFT side of
-        // the line direction; Esri treats a positive offsetDistance as the RIGHT side,
+        // the line direction; GSR treats a positive offsetDistance as the RIGHT side,
         // so the distance is negated for polylines to match the GeoServices contract.
         var results = parameters.GeometryJsonStrings
             .Select(geomJson => parameters.ResultBudget.Add(writer.Write(GeometryServiceOffset.Draw(ReadGeometry(geomJson), joinStyle, parameters))))
@@ -2915,7 +2915,7 @@ internal sealed class GeometryServiceHandler(
         return line.Factory.CreateLineString(coordinates.ToArray());
     }
 
-    // Esri preserves the longest portion of the original ring between the reshaper's
+    // GSR preserves the longest portion of the original ring between the reshaper's
     // first and last boundary crossings and replaces the shorter portion. An outward
     // reshaper therefore adds its lobe, and an inward one removes the bite on the
     // shorter boundary even when that bite is the larger face. Reshaper
@@ -3458,14 +3458,14 @@ internal sealed class GeometryServiceHandler(
     {
         var writer = new WKBWriter();
         // InteriorPoint is guaranteed to lie inside the polygon, matching the
-        // semantics ArcGIS uses for label placement points.
+        // semantics GSR uses for label placement points.
         var points = parameters.GeometryJsonStrings
             .Select(geomJson => parameters.ResultBudget.Add(writer.Write(ReadGeometry(geomJson).InteriorPoint)))
             .ToList();
 
-        // The Esri /labelPoints operation returns the result points under a
+        // The GSR /labelPoints operation returns the result points under a
         // `labelPoints` key (not the generic `geometries` array). Emitting the
-        // array shape made the ArcGIS Maps SDK for JavaScript read labelPoints ->
+        // array shape made the GSR client SDKs read labelPoints ->
         // undefined and return [].
         var labelPointElements = new JsonElement[points.Count];
         for (var i = 0; i < points.Count; i++)
@@ -3674,9 +3674,9 @@ internal sealed class GeometryServiceHandler(
         parameters.OverlayBudget.Check(wkbs);
         var unionResult = parameters.ResultBudget.Add(
             await _operationService.UnionAsync(wkbs, parameters.SR, ct).ConfigureAwait(false));
-        // The Esri /union operation returns a single `geometry`, not a `geometries`
+        // The GSR /union operation returns a single `geometry`, not a `geometries`
         // array (union produces one merged geometry). The array shape broke the
-        // ArcGIS Maps SDK for JavaScript, which reads result.geometry (singular).
+        // GSR client SDKs, which reads result.geometry (singular).
         var geometryElement = _geometryConverter.ConvertWkbToGeoServicesGeometry(unionResult, parameters.SR);
         var response = new GeometryServiceGeometryResponse { Geometry = geometryElement };
         GeometryServiceLog.UnionOperationCompleted(_logger, parameters.GeometryJsonStrings.Length);
@@ -3923,15 +3923,15 @@ internal sealed class GeometryServiceHandler(
 
     private static (int MaxGeometriesPerRequest, int MaxGeometryJsonLength) ResolveRequestLimits(HttpContext context)
     {
-        var limitsOptions = context.RequestServices.GetService<Microsoft.Extensions.Options.IOptions<LimitsOptions>>();
+        var limits = EffectiveLimits.For(context.RequestServices);
 
         return (
             MaxGeometriesPerRequest: Math.Clamp(
-                limitsOptions?.Value.Query.MaxRecordCount ?? MaxGeometriesPerRequestUpperBound,
+                limits.Query.MaxRecordCount,
                 1,
                 MaxGeometriesPerRequestUpperBound),
             MaxGeometryJsonLength: (int)Math.Clamp(
-                limitsOptions?.Value.Geometry.MaxGeometrySize ?? MaxGeometryJsonLengthUpperBound,
+                limits.Geometry.MaxGeometrySize,
                 1024L,
                 MaxGeometryJsonLengthUpperBound));
     }
@@ -4107,7 +4107,7 @@ internal sealed class GeometryServiceHandler(
 
     // Planar (calculationType=planar / geodesic=false) measures on a geographic CRS scale
     // native degrees to meters with a single equator-based constant per axis; this matches
-    // Esri "planar on GCS" semantics and intentionally ignores cos(latitude) longitude
+    // GSR "planar on GCS" semantics and intentionally ignores cos(latitude) longitude
     // shrinkage, so meter-valued output for high-latitude data is an equator-scaled
     // approximation. calculationType=ground selects the spheroidal ground result.
     // calculationType=geodesic stays the vertex-geodesic path and is not retuned here.

@@ -169,7 +169,7 @@ public static class OperationRegistry
         new(SensorThings11, "datastream.create"),
         new(SensorThings11, "sensor.ingest"),
 
-        // ArcGIS SOAP service-catalog operations dispatched through POST /services.
+        // GSR SOAP service-catalog operations dispatched through POST /services.
         new(GeoservicesCatalog, "GetServiceDescriptions"),
         new(GeoservicesCatalog, "GetServiceDescriptionsEx"),
         new(GeoservicesCatalog, "GetFolders"),
@@ -178,7 +178,7 @@ public static class OperationRegistry
         new(GeoservicesCatalog, "GetTokenServiceURL"),
         new(GeoservicesCatalog, "RequiresTokens"),
 
-        // ArcGIS SOAP GPServer discovery and execution operations.
+        // GSR SOAP GPServer discovery and execution operations.
         new(GPServer, "GetToolInfos"),
         new(GPServer, "GetTaskInfos"),
         new(GPServer, "GetToolNames"),
@@ -194,7 +194,7 @@ public static class OperationRegistry
         new(GPServer, "GetJobToolName"),
         new(GPServer, "CancelJob"),
 
-        // ArcGIS SOAP ImageServer operations dispatched through POST /services/{serviceId}/ImageServer.
+        // GSR SOAP ImageServer operations dispatched through POST /services/{serviceId}/ImageServer.
         new(ImageServer, "GetVersion"),
         new(ImageServer, "IsFixedScaleImage"),
         new(ImageServer, "GetServiceInfo"),

@@ -29,7 +29,7 @@ internal static class GeoServicesTemporalQueryBuilder
         OverlapsStartWithinEnd,
         OverlapsEndWithinStart,
 
-        // Esri start/end-relative relations (ArcObjects esriTimeRelation vocabulary).
+        // GSR start/end-relative relations (ArcObjects esriTimeRelation vocabulary).
         // GSR clients (desktop clients, Python and mobile SDKs) send these
         // spellings on time-aware queries; map them onto the interval engine so the
         // queries succeed instead of returning HTTP 400. The feature interval is
@@ -44,7 +44,7 @@ internal static class GeoServicesTemporalQueryBuilder
         BeforeEndTime
     }
 
-    // A non-empty time filter on a resource that is not time-enabled is rejected, which diverges from Esri ignoring that filter, and time=null,null stays a no-op.
+    // A non-empty time filter on a resource that is not time-enabled is rejected, which diverges from GSR ignoring that filter, and time=null,null stays a no-op.
     internal static FilterExpression? BuildTemporalExpression(
         string? time,
         string? timeRelation,
@@ -81,7 +81,7 @@ internal static class GeoServicesTemporalQueryBuilder
             // time= filter against a layer that is not time-enabled, rather than silently
             // ignoring it or falling back to an arbitrary date field. Surface a 400 so
             // clients learn the layer has no temporal dimension. (This is an intentional,
-            // documented divergence from Esri's lenient "ignore time" behavior.)
+            // documented divergence from the GSR lenient "ignore time" behavior.)
             throw new ArgumentException(
                 "The time parameter is not supported: this layer is not time-aware (no timeInfo / temporal fields).");
         }

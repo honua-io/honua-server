@@ -174,8 +174,8 @@ public class GeoServicesSqlParserTests
     [Fact]
     public void Parse_TimestampLiteralWithoutOffset_AcceptedAsUtc()
     {
-        // The canonical SQL-92 TIMESTAMP literal the ArcGIS SDK emits carries no
-        // timezone offset; real ArcGIS accepts it. The parser
+        // The canonical SQL-92 TIMESTAMP literal the GSR SDK emits carries no
+        // timezone offset; real GSR accepts it. The parser
         // must treat it as naive/UTC instead of rejecting it as ambiguous.
         var expression = _parser.Parse("event_date > TIMESTAMP '2024-06-01 12:30:00'");
 
@@ -217,7 +217,7 @@ public class GeoServicesSqlParserTests
     [Fact]
     public void Parse_HashDatetimeLiteralWithoutOffset_AcceptedAsUtc()
     {
-        // mirror ArcGIS Server behaviour — bare date+time literals without an explicit
+        // mirror the reference GSR server behaviour — bare date+time literals without an explicit
         // timezone offset (including the #...# hash form) are accepted and treated as UTC
         // instead of being rejected.  The old test ("StillRejected") encoded the wrong behaviour.
         var expression = _parser.Parse("event_date > #2024-06-01T12:30:00#");
@@ -235,7 +235,7 @@ public class GeoServicesSqlParserTests
     public void Parse_TimestampKeywordWithoutOffset_AcceptedAsUtc()
     {
         // Accept TIMESTAMP literals without timezone offsets as UTC, matching
-        // ArcGIS Server AssumeUniversal behavior.
+        // the reference GSR server AssumeUniversal behavior.
         var expression = _parser.Parse("event_date > TIMESTAMP '2024-01-01 12:00:00'");
 
         var binary = (BinaryExpression)expression;

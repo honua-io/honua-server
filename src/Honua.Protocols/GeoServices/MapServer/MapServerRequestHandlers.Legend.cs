@@ -25,7 +25,7 @@ internal static partial class MapServerEndpoints
     private const int DefaultLegendSwatchWidth = 20;
     private const int DefaultLegendSwatchHeight = 20;
 
-    // Legend swatches are tiny by convention (Esri emits 20x20). A hard ceiling keeps
+    // Legend swatches are tiny by convention (GSR emits 20x20). A hard ceiling keeps
     // an anonymous GET from allocating arbitrarily large Skia surfaces per style layer.
     private const int MaxLegendSwatchDimension = 512;
 

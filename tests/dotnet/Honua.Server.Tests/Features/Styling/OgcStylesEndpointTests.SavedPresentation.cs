@@ -45,7 +45,7 @@ public sealed partial class OgcStylesEndpointTests
         (await MapServerSymbolRedAsync(client)).Should().Be(240, "the saved presentation is advertised before the style write");
         cache.ClearReceivedCalls();
 
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         (await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(styleId)}", content)).StatusCode
             .Should().Be(HttpStatusCode.NoContent);
 
@@ -74,7 +74,7 @@ public sealed partial class OgcStylesEndpointTests
         }
 
         cache.ClearReceivedCalls();
-        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, MapboxStyleMediaType);
+        using var content = new StringContent(BuildDefaultStyleJson(), Encoding.UTF8, GlStyleMediaType);
         (await client.PutAsync($"/ogc/styles/{styleId}", content)).StatusCode.Should().Be(HttpStatusCode.NoContent);
         await cache.Received().EvictByTagAsync($"layer:{WebAppFixture.TestLayerId}", Arg.Any<CancellationToken>());
 
