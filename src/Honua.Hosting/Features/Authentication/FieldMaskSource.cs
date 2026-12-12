@@ -78,15 +78,32 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
             return ImmutableArray<string>.Empty;
         }
 
-        // A resource can be published through several services; collect the candidate
-        // service names so a service-scoped policy matches regardless of which protocol
-        // surface served the request. "*" service policies match all.
         var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
+        var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
+        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<FieldMaskPolicy>? layerPolicies = null;
+        if (roles.Count == 0 && _policyStore is ILayerFieldMaskPolicyLookup layerLookup)
+        {
+            // Only wildcard roles can match. Keep the same policies for the non-admin fallback.
+            layerPolicies = await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
+                .ConfigureAwait(false);
+            AddPolicyAttributes(maskedFields, layerPolicies.Where(static policy => policy.Role == "*"));
+        }
+        else
+        {
+            foreach (var service in lookupServices)
+            {
+                var policies = await _policyStore.GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
+                    .ConfigureAwait(false);
+                AddPolicyAttributes(maskedFields, policies);
+            }
+        }
 
-        var maskedFields = await CollectMaskedFieldsAsync(roles, serviceNames, layerName, cancellationToken).ConfigureAwait(false);
         if (maskedFields.Count == 0 && !IsFullAdmin(principal))
         {
-            maskedFields = await CollectAllLayerMaskedFieldsAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false);
+            var fallback = layerPolicies ?? await GetLayerPoliciesAsync(lookupServices, layerName, cancellationToken)
+                .ConfigureAwait(false);
+            AddPolicyAttributes(maskedFields, fallback);
         }
 
         RefuseObjectIdMask(resource, maskedFields);
@@ -111,51 +128,22 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
             _rbacOptions,
             _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
 
-    private async Task<HashSet<string>> CollectAllLayerMaskedFieldsAsync(
-        IReadOnlyCollection<string> serviceNames,
+    private async Task<IEnumerable<FieldMaskPolicy>> GetLayerPoliciesAsync(
+        HashSet<string> lookupServices,
         string layerName,
         CancellationToken cancellationToken)
     {
-        var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
-        IEnumerable<FieldMaskPolicy> layerPolicies;
         if (_policyStore is ILayerFieldMaskPolicyLookup layerLookup)
         {
-            layerPolicies = await layerLookup
-                .GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
+            return await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
                 .ConfigureAwait(false);
         }
-        else
-        {
-            var allPolicies = await _policyStore.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
-            layerPolicies = allPolicies is null
-                ? []
-                : allPolicies.Where(policy =>
-                    RowLevelSecurityFilterSource.MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer)));
-        }
 
-        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        AddPolicyAttributes(maskedFields, layerPolicies);
-        return maskedFields;
-    }
-
-    private async Task<HashSet<string>> CollectMaskedFieldsAsync(
-        IReadOnlyList<string> roles,
-        IReadOnlyCollection<string> serviceNames,
-        string layerName,
-        CancellationToken cancellationToken)
-    {
-        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
-
-        foreach (var service in lookupServices)
-        {
-            var policies = await _policyStore
-                .GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
-                .ConfigureAwait(false);
-            AddPolicyAttributes(maskedFields, policies);
-        }
-
-        return maskedFields;
+        var allPolicies = await _policyStore.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
+        return allPolicies is null
+            ? []
+            : allPolicies.Where(policy =>
+                RowLevelSecurityFilterSource.MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer)));
     }
 
     private static void AddPolicyAttributes(HashSet<string> target, IEnumerable<FieldMaskPolicy> policies)
