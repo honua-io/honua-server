@@ -1165,7 +1165,7 @@ internal sealed partial class Wfs20Handler
             var attributeFields = GetProjectedAttributeFields(descriptor.Resource, query).ToArray();
             var includeGeometry = HasGeometry(descriptor.Resource);
             var rows = result.Items
-                .Select(feature => BuildCsvRow(descriptor, attributeFields, feature, includeGeometry))
+                .Select(feature => BuildCsvRow(new WfsCsvShape(descriptor, attributeFields, includeGeometry), feature))
                 .ToList();
             var csv = WriteCsv([.. attributeFields.Select(static field => field.Name)], includeGeometry, rows);
 
@@ -1250,7 +1250,8 @@ internal sealed partial class Wfs20Handler
                 .Where(name => !attributeHeaders.Contains(name, StringComparer.OrdinalIgnoreCase)));
 
             var result = await ReaderFor(plan).QueryAsync(plan.Descriptor.StorageLayerId, plan.Query, cancellationToken);
-            rows.AddRange(result.Items.Select(feature => BuildCsvRow(plan.Descriptor, attributeFields, feature, geometryRequested)));
+            var shape = new WfsCsvShape(plan.Descriptor, attributeFields, geometryRequested);
+            rows.AddRange(result.Items.Select(feature => BuildCsvRow(shape, feature)));
         }
 
         var csv = WriteCsv(attributeHeaders, geometryRequested, rows);
@@ -1259,14 +1260,13 @@ internal sealed partial class Wfs20Handler
 
     private sealed record WfsCsvRow(string TypeName, string Id, Dictionary<string, string?> Attributes, string? Geometry);
 
-    private WfsCsvRow BuildCsvRow(
-        WfsFeatureTypeDescriptor descriptor,
-        IEnumerable<MetadataV2Field> attributeFields,
-        Feature feature,
-        bool includeGeometry)
+    private sealed record WfsCsvShape(
+        WfsFeatureTypeDescriptor Descriptor, IReadOnlyList<MetadataV2Field> AttributeFields, bool IncludeGeometry);
+
+    private WfsCsvRow BuildCsvRow(WfsCsvShape shape, Feature feature)
     {
         var attributes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in attributeFields)
+        foreach (var field in shape.AttributeFields)
         {
             attributes[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
                 ? ConvertFieldValueToInvariantString(value, field)
@@ -1276,10 +1276,10 @@ internal sealed partial class Wfs20Handler
         // The CSV geometry column is GeoJSON, which is always longitude,latitude
         // (RFC 7946 §3.1.1); OutputAxisOrder applies only to GML serialization.
         return new WfsCsvRow(
-            descriptor.QualifiedName,
-            BuildFeatureId(descriptor, feature.Id),
+            shape.Descriptor.QualifiedName,
+            BuildFeatureId(shape.Descriptor, feature.Id),
             attributes,
-            includeGeometry ? SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth) : null);
+            shape.IncludeGeometry ? SerializeGeometryAsJson(feature.Geometry, AxisOrder.EastNorth) : null);
     }
 
     // The type name, feature id and geometry columns take the first free name, so an attribute named

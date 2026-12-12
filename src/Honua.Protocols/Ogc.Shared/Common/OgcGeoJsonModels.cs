@@ -174,35 +174,27 @@ public sealed record FeatureCollection
     [JsonConverter(typeof(OgcTimestampJsonConverter))]
     public DateTimeOffset? TimeStamp { get; init; }
 
-    /// <summary>
-    /// The named CRS of the coordinates when they are not WGS 84 longitude/latitude, which RFC 7946
-    /// readers otherwise assume; absent for WGS 84 output.
-    /// </summary>
+    // Named when the coordinates are not WGS 84 longitude/latitude, which RFC 7946 readers otherwise assume.
     [JsonPropertyName("crs")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GeoJsonNamedCrs? Crs { get; init; }
 }
 
-/// <summary>A GeoJSON 2008 named CRS member: <c>{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::2264"}}</c>.</summary>
+// The GeoJSON 2008 named CRS member: {"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::2264"}}.
 public sealed record GeoJsonNamedCrs
 {
-    /// <summary>Always <c>name</c>.</summary>
     [JsonPropertyName("type")]
     public string Type { get; init; } = "name";
 
-    /// <summary>The CRS identifier.</summary>
     [JsonPropertyName("properties")]
     public required GeoJsonNamedCrsProperties Properties { get; init; }
 
-    /// <summary>The named CRS for an EPSG code, as an OGC URN.</summary>
     public static GeoJsonNamedCrs ForEpsg(int srid)
         => new() { Properties = new GeoJsonNamedCrsProperties { Name = $"urn:ogc:def:crs:EPSG::{srid.ToString(CultureInfo.InvariantCulture)}" } };
 }
 
-/// <summary>The properties of a GeoJSON named CRS.</summary>
 public sealed record GeoJsonNamedCrsProperties
 {
-    /// <summary>The CRS URN.</summary>
     [JsonPropertyName("name")]
     public required string Name { get; init; }
 }
