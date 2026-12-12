@@ -23,7 +23,7 @@ internal sealed class GeometryService : IGeometryService
     private static WKBReader NewWkbReader() => new();
     private static WKTReader NewWktReader() => new();
     private static GeoJsonReader NewGeoJsonReader() => new();
-    private static GeoJsonWriter NewGeoJsonWriter() => new();
+    private static GeoJsonWriter NewGeoJsonWriter() => GeoJsonWriters.Create();
 
     private readonly GeometryLimits _geometryLimits;
     private readonly GeometryValidationOptions _validationOptions;
