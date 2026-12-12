@@ -82,6 +82,43 @@ public sealed partial class PostgresRasterStoreQueryTests
         }
     }
 
+    [IntegrationTest]
+    public async Task TrySampleSingleRasterAsync_DecimalGridAtPixelBoundary_MatchesScalarWindow()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT insert_raster_data(@layerId, 'decimal-grid', ST_SetValue(ST_SetValue(
+                    ST_AddBand(ST_MakeEmptyRaster(512, 10, -123, 39, 0.0000144, -0.0000144, 0, 0, 4326),
+                        '8BUI'::text, 7::float8, 255::float8),
+                    1, 257, 1, 21::float8), 1, 258, 1, 33::float8))
+                """;
+            command.Parameters.AddWithValue("layerId", LayerId);
+            var rasterId = (long)(await command.ExecuteScalarAsync())!;
+            var store = CreateStore(schemaName);
+            // Column 258 starts exactly one cell inside the second block. Moving the grid
+            // origin to that block can round the same coordinate down to column 257.
+            var points = new RasterSampleCoordinates(4326,
+                [-122.9962992, -122.996292], [38.9999928, 38.9999928]);
+            var batch = await store.TrySampleSingleRasterAsync(LayerId, points);
+
+            batch.Should().NotBeNull();
+            for (var i = 0; i < points.X.Length; i++)
+            {
+                var scalar = await store.IdentifyAsync(LayerId, rasterId, points.X[i], points.Y[i], points.Srid);
+                batch!.BandValues[i].Should().BeEquivalentTo(scalar.BandValues, "point {0} must match", i);
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private async Task<long> InsertSparseSampleRasterAsync(string schemaName)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
