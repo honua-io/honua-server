@@ -143,7 +143,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         if (!query.PreferRecordPointAttributes &&
             fields.All(field => field.Type != MetadataV2FieldType.Json && Ascii.IsValid(field.Name)))
         {
-            return BuildCompactPointAttributes(fields);
+            return BuildCompactPointAttributes(fields, CompactPointSourceType(query, fields));
         }
 
         if (!query.PreferRecordPointAttributes && fields.Length <= MaxJsonbBuildObjectPairs)
@@ -156,7 +156,27 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"(SELECT pg_catalog.to_jsonb(__honua_properties.*) FROM (SELECT {columns}) AS __honua_properties)";
     }
 
-    private static string BuildCompactPointAttributes(MetadataV2Field[] fields)
+    private string? CompactPointSourceType(FeatureQuery query, MetadataV2Field[] fields)
+    {
+        // A direct page preserves the physical column types. Branch and deep seek
+        // pages can involve a UNION. Whole-row and system columns are not fields
+        // of the relation's composite type, and decimals use an explicit cast.
+        if (!_mapping.IsSourceBacked || string.IsNullOrWhiteSpace(_mapping.SchemaName) ||
+            query.VersionContext is { IsDefault: false } || query.Limit is not > 0 ||
+            query.Offset is >= MinKeySeekOffset)
+        {
+            return null;
+        }
+
+        var table = _mapping.TableName.Trim();
+        return fields.Any(field => field.Type == MetadataV2FieldType.Decimal ||
+            SourceColumnOf(field) == table ||
+            SourceColumnOf(field) is "ctid" or "tableoid" or "xmin" or "xmax" or "cmin" or "cmax")
+            ? null
+            : _qualifiedTableName;
+    }
+
+    private static string BuildCompactPointAttributes(MetadataV2Field[] fields, string? sourceType)
     {
         // JSONB emits short keys first, then compares bytes. For ASCII keys
         // length and ordinal comparison give the same order without encoding.
@@ -173,7 +193,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             }
             else
             {
-                types.Add($"pg_catalog.pg_typeof(__honua_properties.{name})");
+                types.Add(sourceType is null
+                    ? $"pg_catalog.pg_typeof(__honua_properties.{name})"
+                    : $"pg_catalog.pg_typeof((NULL::{sourceType}).{value})");
             }
 
             columns.Add($"{value} AS {name}");
@@ -182,13 +204,20 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // Physical column types can change behind a prepared query. Check the
         // actual types and fall back for anything requiring JSONB normalization.
         var safe = types.Count == 0 ? "TRUE" : $"""
-            ARRAY[{string.Join(", ", types)}] <@ ARRAY[
+            ARRAY[{string.Join(", ", types)}] OPERATOR(pg_catalog.<@) ARRAY[
                 'pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype,
                 'pg_catalog.int8'::pg_catalog.regtype, 'pg_catalog.bool'::pg_catalog.regtype,
                 'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
                 'pg_catalog.bpchar'::pg_catalog.regtype, 'pg_catalog.date'::pg_catalog.regtype,
                 'pg_catalog.timestamp'::pg_catalog.regtype, 'pg_catalog.timestamptz'::pg_catalog.regtype]
             """;
+        if (sourceType is not null && types.Count > 0)
+        {
+            // An uncorrelated scalar subquery checks the live row type once per
+            // statement without reading a second row or any unrequested column.
+            safe = $"(SELECT {safe})";
+        }
+
         return $"""
             (SELECT CASE WHEN {safe}
                 THEN pg_catalog.row_to_json(__honua_properties.*)::text
