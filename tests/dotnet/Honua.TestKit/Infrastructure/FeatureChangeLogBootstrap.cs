@@ -4,8 +4,8 @@
 namespace Honua.TestKit.Infrastructure;
 
 // Every edit on a PostgreSQL host writes an outbox row that joins the change-log row of the same
-// transaction. Test hosts skip migrations, and only the default seed builds the change log, so a host
-// whose fixtures use another seed would otherwise start on a database without one.
+// transaction. Hosts on the shared test database skip migrations, and only the default seed builds the
+// change log, so a host whose fixtures use another seed would otherwise start on a database without one.
 internal static class FeatureChangeLogBootstrap
 {
     private const string BootstrapSchema = "honua_change_log_bootstrap";
