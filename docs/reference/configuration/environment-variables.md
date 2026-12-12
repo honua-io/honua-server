@@ -377,7 +377,7 @@ Database connection pool and query admission:
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
 | `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. |
-| `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Max wait to acquire a pooled connection. |
+| `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Maximum wait for a query admission slot before Honua returns HTTP 503. Npgsql connection checkout follows admission. |
 | `Limits__Connections__StatementTimeout` / `LockTimeout` | `00:00:30` | PostgreSQL statement and lock timeouts. |
 | `Limits__Connections__IdleInTransactionTimeout` | `00:01:00` | PostgreSQL idle-in-transaction timeout. |
 | `Limits__Connections__AdaptiveConcurrencyEnabled` | `false` | Adaptive query admission under the concurrency ceiling. |
@@ -385,7 +385,7 @@ Database connection pool and query admission:
 | `Limits__Connections__AdaptiveConcurrencyMinQueries` | `1` | Adaptive lower bound. |
 | `Limits__Connections__AdaptiveConcurrencyInitialQueries` | `0` (= max) | Adaptive starting limit. |
 | `Limits__Connections__AdaptiveConcurrencyMaxQueries` | `0` (= `MaxConcurrentQueries`) | Adaptive upper bound. |
-| `Limits__Connections__AdaptiveConcurrencyTargetDurationMs` | `100` | Target database lease duration. |
+| `Limits__Connections__AdaptiveConcurrencyTargetDurationMs` | `100` | Target time holding an admission slot, including connection checkout and excluding time queued for the slot. |
 | `Limits__Connections__AdaptiveConcurrencyUpdateIntervalMs` | `1000` | Min interval between adaptive adjustments. |
 | `Limits__Connections__Multiplexing` | `false` | Npgsql multiplexing (`false`, `true`, or `auto`). Incompatible with AWS RDS Proxy and transaction-mode poolers — see [PostGIS connection poolers and proxies](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer). |
 | `Database__SessionSettings__Mode` | `connection` | `connection` sets the PostgreSQL session timeouts and default `search_path` on every connection; `role-defaults` issues no session `SET` (lets RDS Proxy multiplex) and relies on `ALTER ROLE` defaults, verified with a startup warning — see [PostGIS role defaults](data-sources/postgis.md#role-defaults-instead-of-per-connection-set). |
