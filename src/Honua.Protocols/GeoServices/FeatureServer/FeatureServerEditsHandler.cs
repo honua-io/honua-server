@@ -389,13 +389,12 @@ internal sealed partial class FeatureServerEditsHandler(
                     cancellationToken,
                     ambientTransaction?.Transaction);
                 writeOutcome.MayHaveCommitted = editResult.MayHaveCommitted;
-                if (!retryStaleUpdate || attempt >= 15 || editResult.MayHaveCommitted ||
-                    !EditOperationResult.AnyPreconditionFailure(editResult.UpdateResults))
+                if (!retryStaleUpdate || !StaleSnapshotRetry.ShouldRetry(attempt + 1, editResult))
                 {
                     break;
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(5 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+                await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt + 1, cancellationToken).ConfigureAwait(false);
             }
             var editCommittedRows = !editResult.WasRolledBack &&
                 (editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount) > 0;

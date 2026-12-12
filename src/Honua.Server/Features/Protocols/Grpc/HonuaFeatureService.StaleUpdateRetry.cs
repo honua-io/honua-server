@@ -2,21 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Edit;
-using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 
 namespace Honua.Server.Features.Protocols.Grpc;
 
 // Every update is guarded by the token of the snapshot it was merged and validated against. A gRPC
-// caller cannot send a precondition, so a stale snapshot means another writer got there first:
-// re-read, merge and validate again until the write lands, as GeoServices applyEdits does, so the
-// last unconditional writer wins. Only an update-only batch that committed nothing is replayed.
+// caller cannot send a precondition, so an update-only batch that loses that race is replayed under
+// the same stale-snapshot policy as GeoServices applyEdits.
 internal sealed partial class HonuaFeatureService
 {
-    private const int MaxStaleUpdateAttempts = 16;
-
-    private static readonly TimeSpan StaleUpdateBackoffStep = TimeSpan.FromMilliseconds(5);
-
     private async Task<(PreparedGrpcEdit Prepared, FeatureEditResult Result)> WriteUnkeyedEditAsync(
         PreparedGrpcEdit untargeted,
         PreparedGrpcEdit prepared,
@@ -32,19 +27,16 @@ internal sealed partial class HonuaFeatureService
                 call.Layer.StorageLayerId,
                 prepared.Gate!.Written,
                 call.Context.CancellationToken).ConfigureAwait(false);
-            if (attempt >= MaxStaleUpdateAttempts || !IsReplayableStaleUpdate(prepared.Gate.Written, result))
+            if (!IsUpdateOnly(prepared.Gate.Written) || !StaleSnapshotRetry.ShouldRetry(attempt, result))
             {
                 return (prepared, result);
             }
 
-            await Task.Delay(StaleUpdateBackoffStep * attempt, call.Context.CancellationToken).ConfigureAwait(false);
+            await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt, call.Context.CancellationToken).ConfigureAwait(false);
             prepared = await PrepareGrpcTargetsAsync(untargeted, stamp).ConfigureAwait(false);
         }
     }
 
-    private static bool IsReplayableStaleUpdate(FeatureEditBatch written, FeatureEditResult result)
-        => written.Creates.IsDefaultOrEmpty
-            && written.Deletes.IsDefaultOrEmpty
-            && !result.MayHaveCommitted
-            && EditOperationResult.AnyPreconditionFailure(result.UpdateResults);
+    private static bool IsUpdateOnly(FeatureEditBatch written)
+        => written.Creates.IsDefaultOrEmpty && written.Deletes.IsDefaultOrEmpty;
 }
