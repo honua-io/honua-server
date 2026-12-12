@@ -43,11 +43,11 @@
     },
     {
       "standardName": "create_map",
-      "referenceToolName": "honua_create_map",
+      "referenceToolName": null,
       "family": "Map composition",
       "schema": "tools/create_map.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Reference implementation (honua-server#3255): deterministic draft-creation entry point. It builds a draft Map directly from the structured inputs defined in this schema (template, source bindings, style/theme selection, initial view) and returns its stable Map identifier; no server-side model inference runs. Model reasoning is owned by the client agent, and the draft is then refined through the fine-grained authoring operations."
+      "implementationStatus": "known-gap",
+      "notes": "Retired by ADR-0081 in favor of compile-gated SDK skills."
     },
     {
       "standardName": "refine_map",
@@ -87,11 +87,11 @@
     },
     {
       "standardName": "create_app",
-      "referenceToolName": "honua_create_app",
+      "referenceToolName": null,
       "family": "App composition",
       "schema": "tools/create_app.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Reference implementation (honua-server#3255): deterministic draft-creation entry point. It builds a draft App directly from the structured inputs defined in this schema (app template, target SDK, bound Map and artifacts, runtime config) and returns its stable App identifier; no server-side model inference runs. Model reasoning is owned by the client agent, and the draft is then refined through the fine-grained authoring operations."
+      "implementationStatus": "known-gap",
+      "notes": "Retired by ADR-0081 in favor of compile-gated SDK skills."
     },
     {
       "standardName": "preview_app",
@@ -367,20 +367,28 @@
       "notes": "Native divergence from publish_result: honua_publish_service publishes a source table as a new hosted service (connectionId/schema/table/layerName), whereas the standard publish_result promotes an existing result (sourceId). publish_result stays a known-gap until the standard finalizes a service-publish contract (honua-server#730/#732)."
     },
     {
+      "standardName": "publish_map",
+      "referenceToolName": "honua_publish_map",
+      "family": "Publishing",
+      "schema": "tools/publish_map.schema.json",
+      "implementationStatus": "implemented",
+      "notes": "Honua extension (ADR-0081): publishes a hosted map route through the canonical content publication registry."
+    },
+    {
       "standardName": "validate_content",
-      "referenceToolName": "honua_validate_package",
+      "referenceToolName": null,
       "family": "Map and App review (reference shape)",
       "schema": "tools/validate_content.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Reference-shape review tool: read-only inspection of the requirement coverage of a Map or App."
+      "implementationStatus": "known-gap",
+      "notes": "Retired from MCP by ADR-0081."
     },
     {
       "standardName": "preview_content",
-      "referenceToolName": "honua_preview_package",
+      "referenceToolName": null,
       "family": "Map and App review (reference shape)",
       "schema": "tools/preview_content.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Reference-shape review tool: read-only preview plan for a Map or App before publishing."
+      "implementationStatus": "known-gap",
+      "notes": "Retired from MCP by ADR-0081."
     },
     {
       "standardName": "resolve_entity",
@@ -488,158 +496,6 @@
       "schema": "tools/ingest_job_artifact.schema.json",
       "implementationStatus": "implemented",
       "notes": "Honua extension (honua-server#6422): import a completed built-in job artifact by canonical reference. kind server-job-artifact only. browser-file and local-process-artifact stay separate dataset-import sources and are refused. Does not publish; honua_publish_result still requires a materialized table."
-    },
-    {
-      "standardName": "studio_create_draft",
-      "referenceToolName": "honua_studio_create_draft",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_create_draft.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): creates a mutable Studio package lifecycle draft (query/analysis/map/dashboard/report/form/app/workflow/gp/etl family). AD-8: composition state IS the lifecycle draft. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_get_draft",
-      "referenceToolName": "honua_studio_get_draft",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_get_draft.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): reads a Studio package lifecycle draft by id. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_update_draft",
-      "referenceToolName": "honua_studio_update_draft",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_update_draft.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): generation-checked whole-envelope update of a Studio package lifecycle draft. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_validate_draft",
-      "referenceToolName": "honua_studio_validate_draft",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_validate_draft.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): validates a Studio package lifecycle draft's current envelope. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_preview_draft",
-      "referenceToolName": "honua_studio_preview_draft",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_preview_draft.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): builds a read-only preview plan for a Studio package lifecycle draft. Pending formalization in the standard's preview_map_package/preview_app_package family."
-    },
-    {
-      "standardName": "studio_save_version",
-      "referenceToolName": "honua_studio_save_version",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_save_version.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (#3428): save a generation-checked immutable Studio version through the canonical mutation runtime; owner and policy checks apply."
-    },
-    {
-      "standardName": "studio_list_items",
-      "referenceToolName": "honua_studio_list_items",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_list_items.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension: Discover saved Studio items within the caller owner and tenant scope, with bounded cursor paging."
-    },
-    {
-      "standardName": "studio_list_versions",
-      "referenceToolName": "honua_studio_list_versions",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_list_versions.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension: Discover authorized immutable versions and content hashes without changing lifecycle pointers."
-    },
-    {
-      "standardName": "studio_get_version",
-      "referenceToolName": "honua_studio_get_version",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_get_version.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension: read one saved Studio version. versionId and contentHash are top-level. A missing version is not_found. The read does not advance the draft generation."
-    },
-    {
-      "standardName": "studio_reopen_version",
-      "referenceToolName": "honua_studio_reopen_version",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_reopen_version.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (#3428): reopen an immutable saved version as an editable draft through the canonical mutation runtime; owner and policy checks apply."
-    },
-    {
-      "standardName": "studio_add_layer",
-      "referenceToolName": "honua_studio_add_layer",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_add_layer.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): adds a layer to a map/app-family Studio draft's composition, generation-checked. Taxonomy-aligned with the honua-sdk-js agent-tools addLayer shape. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_remove_layer",
-      "referenceToolName": "honua_studio_remove_layer",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_remove_layer.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): removes a layer from a map/app-family Studio draft's composition, generation-checked. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_set_layer_style",
-      "referenceToolName": "honua_studio_set_layer_style",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_set_layer_style.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): sets or clears a composed layer's bound style reference, generation-checked. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_set_layer_visibility",
-      "referenceToolName": "honua_studio_set_layer_visibility",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_set_layer_visibility.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3199): shows or hides a composed layer, generation-checked. The persisted counterpart of the ADR-0030 'setVisibility' action verb, so a client-local toggle is no longer overwritten by the next draft sync. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_set_map_style",
-      "referenceToolName": "honua_studio_set_map_style",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_set_map_style.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension: replaces a map/app-family Studio draft's map style with an edited MapLibre style that keeps the draft's authorized sources and render-layer bindings, generation-checked. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_set_view",
-      "referenceToolName": "honua_studio_set_view",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_set_view.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): replaces a map/app-family Studio draft's composition view, generation-checked. Taxonomy-aligned with the honua-sdk-js agent-tools setViewport shape. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_add_widget",
-      "referenceToolName": "honua_studio_add_widget",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_add_widget.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): adds a widget to an app-family Studio draft's composition, generation-checked. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_remove_widget",
-      "referenceToolName": "honua_studio_remove_widget",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_remove_widget.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): removes a widget from an app-family Studio draft's composition, generation-checked. Pending formalization in the standard's map/app composition family."
-    },
-    {
-      "standardName": "studio_propose_publication",
-      "referenceToolName": "honua_studio_propose_publication",
-      "family": "Studio composition and lifecycle (Honua extension)",
-      "schema": "tools/studio_propose_publication.schema.json",
-      "implementationStatus": "implemented",
-      "notes": "Honua extension (honua-server#3002): records publish/share/embed intent on a Studio draft for human review ONLY \u2014 no publish/share/embed execution tool exists on the agent surface (REQ-003/REQ-009). Pending formalization in the standard's publish family."
     }
   ],
   "resources": [
@@ -687,14 +543,14 @@
       "uriForm": "honua://maps/{mapId}",
       "schema": "resources/map.schema.json",
       "shapeFidelity": "responsibility-level",
-      "implementationStatus": "implemented"
+      "implementationStatus": "known-gap"
     },
     {
       "family": "App",
       "uriForm": "honua://apps/{appId}",
       "schema": "resources/app.schema.json",
       "shapeFidelity": "responsibility-level",
-      "implementationStatus": "implemented"
+      "implementationStatus": "known-gap"
     },
     {
       "family": "Style",

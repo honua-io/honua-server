@@ -5,15 +5,12 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
-using Honua.Core.Features.Studio;
-using Honua.Core.Features.Studio.Drafts;
 using Honua.Geocoding.Features.Geocoding.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Hosting;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Resources;
-using Honua.Ai.Protocols.Mcp.Studio;
 using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Configuration;
@@ -35,8 +32,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
             {
                 typeof(PublishedServiceResource),
                 typeof(DeploymentResource),
-                typeof(MapResource),
-                typeof(AppResource),
                 typeof(PromotionSurfaceIndexResource)
             }, "the promotion surface is opt-in via AddMcpPromotionSurface");
     }
@@ -62,81 +57,18 @@ public sealed partial class McpServiceCollectionExtensionsTests
 
         RegisteredToolHandlers(services)
             .Should().Contain(typeof(PublishServiceTool),
-                "honua_publish_service is the default authoring/publishing tool (#1951); it gates "
+                "honua_publish_service is the default authoring/publishing tool; it gates "
                 + "on IOperationInvoker at invocation time, so it is always advertised.");
     }
 
     [UnitTest]
-    public void AddMcpDataAccessSurface_RegistersStudioTools_EvenWhenLifecycleServiceIsRegisteredAfter()
+    public void AddMcpDataAccessSurface_RegistersPublishMapTool()
     {
         var services = BuildBaseServices();
         services.AddMcpDataAccessSurface(new ConfigurationBuilder().Build());
-        // Mirrors the real (buggy-if-gated) order: lifecycle registration AFTER
-        // the MCP surface, exactly as FeatureRegistrationExtensions.cs has it.
-        services.AddStudioPackageLifecycle();
 
-        RegisteredToolHandlers(services).Should().Contain(new[]
-        {
-            typeof(CreateStudioDraftTool),
-            typeof(GetStudioDraftTool),
-            typeof(UpdateStudioDraftTool),
-            typeof(ValidateStudioDraftTool),
-            typeof(PreviewStudioDraftTool),
-            typeof(AddStudioLayerTool),
-            typeof(RemoveStudioLayerTool),
-            typeof(SetStudioLayerStyleTool),
-            typeof(SetStudioLayerVisibilityTool),
-            typeof(SetStudioMapStyleTool),
-            typeof(SetStudioViewTool),
-            typeof(AddStudioWidgetTool),
-            typeof(RemoveStudioWidgetTool),
-            typeof(ProposeStudioPublicationTool),
-        }, "Studio tools must be advertised regardless of AddStudioPackageLifecycle registration order, "
-            + "because they resolve the scoped lifecycle service per-request rather than via constructor injection");
-    }
-
-    [UnitTest]
-    public void AddMcpDataAccessSurface_RegistersStudioTools_WhenLifecycleServiceIsRegisteredFirst()
-    {
-        var services = BuildBaseServices();
-        services.AddStudioPackageLifecycle();
-        services.AddMcpDataAccessSurface(new ConfigurationBuilder().Build());
-
-        RegisteredToolHandlers(services).Should().Contain(typeof(CreateStudioDraftTool));
-    }
-
-    [UnitTest]
-    public void StudioToolSingletons_ActivateFromTheRootProvider_WithoutCapturingScopedServices()
-    {
-        var services = BuildBaseServices();
-        services.AddStudioPackageLifecycle();
-        using var provider = services.BuildServiceProvider();
-
-        Type[] studioToolTypes =
-        [
-            typeof(CreateStudioDraftTool),
-            typeof(GetStudioDraftTool),
-            typeof(UpdateStudioDraftTool),
-            typeof(ValidateStudioDraftTool),
-            typeof(PreviewStudioDraftTool),
-            typeof(AddStudioLayerTool),
-            typeof(RemoveStudioLayerTool),
-            typeof(SetStudioLayerStyleTool),
-            typeof(SetStudioLayerVisibilityTool),
-            typeof(SetStudioMapStyleTool),
-            typeof(SetStudioViewTool),
-            typeof(AddStudioWidgetTool),
-            typeof(RemoveStudioWidgetTool),
-            typeof(ProposeStudioPublicationTool),
-        ];
-
-        foreach (var toolType in studioToolTypes)
-        {
-            var act = () => ActivatorUtilities.CreateInstance(provider, toolType);
-            act.Should().NotThrow(
-                $"'{toolType.Name}' must be constructible from the root provider — its constructor must not "
-                + "require IStudioPackageLifecycleService/IStudioPackageValidator (both Scoped)");
-        }
+        RegisteredToolHandlers(services)
+            .Should().Contain(typeof(PublishMapTool));
     }
 
     [UnitTest]
@@ -264,8 +196,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
             {
                 typeof(PublishedServiceResource),
                 typeof(DeploymentResource),
-                typeof(MapResource),
-                typeof(AppResource),
                 typeof(PromotionSurfaceIndexResource)
             });
 
@@ -298,27 +228,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
     }
 
     [UnitTest]
-    public void AddStudioDraftFactories_WithoutASystemDatabase_ResolvesInMemoryPackageDraftStore()
-    {
-        var services = BuildBaseServices();
-        services.AddStudioDraftFactories();
-        using var provider = services.BuildServiceProvider();
-
-        provider.GetRequiredService<IPackageDraftStore>().Should().BeOfType<InMemoryPackageDraftStore>(
-            "a host with no system database keeps the single-process store");
-    }
-
-    [UnitTest]
-    public void AddMcpDataAccessSurface_WithoutASystemDatabase_ResolvesInMemoryPackageDraftStore()
-    {
-        var services = BuildBaseServices();
-        services.AddMcpDataAccessSurface(new ConfigurationBuilder().Build());
-        using var provider = services.BuildServiceProvider();
-
-        provider.GetRequiredService<IPackageDraftStore>().Should().BeOfType<InMemoryPackageDraftStore>();
-    }
-
-    [UnitTest]
     public async Task AddMcpDataAccessSurface_WithoutASystemDatabase_PublishesLocalNotifications()
     {
         var services = BuildBaseServices();
@@ -337,18 +246,6 @@ public sealed partial class McpServiceCollectionExtensionsTests
         reader.TryRead(out var broadcast).Should().BeTrue();
         broadcast.Should().Contain("notifications/resources/list_changed");
         (await publisher.PublishMessage("unknown-session", "info", "honua.jobs", status.RootElement)).Should().BeFalse();
-    }
-
-    [UnitTest]
-    public void AddMcpDataAccessSurface_WithCallerSuppliedStore_KeepsThatStore()
-    {
-        var custom = Substitute.For<IPackageDraftStore>();
-        var services = BuildBaseServices();
-        services.AddSingleton(custom);
-        services.AddMcpDataAccessSurface(new ConfigurationBuilder().Build());
-        using var provider = services.BuildServiceProvider();
-
-        provider.GetRequiredService<IPackageDraftStore>().Should().BeSameAs(custom);
     }
 
 }

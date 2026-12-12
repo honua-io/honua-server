@@ -9,7 +9,6 @@ using System.Text.Json.Serialization.Metadata;
 using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Tools;
-using Honua.Ai.StudioAiProxy;
 using Honua.ControlPlane;
 using Honua.ControlPlane.Executors;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -424,57 +423,6 @@ internal sealed class McpPlatformOpsReader(
         var scopeGoverned = OperatorScopeCatalog.IsScopeGoverned(principal);
         var scopes = OperatorScopeCatalog.CollectRecognizedScopes(principal).OrderBy(scope => scope, StringComparer.Ordinal).ToArray();
         var authorizationOutcome = scopeGoverned ? "admin-policy-and-oauth-scope-authorized" : "admin-policy-authorized";
-        var httpContext = _services.GetService<IHttpContextAccessor>()?.HttpContext;
-        var evidence = httpContext?.Items[ProposalEvidenceVerifier.HttpContextItemKey] as OperationProposalEvidence;
-        if (evidence is not null)
-        {
-            var invokingTool = httpContext!.Items[ProposalEvidenceVerifier.InvokingToolItemKey] as string;
-            if (!string.Equals(evidence.ToolName, invokingTool, StringComparison.Ordinal))
-            {
-                throw new GeoprocessingValidationException(
-                    "The verified proposal evidence does not match the invoking tool.");
-            }
-
-            if (evidence.OperationId != LegacyOperationIds.For(kind))
-            {
-                throw new GeoprocessingValidationException(
-                    "The verified proposal evidence does not match the routed operation descriptor.");
-            }
-
-            if (string.IsNullOrWhiteSpace(payload))
-            {
-                throw new GeoprocessingValidationException(
-                    "An evidence-bound proposal requires an execution payload.");
-            }
-
-            if (!PayloadTargetMatches(kind, payload, evidence.TargetId))
-            {
-                throw new GeoprocessingValidationException(
-                    "The verified proposal evidence does not match the proposal target.");
-            }
-
-            await EnsureEvidenceProposerCanBeRevalidatedAsync(principal, actor!, cancellationToken)
-                .ConfigureAwait(false);
-
-            byte[] canonicalPayload;
-            try
-            {
-                canonicalPayload = StudioAiTranscriptSigner.Canonicalize(
-                    Encoding.UTF8.GetBytes(payload));
-            }
-            catch (JsonException)
-            {
-                throw new GeoprocessingValidationException(
-                    "The evidence-bound execution payload is not valid canonicalizable JSON.");
-            }
-
-            evidence = evidence with
-            {
-                AuthorizationDecision = authorizationOutcome,
-                PayloadDigest = Convert.ToHexStringLower(SHA256.HashData(canonicalPayload)),
-                CanonicalPayload = Convert.ToBase64String(canonicalPayload),
-            };
-        }
         var accepted = await envelopeFactory.CreateAcceptedAsync($"control-plane.{kind.ToString().ToLowerInvariant()}", new OperationPolicyContext
         {
             PrincipalId = actor,
@@ -503,7 +451,6 @@ internal sealed class McpPlatformOpsReader(
             ExecutionPayload = payload,
             ScopeGoverned = scopeGoverned,
             RecognizedScopes = scopes,
-            Evidence = evidence,
         }, cancellationToken).ConfigureAwait(false);
         return new McpProposeOperationOutput
         {
@@ -515,47 +462,6 @@ internal sealed class McpPlatformOpsReader(
             SupportedKinds = ResolveSupportedKinds(),
             Message = result.Message
         };
-    }
-
-    private static bool PayloadTargetMatches(OperationClass kind, string payload, string evidenceTargetId)
-    {
-        var target = kind switch
-        {
-            OperationClass.Deploy => DeployExecutionPayload.Parse(payload)?.TargetId,
-            OperationClass.AdminConfigChange => OpsActionRequest.Parse(payload).Target,
-            OperationClass.MetadataRelease => MetadataReleaseExecutionPayload.ParseAndValidate(payload).Payload?.TargetEnvironment,
-            _ => null,
-        };
-
-        return !string.IsNullOrWhiteSpace(target)
-            && string.Equals(target, evidenceTargetId, StringComparison.Ordinal);
-    }
-
-    private async Task EnsureEvidenceProposerCanBeRevalidatedAsync(
-        ClaimsPrincipal principal,
-        string actor,
-        CancellationToken cancellationToken)
-    {
-        if (OperationProposerApiKeyAuthority.IsSupportOrOAuthActor(actor)
-            && principal.Identity?.IsAuthenticated == true
-            && !OperationProposerApiKeyAuthority.IsApiKeyActor(actor))
-        {
-            return;
-        }
-
-        if (!OperationProposerApiKeyAuthority.TryGetKeyId(actor, out var apiKeyId))
-        {
-            throw new GeoprocessingValidationException(
-                "Evidence-bound proposals require a stored API-key proposer or an authenticated support/OAuth workload actor.");
-        }
-
-        var apiKeys = _services.GetService<IAdminApiKeyStore>();
-        var record = apiKeys is null ? null : await apiKeys.GetAsync(apiKeyId, cancellationToken).ConfigureAwait(false);
-        if (record is null || record.RevokedAt is not null)
-        {
-            throw new GeoprocessingValidationException(
-                "Evidence-bound proposals require a stored non-revoked API-key proposer that can be revalidated at approval time.");
-        }
     }
 
     private async Task<RollbackRevisionSelection> ResolveRollbackRevisionAsync(

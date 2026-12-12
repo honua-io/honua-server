@@ -13,7 +13,7 @@ aliases:
 sources:
   -
     id: "contract"
-    resource: "/studio/mcp-tools.md"
+    resource: "/adr/0081-supersede-studio-skills-primary-agent-sdk.md"
 workflow:
   profile: "honua.gis-workflow/v1"
   intent: "Retain an exact Map and resume it in a new session without overwriting unrelated changes."
@@ -59,11 +59,6 @@ workflow:
           - "Confirm unrelated saved history and publication state are preserved."
         nonReversible:
           - "Saving creates immutable history; undo does not erase that version or copies already read."
-      interfaces:
-        -
-          kind: "mcp"
-          operation: "honua_studio_save_version"
-          contract: "/studio/mcp-tools.md"
       verb: "save_version"
       inputs:
         -
@@ -97,15 +92,6 @@ workflow:
           - "Confirm the discarded draft is absent and the immutable version remains readable."
         nonReversible:
           - "Discarding a draft may not be recoverable except by reopening its retained base version."
-      interfaces:
-        -
-          kind: "mcp"
-          operation: "honua_studio_get_version"
-          contract: "/studio/mcp-tools.md"
-        -
-          kind: "mcp"
-          operation: "honua_studio_reopen_version"
-          contract: "/studio/mcp-tools.md"
       verb: "reopen_version"
       inputs:
         -
@@ -147,4 +133,4 @@ When simultaneous edits produce a generation conflict, compare the intended chan
 
 See the [workflow language contract](../../concepts/domain/workflow-language.md) for the meaning and limits of the structured fields. This guide describes an intended workflow; it does not certify a deployment or grant authority.
 
-The [source contract](../../studio/mcp-tools.md) defines the executable surface.
+See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current SDK Skills workflow.

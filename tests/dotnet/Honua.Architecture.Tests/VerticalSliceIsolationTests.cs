@@ -55,7 +55,6 @@ public sealed class VerticalSliceIsolationTests
         "SpatialAnalytics",
         "Spec",
         "Reporting",
-        "Studio",
         "Styling", // Relocated out of the Infrastructure grab-bag into its own top-level slice.
         "WorkflowPackages",
         "Operations", // Honua Operations Toolset slice: descriptor/executor split + policy-gated dispatcher over composable operations.
@@ -183,8 +182,6 @@ public sealed class VerticalSliceIsolationTests
             // Admin's transport-neutral folder mutation service, the same path the
             // direct HTTP routes use, instead of a loopback HTTP call.
             ["Operations"] = new[] { "Admin" },
-            // Studio composes the Console authoring surface.
-            ["Studio"] = new[] { "Console" },
             // Asset profiles validate their linked inspection and service forms against the published layer.
             ["Assets"] = new[] { "Forms" },
             // Tasks share the asset command envelope (receipts, actor, access) and pin published forms.

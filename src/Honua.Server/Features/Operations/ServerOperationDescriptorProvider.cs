@@ -30,7 +30,6 @@ internal sealed class ServerOperationDescriptorProvider : IOperationDescriptorPr
             StylePresetOperation.BuildDescriptor(),
             AgentToolCallOperation.BuildDescriptor(),
             .. AiAdmissionControlOperation.Actions.Keys.Select(AiAdmissionControlOperation.Descriptor),
-            .. StudioDraftOperations.BuildDescriptors(),
             .. WorkflowRollbackOperations.BuildDescriptors(),
             BuildAdminServerStatusDescriptor(),
             .. _legacyActuators.Select(actuator => BuildLegacyDescriptor(actuator.OperationClass)),

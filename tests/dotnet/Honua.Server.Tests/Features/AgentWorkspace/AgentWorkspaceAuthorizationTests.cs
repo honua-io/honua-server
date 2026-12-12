@@ -10,7 +10,6 @@ using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.AgentWorkspace;
-using Honua.Server.Features.Studio;
 using Honua.TestKit.Attributes;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -94,8 +93,7 @@ public sealed class AgentWorkspaceAuthorizationTests
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["Studio:EndUserAuthorization:Enabled"] = "true",
-                [StudioSessionEndpoints.EnvironmentIdKey] = "studio-env-test",
+                ["AgentWorkspace:EnvironmentId"] = "studio-env-test",
             })
             .Build();
         var store = new AgentWorkspaceIdentityStore(database: null);

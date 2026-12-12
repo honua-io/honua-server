@@ -7,7 +7,6 @@ using System.Security.Claims;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.MultiTenancy;
 using Honua.Core.Features.MultiTenancy.Abstractions;
-using Honua.Core.Features.Studio;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.RateLimiting;
@@ -82,15 +81,12 @@ public class TenantSchemaRoutingMiddlewareTests
         var configuration = new ConfigurationBuilder().Build();
         builder.Services.AddHonuaTenantContext(configuration, _ => { });
         builder.Services.AddHonuaTenantSchemaRouting(configuration);
-        builder.Services.AddStudioPackageLifecycle(configuration);
         await using var app = builder.Build();
         await app.StartAsync();
 
         var requestOptions = app.Services.GetRequiredService<IOptions<TenantContextOptions>>().Value;
-        var studioOptions = app.Services.GetRequiredService<IOptions<TenantIsolationOptions>>().Value;
         Assert.False(requestOptions.Enabled);
-        Assert.False(studioOptions.Enabled);
-        Assert.Equal(requestOptions.DefaultTenantId, studioOptions.DefaultTenantId);
+        Assert.Equal("public", requestOptions.DefaultTenantId);
     }
 
     [IntegrationTest]

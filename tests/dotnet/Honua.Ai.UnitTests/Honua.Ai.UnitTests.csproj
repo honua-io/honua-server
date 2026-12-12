@@ -23,7 +23,6 @@
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../Shared/ProtocolUnits/Ai/LocalMlDsaSigningKey.cs" Link="Shared/LocalMlDsaSigningKey.cs" />
     <ProjectReference Include="../../../src/Honua.Ai/Honua.Ai.csproj" />
     <ProjectReference Include="../../../src/Honua.Io/Honua.Io.csproj" />
     <ProjectReference Include="../Honua.TestKit.Abstractions/Honua.TestKit.Abstractions.csproj" />
@@ -32,7 +31,6 @@
     <Compile Include="../Honua.TestKit/Infrastructure/TestMetadataV2GraphProvider.cs" Link="Shared/TestMetadataV2GraphProvider.cs" />
     <Compile Include="../Shared/ProtocolUnits/Ai/McpTestFactory.cs" Link="Shared/McpTestFactory.cs" />
     <Compile Include="../Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs" Link="Shared/McpTelemetryCollectionDefinition.cs" />
-    <Compile Include="../Shared/ProtocolUnits/Ai/StudioAiProxyTestHttp.cs" Link="Shared/StudioAiProxyTestHttp.cs" />
     <Compile Include="../Shared/ProtocolUnits/Ai/McpTaxonomyAlignmentTests.Shared.cs" Link="Shared/McpTaxonomyAlignmentTests.Shared.cs" />
     <Compile Include="../Shared/ProtocolUnits/Ai/McpToolRoster.cs" Link="Shared/McpToolRoster.cs" />
     <Compile Include="../Shared/ProtocolUnits/Ai/McpSessionSharedStoreTests.Shared.cs" Link="Shared/McpSessionSharedStoreTests.Shared.cs" />
@@ -40,7 +38,6 @@
     <Content Include="../Honua.Ai.Tests/ConformanceSchemas/**/*.yaml" Link="ConformanceSchemas/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../Honua.Server.Tests/Features/NlQuery/NlQueryTestResources.cs" Link="Shared/NlQueryTestResources.cs" />
     <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="Source\Studio\Fixtures\*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Shared/ProtocolUnits/Ai/SpecGroundingTestSupport.cs" Link="Shared/SpecGroundingTestSupport.cs" />

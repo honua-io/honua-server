@@ -535,12 +535,6 @@ assert_exact_shards \
 # Honua.Server.Tests classes: assert the NEW child is selected (the broad
 # Features/ path prefixes legitimately add the catch-all shards as well).
 assert_descriptor \
-  "headroom-split-studio-packaging" \
-  "tests/dotnet/Honua.Server.Tests/Features/Studio/StudioPackageEndpointsTests.cs" \
-  "targeted" \
-  "false" \
-  "Server Features Studio Packaging"
-assert_descriptor \
   "headroom-split-identity" \
   "tests/dotnet/Honua.Server.Tests/Features/Identity/ScimProvisioningEndpointsTests.cs" \
   "targeted" \
@@ -558,12 +552,6 @@ assert_descriptor \
   "targeted" \
   "false" \
   "Elevation and Terrain Analysis"
-assert_descriptor \
-  "headroom-split-studio-ai" \
-  "tests/dotnet/Honua.Server.Tests/Features/StudioAi/StudioAiProxyEndpointsTests.cs" \
-  "targeted" \
-  "false" \
-  "Server Features Studio AI"
 assert_descriptor \
   "headroom-split-packages-temporal" \
   "tests/dotnet/Honua.Server.Tests/Features/Forms/FormPackageEndpointsTests.cs" \
@@ -1158,11 +1146,11 @@ assert_descriptor \
 assert_exact_shards \
   "streaming-source-exact-owners" \
   "src/Honua.Server/Features/Streaming/FeatureStreamEndpoints.cs" \
-  '["Server Features Data Enrichment and Capabilities","Server Features Miscellaneous","Server Features Sharing","Server Features Sharing OAuth and Portal","Server Features Streaming Endpoints","Server Features Streaming Transports","Server Features Streaming Snapshot and Conformance","Server Features Capabilities","Server Features Studio AI"]'
+  '["Server Features Data Enrichment and Capabilities","Server Features Miscellaneous","Server Features Sharing","Server Features Sharing OAuth and Portal","Server Features Streaming Endpoints","Server Features Streaming Transports","Server Features Streaming Snapshot and Conformance","Server Features Capabilities"]'
 assert_exact_shards \
   "streaming-test-exact-owners" \
   "tests/dotnet/Honua.Server.Tests/Features/Streaming/FeatureStreamSnapshotEndpointsTests.cs" \
-  '["Server Features Miscellaneous","Server Features Spec Printing and Static Maps","Server Features Streaming Endpoints","Server Features Streaming Transports","Server Features Streaming Snapshot and Conformance","Server Features Studio AI"]'
+  '["Server Features Miscellaneous","Server Features Spec Printing and Static Maps","Server Features Streaming Endpoints","Server Features Streaming Transports","Server Features Streaming Snapshot and Conformance"]'
 for child in "Server Features Streaming Transports" "Server Features Streaming Endpoints"; do
   assert_descriptor "streaming-endpoint-test-${child}" \
     "tests/dotnet/Honua.Server.Tests/Features/Streaming/FeatureStreamEndpointsTests.cs" \
@@ -1196,22 +1184,6 @@ assert_excludes_shard \
   "collaboration-source-excludes-analytics-child" \
   "src/Honua.Server/Features/Collaboration/FeatureLocks/FeatureLockServices.cs" \
   "Server Features Analytics Studio Export and Reporting"
-assert_descriptor \
-  "studio-source-retains-owner" \
-  "src/Honua.Server/Features/Studio/StudioPackageEndpoints.cs" \
-  "targeted" \
-  "false" \
-  "Server Features Analytics Studio Export and Reporting"
-# MCP Studio production changes must also run the dashboard integration proof
-# compiled into Honua.Server.Tests, alongside the existing AI shard owners.
-assert_exact_shards \
-  "mcp-studio-source-includes-server-dashboard-proof" \
-  "src/Honua.Ai/Features/Protocols/Mcp/Mcp/Studio/StudioCompositionTools.cs" \
-  '["Protocol and Host Components","Provider and AI Units","MCP Authentication and Governance","MCP Endpoints","MCP and Sessions","Operator Eval Harness","Server Features Analytics Studio Export and Reporting","Server Features Studio Packaging"]'
-assert_excludes_shard \
-  "studio-source-excludes-collaboration-child" \
-  "src/Honua.Server/Features/Studio/StudioPackageEndpoints.cs" \
-  "Server Features Collaboration Mobile and Identity"
 assert_descriptor \
   "reporting-source-retains-owner" \
   "src/Honua.Server/Features/Reporting/AnalysisReportEndpoints.cs" \
@@ -1849,10 +1821,6 @@ run_fixture scripts/ci/check-server-test-shard-coverage.py "${PYTHON_BIN}" scrip
   `# every capacity split, so a later filter edit cannot quietly move a heavy` \
   `# class back onto the shard the split took it off (or orphan it entirely).` \
   --assert-owner \
-    "Honua.Server.Tests.Features.Studio.StudioPackageEndpointsTests" \
-    "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
-    "Server Features Studio Packaging 1" \
-  --assert-owner \
     "Honua.Server.Tests.Features.SpatialAnalytics.SpatialAnalyticsRestTests" \
     "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
     "Server Features Analytics Studio Export and Reporting 1" \
@@ -1908,10 +1876,6 @@ run_fixture scripts/ci/check-server-test-shard-coverage.py "${PYTHON_BIN}" scrip
     "Honua.Server.Tests.Features.Protocols.Cog.CogEndpointTests" \
     "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
     "Raster Serving Scene Geometry and Terrain 2" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAi.StudioAiProxyEndpointsTests" \
-    "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
-    "Server Features Studio AI" \
   --assert-owner \
     "Honua.Server.Tests.Features.Streaming.FeatureStreamAdmissionTests" \
     "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
@@ -2024,14 +1988,6 @@ run_fixture scripts/ci/check-server-test-shard-coverage.py "${PYTHON_BIN}" scrip
     "Honua.Server.Tests.Features.Admin.AgenticOpsLoopDeadLetterE2eTests" \
     "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
     "Server Features Admin Integrations and Automation 2" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.Studio.StudioBridgedFamilyEndpointsTests" \
-    "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
-    "Server Features Studio Packaging 2" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.Protocols.Mcp.StudioDashboardMcpIntegrationTests" \
-    "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj" \
-    "Server Features Studio Packaging 2" \
   `# Synthetic probe, not a real class (#2709): proves an unknown future` \
   `# Features.Protocols.* namespace still falls through to the Server Features` \
   `# Misc catch-all. --assert-route skips the class-exists check that` \
@@ -2059,38 +2015,6 @@ run_fixture scripts/ci/check-server-test-shard-coverage.py "${PYTHON_BIN}" scrip
   `# assertion for that class is dropped rather than repointed.` \
   --assert-owner \
     "Honua.Server.Tests.Features.Infrastructure.Rendering.RasterRenderingUnavailableExceptionTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.AnthropicStudioAiProxyAdapterTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.BedrockStudioAiProxyAdapterTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.OpenAiCompatibleStudioAiProxyAdapterTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.StudioAiChatRequestMapperTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.StudioAiProxyConfigurationTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.StudioAiProxyJsonContextReflectionSafetyTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.StudioAiProxyLatencyTests" \
-    "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
-    "Provider and AI Units" \
-  --assert-owner \
-    "Honua.Server.Tests.Features.StudioAiProxy.StudioAiProxyServiceTests" \
     "tests/dotnet/Honua.Ai.UnitTests/Honua.Ai.UnitTests.csproj" \
     "Provider and AI Units" \
   `# Edit-owner coverage belongs to the GeoServices assembly, not Server.Tests.` \

@@ -126,7 +126,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
-        var hasHumanSession = StudioAiInteractivePrincipal.HasVerifiedHumanSessionEvidence(
+        var hasHumanSession = InteractiveSessionPrincipal.HasVerifiedHumanSessionEvidence(
             identity,
             _oidcOptions.ClaimsMapping.UserIdClaimType);
 

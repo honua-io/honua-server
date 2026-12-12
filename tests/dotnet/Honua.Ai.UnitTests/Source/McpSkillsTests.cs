@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 public sealed partial class McpSkillsTests
 {
     private static readonly string?[] DeploymentNeutralSkills =
-        ["honua-exports", "honua-services", "honua-studio-maps", "honua-wildfire-burn-impact"];
+        ["honua-exports", "honua-services", "honua-wildfire-burn-impact"];
 
     private static readonly string[] ComposeOnlyMarkers = ["docker compose", "quickstart.py", "18082", ".env", "AGENTS.md"];
 

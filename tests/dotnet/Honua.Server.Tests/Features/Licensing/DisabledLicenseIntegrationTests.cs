@@ -51,20 +51,7 @@ public sealed class DisabledLicenseIntegrationTests
             service is FileBackedLicenseService);
         Assert.False(fixture.Services.GetRequiredService<ILicenseOperationPolicy>().IsBlocked);
 
-        // The composed ladder keeps Studio draft composition direct in Disabled mode,
-        // while publication, rollback and agent proposals keep their approval step.
         var ladder = fixture.Services.GetRequiredService<IGuardrailLadder>();
-        Assert.Equal(GuardrailTier.DirectExecute, ladder.Resolve(OperationClass.StudioDraftMutation).Tier);
-        foreach (var action in new[]
-                 {
-                     BuiltInGuardrailActions.StudioPublicationProposal,
-                     BuiltInGuardrailActions.StudioPublicationRequest,
-                     BuiltInGuardrailActions.StudioRollback,
-                 })
-        {
-            Assert.Equal(GuardrailTier.RequiresApproval, ladder.Resolve(OperationClass.StudioDraftMutation, action).Tier);
-        }
-
         Assert.Equal(GuardrailTier.RequiresApproval, ladder.Resolve(OperationClass.Deploy).Tier);
         using var client = fixture.CreateClient();
         client.DefaultRequestHeaders.Add("X-API-Key", AdminPassword);

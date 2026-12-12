@@ -3,7 +3,6 @@
 
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Ai.Protocols.Mcp;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.WorkflowPackages;
@@ -68,22 +67,6 @@ public sealed class OperationSchemaNullabilityTests
 
         plain.Should().NotContainEquivalentOf("allowsNull");
         nullable.Should().ContainEquivalentOf("\"allowsNull\":true");
-    }
-
-    [UnitTheory]
-    [InlineData("null", """["string","null"]""", true)]
-    [InlineData("\"folder\"", """["string","null"]""", true)]
-    [InlineData("5", """["string","null"]""", false)]
-    [InlineData("null", "\"string\"", false)]
-    [InlineData("\"folder\"", "\"string\"", true)]
-    [InlineData("null", "\"null\"", true)]
-    public void MatchesDeclaredType_AcceptsSingleTypesAndUnions(string value, string declared, bool expected)
-    {
-        using var valueDocument = JsonDocument.Parse(value);
-        using var declaredDocument = JsonDocument.Parse(declared);
-
-        ProposalEvidenceVerifier.MatchesDeclaredType(valueDocument.RootElement, declaredDocument.RootElement)
-            .Should().Be(expected);
     }
 
     private static WorkflowSchemaDefinition Convert(string converter, JsonElement root, JsonElement schema) => converter switch

@@ -16,7 +16,6 @@ using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Reporting.Abstractions;
-using Honua.Core.Features.Studio.Drafts;
 using Honua.Core.Features.WorkflowPackages.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Services;
@@ -42,29 +41,17 @@ public sealed partial class McpTaxonomyAlignmentTests
         gpuPacksOptions.CurrentValue.Returns(new GpuPacksOptions());
         var httpClientFactory = Substitute.For<IHttpClientFactory>();
         var groundingService = Substitute.For<IGroundingService>();
-        var reviewService = Substitute.For<Honua.Core.Features.PackageReview.Abstractions.IPackageReviewService>();
         return
         [
             new ValidatePlanTool(jobService, NullLogger<ValidatePlanTool>.Instance),
             new DryRunPlanTool(jobService, NullLogger<DryRunPlanTool>.Instance),
-            new ValidatePackageTool(reviewService, jobService, NullLogger<ValidatePackageTool>.Instance),
-            new PreviewPackageTool(reviewService, jobService, NullLogger<PreviewPackageTool>.Instance),
             new ExecutePlanTool(jobService, NullLogger<ExecutePlanTool>.Instance),
             new StartProcessTool(jobService, processCatalog, NullLogger<StartProcessTool>.Instance),
             new SearchStacCatalogTool(jobService, gpuPacksOptions, httpClientFactory, NullLogger<SearchStacCatalogTool>.Instance),
             new CancelJobTool(jobService, NullLogger<CancelJobTool>.Instance),
             new PublishServiceTool(NullLogger<PublishServiceTool>.Instance),
+            new PublishMapTool(NullLogger<PublishMapTool>.Instance),
             new PublishResultTool(jobService, NullLogger<PublishResultTool>.Instance),
-            new CreateMapTool(
-                jobService,
-                new MapDraftFactory(new GuidDraftIdentifierGenerator(), TimeProvider.System),
-                new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System),
-                NullLogger<CreateMapTool>.Instance),
-            new CreateAppTool(
-                jobService,
-                new AppDraftFactory(new GuidDraftIdentifierGenerator(), TimeProvider.System),
-                new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System),
-                NullLogger<CreateAppTool>.Instance),
             new PlanAnalysisTool(
                 Substitute.For<Honua.Ai.AiBuilder.Planning.IPlanAnalysisService>(),
                 jobService,
@@ -89,7 +76,7 @@ public sealed partial class McpTaxonomyAlignmentTests
             new ProposeDeployOperationTool(NullLogger<ProposeDeployOperationTool>.Instance),
             new ProposeMetadataReleaseTool(NullLogger<ProposeMetadataReleaseTool>.Instance),
             new ProposePlatformReleaseConvergenceTool(NullLogger<ProposePlatformReleaseConvergenceTool>.Instance),
-            ..McpToolRoster.MapDiscoveryAndStudio(jobService),
+            ..McpToolRoster.MapDiscovery(jobService),
         ];
     }
 

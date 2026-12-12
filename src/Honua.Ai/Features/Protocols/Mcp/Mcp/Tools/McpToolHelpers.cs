@@ -390,6 +390,7 @@ internal static partial class McpToolHelpers
         GeoprocessingIdempotencyConflictException => "Conflict",
         _ when jsonRpcError.Data?.Code == McpErrorMapper.Codes.NotFound => "UnknownDataset",
         _ when jsonRpcError.Data?.Code == McpErrorMapper.Codes.InvalidArgument => "ValidationFailed",
+        _ when jsonRpcError.Data?.Code == McpErrorMapper.Codes.FailedPrecondition => "PreconditionFailed",
         _ => "ExecutionFailed"
     };
 

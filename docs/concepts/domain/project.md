@@ -6,7 +6,7 @@ tags: [gis, domain-language]
 aliases: ["project","workspace","analysis project"]
 sources:
   - id: contract
-    resource: "/studio/mcp-tools.md"
+    resource: "/adr/0081-supersede-studio-skills-primary-agent-sdk.md"
 relations:
   - predicate: relates_to
     target: "/concepts/domain/content-version.md"
@@ -25,4 +25,4 @@ People use “project” for a collection of related datasets, maps, analyses, a
 
 For “reopen my project,” resolve the named saved item and version, intended Environment, and required data references. Ask for clarification when multiple readable items match. Preserve the concrete identifiers in the handoff for [save and resume](../../guides/workflows/save-resume-map.md); do not invent a project identifier or use a Folder name as a saved Map or App identity.
 
-[^contract]: [Source contract](../../studio/mcp-tools.md).
+[^contract]: [Source contract](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).

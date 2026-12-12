@@ -26,4 +26,3 @@ The facts above come from the server's capability registry and capability matrix
 ## Documented in
 
 - [What an agent can do in each edition](../../guides/connect/agent-capabilities-and-editions.md)
-- [Bring your own model](../../studio/byom.md)

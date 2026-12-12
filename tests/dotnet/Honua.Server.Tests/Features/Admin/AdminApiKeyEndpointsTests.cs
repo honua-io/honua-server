@@ -385,7 +385,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/api-keys")]
-    [Endpoint("GET /api/v1/studio/content-items")]
+    [Endpoint("GET /api/v1/console/session")]
     public async Task ApprovedOperationKey_AllowsExactOperation_ButRoleOnlySurfaceRefusesIt()
     {
         var store = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
@@ -398,7 +398,7 @@ public sealed class AdminApiKeyEndpointsTests(AdminApiKeyEndpointsTests.ApiKeyHo
         using var operationClient = CreateApiKeyClient(issued.Key);
 
         var exactOperation = await operationClient.GetAsync("/api/v1/admin/api-keys");
-        var unrelatedRoleOnlySurface = await operationClient.GetAsync("/api/v1/studio/content-items");
+        var unrelatedRoleOnlySurface = await operationClient.GetAsync("/api/v1/console/session");
 
         Assert.Equal(HttpStatusCode.OK, exactOperation.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, unrelatedRoleOnlySurface.StatusCode);

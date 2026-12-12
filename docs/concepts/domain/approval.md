@@ -20,7 +20,7 @@ relations:
 A proposal records a requested change. Approval is a separate authorized decision under the deployment's policy; a model's confidence, user-facing confirmation sentence, or successful submission is not that decision.
 
 Routine Studio composition does not acquire an approval step merely because an
-agent performs it. Check the [composition policy](../../studio/mcp-tools.md#composition-policy)
+agent performs it. Check [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 for current deployment limitations.
 
 Honua MCP control-plane proposal tools do not approve their own proposals. Studio publication binds an exact saved version and hash. Its MCP tool returns a

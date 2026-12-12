@@ -672,7 +672,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
     }
 
     [IntegrationTest]
-    [Endpoint("GET /api/v1/studio/package-families")]
+    [Endpoint("GET /api/v1/console/session")]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
     public async Task ReplayProtectionEnabled_BearerReusedOnHttpApi_IsAdmittedWithinLifetimeAndReplaysAcrossSurfaces()
@@ -729,7 +729,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
 
     internal static HttpRequestMessage BuildPackageFamiliesRequest(string bearer)
     {
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/studio/package-families");
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/console/session");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         return request;
     }

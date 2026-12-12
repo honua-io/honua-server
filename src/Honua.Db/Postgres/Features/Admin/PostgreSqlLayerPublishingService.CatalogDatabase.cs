@@ -132,7 +132,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         NpgsqlConnection source, Guid? connectionId, CancellationToken cancellationToken)
     {
         if (_managedConnectionProvider is null || _serverFeatureTable is null ||
-            await _serverFeatureTable.FindOnAsync(source, cancellationToken).ConfigureAwait(false) is not null)
+            await _serverFeatureTable.IsServerDatabaseAsync(source, cancellationToken).ConfigureAwait(false))
         {
             return null;
         }

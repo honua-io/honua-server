@@ -197,49 +197,6 @@ public sealed class EncryptionPostureProviderTests
 
     [Trait("Tier", "Fast")]
     [Fact]
-    public void GetPosture_WhenStudioAiTranscriptSigningConfigured_IncludesTranscriptSurface()
-    {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["StudioAiProxy:Enabled"] = "true",
-                ["StudioAiProxy:TranscriptSigning:KeyId"] = "transcript-key-1",
-                ["StudioAiProxy:TranscriptSigning:KeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
-            })
-            .Build();
-        var provider = CreateProvider(configuration: configuration);
-
-        var posture = provider.GetPosture();
-        posture.PostQuantum!.SigningSurfaces.Should().Contain(new[] { "licensing", "studio-ai-transcripts" });
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
-    public void IsStudioAiTranscriptSigningConfigured_RejectsDisabledOrAliasArn()
-    {
-        var aliasConfig = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["StudioAiProxy:Enabled"] = "true",
-                ["StudioAiProxy:TranscriptSigning:KeyId"] = "transcript-key-1",
-                ["StudioAiProxy:TranscriptSigning:KeyArn"] = "arn:aws:kms:us-east-1:123456789012:alias/transcript",
-            })
-            .Build();
-        InMemoryEncryptionPostureProvider.IsStudioAiTranscriptSigningConfigured(aliasConfig).Should().BeFalse();
-
-        var disabledConfig = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["StudioAiProxy:Enabled"] = "false",
-                ["StudioAiProxy:TranscriptSigning:KeyId"] = "transcript-key-1",
-                ["StudioAiProxy:TranscriptSigning:KeyArn"] = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab",
-            })
-            .Build();
-        InMemoryEncryptionPostureProvider.IsStudioAiTranscriptSigningConfigured(disabledConfig).Should().BeFalse();
-    }
-
-    [Trait("Tier", "Fast")]
-    [Fact]
     public void BuildPostQuantumPosture_ReflectsAttestationAndRuntimeCapabilities()
     {
         var attested = InMemoryEncryptionPostureProvider.BuildPostQuantumPosture(
