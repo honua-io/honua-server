@@ -9,7 +9,7 @@ using Honua.Core.Features.Admin.Abstractions;
 using Honua.Core.Features.Admin.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Db.Postgres.Features.Admin;
-using Honua.Server.Features.Admin;
+using Honua.Server.Features.Admin.Models;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,8 +22,16 @@ public sealed partial class LayerPublishingIntegrationTests
 {
     [IntegrationTest]
     [Operation(Operations.Create)]
+    [Operation(Operations.Query)]
+    [Operation(Operations.Update)]
+    [Operation(Operations.Delete)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    public async Task PublishLayer_ReadOnlyLogin_NamesTheMissingRightsAndCreatesNothing()
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/extents/refresh")]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers/{storageLayerId}/features/refresh")]
+    [Endpoint("PUT /api/v1/admin/connections/{id}/layers/{storageLayerId}/enabled")]
+    [Endpoint("DELETE /api/v1/admin/connections/{id}/layers/{storageLayerId}")]
+    [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
+    public async Task SourceLayerLifecycle_ReadOnlyLogin_KeepsTheCatalogInTheMetadataDatabase()
     {
         var database = await CreateConnectionDatabaseAsync();
         var role = $"reader_{Guid.NewGuid():N}";
@@ -32,23 +40,18 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             var ownerConnectionString = BuildConnectionString(database);
             await CreatePostGisTableAsync(ownerConnectionString, _tableName);
-            await ExecuteAsync(ownerConnectionString, $"""
-                CREATE ROLE {role} LOGIN PASSWORD 'reader-secret';
-                GRANT USAGE ON SCHEMA public TO {role};
-                GRANT SELECT ON public.{_tableName} TO {role};
-                """);
-            var readOnly = new NpgsqlConnectionStringBuilder(ownerConnectionString)
-            {
-                Username = role,
-                Password = "reader-secret"
-            }.ConnectionString;
+            var readOnly = await CreateReadOnlyLoginAsync(ownerConnectionString, database, role);
+            var customerBefore = await DescribeCustomerDatabaseAsync(ownerConnectionString);
             readOnlyConnectionId = await CreateTransientSecureConnectionAsync(readOnly, $"reader-{Guid.NewGuid():N}");
 
-            var refused = await PostPublishLayerAsync(
-                SourceRequest(new SourceShape(_tableName) { PrimaryKey = "id" }), readOnlyConnectionId);
+            var layer = await PublishLayerAsync(
+                SourceRequest(new SourceShape(_tableName) { PrimaryKey = "id" }), readOnlyConnectionId.ToString());
+            (await CountMetadataCatalogRowsAsync(layer.StorageLayerId, readOnlyConnectionId)).Should().Be(1);
+            await AssertCollectionItemCountAsync(layer.StorageLayerId, 1);
+            await RefreshToggleAndDeleteAsync(readOnlyConnectionId, layer.StorageLayerId);
 
-            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refused.Payload);
-            refused.Payload.Should().Contain(LayerCatalogMigrationFailure.ReadOnlyLoginMessage);
+            (await CountMetadataCatalogRowsAsync(layer.StorageLayerId, readOnlyConnectionId)).Should().Be(0);
+            (await DescribeCustomerDatabaseAsync(ownerConnectionString)).Should().Be(customerBefore);
             (await ScalarAsync(ownerConnectionString, "SELECT to_regnamespace('honua') IS NULL")).Should().Be(true);
         }
         finally
@@ -62,6 +65,111 @@ public sealed partial class LayerPublishingIntegrationTests
             await ExecuteAsync(BuildAdminConnectionString(), $"DROP ROLE IF EXISTS {role};");
         }
     }
+
+    [IntegrationTest]
+    [Operation(Operations.Create)]
+    [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
+    public async Task PublishOneGeometryTypeOfMixedTable_InAnotherDatabase_IsRefusedWithoutCreatingAView()
+    {
+        var database = await CreateConnectionDatabaseAsync();
+        var connectionId = Guid.Empty;
+        try
+        {
+            var connectionString = BuildConnectionString(database);
+            await ExecuteAsync(connectionString, $"""
+                CREATE EXTENSION IF NOT EXISTS postgis;
+                CREATE TABLE public.{_tableName} (id integer PRIMARY KEY, name text, geom geometry(Geometry, 4326));
+                INSERT INTO public.{_tableName} VALUES
+                    (1, 'point', ST_SetSRID(ST_Point(1, 1), 4326)),
+                    (2, 'line', ST_SetSRID(ST_MakeLine(ST_Point(0, 0), ST_Point(1, 1)), 4326));
+                """);
+            var customerBefore = await DescribeCustomerDatabaseAsync(connectionString);
+            connectionId = await CreateTransientSecureConnectionAsync(connectionString, $"mixed-{Guid.NewGuid():N}");
+
+            var refused = await PostPublishLayerAsync(
+                SourceRequest(new SourceShape(_tableName) { PrimaryKey = "id", GeometryType = "Point" }), connectionId);
+
+            refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, refused.Payload);
+            refused.Payload.Should().Contain("mixes geometry types");
+            (await DescribeCustomerDatabaseAsync(connectionString)).Should().Be(customerBefore);
+        }
+        finally
+        {
+            if (connectionId != Guid.Empty)
+            {
+                await DeleteSecureConnectionAsync(connectionId);
+            }
+
+            await DropConnectionDatabaseAsync(database);
+        }
+    }
+
+    private async Task<string> CreateReadOnlyLoginAsync(string ownerConnectionString, string database, string role)
+    {
+        await ExecuteAsync(ownerConnectionString, $"""
+            CREATE ROLE {role} LOGIN PASSWORD 'reader-secret';
+            REVOKE TEMPORARY ON DATABASE {database} FROM PUBLIC;
+            REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+            GRANT USAGE ON SCHEMA public TO {role};
+            GRANT SELECT ON public.{_tableName} TO {role};
+            ALTER ROLE {role} SET default_transaction_read_only = on;
+            """);
+        return new NpgsqlConnectionStringBuilder(ownerConnectionString) { Username = role, Password = "reader-secret" }
+            .ConnectionString;
+    }
+
+    private async Task RefreshToggleAndDeleteAsync(Guid connectionId, int layerId)
+    {
+        var layersRoute = $"/api/v1/admin/connections/{connectionId}/layers";
+        await AssertSucceedsAsync(_client.PostAsync($"{layersRoute}/extents/refresh?serviceName={_serviceName}", null));
+        await AssertSucceedsAsync(_client.PostAsync($"{layersRoute}/{layerId}/features/refresh", null));
+        foreach (var enabled in new[] { false, true })
+        {
+            using var change = JsonContent.Create(new LayerEnabledRequest { Enabled = enabled }, options: _jsonOptions);
+            await AssertSucceedsAsync(_client.PutAsync($"{layersRoute}/{layerId}/enabled?serviceName={_serviceName}", change));
+        }
+
+        await AssertSucceedsAsync(_client.DeleteAsync($"{layersRoute}/{layerId}"));
+        await AssertSucceedsAsync(_client.DeleteAsync($"/api/v1/admin/connections/{connectionId}/services/{_serviceName}"));
+    }
+
+    private static async Task AssertSucceedsAsync(Task<HttpResponseMessage> request)
+    {
+        using var response = await request;
+        response.IsSuccessStatusCode.Should().BeTrue(await response.Content.ReadAsStringAsync());
+    }
+
+    private async Task AssertCollectionItemCountAsync(int layerId, int expected)
+    {
+        using var response = await _client.GetAsync($"/ogc/features/collections/{layerId}/items?f=json&limit=10");
+        var payload = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, payload);
+        using var document = JsonDocument.Parse(payload);
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(expected, payload);
+    }
+
+    private async Task<long> CountMetadataCatalogRowsAsync(int layerId, Guid connectionId)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT count(*) FROM honua.layers
+            WHERE layer_id = @layerId AND source_connection_id = @connectionId;
+            """;
+        command.Parameters.AddWithValue("layerId", layerId);
+        command.Parameters.AddWithValue("connectionId", connectionId);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    // Every relation the database holds outside the system catalogs, with the source table's rows.
+    private async Task<string> DescribeCustomerDatabaseAsync(string ownerConnectionString)
+        => (string)(await ScalarAsync(ownerConnectionString, $"""
+            SELECT string_agg(n.nspname || '.' || c.relname || ':' || c.relkind::text, ',' ORDER BY n.nspname, c.relname)
+                || '|' || (SELECT string_agg(t::text, ',' ORDER BY t.id) FROM public.{_tableName} AS t)
+            FROM pg_class AS c
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+            """))!;
 
     [IntegrationTest]
     [Operation(Operations.Query)]
@@ -175,8 +283,9 @@ public sealed partial class LayerPublishingIntegrationTests
         }
     }
 
-    private static TablePublishValidationRequest ValidationOf(string table) => new()
+    private TablePublishValidationRequest ValidationOf(string table) => new()
     {
+        ConnectionId = _connectionId,
         Schema = "public",
         Table = table,
         LayerName = table,

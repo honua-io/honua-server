@@ -335,7 +335,7 @@ internal sealed partial class FeatureServerQueryHandler(
             FeatureServerLog.QueryFailed(_logger, serviceId, layerId, ex.Message, ex);
             HonuaTelemetry.RecordException(featureActivity, ex);
 
-            return (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter));
+            return (null, CreateInvalidParameterResult(context, ex));
         }
         catch (InvalidOperationException ex)
         {
@@ -348,7 +348,7 @@ internal sealed partial class FeatureServerQueryHandler(
             }
 
             return IsClientSafeInvalidOperation(ex)
-                ? (null, StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter))
+                ? (null, CreateInvalidParameterResult(context, ex))
                 : (null, StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed"));
         }
         catch (NotSupportedException ex)
@@ -1307,7 +1307,7 @@ internal sealed partial class FeatureServerQueryHandler(
 
             if (IsClientSafeInvalidOperation(ex))
             {
-                return StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
+                return CreateInvalidParameterResult(context, ex);
             }
 
             return StandardErrorHelpers.CreateInternalServerError(context, "Query execution failed");
@@ -3426,6 +3426,11 @@ internal sealed partial class FeatureServerQueryHandler(
 
         return false;
     }
+
+    private static IResult CreateInvalidParameterResult(HttpContext context, Exception exception)
+        => GeoServicesParameterErrors.NamesInvalidParameterValue(exception)
+            ? StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter, [exception.Message])
+            : StandardErrorHelpers.CreateBadRequest(context, ErrorMessages.Validation.InvalidParameter);
 
     private static bool IsClientSafeInvalidOperation(InvalidOperationException exception)
     {

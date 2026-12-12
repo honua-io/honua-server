@@ -196,6 +196,48 @@ public sealed class StacPagingRegressionTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [InlineData("/stac?f=bogus")]
+    [InlineData("/stac/collections?f=bogus")]
+    [InlineData("/stac/collections/0?f=bogus")]
+    [InlineData("/stac/collections/0/items?f=bogus")]
+    [InlineData("/stac/search?f=bogus")]
+    [Endpoint("GET /stac")]
+    [Endpoint("GET /stac/collections")]
+    [Endpoint("GET /stac/collections/{collectionId}")]
+    [Endpoint("GET /stac/collections/{collectionId}/items")]
+    [Endpoint("GET /stac/search")]
+    [Operation(Operations.StacCatalog)]
+    [Operation(Operations.StacSearch)]
+    public async Task UnknownFormat_ReturnsProblemBodyNamingTheFormat(string path)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(content);
+        problem.RootElement.GetProperty("detail").GetString().Should().Be(
+            "Unsupported format 'bogus'. Supported formats: json, geojson.");
+        RequestedLimits().Should().BeEmpty("an unsupported format must not read any collection");
+    }
+
+    [IntegrationTheory]
+    [InlineData("/stac/search?f=json")]
+    [InlineData("/stac/search?f=geojson")]
+    [InlineData("/stac/search?f=application/geo%2Bjson")]
+    [InlineData("/stac/collections?f=application/json")]
+    [Endpoint("GET /stac/search")]
+    [Endpoint("GET /stac/collections")]
+    [Operation(Operations.StacCatalog)]
+    [Operation(Operations.StacSearch)]
+    public async Task JsonFormat_IsServed(string path)
+    {
+        var response = await _fixture.Client.GetAsync(path);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+    }
+
+    [IntegrationTheory]
     [InlineData("get-offset")]
     [InlineData("get-next")]
     [InlineData("post")]
