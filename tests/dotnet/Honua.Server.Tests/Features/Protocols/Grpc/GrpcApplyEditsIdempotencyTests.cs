@@ -46,6 +46,7 @@ namespace Honua.Server.Tests.Features.Protocols.Grpc;
 public sealed class GrpcApplyEditsIdempotencyTests
 {
     private const string ClientKey = "client-retry-key";
+    private static readonly string StoredFingerprint = GrpcApplyEditsReceipts.Fingerprint(AddRequest());
 
     [UnitTest]
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
@@ -59,6 +60,32 @@ public sealed class GrpcApplyEditsIdempotencyTests
 
         harness.WriteCount.Should().Be(1);
         retry.AddResults[0].ObjectId.Should().Be(first.AddResults[0].ObjectId);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task ApplyEdits_SameKeyWithDifferentEdits_IsRefusedWithoutWriting()
+    {
+        var harness = new ServiceHarness(new GrpcApplyEditsReceipts());
+        var user = Subject("editor", issuer: "https://issuer-a.example");
+        await harness.Service.ApplyEdits(AddRequest(name: "a"), harness.Context(user, tenantId: "tenant-a"));
+
+        var reused = async () => await harness.Service.ApplyEdits(
+            AddRequest(name: "b"), harness.Context(user, tenantId: "tenant-a"));
+
+        var refusal = (await reused.Should().ThrowAsync<RpcException>()).Which;
+        refusal.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        refusal.Status.Detail.Should().Be("This idempotency key belongs to a different edit request.");
+        harness.WriteCount.Should().Be(1, "a reused key must not replay the first result for different edits");
+    }
+
+    [UnitTest]
+    public void Fingerprint_IgnoresTheKeyButNotTheEdits()
+    {
+        GrpcApplyEditsReceipts.Fingerprint(AddRequest(key: "one"))
+            .Should().Be(GrpcApplyEditsReceipts.Fingerprint(AddRequest(key: "two")));
+        GrpcApplyEditsReceipts.Fingerprint(AddRequest(name: "a"))
+            .Should().NotBe(GrpcApplyEditsReceipts.Fingerprint(AddRequest(name: "b")));
     }
 
     [UnitTest]
@@ -218,7 +245,7 @@ public sealed class GrpcApplyEditsIdempotencyTests
         second.IsCompleted.Should().BeFalse("a second caller on the same scope waits for the first");
         store.GateCount.Should().Be(1);
 
-        first.Complete(Response(objectId: 7));
+        first.Complete(Response(objectId: 7), StoredFingerprint);
         first.Dispose();
         using (var replay = await second.WaitAsync(TimeSpan.FromSeconds(10)))
         {
@@ -234,7 +261,7 @@ public sealed class GrpcApplyEditsIdempotencyTests
         using var store = new GrpcApplyEditsReceipts();
         using (var first = await store.EnterAsync("empty", CancellationToken.None))
         {
-            first.Complete(new Proto.ApplyEditsResponse());
+            first.Complete(new Proto.ApplyEditsResponse(), StoredFingerprint);
         }
         using var replay = await store.EnterAsync("empty", CancellationToken.None);
         replay.Response.Should().NotBeNull();
@@ -253,7 +280,7 @@ public sealed class GrpcApplyEditsIdempotencyTests
         for (var i = 0; i < 200; i++)
         {
             using var entry = await store.EnterAsync($"scope-{i}", CancellationToken.None);
-            entry.Complete(Response(objectId: i));
+            entry.Complete(Response(objectId: i), StoredFingerprint);
         }
 
         store.LocalResponseCount.Should().BeLessThanOrEqualTo((int)(budgetBytes / 256));
@@ -270,7 +297,7 @@ public sealed class GrpcApplyEditsIdempotencyTests
 
         using (var entry = await store.EnterAsync("expiring", CancellationToken.None))
         {
-            entry.Complete(Response(objectId: 1));
+            entry.Complete(Response(objectId: 1), StoredFingerprint);
         }
 
         store.LocalResponseCount.Should().Be(1);
@@ -350,6 +377,56 @@ public sealed class GrpcApplyEditsIdempotencyTests
         losingTransaction.CommitCalls.Should().Be(0, "the receipt key rolls the duplicate commit back");
         replayed.AddResults.Should().ContainSingle().Which.ObjectId.Should().Be(original!.AddResults[0].ObjectId);
         storeB.GateCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task CommittedReceipt_ForDifferentEdits_IsRefusedOnAnotherNode()
+    {
+        var receipts = new SharedEditReceipts();
+        using var storeA = new GrpcApplyEditsReceipts(receipts);
+        using var storeB = new GrpcApplyEditsReceipts(receipts);
+        var nodeA = new ServiceHarness(
+            storeA,
+            commitReceipt: (receipt, result, cancellationToken) => CommitThroughWriterAsync(
+                new ReceiptCommit(new RecordingEditTransaction(), receipts), receipt, result, cancellationToken));
+        var nodeB = new ServiceHarness(storeB);
+        var user = Subject("editor", issuer: "https://issuer-a.example");
+        await nodeA.Service.ApplyEdits(AddRequest(name: "a"), nodeA.Context(user, tenantId: "tenant-a"));
+
+        var reused = async () => await nodeB.Service.ApplyEdits(
+            AddRequest(name: "b"), nodeB.Context(user, tenantId: "tenant-a"));
+
+        (await reused.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        nodeB.WriteCount.Should().Be(0);
+    }
+
+    [UnitTest]
+    [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
+    public async Task DuplicateCommit_LosingToDifferentEdits_IsRefusedInsteadOfReplayingTheirResult()
+    {
+        var receipts = new SharedEditReceipts();
+        var user = Subject("editor", issuer: "https://issuer-a.example");
+        using var storeA = new GrpcApplyEditsReceipts(receipts);
+        using var storeB = new GrpcApplyEditsReceipts(receipts);
+        var nodeA = new ServiceHarness(
+            storeA,
+            commitReceipt: (receipt, result, cancellationToken) => CommitThroughWriterAsync(
+                new ReceiptCommit(new RecordingEditTransaction(), receipts), receipt, result, cancellationToken));
+        var losingTransaction = new RecordingEditTransaction();
+        var nodeB = new ServiceHarness(
+            storeB,
+            commitReceipt: async (receipt, result, cancellationToken) =>
+            {
+                await nodeA.Service.ApplyEdits(AddRequest(name: "a"), nodeA.Context(user, tenantId: null));
+                return await CommitThroughWriterAsync(
+                    new ReceiptCommit(losingTransaction, receipts), receipt, result, cancellationToken);
+            });
+
+        var reused = async () => await nodeB.Service.ApplyEdits(AddRequest(name: "b"), nodeB.Context(user, tenantId: null));
+
+        (await reused.Should().ThrowAsync<RpcException>()).Which.StatusCode.Should().Be(StatusCode.InvalidArgument);
+        losingTransaction.CommitCalls.Should().Be(0, "the receipt key rolls the losing request back");
     }
 
     [UnitTest]
@@ -460,7 +537,7 @@ public sealed class GrpcApplyEditsIdempotencyTests
         return new ClaimsPrincipal(new ClaimsIdentity(claims, scheme));
     }
 
-    internal static Proto.ApplyEditsRequest AddRequest(string key = ClientKey)
+    internal static Proto.ApplyEditsRequest AddRequest(string key = ClientKey, string name = "created")
     {
         var request = new Proto.ApplyEditsRequest
         {
@@ -471,7 +548,7 @@ public sealed class GrpcApplyEditsIdempotencyTests
         };
         request.Adds.Add(new Proto.Feature
         {
-            Attributes = { ["name"] = new Proto.AttributeValue { StringValue = "created" } },
+            Attributes = { ["name"] = new Proto.AttributeValue { StringValue = name } },
         });
         return request;
     }

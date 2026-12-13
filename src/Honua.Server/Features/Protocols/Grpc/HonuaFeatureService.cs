@@ -273,6 +273,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         var globalIds = prepared.GlobalIds;
 
         var idempotencyKey = request.IdempotencyKey?.Trim();
+        var fingerprint = string.IsNullOrEmpty(idempotencyKey) ? string.Empty : GrpcApplyEditsReceipts.Fingerprint(request);
         GrpcApplyEditsReceipts.Entry? keyedEdit = null;
         if (!string.IsNullOrEmpty(idempotencyKey))
         {
@@ -295,6 +296,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         if (keyedEdit?.Response is not null)
         {
+            EnsureEditFingerprint(keyedEdit.RequestFingerprint, fingerprint);
             return FilterResultGlobalIds(globalIds, keyedEdit.Response);
         }
 
@@ -320,7 +322,8 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                         Scope = keyedEdit.Scope,
                         ExpiresAt = _editReceipts.ResponseExpiresAt,
                         Payload = staged => GrpcApplyEditsReceipts.EncodeReceipt(
-                            StampResultGlobalIds(globalIds, GrpcConversionHelpers.ToProtoApplyEditsResponse(gate.Merge(staged)))),
+                            StampResultGlobalIds(globalIds, GrpcConversionHelpers.ToProtoApplyEditsResponse(gate.Merge(staged))),
+                            fingerprint),
                     },
                     context.CancellationToken).ConfigureAwait(false);
                 result = keyedApplication.Value.Result;
@@ -348,7 +351,8 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         // A receipt committed under this key replaces this attempt's result, and no change
         // events are published for an attempt that did not commit.
         if (keyedEdit is not null
-            && await RecordKeyedOutcomeAsync(keyedEdit, keyedApplication!.Value, response, context.CancellationToken)
+            && await RecordKeyedOutcomeAsync(
+                    new KeyedEditOutcome(keyedEdit, keyedApplication!.Value, response, fingerprint), context.CancellationToken)
                 .ConfigureAwait(false) is { } committed)
         {
             return FilterResultGlobalIds(globalIds, committed);
@@ -376,27 +380,26 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     // Records this attempt on this node before any later step can fail, so a retry here
     // replays it, and returns the committed receipt to replay instead when one owns the key.
     private static async Task<Proto.ApplyEditsResponse?> RecordKeyedOutcomeAsync(
-        GrpcApplyEditsReceipts.Entry keyedEdit,
-        FeatureEditApplication application,
-        Proto.ApplyEditsResponse response,
+        KeyedEditOutcome outcome,
         CancellationToken cancellationToken)
     {
+        var (keyedEdit, application, response, fingerprint) = outcome;
         // Another node's receipt already owned this scope, so this attempt was rolled back.
         if (application.SupersededByExistingReceipt)
         {
-            return await ReplayCommittedReceiptAsync(keyedEdit).ConfigureAwait(false);
+            return await ReplayCommittedReceiptAsync(keyedEdit, fingerprint).ConfigureAwait(false);
         }
 
         // An unknown commit is not a clean failure: keep the key from running again unless
         // the receipt from that same transaction is readable.
         if (IsAmbiguousCommit(application.Result))
         {
-            return await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, cancellationToken).ConfigureAwait(false);
+            return await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, fingerprint, cancellationToken).ConfigureAwait(false);
         }
 
         if (application.ReceiptDurable || !CommittedNothing(application.Result))
         {
-            keyedEdit.Complete(response);
+            keyedEdit.Complete(response, fingerprint);
             return null;
         }
 
@@ -412,7 +415,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         if (committed.Response is null)
         {
-            keyedEdit.CompleteUncommitted(response);
+            keyedEdit.CompleteUncommitted(response, fingerprint);
+        }
+        else
+        {
+            EnsureEditFingerprint(committed.RequestFingerprint, fingerprint);
         }
 
         return committed.Response;
@@ -421,12 +428,15 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     private static bool CommittedNothing(FeatureEditResult result)
         => result.WasRolledBack || result.CreatedCount + result.UpdatedCount + result.DeletedCount == 0;
 
-    private static async Task<Proto.ApplyEditsResponse> ReplayCommittedReceiptAsync(GrpcApplyEditsReceipts.Entry keyedEdit)
-        => await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, CancellationToken.None).ConfigureAwait(false)
+    private static async Task<Proto.ApplyEditsResponse> ReplayCommittedReceiptAsync(
+        GrpcApplyEditsReceipts.Entry keyedEdit, string fingerprint)
+        => await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, fingerprint, CancellationToken.None).ConfigureAwait(false)
             ?? throw OutcomeMayHaveCommitted();
 
+    // The receipt that owns the key decides the outcome only for the request it was written for.
     private static async Task<Proto.ApplyEditsResponse?> ReadCommittedOrRetainAmbiguousAsync(
         GrpcApplyEditsReceipts.Entry keyedEdit,
+        string fingerprint,
         CancellationToken cancellationToken)
     {
         GrpcApplyEditsReceipts.DurableEditReceipt committed;
@@ -444,9 +454,19 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         {
             keyedEdit.RetainAmbiguous();
         }
+        else
+        {
+            EnsureEditFingerprint(committed.RequestFingerprint, fingerprint);
+        }
 
         return committed.Response;
     }
+
+    private readonly record struct KeyedEditOutcome(
+        GrpcApplyEditsReceipts.Entry KeyedEdit,
+        FeatureEditApplication Application,
+        Proto.ApplyEditsResponse Response,
+        string Fingerprint);
 
     private static RpcException OutcomeMayHaveCommitted() => new(new Status(
         StatusCode.Aborted,
