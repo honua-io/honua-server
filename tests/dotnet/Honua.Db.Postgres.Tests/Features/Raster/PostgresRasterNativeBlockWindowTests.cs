@@ -212,9 +212,10 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
         {
             var rasterId = await InsertPatternRasterAsync(schemaName, 4326);
             await InsertRangeAsync(schemaName, rasterId);
-            // Longitude 100..160, latitude 2..50. Projected row centres are 45.297, 34.621, 22.374 and 8.952 degrees.
+            // Longitude 100..160, latitude 2..50. Every 21st row from row 10 is centred
+            // at 45.297, 34.621, 22.374 and 8.952 degrees respectively.
             var box = new Envelope(11131949.079327356, 17811118.526923772, 222684.20850554455, 6446275.841017158);
-            var query = CreateQuery(new Window(box, 3, 4), 3857) with
+            var query = CreateQuery(new Window(box, 63, 84), 3857) with
             {
                 OutputFormat = RasterFormat.PNG,
                 OutputSrid = 3857,
@@ -225,7 +226,7 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
             copied.Should().NotBeNull();
             var served = await CreateStore(schemaName).ExportImageAsync(LayerId, rasterId, query);
             served.Data.Should().Equal(copied!.Value.Data);
-            (served.Width, served.Height, served.Srid).Should().Be((3, 4, 3857));
+            (served.Width, served.Height, served.Srid).Should().Be((63, 84, 3857));
             served.Extent!.Value.YMax.Should().BeApproximately(box.MaxY, 1e-7);
             await using var connection = await fixture.GetConnectionAsync(schemaName);
             await using var command = connection.CreateCommand();
@@ -233,7 +234,13 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
                 SELECT ARRAY(SELECT unnest(ST_DumpValues(ST_FromGDALRaster(@data), 1, FALSE))::int)
                 """;
             command.Parameters.AddWithValue("data", served.Data);
-            ((int[])(await command.ExecuteScalarAsync())!).Should().Equal(9, 10, 12, 25, 27, 29, 44, 46, 48, 65, 67, 68);
+            var gray = (int[])(await command.ExecuteScalarAsync())!;
+            gray.Where((_, i) => i / 63 % 21 == 10 && i % 21 == 10)
+                .Should().Equal(9, 10, 12, 25, 27, 29, 44, 46, 48, 65, 67, 68);
+
+            (await TryCopyAsync(schemaName, rasterId, query with { OutputWidth = 59 })).Should().BeNull();
+            // Average latitude step under one degree, but the southernmost row exceeds it.
+            (await TryCopyAsync(schemaName, rasterId, query with { OutputHeight = 50 })).Should().BeNull();
         }
         finally
         {
@@ -312,8 +319,9 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
             SchemaSearchPath.QualifyTable("raster_data", schemaName), SchemaSearchPath.QualifyTable("raster_blocks", schemaName),
             SchemaSearchPath.QualifyTable("raster_statistics", schemaName));
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        return await copy.TryExportAsync(
+        var (result, _) = await copy.TryExportAsync(
             connection, new NativeBlockExport(LayerId, rasterId, RasterNativeBlockWindow.Plan(query)!.Value), default);
+        return result;
     }
 
     private async Task<long> InsertPatternRasterAsync(string schemaName, int srid, double cell = Cell)

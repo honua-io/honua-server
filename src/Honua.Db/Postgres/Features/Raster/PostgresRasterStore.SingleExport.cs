@@ -20,8 +20,17 @@ internal sealed partial class PostgresRasterStore
             return null;
         }
 
-        var copied = await _nativeBlockWindow.TryExportAsync(
-            connection, new NativeBlockExport(export.LayerId, export.RasterId, window), cancellationToken).ConfigureAwait(false);
+        var request = new NativeBlockExport(export.LayerId, export.RasterId, window);
+        var (copied, needsStatistics) = await _nativeBlockWindow.TryExportAsync(
+            connection, request, cancellationToken).ConfigureAwait(false);
+        if (needsStatistics)
+        {
+            // Older imports have no display range. Use the same bilinear kernel for their
+            // first render as later requests, even when GDAL would widen it for downsampling.
+            await BackfillRasterStatisticsAsync(connection, export.LayerId, export.RasterId, cancellationToken).ConfigureAwait(false);
+            (copied, _) = await _nativeBlockWindow.TryExportAsync(connection, request, cancellationToken).ConfigureAwait(false);
+        }
+
         if (copied is { } result)
         {
             PostgresRasterLog.ImageExported(
