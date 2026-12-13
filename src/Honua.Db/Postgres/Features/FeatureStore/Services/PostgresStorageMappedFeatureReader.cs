@@ -677,7 +677,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var readGeometry = !query.ExcludeGeometry || query.IncludeReadStateToken;
         var geometrySelect = !readGeometry || _geometryColumn == null
             ? "NULL::bytea"
-            : $"{geometryEncoder}({BuildGeometryExpression(query)})";
+            : $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})";
         if (projection == FeatureSelectProjection.RasterGeometry)
         {
             sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {geometrySelect} AS geometry");
@@ -1451,11 +1451,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return field?.Type ?? (IsObjectIdField(fieldName) ? MetadataV2FieldType.BigInteger : null);
     }
 
-    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter) =>
+    private bool IsNativePointEnvelope(FeatureQuery query, SpatialFilter filter) =>
         filter.SpatialRelationship == SpatialRelationship.Intersects &&
         filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
         (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
-        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
+
+    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter) =>
+        IsNativePointEnvelope(query, filter) &&
         _resource.ReadSrid() == _storageSrid && _resource.ReadBbox() is { } extent &&
         IsSelectivePointSpan((filter.EnvelopeMinX, filter.EnvelopeMaxX), extent.West, extent.East) &&
         IsSelectivePointSpan((filter.EnvelopeMinY, filter.EnvelopeMaxY), extent.South, extent.North);
