@@ -89,18 +89,40 @@ public sealed class HeavyWorkAdmissionHttpResultsTests
     }
 
     [UnitTest]
+    public async Task TryAcquireAsync_NoTimeoutConfigured_OtherOperationsStillShedImmediately()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = new HeavyWorkAdmissionGate(
+            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1 }, probe);
+        using var active = await gate.TryAcquireAsync("staticmap.render");
+        var context = CreateHttpContext("/rest/services/default/MapServer/export", gate);
+
+        var pending = HeavyWorkAdmissionHttpResults.TryAcquireAsync(context, "mapserver.export").AsTask();
+        var shedImmediately = pending.IsCompletedSuccessfully;
+        active.Dispose();
+        var (lease, error) = await pending;
+        lease?.Dispose();
+
+        shedImmediately.Should().BeTrue();
+        lease.Should().BeNull();
+        error.Should().NotBeNull();
+        gate.WaitingOperations.Should().Be(0);
+    }
+
+    [UnitTest]
     public async Task TryAcquireAsync_WmsBurstFillsQueue_WritesRetryAfterAndAdmitsWaitingRequestOnDrain()
     {
         var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
         using var gate = new HeavyWorkAdmissionGate(
-            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 5_000, RetryAfterSeconds = 3 },
+            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, RetryAfterSeconds = 3 },
             probe);
+        var work = new HeavyWorkOperation("wms.getmap", DefaultAcquireTimeoutMs: 250);
         var context = CreateHttpContext("/rest/services/default/MapServer/WMS", gate);
         context.Request.QueryString = new QueryString("?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0");
 
         using var active = await gate.TryAcquireAsync("mapserver.export");
-        var queued = gate.TryAcquireAsync("wms.getmap").AsTask();
-        var overflow = HeavyWorkAdmissionHttpResults.TryAcquireAsync(context, "wms.getmap").AsTask();
+        var queued = gate.TryAcquireAsync(work).AsTask();
+        var overflow = HeavyWorkAdmissionHttpResults.TryAcquireAsync(context, work).AsTask();
 
         queued.IsCompleted.Should().BeFalse();
         var shedImmediately = overflow.IsCompletedSuccessfully;

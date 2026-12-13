@@ -24,6 +24,9 @@ namespace Honua.Protocols.Ogc.Classic.Wms;
 
 internal static partial class WmsRequestHandlers
 {
+    // Map viewers issue GetMap requests in bursts. Share the bounded queue unless the operator overrides the wait.
+    private static readonly HeavyWorkOperation GetMapAdmission = new("wms.getmap", DefaultAcquireTimeoutMs: 250);
+
     private static async Task<IResult> HandleWmsGetMap(
         HttpContext context,
         MetadataV2Service service,
@@ -437,7 +440,7 @@ internal static partial class WmsRequestHandlers
         CancellationToken cancellationToken)
     {
         var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireAsync(context, "wms.getmap", cancellationToken)
+            .TryAcquireAsync(context, GetMapAdmission, cancellationToken)
             .ConfigureAwait(false);
         if (heavyError is not null)
         {

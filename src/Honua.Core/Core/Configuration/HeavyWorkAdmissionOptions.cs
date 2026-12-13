@@ -14,6 +14,9 @@ public sealed class HeavyWorkAdmissionOptions
     public const int DefaultRetryAfterSeconds = 2;
     public const int DefaultMemoryPressureRetryAfterSeconds = 5;
 
+    private const int MaximumAcquireTimeoutMs = 30_000;
+    private int? _acquireTimeoutMs;
+
     public bool Enabled { get; set; } = true;
 
     [Range(0, 256)]
@@ -22,14 +25,25 @@ public sealed class HeavyWorkAdmissionOptions
     [Range(0.5, 0.99)]
     public double MemoryHighWaterMarkRatio { get; set; } = DefaultMemoryHighWaterMarkRatio;
 
-    [Range(0, 30_000)]
-    public int AcquireTimeoutMs { get; set; } = DefaultAcquireTimeoutMs;
+    [Range(0, MaximumAcquireTimeoutMs)]
+    public int AcquireTimeoutMs
+    {
+        get => _acquireTimeoutMs ?? DefaultAcquireTimeoutMs;
+        set => _acquireTimeoutMs = value;
+    }
 
     [Range(1, 300)]
     public int RetryAfterSeconds { get; set; } = DefaultRetryAfterSeconds;
 
     [Range(1, 300)]
     public int MemoryPressureRetryAfterSeconds { get; set; } = DefaultMemoryPressureRetryAfterSeconds;
+
+    public int ResolveAcquireTimeoutMs(int operationDefaultMs)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(operationDefaultMs);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(operationDefaultMs, MaximumAcquireTimeoutMs);
+        return _acquireTimeoutMs ?? operationDefaultMs;
+    }
 
     public void Validate(List<string> failures)
     {
@@ -47,7 +61,7 @@ public sealed class HeavyWorkAdmissionOptions
             failures.Add("HeavyWork.MemoryHighWaterMarkRatio must be between 0.5 and 0.99.");
         }
 
-        if (AcquireTimeoutMs is < 0 or > 30_000)
+        if (AcquireTimeoutMs is < 0 or > MaximumAcquireTimeoutMs)
         {
             failures.Add("HeavyWork.AcquireTimeoutMs must be between 0 and 30000.");
         }

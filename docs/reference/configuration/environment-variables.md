@@ -400,12 +400,14 @@ Each replica shares the following limits across rendering and raster decoding op
 | --- | --- | --- |
 | `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
 | `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
-| `Limits__HeavyWork__AcquireTimeoutMs` | `0` | Maximum wait for an active slot, 0–30,000 ms. Zero rejects immediately at capacity. A positive value allows up to one waiting request per active slot. |
+| `Limits__HeavyWork__AcquireTimeoutMs` | `250` for WMS GetMap, `0` elsewhere | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity, including WMS GetMap. |
 | `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
 | `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
 | `Limits__HeavyWork__MemoryPressureRetryAfterSeconds` | `5` | Suggested retry delay under memory pressure. |
 
-For example, with eight active slots and `Limits__HeavyWork__AcquireTimeoutMs=1000`, eight more requests can wait up to one second. Further requests receive an immediate retry response. The separate render limit still applies after admission, so the total wait can exceed one second. For WMS, check the returned image and content type. A service exception can arrive with HTTP 200 and a `Retry-After` header.
+When the timeout is unset, WMS GetMap can wait up to 250 ms to absorb short bursts from map viewers. Other operations receive an immediate retry response at capacity. The shared queue holds at most one waiting request per active slot. A full queue or memory pressure triggers an immediate retry response.
+
+For example, with eight active slots and `Limits__HeavyWork__AcquireTimeoutMs=1000`, eight more requests across all operations can wait up to one second. The separate render limit still applies after admission, so the total wait can exceed one second. For WMS, check the returned image and content type. A service exception can arrive with HTTP 200 and a `Retry-After` header.
 
 Geoprocessing job admission and executor guardrails:
 

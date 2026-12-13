@@ -9,13 +9,19 @@ namespace Honua.Infrastructure.Rendering;
 
 internal static class HeavyWorkAdmissionHttpResults
 {
-    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireAsync(
+    internal static ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireAsync(
         HttpContext context,
         string operation,
         CancellationToken cancellationToken = default)
+        => TryAcquireAsync(context, new HeavyWorkOperation(operation), cancellationToken);
+
+    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireAsync(
+        HttpContext context,
+        HeavyWorkOperation work,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(work.Name);
 
         var gate = context.RequestServices.GetService<HeavyWorkAdmissionGate>();
         if (gate is null)
@@ -23,7 +29,7 @@ internal static class HeavyWorkAdmissionHttpResults
             return (null, null);
         }
 
-        var decision = await gate.TryAcquireAsync(operation, cancellationToken).ConfigureAwait(false);
+        var decision = await gate.TryAcquireAsync(work, cancellationToken).ConfigureAwait(false);
         if (decision.IsAdmitted)
         {
             return (decision.Lease, null);
