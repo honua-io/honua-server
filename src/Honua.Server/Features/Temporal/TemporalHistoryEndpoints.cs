@@ -77,9 +77,9 @@ internal static partial class TemporalHistoryEndpoints
     internal static async Task<IResult> HandleReadAsOfAsync(
         string serviceId,
         int layerId,
-        [FromQuery] long? generation,
+        [FromQuery] string? generation,
         [FromQuery] string? timestamp,
-        [FromQuery] int? limit,
+        [FromQuery] string? limit,
         [FromServices] ITemporalHistoryService service,
         HttpContext context)
     {
@@ -89,6 +89,16 @@ internal static partial class TemporalHistoryEndpoints
                     context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
             {
                 return denied;
+            }
+
+            if (!TemporalRequestValues.TryParseQueryInt64(context, "generation", generation, out var generationCursor, out var badGeneration))
+            {
+                return badGeneration;
+            }
+
+            if (!TemporalRequestValues.TryParseQueryInt32(context, "limit", limit, out var pageLimit, out var badLimit))
+            {
+                return badLimit;
             }
 
             DateTimeOffset? parsedTimestamp = null;
@@ -110,7 +120,7 @@ internal static partial class TemporalHistoryEndpoints
                 parsedTimestamp = ts;
             }
 
-            var request = new TemporalAsOfRequest(generation, parsedTimestamp, limit);
+            var request = new TemporalAsOfRequest(generationCursor, parsedTimestamp, pageLimit);
             var result = await service.ReadAsOfAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistoryApiJsonContext.Default.TemporalAsOfResponse);
         }

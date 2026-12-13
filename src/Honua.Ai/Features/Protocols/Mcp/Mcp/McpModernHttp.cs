@@ -119,9 +119,9 @@ internal static class McpModernHttp
         });
     }
 
-    // Routing and the session verbs answer a wrong method with a bare 405; MCP clients get a
-    // JSON-RPC error body beside the Allow header instead.
-    internal static IApplicationBuilder UseMethodNotAllowedError(this IApplicationBuilder app)
+    // Routing answers a wrong method with a bare 405 and an unmatched path under /mcp with a bare 404;
+    // MCP clients get a JSON-RPC error body instead, beside the Allow header routing set.
+    internal static IApplicationBuilder UseClientErrorJsonRpc(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (context, next) =>
@@ -129,25 +129,35 @@ internal static class McpModernHttp
             await next(context).ConfigureAwait(false);
 
             var response = context.Response;
-            if (response.StatusCode != StatusCodes.Status405MethodNotAllowed
+            var status = response.StatusCode;
+            var isBareClientError = status switch
+            {
+                StatusCodes.Status405MethodNotAllowed => true,
+                StatusCodes.Status404NotFound => context.GetEndpoint() is null,
+                _ => false,
+            };
+            if (!isBareClientError
                 || response.HasStarted
                 || response.ContentLength is > 0
                 || !string.IsNullOrEmpty(response.ContentType)
-                || !McpBearerAuthenticationEndpointExtensions.IsMcpTransportPath(context.Request.Path))
+                || HttpMethods.IsHead(context.Request.Method)
+                || !context.Request.Path.StartsWithSegments(McpEndpointExtensions.RoutePath, StringComparison.OrdinalIgnoreCase))
             {
                 return;
             }
 
             var allowed = response.Headers.Allow.ToString();
-            var message = string.IsNullOrEmpty(allowed)
-                ? $"{context.Request.Method} is not supported on {context.Request.Path}."
-                : $"{context.Request.Method} is not supported on {context.Request.Path}. Allowed: {allowed}.";
+            var message = status == StatusCodes.Status404NotFound
+                ? $"{context.Request.Path} is not an MCP endpoint. Send JSON-RPC requests to {McpEndpointExtensions.RoutePath}."
+                : string.IsNullOrEmpty(allowed)
+                    ? $"{context.Request.Method} is not supported on {context.Request.Path}."
+                    : $"{context.Request.Method} is not supported on {context.Request.Path}. Allowed: {allowed}.";
             var error = new McpJsonRpcResponse
             {
                 Id = McpEndpointExtensions.JsonNullId,
                 Error = new McpJsonRpcError { Code = McpErrorMapper.JsonRpcServerError, Message = message },
             };
-            await Results.Json(error, McpJsonContext.Default.McpJsonRpcResponse, statusCode: StatusCodes.Status405MethodNotAllowed)
+            await Results.Json(error, McpJsonContext.Default.McpJsonRpcResponse, statusCode: status)
                 .ExecuteAsync(context)
                 .ConfigureAwait(false);
         });

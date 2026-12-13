@@ -303,6 +303,42 @@ public sealed class TemporalHistoryEndpointsTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [IntegrationTheory]
+    [InlineData("as-of?generation=abc", "generation")]
+    [InlineData("as-of?limit=abc", "limit")]
+    [InlineData("diff?from=1&limit=abc", "limit")]
+    [InlineData("features/abc/timeline", "featureId")]
+    [InlineData("features/100/timeline?limit=abc", "limit")]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/features/{featureId}/timeline")]
+    public async Task Read_MalformedWholeNumber_ReturnsProblemNamingTheValue(string request, string valueName)
+    {
+        using var response = await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/{request}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        using var problem = await ReadJsonAsync(response);
+        problem.RootElement.GetProperty("detail").GetString().Should().Contain($"'{valueName}'");
+    }
+
+    [IntegrationTheory]
+    [InlineData("PUT", "as-of")]
+    [InlineData("DELETE", "diff?from=1")]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Read_WrongMethod_ReturnsProblemWithAllow(string method, string request)
+    {
+        using var message = new HttpRequestMessage(new HttpMethod(method),
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/{request}");
+        using var response = await _client.SendAsync(message);
+
+        response.StatusCode.Should().Be(HttpStatusCode.MethodNotAllowed);
+        response.Content.Headers.Allow.Should().Contain("GET");
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+    }
+
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response)
     {
         var content = await response.Content.ReadAsStringAsync();
