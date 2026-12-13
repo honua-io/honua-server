@@ -42,6 +42,9 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
 
     public PublishedParityLayer this[string key] => _published[key];
 
+    // An editable copy of the elevated EPSG:26910 layer, which every write protocol edits.
+    public PublishedParityLayer EditableElevated { get; private set; } = null!;
+
     public async Task InitializeAsync()
     {
         await _publishing.InitializeAsync();
@@ -55,6 +58,8 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
             await SeedAsync(layer);
             _published[layer.Key] = await PublishAsync(layer, connectionId);
         }
+
+        EditableElevated = await PublishAsync(ParityLayers.ElevatedUtm10Points, connectionId, editableCopy: true);
     }
 
     public async Task DisposeAsync()
@@ -102,14 +107,16 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         _ => value,
     };
 
-    private async Task<PublishedParityLayer> PublishAsync(ParityLayer layer, Guid connectionId)
+    private async Task<PublishedParityLayer> PublishAsync(ParityLayer layer, Guid connectionId, bool editableCopy = false)
     {
-        var serviceName = layer.SharesServiceWith is { } owner ? _published[owner].ServiceName : $"parity_{_runId}_{layer.Key}";
+        var serviceName = editableCopy
+            ? $"parity_{_runId}_{layer.Key}_editable"
+            : layer.SharesServiceWith is { } owner ? _published[owner].ServiceName : $"parity_{_runId}_{layer.Key}";
         var request = new PublishLayerRequest
         {
             Schema = SourceSchema,
             Table = TableName(layer),
-            LayerName = $"Parity {layer.Key} {_runId}",
+            LayerName = editableCopy ? $"Parity {layer.Key} editable {_runId}" : $"Parity {layer.Key} {_runId}",
             GeometryColumn = "geom",
             GeometryType = layer.GeometryType,
             HasZ = layer.HasZ,
@@ -118,6 +125,8 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
             Fields = layer.SourceColumnNames.ToArray(),
             ServiceName = serviceName,
             Enabled = true,
+            CreateEditableCopy = editableCopy,
+            Capabilities = editableCopy ? ["Query", "Create", "Update", "Delete"] : null,
         };
         using var response = await Client.PostAsJsonAsync($"/api/v1/admin/connections/{connectionId}/layers", request, _jsonOptions);
         var payload = await response.Content.ReadAsStringAsync();
@@ -127,7 +136,7 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         }
 
         var summary = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(payload, _jsonOptions)!.Data!;
-        var serviceLayerIndex = DistinctServiceLayerIndex(layer, summary, payload);
+        var serviceLayerIndex = DistinctServiceLayerIndex(layer, summary, payload, sharesService: !editableCopy && layer.SharesServiceWith is not null);
         return new(layer, summary.StorageLayerId)
         {
             ServiceName = serviceName,
@@ -137,11 +146,11 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         };
     }
 
-    private static int DistinctServiceLayerIndex(ParityLayer layer, PublishedLayerSummary summary, string payload)
+    private static int DistinctServiceLayerIndex(ParityLayer layer, PublishedLayerSummary summary, string payload, bool sharesService)
     {
         var serviceLayerIndex = summary.ServiceLayerIndex
             ?? throw new InvalidOperationException($"Parity layer {layer.Key} has no service layer index: {payload}");
-        if (serviceLayerIndex == summary.StorageLayerId || (layer.SharesServiceWith is not null && serviceLayerIndex == 0))
+        if (serviceLayerIndex == summary.StorageLayerId || (sharesService && serviceLayerIndex == 0))
         {
             throw new InvalidOperationException(
                 $"Parity layer {layer.Key} has service layer index {serviceLayerIndex} and catalog id {summary.StorageLayerId}; a protocol that confuses them would still pass.");

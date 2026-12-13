@@ -23,7 +23,7 @@ internal sealed class GeometryService : IGeometryService
     // See also: SpatialFilterHelpers uses [ThreadStatic] WKBWriter for the same reason.
     private static WKBReader NewWkbReader() => new();
     private static WKTReader NewWktReader() => new();
-    private static GeoJsonReader NewGeoJsonReader() => new();
+    private static GeoJsonReader NewGeoJsonReader() => GeoJsonReaders.Create();
     private static GeoJsonWriter NewGeoJsonWriter() => GeoJsonWriters.Create();
 
     private readonly GeometryLimits _geometryLimits;
