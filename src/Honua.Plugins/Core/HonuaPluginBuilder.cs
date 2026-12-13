@@ -4,8 +4,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Licensing.Abstractions;
+using Honua.Core.Features.Licensing.Domain;
 using Honua.Plugins.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Honua.Plugins;
@@ -94,13 +98,31 @@ internal sealed class HonuaPluginBuilder(IServiceCollection services) : IHonuaPl
 
         if (providesDataStore)
         {
-            // Register the plugin as an additional IFeatureDataProvider. The existing
-            // FeatureDataProviderRegistry (composed in the server's InfrastructureCompositionRoot)
-            // enumerates GetServices<IFeatureDataProvider>() lazily, so the plugin provider is
-            // routed by provider name with no router changes and independent of registration order
-            // (ADR-0067). The provider shares the plugin's singleton instance, so — like
-            // every other extension point — a data-store plugin must be thread-safe.
-            _services.AddSingleton<IFeatureDataProvider>(sp => (IFeatureDataProvider)sp.GetRequiredService<TPlugin>());
+            // Gate plugin-contributed data providers behind Plugins:Enabled, the Enterprise
+            // plugin.sdk entitlement, and reserved built-in provider name protection so disabled
+            // or unlicensed plugins never become active and can never shadow built-in postgis.
+            _services.AddSingleton<IFeatureDataProvider>(sp =>
+            {
+                var options = sp.GetService<IOptions<PluginOptions>>()?.Value;
+                if (options is { Enabled: false })
+                {
+                    return new DisabledPluginFeatureDataProvider();
+                }
+
+                var licensing = sp.GetService<ILicenseEntitlementService>();
+                if (licensing is null || !licensing.CheckEntitlement(FeatureCatalog.PluginSdkKey).IsActive)
+                {
+                    return new DisabledPluginFeatureDataProvider();
+                }
+
+                var pluginProvider = (IFeatureDataProvider)sp.GetRequiredService<TPlugin>();
+                if (IsReservedBuiltInProviderName(pluginProvider.ProviderName))
+                {
+                    return new DisabledPluginFeatureDataProvider();
+                }
+
+                return pluginProvider;
+            });
         }
 
         _registrations.Add(new PluginRegistration(
@@ -160,5 +182,42 @@ internal sealed class HonuaPluginBuilder(IServiceCollection services) : IHonuaPl
                 + "DataStore capability. Add Capabilities = PluginCapability.DataStore "
                 + "to its [Plugin] attribute.");
         }
+    }
+
+    private static readonly HashSet<string> ReservedBuiltInProviderNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        DataProviderNames.Postgis,
+        DataProviderNames.PostgreSql,
+        "postgres",
+        DataProviderNames.SqlServer,
+        "mssql",
+        DataProviderNames.MySql,
+        DataProviderNames.DuckDb,
+        DataProviderNames.GeoServicesRest,
+        DataProviderNames.Oracle,
+        DataProviderNames.Redshift,
+        DataProviderNames.Snowflake,
+        DataProviderNames.Databricks,
+    };
+
+    private static bool IsReservedBuiltInProviderName(string? providerName)
+    {
+        if (string.IsNullOrWhiteSpace(providerName))
+        {
+            return true;
+        }
+
+        return ReservedBuiltInProviderNames.Contains(providerName.Trim());
+    }
+
+    private sealed class DisabledPluginFeatureDataProvider : IFeatureDataProvider
+    {
+        public string ProviderName { get; } = $"__honua_disabled_plugin_provider__{Guid.NewGuid():N}";
+
+        public FeatureProviderCapabilities Capabilities => new();
+
+        public IFeatureReader Reader => throw new InvalidOperationException("Plugin data provider is disabled or unlicensed.");
+
+        public IFeatureWriter? Writer => null;
     }
 }

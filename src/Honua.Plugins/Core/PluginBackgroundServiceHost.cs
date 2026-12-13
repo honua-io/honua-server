@@ -59,7 +59,11 @@ internal sealed partial class PluginBackgroundServiceHost : IHostedService
             return Task.CompletedTask;
         }
 
-        _stoppingCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // Keep background services running for the lifetime of the host until StopAsync is called;
+        // do not link _stoppingCts to the startup-timeout cancellationToken passed into StartAsync.
+        _stoppingCts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
         foreach (var service in _services)
         {
             _runners.Add(RunIsolatedAsync(service, _stoppingCts.Token));

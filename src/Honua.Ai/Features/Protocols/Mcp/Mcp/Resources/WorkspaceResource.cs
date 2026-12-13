@@ -92,8 +92,18 @@ internal sealed class WorkspaceResource : IMcpResource
             throw new GeoprocessingNotFoundException($"Workspace '{workspaceId}' not found.");
         }
 
-        // Load first, then authorize with the workspace's owner or scope. A denial is
-        // not_found so a caller cannot probe which workspace ids exist.
+        // Load first, then enforce tenant boundary and authorize with the workspace's owner or
+        // scope. A denial is not_found so a caller cannot probe which workspace ids exist.
+        var tenantId = NormalizeScope(httpContext.RequestServices?.GetService<ITenantContext>()?.TenantId);
+        var scopeId = NormalizeScope(workspace.ScopeId);
+        if (principal.Identity?.IsAuthenticated == true
+            && tenantId is not null
+            && scopeId is not null
+            && !string.Equals(scopeId, tenantId, StringComparison.Ordinal))
+        {
+            throw new GeoprocessingNotFoundException($"Workspace '{workspaceId}' not found.");
+        }
+
         try
         {
             await _jobService
@@ -129,16 +139,14 @@ internal sealed class WorkspaceResource : IMcpResource
 
     private static OperatorAuthorizationRequest AuthorizationFor(HttpContext httpContext, Workspace workspace)
     {
-        // GeoprocessingDispatchJobExecutor stores the submitter's tenant id in ScopeId.
-        // The shipped authorizer checks a shared scope only against the configured
-        // workspace-scope claim (groups by default), not the tenant, so a scope that
-        // is the effective tenant stays personal and the owner can still read it.
-        var scopeId = string.IsNullOrWhiteSpace(workspace.ScopeId) ? null : workspace.ScopeId.Trim();
-        var tenantId = httpContext.RequestServices?.GetService<ITenantContext>()?.TenantId;
-        tenantId = string.IsNullOrWhiteSpace(tenantId) ? null : tenantId.Trim();
-        var shared = scopeId is not null
-            && tenantId is not null
-            && !string.Equals(scopeId, tenantId, StringComparison.Ordinal);
+        // In multi-tenant deployments GeoprocessingDispatchJobExecutor stores the submitter's
+        // tenant id in ScopeId (enforced as a strict tenant boundary above), so same-tenant
+        // workspaces authorize as personal. In single-tenant deployments (no active tenant),
+        // a non-empty ScopeId denotes a shared workspace scope evaluated against the configured
+        // workspace-scope claim.
+        var scopeId = NormalizeScope(workspace.ScopeId);
+        var tenantId = NormalizeScope(httpContext.RequestServices?.GetService<ITenantContext>()?.TenantId);
+        var shared = tenantId is null && scopeId is not null;
         return new OperatorAuthorizationRequest
         {
             ResourceType = OperatorResourceType.Workspace,
@@ -149,6 +157,9 @@ internal sealed class WorkspaceResource : IMcpResource
             WorkspaceScopeId = shared ? scopeId : null
         };
     }
+
+    private static string? NormalizeScope(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private sealed class LifecycleRead(IServiceScope scope, IWorkspaceLifecycleService service) : IDisposable
     {

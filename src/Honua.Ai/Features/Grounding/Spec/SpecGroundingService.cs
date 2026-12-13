@@ -14,6 +14,8 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Spec.Abstractions;
 using Honua.Core.Features.Spec.Domain;
+using Honua.Core.Queries.Filters;
+using Honua.Core.Queries.Filters.Cql2;
 using Honua.ServiceDefaults;
 using Honua.Ai.Grounding;
 using Microsoft.Extensions.DependencyInjection;
@@ -115,6 +117,7 @@ internal sealed partial class SpecGroundingService
                 normalizedContext,
                 clarificationAnswer,
                 layers,
+                principal,
                 cancellationToken).ConfigureAwait(false);
 
             warnings.AddRange(clauseResult.Warnings);
@@ -270,6 +273,7 @@ internal sealed partial class SpecGroundingService
         SpecGroundingContext context,
         ClarificationResponse? clarificationAnswer,
         IReadOnlyList<GroundingCatalogLayer> layers,
+        ClaimsPrincipal? principal,
         CancellationToken cancellationToken)
     {
         _ = cancellationToken;
@@ -326,6 +330,11 @@ internal sealed partial class SpecGroundingService
                     $"Scope target '{summaryScope.TargetId}' does not exist.");
             }
 
+            if (ValidateSummaryScopePredicate(document, layers, summaryScope.TargetId, summaryScope.Predicate) is { } predicateError)
+            {
+                return ClausePlanResult.Error(SpecGroundingErrorKind.InvalidMutation, predicateError);
+            }
+
             return ClausePlanResult.FromMutation(
                 new AddScopeClauseMutation(summaryScope.TargetId, summaryScope.Predicate));
         }
@@ -339,7 +348,14 @@ internal sealed partial class SpecGroundingService
         {
             if (RequiresHeavyConfirmation(summaryCompute.OperatorName))
             {
-                var clarification = CreateHeavyConfirmation(summaryCompute.OperatorName);
+                var binding = BuildHeavyConfirmationBinding(
+                    document,
+                    summaryCompute.ComputeId,
+                    summaryCompute.OperatorName,
+                    summaryCompute.Inputs,
+                    summaryCompute.Parameters,
+                    principal);
+                var clarification = CreateHeavyConfirmation(summaryCompute.OperatorName, binding);
                 if (!IsConfirmed(clarificationAnswer, clarification.Request.IntentId, "heavy.confirm"))
                 {
                     return ClausePlanResult.FromClarification(clarification);
@@ -503,7 +519,15 @@ internal sealed partial class SpecGroundingService
 
         if (RequiresHeavyConfirmation(lower))
         {
-            var clarification = CreateHeavyConfirmation("zonal_stats");
+            var binding = BuildHeavyConfirmationBinding(
+                document,
+                computeId: null,
+                operatorName: "zonal_stats",
+                inputs: null,
+                parameters: null,
+                principal,
+                rawClause: clause);
+            var clarification = CreateHeavyConfirmation("zonal_stats", binding);
             if (!IsConfirmed(clarificationAnswer, clarification.Request.IntentId, "heavy.confirm"))
             {
                 return ClausePlanResult.FromClarification(clarification);
@@ -1339,7 +1363,170 @@ internal sealed partial class SpecGroundingService
             operators);
     }
 
-    private static SpecClarificationEnvelope CreateHeavyConfirmation(string operatorName)
+    private static string? ValidateSummaryScopePredicate(
+        SpecDocument document,
+        IReadOnlyList<GroundingCatalogLayer> layers,
+        string targetId,
+        string predicate)
+    {
+        FilterExpression parsed;
+        try
+        {
+            parsed = new Cql2Parser().Parse(predicate);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return $"Scope predicate is not valid CQL2: {ex.Message}";
+        }
+
+        var referencedProperties = new List<string>();
+        CollectPropertyReferences(parsed, referencedProperties);
+        if (referencedProperties.Count == 0)
+        {
+            return null;
+        }
+
+        var visibleFields = ResolveVisibleFieldNames(document, layers, targetId);
+        if (visibleFields is null)
+        {
+            return null;
+        }
+
+        foreach (var property in referencedProperties)
+        {
+            if (!visibleFields.Contains(property))
+            {
+                return $"Scope predicate references unknown or inaccessible column '{property}' on '{targetId}'.";
+            }
+        }
+
+        return null;
+    }
+
+    private static HashSet<string>? ResolveVisibleFieldNames(
+        SpecDocument document,
+        IReadOnlyList<GroundingCatalogLayer> layers,
+        string targetId)
+    {
+        var layer = TryResolveLayerForSource(document, layers, targetId);
+        if (layer is not null)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var field in layer.Fields)
+            {
+                names.Add(field.Name);
+                if (field.IsGeometry)
+                {
+                    names.Add("geometry");
+                    names.Add("geom");
+                }
+            }
+
+            return names;
+        }
+
+        return null;
+    }
+
+    private static void CollectPropertyReferences(FilterExpression expression, List<string> target)
+    {
+        switch (expression)
+        {
+            case PropertyReference prop:
+                target.Add(prop.PropertyName);
+                break;
+            case BinaryExpression bin:
+                CollectPropertyReferences(bin.Left, target);
+                CollectPropertyReferences(bin.Right, target);
+                break;
+            case UnaryExpression unary:
+                CollectPropertyReferences(unary.Operand, target);
+                break;
+            case SpatialPredicate spatial:
+                CollectPropertyReferences(spatial.Left, target);
+                CollectPropertyReferences(spatial.Right, target);
+                break;
+            case SpatialDistancePredicate distance:
+                CollectPropertyReferences(distance.Left, target);
+                CollectPropertyReferences(distance.Right, target);
+                CollectPropertyReferences(distance.Distance, target);
+                break;
+            case TemporalPredicate temporal:
+                CollectPropertyReferences(temporal.Left, target);
+                CollectPropertyReferences(temporal.Right, target);
+                break;
+            case ArrayPredicate array:
+                CollectPropertyReferences(array.Left, target);
+                CollectPropertyReferences(array.Right, target);
+                break;
+            case FunctionCall func:
+                foreach (var arg in func.Arguments)
+                {
+                    CollectPropertyReferences(arg, target);
+                }
+
+                break;
+            case Honua.Core.Queries.Filters.ArrayLiteral arrayLiteral:
+                foreach (var element in arrayLiteral.Elements)
+                {
+                    CollectPropertyReferences(element, target);
+                }
+
+                break;
+            case ValueList valueList:
+                foreach (var value in valueList.Values)
+                {
+                    CollectPropertyReferences(value, target);
+                }
+
+                break;
+        }
+    }
+
+    private string BuildHeavyConfirmationBinding(
+        SpecDocument document,
+        string? computeId,
+        string operatorName,
+        IReadOnlyDictionary<string, string>? inputs,
+        IReadOnlyDictionary<string, string>? parameters,
+        ClaimsPrincipal? principal,
+        string? rawClause = null)
+    {
+        var sb = new StringBuilder();
+        sb.Append("spec=").Append(_canonicalizer.ToJson(document)).Append('\n');
+        sb.Append("compute=").Append(computeId ?? string.Empty).Append('|').Append(operatorName).Append('\n');
+        if (inputs is not null)
+        {
+            foreach (var entry in inputs.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+            {
+                sb.Append("input=").Append(entry.Key).Append('=').Append(entry.Value).Append('\n');
+            }
+        }
+
+        if (parameters is not null)
+        {
+            foreach (var entry in parameters.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+            {
+                sb.Append("param=").Append(entry.Key).Append('=').Append(entry.Value).Append('\n');
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawClause))
+        {
+            sb.Append("clause=").Append(rawClause.Trim()).Append('\n');
+        }
+
+        var userId = principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? principal?.Identity?.Name
+            ?? string.Empty;
+        var tenantId = principal?.FindFirst("tenant_id")?.Value
+            ?? principal?.FindFirst("tid")?.Value
+            ?? string.Empty;
+        sb.Append("caller=").Append(userId).Append('|').Append(tenantId).Append('\n');
+        return sb.ToString();
+    }
+
+    private static SpecClarificationEnvelope CreateHeavyConfirmation(string operatorName, string bindingContext)
     {
         const string questionId = "heavy.confirm";
         return CreateClarificationEnvelope(
@@ -1348,7 +1535,8 @@ internal sealed partial class SpecGroundingService
             ClarificationQuestionKind.Confirmation,
             $"Confirm that the heavy operator '{operatorName}' should be added.",
             options: null,
-            candidates: []);
+            candidates: [],
+            bindingContext: bindingContext);
     }
 
     private static SpecClarificationEnvelope CreateClarificationEnvelope(
@@ -1357,7 +1545,8 @@ internal sealed partial class SpecGroundingService
         ClarificationQuestionKind questionKind,
         string prompt,
         IReadOnlyList<ClarificationOption>? options,
-        IReadOnlyList<SpecClarificationCandidate> candidates)
+        IReadOnlyList<SpecClarificationCandidate> candidates,
+        string? bindingContext = null)
     {
         var question = new ClarificationQuestion
         {
@@ -1369,7 +1558,7 @@ internal sealed partial class SpecGroundingService
 
         var request = new ClarificationRequest
         {
-            IntentId = BuildIntentId(reasonCode, question, candidates),
+            IntentId = BuildIntentId(reasonCode, question, candidates, bindingContext),
             ReasonCodes = [reasonCode],
             Questions = [question]
         };
@@ -1385,15 +1574,20 @@ internal sealed partial class SpecGroundingService
     private static string BuildIntentId(
         ClarificationReasonCode reasonCode,
         ClarificationQuestion question,
-        IReadOnlyList<SpecClarificationCandidate> candidates)
+        IReadOnlyList<SpecClarificationCandidate> candidates,
+        string? bindingContext = null)
     {
         // The intent id fingerprints the outstanding clarification state so
-        // stale answers cannot be rebound to a different candidate set.
+        // stale answers cannot be rebound to a different candidate set or spec.
         var builder = new StringBuilder()
             .Append("reason=").Append(reasonCode).Append('\n')
             .Append("question=").Append(question.QuestionId).Append('\n')
             .Append("kind=").Append(question.Kind).Append('\n')
             .Append("prompt=").Append(question.Prompt).Append('\n');
+        if (!string.IsNullOrEmpty(bindingContext))
+        {
+            builder.Append("binding=").Append(bindingContext).Append('\n');
+        }
 
         foreach (var option in question.Options ?? [])
         {
