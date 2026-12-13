@@ -157,6 +157,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(prune["if"], "github.event_name == 'schedule' && github.event.schedule == '41 5 * * *'")
         self.assertEqual(prune["permissions"], {"contents": "read", "packages": "write"})
 
+    def test_the_prune_checkout_holds_every_file_its_self_test_reads(self):
+        checkout = self.jobs["prune"]["steps"][0]["with"]["sparse-checkout"].split()
+        for path in ("scripts/ci/prune-dev-images.py", "scripts/ci/gh_api.py",
+                     ".github/workflows/dev-image.yml", ".github/workflows/ci.yml"):
+            self.assertIn(path, checkout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

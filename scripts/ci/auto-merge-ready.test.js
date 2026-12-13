@@ -273,13 +273,13 @@ test('a green full run on trunk releases every held pull request through the bot
   assert.match(release, /head_branch == 'trunk'/);
   assert.match(release, /github-token: \$\{\{ steps\.bot\.outputs\.token \}\}/);
   assert.doesNotMatch(release, /actions\/checkout/);
-  const releaseScript = release.split('          script: |\n')[1].replace(/^            /gm, '');
+  const releaseScript = release.split('          script: |\n').at(-1).replace(/^            /gm, '');
   const removed = [];
   const summary = { addRaw() { return this; }, async write() {} };
   await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
-    context: { repo: { owner: 'honua-io', repo: 'honua-server' }, payload: { workflow_run: { html_url: 'https://runs/9' } } },
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { info() {}, summary },
-    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: '' } },
+    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: '', GREEN_RUN_URL: 'https://runs/9' } },
     github: {
       async paginate(method, request) {
         assert.equal(request.labels, 'trunk-red-hold');
@@ -289,4 +289,53 @@ test('a green full run on trunk releases every held pull request through the bot
     },
   });
   assert.deepEqual(removed, [[7, 'trunk-red-hold'], [9, 'trunk-red-hold']]);
+});
+
+async function dispatchedRunVerdict(run, newerRuns = []) {
+  const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
+  const verdictScript = release.split('          script: |\n')[1].split('\n\n')[0].replace(/^            /gm, '');
+  const outputs = {};
+  await vm.runInNewContext(`(async () => {${verdictScript}})()`, {
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
+    core: { info() {}, warning() {}, setOutput(name, value) { outputs[name] = value; } },
+    process: { env: { AFTER_RUN: '41' } },
+    github: { rest: { actions: {
+      async getWorkflowRun({ run_id }) {
+        assert.equal(run_id, 41);
+        return { data: run };
+      },
+      async listWorkflowRuns({ workflow_id, branch, status }) {
+        assert.deepEqual([workflow_id, branch, status], ['ci.yml', 'trunk', 'completed']);
+        return { data: { workflow_runs: [...newerRuns, run] } };
+      },
+    } } },
+    setTimeout,
+  });
+  return outputs.release;
+}
+
+const greenDispatchedFullRun = {
+  id: 41, status: 'completed', conclusion: 'success', head_branch: 'trunk', event: 'workflow_dispatch',
+  head_repository: { full_name: 'honua-io/honua-server' }, path: '.github/workflows/ci.yml',
+  display_title: 'CI full ', html_url: 'https://runs/41',
+};
+
+test('a green full run dispatched with the Actions token releases holds through its CI Gate dispatch', async () => {
+  const ci = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(ci, /gh workflow run trunk-red-hold-release\.yml --repo "\$\{GITHUB_REPOSITORY\}" --ref trunk -f after_run="\$\{GITHUB_RUN_ID\}"/);
+  const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
+  assert.match(release, /needs\.dispatched-run\.outputs\.release == 'true'/);
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun), 'true');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, display_title: 'CI routed abc' }), 'true');
+});
+
+test('a dispatched run that is red, affected, off trunk or superseded by a red run leaves holds in place', async () => {
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, conclusion: 'failure' }), 'false');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, display_title: 'CI affected a..b' }), 'false');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, head_branch: 'feature' }), 'false');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, path: '.github/workflows/pr-gate.yml' }), 'false');
+  const newerRedFullRun = { ...greenDispatchedFullRun, id: 42, conclusion: 'failure', html_url: 'https://runs/42' };
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerRedFullRun]), 'false');
+  const newerCancelledRun = { ...newerRedFullRun, conclusion: 'cancelled' };
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerCancelledRun]), 'true');
 });

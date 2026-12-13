@@ -134,6 +134,7 @@ internal static partial class ExportEndpoints
         var sw = Stopwatch.StartNew();
 
         var selectedFields = ResolveOutputFields(resource, outFields);
+        var objectIdFieldName = ExportObjectIds.ResolveExportedFieldName(resource, selectedFields);
         var outputSrid = outSR ?? (builtInFormat == BuiltInExportFormat.GeoParquet
             ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(layerSrid)
             : layerSrid);
@@ -209,6 +210,7 @@ internal static partial class ExportEndpoints
             {
                 ServiceLayerIndex = serviceLayerIndex,
                 StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
+                ObjectIdFieldName = objectIdFieldName,
                 GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null
             };
 
@@ -255,7 +257,8 @@ internal static partial class ExportEndpoints
         try
         {
             await using var features = await ExportFeatureStream.ReadFirstRowAsync(
-                streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken), cancellationToken).ConfigureAwait(false);
+                ExportObjectIds.Fill(streamingStore.StreamFeaturesAsync(storageLayerId, query, cancellationToken), objectIdFieldName),
+                cancellationToken).ConfigureAwait(false);
 
             // CSV is dispatched through the IFeatureOutputFormat contract: the built-in
             // CsvOutputFormat implements the same seam a plugin format does, keeping the extension
@@ -722,5 +725,6 @@ internal sealed record ExportJob(
 {
     public required int ServiceLayerIndex { get; init; }
     public string? StorageBindingId { get; init; }
+    public string? ObjectIdFieldName { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
 }

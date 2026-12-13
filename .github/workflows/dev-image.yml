@@ -329,6 +329,7 @@ jobs:
             scripts/ci/prune-dev-images.py
             scripts/ci/prune-dev-images.test.py
             scripts/ci/gh_api.py
+            .github/workflows/ci.yml
             .github/workflows/dev-image.yml
           sparse-checkout-cone-mode: false
 
