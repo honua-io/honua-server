@@ -337,6 +337,20 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
         besideQueryTokenResponse.StatusCode.Should().Be(
             HttpStatusCode.Unauthorized, "a valid query token does not stand in for the refused header value");
 
+        var readKey = await IssueReadKeyAsync();
+        using var queryTokenAlone = await client.GetAsync($"{OgcConformance}?token={Uri.EscapeDataString(readKey)}");
+        queryTokenAlone.StatusCode.Should().Be(HttpStatusCode.OK, "the read key alone authenticates in the query");
+
+        using var queryTokenWithRefusedHeader = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"{OgcConformance}?token={Uri.EscapeDataString(readKey)}");
+        queryTokenWithRefusedHeader.Headers.TryAddWithoutValidation(
+            PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader,
+            "Bearer " + revokedKey).Should().BeTrue();
+        using var queryTokenWithRefusedHeaderResponse = await client.SendAsync(queryTokenWithRefusedHeader);
+        queryTokenWithRefusedHeaderResponse.StatusCode.Should().Be(
+            HttpStatusCode.Unauthorized, "a valid query token does not stand in for a different header value");
+
         using var sameKeyTwice = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
         sameKeyTwice.Headers.Add("X-API-Key", validKey);
         sameKeyTwice.Headers.TryAddWithoutValidation("Authorization", "ApiKey " + validKey).Should().BeTrue();
@@ -386,6 +400,18 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         response.Headers.Contains("grpc-status").Should().BeFalse();
         response.Headers.WwwAuthenticate.Should().NotBeEmpty();
+    }
+
+    private async Task<string> IssueReadKeyAsync()
+    {
+        var store = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();
+        var issued = await store.CreateAsync(
+            "read-key-test",
+            ["read:" + WebAppFixture.TestServiceId],
+            expiresAt: null,
+            createdBy: "test-operator",
+            CancellationToken.None);
+        return issued.Key;
     }
 
     private string IssueOperatorBearer()

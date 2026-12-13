@@ -293,20 +293,16 @@ internal static class McpBearerAuthenticationEndpointExtensions
     // A chunked body declares no length, so the probe stops itself at the limit.
     private static async ValueTask<byte[]?> ReadBoundedBodyAsync(Stream body, CancellationToken cancellationToken)
     {
-        using var buffered = new MemoryStream();
-        var chunk = new byte[4096];
+        var buffer = new byte[MaxRequestIdProbeBytes + 1];
+        var length = 0;
         int read;
-        while ((read = await body.ReadAsync(chunk, cancellationToken).ConfigureAwait(false)) > 0)
+        while (length < buffer.Length &&
+               (read = await body.ReadAsync(buffer.AsMemory(length), cancellationToken).ConfigureAwait(false)) > 0)
         {
-            if (buffered.Length + read > MaxRequestIdProbeBytes)
-            {
-                return null;
-            }
-
-            buffered.Write(chunk, 0, read);
+            length += read;
         }
 
-        return buffered.ToArray();
+        return length > MaxRequestIdProbeBytes ? null : buffer[..length];
     }
 
     private static IResult BuildUnauthorizedResult(McpJsonRpcError error) =>

@@ -37,6 +37,7 @@ internal sealed class PortalTokenAuthenticationHandler(
             ? ReadGeoServicesHeader()
             : await ExtractTokenAsync().ConfigureAwait(false);
         var fromQuery = transport == PortalTokenTransport.Query;
+        hasConflictingValues |= transport != PortalTokenTransport.GeoServicesHeader && DiffersFromGeoServicesHeader(token);
         if (hasConflictingValues)
         {
             // Two different values leave no single credential to judge; one of them may be a refused key.
@@ -184,6 +185,14 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         var fromForm = await TryReadFormTokenAsync().ConfigureAwait(false);
         return (fromForm.Token, fromForm.HasConflictingValues, PortalTokenTransport.Form);
+    }
+
+    // A token read from another transport cannot stand in for a different value in the GeoServices header.
+    private bool DiffersFromGeoServicesHeader(string? token)
+    {
+        var header = ReadGeoServicesHeader();
+        return header.HasConflictingValues ||
+            (header.Token is not null && !string.Equals(header.Token, token, StringComparison.Ordinal));
     }
 
     // Every bearer value in the header is read, so a refused value cannot hide behind an earlier valid one.

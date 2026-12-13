@@ -56,7 +56,15 @@ internal sealed class ApiKeyAuthenticationHandler(
         var result = await AuthenticatePresentedKeyAsync().ConfigureAwait(false);
         if (result.Failure is not null)
         {
-            ApiKeyAuthenticationFailure.Mark(Context);
+            // Only a refusal of X-API-Key alone is left to an endpoint that judges that header itself.
+            if (Request.Headers.ContainsKey(AuthorizationHeader))
+            {
+                ApiKeyAuthenticationFailure.MarkRefusedCredential(Context);
+            }
+            else
+            {
+                ApiKeyAuthenticationFailure.Mark(Context);
+            }
         }
 
         return result;

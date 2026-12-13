@@ -100,6 +100,21 @@ public sealed class ApiKeyAuthorizationSchemeTests
     }
 
     [UnitTest]
+    public async Task RefusalInvolvingTheAuthorizationHeader_IsNotLeftToEndpointsJudgingXApiKey()
+    {
+        var context = ContextWithAuthorization("ApiKey wrong-key-value");
+        context.Request.Headers["X-API-Key"] = BootstrapAdminPassword;
+        context.SetEndpoint(new Endpoint(
+            static _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new EndpointValidatesApiKeyHeader()),
+            "callback"));
+
+        await AuthenticateAsync(new InMemoryAdminApiKeyStore(), context);
+
+        ApiKeyAuthenticationFailure.HasFailure(context).Should().BeTrue();
+    }
+
+    [UnitTest]
     public async Task SameKeyInBothHeaders_Authenticates()
     {
         var context = ContextWithAuthorization("ApiKey " + BootstrapAdminPassword);
