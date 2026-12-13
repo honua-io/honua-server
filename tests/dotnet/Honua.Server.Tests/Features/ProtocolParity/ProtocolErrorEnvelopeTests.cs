@@ -14,7 +14,7 @@ public sealed class ProtocolParitySuite : ICollectionFixture<ProtocolParityFixtu
 }
 
 // One client error, every protocol surface: each must answer with the error's status, an error media type
-// its clients parse and a structured body, never an empty 404 or a bare 400.
+// its clients parse and an error document, never an empty 404 or a bare 400.
 [Collection(ProtocolParitySuite.Name)]
 [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.Wfs20, TestProtocols.ODataV4, TestProtocols.Stac,
     TestProtocols.FeatureServer, TestProtocols.Admin, TestProtocols.Grpc, TestProtocols.Mcp)]
@@ -44,7 +44,7 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
     [Endpoint("GET /api/v1/admin/services/{serviceName}/layers/{serviceLayerIndex}/export")]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/QueryFeatures")]
-    public async Task Error_SameClientErrorOnEveryProtocol_AnswersItsStatusInAStructuredErrorDocument(string surface, ParityError error)
+    public async Task Error_SameClientErrorOnEveryProtocol_AnswersItsStatusInAnErrorDocument(string surface, ParityError error)
     {
         var answer = await ProtocolReadParityTests.Surfaces.Single(candidate => candidate.Name == surface)
             .ProvokeAsync(fixture, fixture[ErrorLayer], error);
@@ -53,7 +53,7 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
         {
             answer.Status.Should().Be((int)error);
             ParityErrors.ErrorMediaTypes.Should().Contain(answer.MediaType);
-            answer.IsStructured.Should().BeTrue("the error body must be a non-empty error document");
+            answer.IsErrorDocument.Should().BeTrue("the body must be an error document that names the error");
         }
     }
 
