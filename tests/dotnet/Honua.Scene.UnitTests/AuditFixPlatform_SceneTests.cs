@@ -138,6 +138,17 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
     }
 
     [Fact]
+    public void SCND04_ResolveSceneAccess_DisjointAllowedRoles_FailsClosed()
+    {
+        var layerPolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["roleA"] };
+        var parentServicePolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["roleB"] };
+
+        var act = () => SceneTilesPublishExecutor.ResolveSceneAccess(layerPolicy, [parentServicePolicy]);
+        act.Should().Throw<ValidationException>()
+            .WithMessage("*disjoint AllowedRoles*");
+    }
+
+    [Fact]
     public async Task SCND04_SceneTilesPublishExecutor_HonorsParentServiceAccessPolicy()
     {
         var resource = new MetadataV2Object

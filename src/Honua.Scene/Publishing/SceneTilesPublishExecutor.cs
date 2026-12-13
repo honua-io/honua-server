@@ -1096,7 +1096,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
     }
 
-    private static (bool IsPublic, bool RequiresAuth, string[]? AllowedRoles) ResolveSceneAccess(
+    internal static (bool IsPublic, bool RequiresAuth, string[]? AllowedRoles) ResolveSceneAccess(
         AccessPolicy? layerAccessPolicy,
         IReadOnlyList<AccessPolicy>? parentServicePolicies = null)
     {
@@ -1140,6 +1140,12 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         if (!requiresAuth)
         {
             return (IsPublic: true, RequiresAuth: false, AllowedRoles: null);
+        }
+
+        if (effectiveRoles is { Count: 0 })
+        {
+            throw new ValidationException(
+                "Cannot publish scene because layer and parent service access policies have disjoint AllowedRoles.");
         }
 
         return (

@@ -81,29 +81,36 @@ public sealed class AuditFixPlatform_PluginsTests
         // Kill switch: Plugins:Enabled = false
         using (var disabledProvider = BuildProvider(HonuaEdition.Enterprise, p => p.Add<ReadOnlyVectorSourcePlugin>(), enabled: false))
         {
-            var registry = new FeatureDataProviderRegistry(disabledProvider.GetServices<IFeatureDataProvider>());
+            var providers = disabledProvider.GetServices<IFeatureDataProvider>().ToArray();
+            providers.Should().OnlyContain(p => p.Capabilities.SupportsReadPolicyEnforcement);
+            var registry = new FeatureDataProviderRegistry(providers);
             registry.TryGetProvider(ReadOnlyVectorSourcePlugin.Name, out _).Should().BeFalse();
         }
 
         // License gate: Community edition (unlicensed for plugin.sdk)
         using (var unlicensedProvider = BuildProvider(HonuaEdition.Community, p => p.Add<ReadOnlyVectorSourcePlugin>(), enabled: true))
         {
-            var registry = new FeatureDataProviderRegistry(unlicensedProvider.GetServices<IFeatureDataProvider>());
+            var providers = unlicensedProvider.GetServices<IFeatureDataProvider>().ToArray();
+            providers.Should().OnlyContain(p => p.Capabilities.SupportsReadPolicyEnforcement);
+            var registry = new FeatureDataProviderRegistry(providers);
             registry.TryGetProvider(ReadOnlyVectorSourcePlugin.Name, out _).Should().BeFalse();
         }
 
-        // Built-in shadowing protection: plugin claiming "postgis" must never overwrite real built-in postgis provider.
+        // Built-in shadowing protection: plugin claiming "postgis" or normalized alias ("pgsql", "post_gis")
+        // must never overwrite real built-in postgis provider.
         var builtInPostgis = Substitute.For<IFeatureDataProvider>();
         builtInPostgis.ProviderName.Returns(DataProviderNames.Postgis);
         using (var shadowProvider = BuildProvider(
                    HonuaEdition.Enterprise,
-                   p => p.Add<ShadowPostgisDataStorePlugin>(),
+                   p => p.Add<ShadowPostgisDataStorePlugin>().Add<ShadowPgsqlAliasDataStorePlugin>(),
                    enabled: true,
                    extraServices: s => s.AddSingleton<IFeatureDataProvider>(builtInPostgis)))
         {
             var registry = new FeatureDataProviderRegistry(shadowProvider.GetServices<IFeatureDataProvider>());
             registry.TryGetProvider(DataProviderNames.Postgis, out var resolved).Should().BeTrue();
             resolved.Should().BeSameAs(builtInPostgis);
+            registry.TryGetProvider("pgsql", out var aliasResolved).Should().BeTrue();
+            aliasResolved.Should().BeSameAs(builtInPostgis);
         }
     }
 
@@ -150,6 +157,18 @@ public sealed class AuditFixPlatform_PluginsTests
     private sealed class ShadowPostgisDataStorePlugin : IFeatureDataProvider
     {
         public string ProviderName => DataProviderNames.Postgis;
+
+        public FeatureProviderCapabilities Capabilities => new();
+
+        public IFeatureReader Reader => Substitute.For<IFeatureReader>();
+
+        public IFeatureWriter? Writer => null;
+    }
+
+    [Plugin("test.shadow-pgsql-alias", "1.0.0", Capabilities = PluginCapability.DataStore)]
+    private sealed class ShadowPgsqlAliasDataStorePlugin : IFeatureDataProvider
+    {
+        public string ProviderName => "pgsql";
 
         public FeatureProviderCapabilities Capabilities => new();
 

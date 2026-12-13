@@ -207,14 +207,20 @@ internal sealed class HonuaPluginBuilder(IServiceCollection services) : IHonuaPl
             return true;
         }
 
-        return ReservedBuiltInProviderNames.Contains(providerName.Trim());
+        var trimmed = providerName.Trim();
+        var normalized = DataProviderNames.Normalize(trimmed);
+        return ReservedBuiltInProviderNames.Contains(trimmed)
+            || ReservedBuiltInProviderNames.Contains(normalized);
     }
 
     private sealed class DisabledPluginFeatureDataProvider : IFeatureDataProvider
     {
         public string ProviderName { get; } = $"__honua_disabled_plugin_provider__{Guid.NewGuid():N}";
 
-        public FeatureProviderCapabilities Capabilities => new();
+        // Disabled/unlicensed sentinel cannot execute queries; report read-policy enforceability
+        // true so ReadPolicyEnforceabilityChecker does not treat an inactive plugin as an
+        // unenforceable read target.
+        public FeatureProviderCapabilities Capabilities => new() { SupportsReadPolicyEnforcement = true };
 
         public IFeatureReader Reader => throw new InvalidOperationException("Plugin data provider is disabled or unlicensed.");
 

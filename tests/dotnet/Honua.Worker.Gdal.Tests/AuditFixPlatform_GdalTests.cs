@@ -181,6 +181,14 @@ public sealed class AuditFixPlatform_GdalTests
         var linkDir = Path.Join(allowedRoot, "escape-link");
         Directory.CreateSymbolicLink(linkDir, outsideDir);
 
+        var safeSubDir = Path.Join(allowedRoot, "sub");
+        Directory.CreateDirectory(safeSubDir);
+        var danglingLeaf = Path.Join(safeSubDir, "dangling-out.tif");
+        File.CreateSymbolicLink(danglingLeaf, Path.Join(outsideDir, "nonexistent.tif"));
+
+        var danglingDir = Path.Join(allowedRoot, "dangling-dir");
+        Directory.CreateSymbolicLink(danglingDir, Path.Join(outsideDir, "nonexistent-subdir"));
+
         try
         {
             var existingAct = () => GdalVsiPath.Build(
@@ -188,14 +196,28 @@ public sealed class AuditFixPlatform_GdalTests
                 "escape-link",
                 "secret.nc",
                 allowedRoot);
-            existingAct.Should().Throw<InvalidOperationException>();
+            existingAct.Should().Throw<InvalidOperationException>().WithMessage("*symlink*");
 
             var nonExistentAct = () => GdalVsiPath.Build(
                 CloudStorageProvider.Local,
                 "escape-link",
                 "new-output.zarr",
                 allowedRoot);
-            nonExistentAct.Should().Throw<InvalidOperationException>();
+            nonExistentAct.Should().Throw<InvalidOperationException>().WithMessage("*symlink*");
+
+            var danglingLeafAct = () => GdalVsiPath.Build(
+                CloudStorageProvider.Local,
+                "sub",
+                "dangling-out.tif",
+                allowedRoot);
+            danglingLeafAct.Should().Throw<InvalidOperationException>().WithMessage("*symlink*");
+
+            var danglingDirAct = () => GdalVsiPath.Build(
+                CloudStorageProvider.Local,
+                "dangling-dir",
+                "out.tif",
+                allowedRoot);
+            danglingDirAct.Should().Throw<InvalidOperationException>().WithMessage("*symlink*");
         }
         finally
         {
