@@ -9,11 +9,13 @@ using System.Xml;
 using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 using SkiaSharp;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -75,6 +77,41 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTheory]
+    [InlineData("application/json", "application/json", "")]
+    [InlineData("application/geo%2Bjson", "application/geo+json", "&PROPERTYNAME=name")]
+    [InlineData("application/json", "application/json", "&SRSNAME=EPSG:3857")]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_PagedSourceJson_PreservesFeaturesAndAnnouncesLength(
+        string format, string mediaType, string projection)
+    {
+        var query = $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}" +
+            $"&COUNT=100&BBOX=19,9,21,11&OUTPUTFORMAT={format}{projection}";
+        using var exact = JsonDocument.Parse(await ReadAsync(query));
+        _fixture.Services.GetRequiredService<IOptions<Wfs20Options>>().Value.NumberMatchedPolicy =
+            Wfs20NumberMatchedPolicy.UnknownWhenExpensive;
+
+        using var response = await _fixture.Client.GetAsync(query, HttpCompletionOption.ResponseHeadersRead);
+        response.Content.Headers.ContentType?.MediaType.Should().Be(mediaType);
+        var length = response.Content.Headers.ContentLength;
+        var bytes = await response.Content.ReadAsByteArrayAsync();
+        using var page = JsonDocument.Parse(bytes);
+        var root = page.RootElement;
+        root.GetProperty("type").GetString().Should().Be("FeatureCollection");
+        root.TryGetProperty("numberMatched", out _).Should().BeFalse();
+        root.GetProperty("numberReturned").GetInt32().Should().Be(1);
+        root.GetProperty("timeStamp").GetDateTimeOffset().Offset.Should().Be(TimeSpan.Zero);
+        (root.TryGetProperty("crs", out var crs) ? crs.GetRawText() : null)
+            .Should().Be(exact.RootElement.TryGetProperty("crs", out var expected) ? expected.GetRawText() : null);
+        var features = root.GetProperty("features");
+        features[0].GetProperty("id").GetString().Should().Be($"{ServiceName}.{TypeName}.1");
+        features[0].GetProperty("properties").GetProperty("name").GetString().Should().Be(Marker);
+        JsonElement.DeepEquals(features, exact.RootElement.GetProperty("features")).Should().BeTrue();
+        length.Should().Be(bytes.Length, "a pre-encoded page has a known size");
+    }
 
     [IntegrationTheory]
     [InlineData(1)]
