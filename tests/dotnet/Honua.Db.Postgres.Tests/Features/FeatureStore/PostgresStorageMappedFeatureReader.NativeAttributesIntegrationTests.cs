@@ -456,6 +456,40 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     }
 
     [Fact]
+    public async Task BuildFeatureSelect_WideMixedProjection_BoundsTemporaryCommandAllocations()
+    {
+        var fields = Enumerable.Range(0, 24).Select(i => new MetadataV2Field
+        {
+            Name = "label_" + i,
+            Type = MetadataV2FieldType.String
+        }).ToArray();
+        var columns = string.Join(", ", fields.Select(field => $"ADD COLUMN {field.Name} text DEFAULT '{field.Name}'"));
+        await _fixture.ExecuteAsync($"ALTER TABLE {_schema}.cities {columns}, ADD COLUMN score double precision DEFAULT 2.5");
+        var provider = CreateReader(additionalFields: [.. fields, new() { Name = "score", Type = MetadataV2FieldType.Double }]);
+        var query = new FeatureQuery { Limit = 1 };
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        using var warmup = CreateNativeTestCommand(provider, query, connection, out _);
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        using var command = CreateNativeTestCommand(provider, query, connection, out _);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        using var wire = await command.ExecuteReaderAsync();
+        (await wire.ReadAsync()).Should().BeTrue();
+        using var json = JsonDocument.Parse(wire.GetString(2));
+        json.RootElement.GetProperty("score").GetDouble().Should().Be(2.5);
+        for (var i = 0; i < fields.Length; i++)
+        {
+            wire.GetString(wire.FieldCount - fields.Length + i).Should().Be(fields[i].Name);
+        }
+
+        var commandBytes = command.CommandText.Length * sizeof(char);
+        Console.WriteLine($"Command construction allocated {allocated} bytes for {commandBytes} bytes of SQL.");
+        allocated.Should().BeLessThan(5L * commandBytes,
+            "the builder, final SQL, and bound parameters should fit within five command buffers");
+    }
+
+    [Fact]
     public async Task ReadFeature_NativePrimitivePage_AllocatesLessThanCanonicalJsonbStorage()
     {
         var fields = Enumerable.Range(0, 16).Select(i => new MetadataV2Field

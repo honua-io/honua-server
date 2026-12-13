@@ -694,34 +694,40 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return sql;
         }
 
-        var nativeAttributes = projection != FeatureSelectProjection.Json ? BuildNativeAttributesProjection(query, sql) : null;
-        var attributesSelect = nativeAttributes ?? BuildAttributesJsonbExpression(query, sql);
-        // DISTINCT compares and orders the text representation. Preserve that
-        // contract; ordinary reads decode JSONB directly without a UTF-16 string.
-        if (query.Distinct)
-        {
-            attributesSelect = $"{attributesSelect}::text";
-        }
-        var distanceSelect = BuildDistanceSelectExpression(query, sql);
-        var nativeSelect = BuildNativeAttributeSelect(sql);
-        var matchedSelect = countsMatchedKeys ? ", page_source." + MatchedTotalColumn : string.Empty;
-
         if (query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, "SELECT objectid, geometry, attributes FROM (SELECT DISTINCT 0::bigint AS objectid, NULL AS geometry, ");
-            sql.Append(CultureInfo.InvariantCulture, attributesSelect);
-            sql.Append(CultureInfo.InvariantCulture, $" AS attributes FROM {BuildFeatureSource(query, sql)}");
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, "SELECT ").Append(_primaryKeyColumn).Append("::bigint AS objectid,\n       ")
+                .Append(geometrySelect).Append(" AS geometry,\n       ");
+        }
+
+        if (projection == FeatureSelectProjection.Json || !TryAppendNativeAttributesProjection(query, sql))
+        {
+            sql.Append(CultureInfo.InvariantCulture, BuildAttributesJsonbExpression(query, sql));
+        }
+
+        var distanceSelect = BuildDistanceSelectExpression(query, sql);
+        if (query.Distinct)
+        {
+            // DISTINCT compares and orders the text representation.
+            sql.Append(CultureInfo.InvariantCulture, $"::text AS attributes FROM {BuildFeatureSource(query, sql)}");
             AppendFilter(sql, query);
             sql.Append(CultureInfo.InvariantCulture, ") AS distinct_values");
             AppendDistinctOrderBy(sql, query);
         }
         else
         {
-            sql.Append(CultureInfo.InvariantCulture, $"""
-                SELECT {_primaryKeyColumn}::bigint AS objectid,
-                       {geometrySelect} AS geometry,
-                       {attributesSelect} AS attributes{matchedSelect}{distanceSelect}{nativeSelect}{BuildReadStateProjection(projection)}
-                """);
+            sql.Append(CultureInfo.InvariantCulture, " AS attributes");
+            if (countsMatchedKeys)
+            {
+                sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
+            }
+            sql.Append(CultureInfo.InvariantCulture, distanceSelect);
+            AppendNativeAttributeSelect(sql);
+            sql.Append(CultureInfo.InvariantCulture, BuildReadStateProjection(projection));
             if (projection != FeatureSelectProjection.ManagedSnapshot
                 && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
             {
@@ -2516,7 +2522,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         public void Append(string value) => _text.Append(value);
 
-        public void Append(IFormatProvider provider, string value)
+        public StringBuilder Append(IFormatProvider provider, string value)
             => _text.Append(value);
 
         public string AddParameter(object? value)
