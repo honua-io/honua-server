@@ -20,11 +20,13 @@
     <InternalsVisibleTo Include="Honua.Server.Tests" />
     <InternalsVisibleTo Include="Honua.Postgres.Tests" />
     <InternalsVisibleTo Include="Honua.Protocols.OData.ComponentTests" />
-    <EmbeddedResource Include="SharedMigrations/**/*.fixture" />
     <!-- Canonical SQL, linked rather than forked. Keep original resource/journal identities. -->
     <EmbeddedResource Include="../../../src/Honua.Server/Migrations/*.sql"
                       Link="Migrations/%(Filename)%(Extension)"
                       LogicalName="Honua.Server.Migrations.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../src/Honua.Server/MigrationContracts/attachment-schema-preamble.v1.sql.template"
+                      Link="MigrationContracts/attachment-schema-preamble.v1.sql.template"
+                      LogicalName="Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.Protocols.GeoServices.ComponentTests" />

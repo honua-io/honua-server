@@ -22,13 +22,21 @@ using Moq;
 namespace Honua.Db.Postgres.Tests.Features.Import;
 
 [Collection("Database")]
-public sealed partial class GeoservicesImportServiceAttachmentImportTests(PostgresFixture fixture)
+public sealed partial class GeoservicesImportServiceAttachmentImportTests : IAsyncLifetime
 {
+    // Each test owns a migrated database, so the honua attachment family and its cleanup ledgers hold
+    // only that test's rows.
+    private readonly PostgresFixture _fixture = new();
+
+    public Task InitializeAsync() => _fixture.InitializePrivateDatabaseAsync(nameof(GeoservicesImportServiceAttachmentImportTests));
+
+    public Task DisposeAsync() => _fixture.DisposeAsync();
+
     [Fact]
     public async Task ImportLayerAsync_WhenLayerAdvertisesAttachments_CopiesAttachmentsIntoStoreAndReportsCounts()
     {
         const string tableName = "geoservices_attachment_import";
-        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(GeoservicesImportServiceAttachmentImportTests));
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync(nameof(GeoservicesImportServiceAttachmentImportTests));
         var handler = new AttachmentFeatureServerHandler();
         var attachmentStore = new RecordingAttachmentStore();
         var publishingService = new StubLayerPublishingService(publishedLayerId: 42);
@@ -77,7 +85,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests(Postgr
         }
         finally
         {
-            await fixture.DropSchemaAsync(schemaName);
+            await _fixture.DropSchemaAsync(schemaName);
         }
     }
 
@@ -85,7 +93,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests(Postgr
     public async Task ImportLayerAsync_WhenAttachmentDownloadFails_CountsFailureAndBlocksSuccess()
     {
         const string tableName = "geoservices_attachment_partial";
-        var schemaName = await fixture.CreateIsolatedSchemaAsync(
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync(
             nameof(GeoservicesImportServiceAttachmentImportTests) + "_Failure");
         var handler = new AttachmentFeatureServerHandler(failAttachmentId: 1001);
         var attachmentStore = new RecordingAttachmentStore();
@@ -130,7 +138,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests(Postgr
         }
         finally
         {
-            await fixture.DropSchemaAsync(schemaName);
+            await _fixture.DropSchemaAsync(schemaName);
         }
     }
 
@@ -138,7 +146,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests(Postgr
     public async Task ImportLayerAsync_WhenImportAttachmentsDisabled_SkipsAttachmentCopy()
     {
         const string tableName = "geoservices_attachment_disabled";
-        var schemaName = await fixture.CreateIsolatedSchemaAsync(
+        var schemaName = await _fixture.CreateIsolatedSchemaAsync(
             nameof(GeoservicesImportServiceAttachmentImportTests) + "_Disabled");
         var handler = new AttachmentFeatureServerHandler();
         var attachmentStore = new RecordingAttachmentStore();
@@ -170,7 +178,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests(Postgr
         }
         finally
         {
-            await fixture.DropSchemaAsync(schemaName);
+            await _fixture.DropSchemaAsync(schemaName);
         }
     }
 
@@ -195,7 +203,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests(Postgr
 
         return new GeoservicesImportService(
             restClient,
-            new FixtureConnectionProvider(fixture),
+            new FixtureConnectionProvider(_fixture),
             crsRegistry.Object,
             new GeoServicesConstructCapabilityRegistry(GeoServicesConstructCapabilityRegistry.BuiltInDescriptors),
             NullLogger<GeoservicesImportService>.Instance,

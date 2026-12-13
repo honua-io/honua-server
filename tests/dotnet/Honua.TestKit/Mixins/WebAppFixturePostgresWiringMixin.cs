@@ -247,7 +247,6 @@ internal static class WebAppFixturePostgresWiringMixin
             services,
             testConfiguration,
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
-        UseFixtureSchemaGuardBypass(services);
 
         OverrideNonMultiplexingDataSource(services, connectionString);
         BindFixtureAttachmentStore(services);
@@ -295,7 +294,6 @@ internal static class WebAppFixturePostgresWiringMixin
             services,
             testConfiguration,
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
-        UseFixtureSchemaGuardBypass(services);
 
         OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 64);
         BindFixtureAttachmentStore(services);
@@ -347,12 +345,5 @@ internal static class WebAppFixturePostgresWiringMixin
             attachmentLimits: serviceProvider.GetService<IOptions<LimitsOptions>>()?.Value.Attachments
                 ?? new AttachmentLimits(),
             migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!));
-    }
-
-    private static void UseFixtureSchemaGuardBypass(IServiceCollection services)
-    {
-        services.RemoveAll<IDatabaseSchemaGuard>();
-        services.RemoveAll<Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresCoreSchemaGuard>();
-        services.AddSingleton<IDatabaseSchemaGuard>(Honua.TestKit.FixtureBypassDatabaseSchemaGuard.Instance);
     }
 }

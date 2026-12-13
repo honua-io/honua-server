@@ -20,7 +20,6 @@ public sealed class PostgresAlertOutboxWriterTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task AppendAndEnqueueAsync_PersistsEventAndDispatchTogether()
     {
-        await EnsureAlertSchemaAsync();
         await ClearAlertTablesAsync();
         await InsertRuleAsync();
 
@@ -40,7 +39,6 @@ public sealed class PostgresAlertOutboxWriterTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task AppendAndEnqueueAsync_WhenDeduplicated_ReturnsNullAndEnqueuesNothing()
     {
-        await EnsureAlertSchemaAsync();
         await ClearAlertTablesAsync();
         await InsertRuleAsync();
 
@@ -58,7 +56,6 @@ public sealed class PostgresAlertOutboxWriterTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task AppendAndEnqueueAsync_OpsNotice_GetsRecoveryRetryBudget()
     {
-        await EnsureAlertSchemaAsync();
         await ClearAlertTablesAsync();
         await InsertRuleAsync();
         var writer = new PostgresAlertOutboxWriter(new TestConnectionProvider(fixture.DataSource));
@@ -126,79 +123,6 @@ public sealed class PostgresAlertOutboxWriterTests(PostgresFixture fixture)
         command.CommandText = "SELECT COUNT(*) FROM honua.alert_dispatch WHERE event_id = @event_id;";
         command.Parameters.AddWithValue("event_id", eventId);
         return Convert.ToInt64(await command.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    private async Task EnsureAlertSchemaAsync()
-    {
-        await fixture.ApplyGlobalSeedSqlAsync("""
-            CREATE SCHEMA IF NOT EXISTS honua;
-
-            CREATE TABLE IF NOT EXISTS honua.alert_rules (
-                rule_id BIGSERIAL PRIMARY KEY,
-                service_id TEXT NOT NULL,
-                layer_id INT NOT NULL,
-                zone_id BIGINT NULL,
-                rule_name TEXT NOT NULL,
-                trigger_type SMALLINT NOT NULL,
-                conditions JSONB NOT NULL DEFAULT '{}'::jsonb,
-                cooldown_seconds INT NOT NULL DEFAULT 0,
-                severity TEXT NOT NULL DEFAULT 'warning',
-                edition_required SMALLINT NOT NULL DEFAULT 1,
-                channels TEXT[] NOT NULL DEFAULT '{}'::text[],
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-
-            CREATE TABLE IF NOT EXISTS honua.alert_events (
-                event_id BIGSERIAL PRIMARY KEY,
-                dedupe_key TEXT NOT NULL UNIQUE,
-                rule_id BIGINT NULL REFERENCES honua.alert_rules(rule_id) ON DELETE CASCADE,
-                zone_id BIGINT NULL,
-                service_id TEXT NOT NULL,
-                layer_id INT NOT NULL,
-                objectid BIGINT NOT NULL,
-                trigger_type SMALLINT NOT NULL,
-                generation BIGINT NOT NULL,
-                severity TEXT NOT NULL,
-                occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-                incident_status SMALLINT NOT NULL DEFAULT 1,
-                incident_duration_ms BIGINT NOT NULL DEFAULT 0,
-                source TEXT NULL,
-                source_event_id TEXT NULL,
-                job_id TEXT NULL,
-                operation_instance_id TEXT NULL,
-                correlation_id TEXT NULL,
-                audit_id TEXT NULL,
-                proposal_id TEXT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-
-            ALTER TABLE IF EXISTS honua.alert_events
-                ADD COLUMN IF NOT EXISTS source_event_id TEXT,
-                ADD COLUMN IF NOT EXISTS job_id TEXT,
-                ADD COLUMN IF NOT EXISTS operation_instance_id TEXT,
-                ADD COLUMN IF NOT EXISTS correlation_id TEXT,
-                ADD COLUMN IF NOT EXISTS audit_id TEXT,
-                ADD COLUMN IF NOT EXISTS proposal_id TEXT;
-
-            CREATE TABLE IF NOT EXISTS honua.alert_dispatch (
-                dispatch_id BIGSERIAL PRIMARY KEY,
-                event_id BIGINT NOT NULL REFERENCES honua.alert_events(event_id) ON DELETE CASCADE,
-                channel_type SMALLINT NOT NULL,
-                destination TEXT,
-                status SMALLINT NOT NULL DEFAULT 0,
-                attempts INT NOT NULL DEFAULT 0,
-                max_attempts INT NOT NULL DEFAULT 5,
-                next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                last_attempt_at TIMESTAMPTZ,
-                delivered_at TIMESTAMPTZ,
-                last_error TEXT,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-            """);
     }
 
     private async Task ClearAlertTablesAsync()

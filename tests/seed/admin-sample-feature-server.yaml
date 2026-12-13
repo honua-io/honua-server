@@ -13,16 +13,6 @@ sql:
 
   - "CREATE SCHEMA IF NOT EXISTS honua;"
 
-  - |
-      CREATE TABLE IF NOT EXISTS honua.features (
-          objectid BIGSERIAL PRIMARY KEY,
-          layer_id INT NOT NULL,
-          geometry GEOMETRY,
-          attributes JSONB,
-          created_at TIMESTAMPTZ DEFAULT NOW(),
-          updated_at TIMESTAMPTZ DEFAULT NOW()
-      );
-
   # A real install logs every edit to the change log, which the edit's outbox row joins.
   - |
       DO $$

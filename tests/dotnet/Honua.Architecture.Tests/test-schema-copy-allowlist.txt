@@ -1,0 +1,26 @@
+# Files that declare honua tables. Most build a legacy, partial or hostile schema shape on purpose
+# to prove the migration runner, the schema guard or a seed against it. The seeds and scripts under
+# tests/seed, tests/python and tests/mcp-certification still bootstrap servers that skip migrations
+# and leave this list once those servers migrate themselves. This list may only shrink.
+tests/dotnet/Honua.CloudIntegration.Tests/ComposeExecutor/ComposeProposalExecutorIntegrationTests.cs
+tests/dotnet/Honua.CloudIntegration.Tests/CoreSchemaDivergenceGuardTests.SensorThings.cs
+tests/dotnet/Honua.CloudIntegration.Tests/CoreSchemaDivergenceGuardTests.cs
+tests/dotnet/Honua.CloudIntegration.Tests/LocalSubstrateMigrateOnlyTests.cs
+tests/dotnet/Honua.CloudIntegration.Tests/SchemaRollbackBoundaryTests.cs
+tests/dotnet/Honua.Core.Tests/Features/Infrastructure/Migrations/MigrationReaderCompatibilityTests.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/Admin/ManagedStoreConnectionSchemaTests.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/FeatureStore/DemoStacSeedPostgresTests.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/Observability/IncidentInvestigationMigrationTests.LegacySchema.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppVocabularyMigrationTests.Deployments.cs
+tests/dotnet/Honua.Db.Postgres.UnitTests/Features/Infrastructure/FeatureStoreSchemaScriptProviderTests.cs
+tests/dotnet/Honua.Server.Tests/DatabaseMigrationTests.cs
+tests/dotnet/Honua.Server.Tests/Features/Geoprocessing/Execution/qualify_layer_bounds.py
+tests/dotnet/Honua.Server.Tests/Hosting/SchemaFloorRefusalExitTests.cs
+tests/mcp-certification/inspector-browser-cancellation.integration.mjs
+tests/mcp-certification/test/postgres-observer.integration.mjs
+tests/python/shared/postgis.py
+tests/python/unit/test_postgis_metadata_snapshot.py
+tests/seed/base-schema.sql
+tests/seed/client-compat-v1.sql
+tests/seed/demo-stac-imagery-v1.sql
+tests/seed/mobile-offline-demo-v1.sql

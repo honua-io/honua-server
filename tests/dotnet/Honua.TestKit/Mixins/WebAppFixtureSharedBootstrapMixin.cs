@@ -81,7 +81,6 @@ internal static class WebAppFixtureSharedBootstrapMixin
         try
         {
             await postgres.InitializeAsync();
-            await FeatureChangeLogBootstrap.EnsureAsync(postgres);
             return postgres;
         }
         catch

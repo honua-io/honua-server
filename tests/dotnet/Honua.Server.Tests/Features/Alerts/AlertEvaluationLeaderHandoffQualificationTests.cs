@@ -378,15 +378,6 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
         return new Replica(name, service, gate, provider, health, pipeline);
     }
 
-    private static string ReadJobSubstrateMigration()
-    {
-        using var stream = typeof(PostgresFixture).Assembly.GetManifestResourceStream("Honua.Server.Migrations.147_CreateJobSubstrate.sql")
-            ?? throw new InvalidOperationException("The job substrate migration is not embedded.");
-        using var reader = new StreamReader(stream);
-        return $"CREATE SCHEMA IF NOT EXISTS {SystemSchema};\n"
-            + reader.ReadToEnd().Replace("$HonuaSchema$", SystemSchema, StringComparison.Ordinal);
-    }
-
     private static HealthCheckResult HealthOf(Replica replica) => replica.Health.Evaluate(DateTimeOffset.UtcNow);
 
     private static string Describe(IEnumerable<Replica> replicas)
@@ -412,27 +403,15 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
             CommandTimeout = 300,
             Pooling = false,
         };
-        await using var dataSource = NpgsqlDataSource.Create(setup.ConnectionString);
-        await using var connection = await dataSource.OpenConnectionAsync();
-        await using (var jobSubstrate = new NpgsqlCommand(ReadJobSubstrateMigration(), connection))
-        {
-            await jobSubstrate.ExecuteNonQueryAsync();
-        }
-
+        await PostgresFixture.MigrateWithProductionRunnerAsync(setup.ConnectionString);
+        await using var connection = new NpgsqlConnection(setup.ConnectionString);
+        await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
             """
-            CREATE TABLE IF NOT EXISTS honua.alert_worker_checkpoint (
-                worker_name TEXT PRIMARY KEY,
-                last_generation BIGINT NOT NULL DEFAULT 0,
-                last_dwell_sweep_at TIMESTAMPTZ,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                CONSTRAINT alert_worker_checkpoint_valid_worker CHECK (length(worker_name) > 0),
-                CONSTRAINT alert_worker_checkpoint_valid_generation CHECK (last_generation >= 0)
-            );
-            CREATE TABLE IF NOT EXISTS honua.alert_eval_qualification_source (
+            CREATE TABLE IF NOT EXISTS public.alert_eval_qualification_source (
                 generation BIGINT PRIMARY KEY
             );
-            CREATE TABLE IF NOT EXISTS honua.alert_eval_qualification_event (
+            CREATE TABLE IF NOT EXISTS public.alert_eval_qualification_event (
                 generation BIGINT PRIMARY KEY,
                 replica TEXT NOT NULL,
                 evaluated_at TIMESTAMPTZ NOT NULL
@@ -446,7 +425,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
     {
         await using var connection = await dataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
-            "INSERT INTO honua.alert_eval_qualification_source (generation) VALUES (@generation) RETURNING now();",
+            "INSERT INTO public.alert_eval_qualification_source (generation) VALUES (@generation) RETURNING now();",
             connection);
         command.Parameters.AddWithValue("generation", generation);
         var publishedAt = await command.ExecuteScalarAsync();
@@ -462,7 +441,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
     {
         await using var connection = await dataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
-            "SELECT COUNT(*) FROM honua.alert_eval_qualification_event;",
+            "SELECT COUNT(*) FROM public.alert_eval_qualification_event;",
             connection);
         return (long)(await command.ExecuteScalarAsync() ?? 0L);
     }
@@ -473,7 +452,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
         await using var command = new NpgsqlCommand(
             """
             SELECT generation, replica
-            FROM honua.alert_eval_qualification_event
+            FROM public.alert_eval_qualification_event
             ORDER BY generation;
             """,
             connection);
@@ -671,7 +650,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
             await using var select = new NpgsqlCommand(
                 """
                 SELECT generation
-                FROM honua.alert_eval_qualification_source
+                FROM public.alert_eval_qualification_source
                 WHERE generation > @cursor
                 ORDER BY generation
                 LIMIT @batch;
@@ -692,7 +671,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
             {
                 await using var insert = new NpgsqlCommand(
                     """
-                    INSERT INTO honua.alert_eval_qualification_event (generation, replica, evaluated_at)
+                    INSERT INTO public.alert_eval_qualification_event (generation, replica, evaluated_at)
                     VALUES (@generation, @replica, now())
                     ON CONFLICT (generation) DO NOTHING;
                     """,
@@ -706,7 +685,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
             await using var max = new NpgsqlCommand(
                 """
                 SELECT COALESCE(MAX(generation), @cursor)
-                FROM honua.alert_eval_qualification_event
+                FROM public.alert_eval_qualification_event
                 WHERE generation > @cursor;
                 """,
                 connection);

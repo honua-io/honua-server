@@ -48,9 +48,8 @@ public sealed partial class BranchVersioningIntegrationTests : IClassFixture<Pri
         // versioning tables (gdb_versions, version_edits, feature_changes, sync_generation) and their
         // triggers all exist exactly as production runs them.
         //
-        // 001_CreateHonuaSchema.sql mutates the literal, process-global
-        // honua schema (CREATE SCHEMA IF NOT EXISTS honua; CREATE TABLE honua.services/layers ...),
-        // which per-test search_path isolation does NOT scope. Running this upgrade unlocked made it a
+        // 001_CreateHonuaSchema.sql also writes the literal, process-global honua schema
+        // (services, layers, ...), which per-test search_path isolation does NOT scope. Running this upgrade unlocked made it a
         // non-participant that raced every locked seeder's ACCESS EXCLUSIVE catalog locks on the same
         // global honua.* objects and deadlocked the parallel [Collection("Database")] run (40P01).
         // Route it through the shared seed advisory lock like the seeders.

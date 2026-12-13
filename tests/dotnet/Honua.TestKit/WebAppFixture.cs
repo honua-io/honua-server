@@ -128,10 +128,6 @@ public sealed class WebAppFixture : IAsyncLifetime
         await (_databaseOwner is { } owner ? _postgres.InitializeOnDatabaseOfAsync(owner)
             : _usePrivateDatabase ? _postgres.InitializePrivateDatabaseAsync(nameof(WebAppFixture))
             : _postgres.InitializeAsync());
-        if (_databaseOwner is null && !_usePrivateDatabase)
-        {
-            await FeatureChangeLogBootstrap.EnsureAsync(_postgres);
-        }
 
         await InitializeIsolatedHostAsync();
     }
@@ -405,23 +401,13 @@ public sealed class WebAppFixture : IAsyncLifetime
         _serviceScope?.Dispose();
         _serviceScope = null;
 
-        try
+        if (_useSharedServer)
         {
-            if (_hasSharedReference || _postgres is not null)
-            {
-                await Postgres.RefuseSharedHonuaAttachmentTablesAsync();
-            }
+            await DisposeSharedServerAsync();
         }
-        finally
+        else
         {
-            if (_useSharedServer)
-            {
-                await DisposeSharedServerAsync();
-            }
-            else
-            {
-                await DisposePrivateServerAsync();
-            }
+            await DisposePrivateServerAsync();
         }
     }
 
@@ -716,7 +702,6 @@ public sealed class WebAppFixture : IAsyncLifetime
             await ServerTestData.SeedAsync(Postgres, schemaName).ConfigureAwait(false);
         }
 
-        await ServerTestData.EnsureFixtureAttachmentsAsync(Postgres, schemaName).ConfigureAwait(false);
     }
 
     private static string ResolveSeedPath(string seedPath)

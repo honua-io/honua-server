@@ -209,26 +209,6 @@ public sealed class DatabaseMigrationSafetyTests
             "DbUp executes these migrations transactionally, so CREATE INDEX CONCURRENTLY will fail during startup and integration tests.");
     }
 
-    [ArchitectureTest]
-    public void ServerSeed_ShouldMirror_OpsAutonomyTerminalOutcomeConstraint()
-    {
-        const string expectedConstraint =
-            "CHECK (outcome IS NULL OR outcome IN (0, 1, 2, 3, 4))";
-        var projectRoot = FindProjectRoot(Directory.GetCurrentDirectory());
-        var migration = File.ReadAllText(ArchitectureTestHelpers.CombinePath(
-            projectRoot,
-            "src",
-            "Honua.Server",
-            "Migrations",
-            "080_AddOpsAutonomyTerminalOutcomes.sql"));
-        var seed = File.ReadAllText(ArchitectureTestHelpers.CombinePath(projectRoot, "tests", "seed", "server.yaml"));
-
-        migration.Should().Contain(expectedConstraint,
-            "migration 080 must retain every terminal autonomy outcome");
-        seed.Should().Contain(expectedConstraint,
-            "integration hosts skip migrations, so their canonical seed must mirror migration 080");
-    }
-
     // Raster payload columns whose EXTERNAL storage is a migration-owned effect that the
     // core schema guard verifies on every boot (migrations 055 and 063).
     private static readonly (string Table, string Column)[] ExternalStorageRasterColumns =

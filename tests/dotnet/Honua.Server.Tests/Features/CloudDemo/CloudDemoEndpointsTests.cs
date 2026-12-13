@@ -52,7 +52,6 @@ public sealed class CloudDemoEndpointsTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _fixture.InitializeAsync();
-        await ServerTestData.EnsureFixtureAttachmentsAsync(_fixture.Postgres, "honua");
         _client = _fixture.Client;
     }
 
@@ -253,7 +252,6 @@ public sealed class CloudDemoHardeningTests
                 }));
             });
         await fixture.InitializeAsync();
-        await ServerTestData.EnsureFixtureAttachmentsAsync(fixture.Postgres, "honua");
 
         using var anonymous = fixture.CreateClient();
         using var anonRequest = new HttpRequestMessage(HttpMethod.Post, "/api/v1/cloud-demo/reset");
