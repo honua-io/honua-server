@@ -120,6 +120,37 @@ public sealed class AuditFixPlatform_IoTests : IDisposable
     }
 
     [UnitTest]
+    public async Task IMP13_LocalFileStorage_DeleteRemovesLegacyUnderscoreEncodedMetadataFile()
+    {
+        var metadataDir = Path.Join(_basePath, ".metadata");
+        Directory.CreateDirectory(metadataDir);
+        var dataPath = Path.Join(_basePath, "legacy-a-b.bin");
+        await File.WriteAllBytesAsync(dataPath, [1, 2, 3]);
+        var legacyMetaPath = Path.Join(metadataDir, "legacy_key.json");
+        var legacyFile = new CloudFile
+        {
+            FileId = "legacy/key",
+            FileName = "legacy-a-b.bin",
+            StoragePath = "legacy-a-b.bin",
+            ContentType = "application/octet-stream",
+            SizeBytes = 3,
+            UploadedAt = DateTimeOffset.UtcNow,
+            Provider = CloudStorageProvider.Local,
+        };
+        await File.WriteAllTextAsync(legacyMetaPath, JsonSerializer.Serialize(legacyFile, FileStorageJsonContext.Default.CloudFile));
+
+        var options = Options.Create(new LocalStorageOptions { BasePath = _basePath });
+        var storage = new LocalFileStorage(options, NullLogger<LocalFileStorage>.Instance, new StubUploadProgressStore());
+        (await storage.GetMetadataAsync("legacy/key")).Should().NotBeNull();
+
+        (await storage.DeleteAsync("legacy/key")).Should().BeTrue();
+        File.Exists(legacyMetaPath).Should().BeFalse("deleting an entry loaded from a legacy metadata path must remove that legacy file");
+
+        var reloaded = new LocalFileStorage(options, NullLogger<LocalFileStorage>.Instance, new StubUploadProgressStore());
+        (await reloaded.GetMetadataAsync("legacy/key")).Should().BeNull();
+    }
+
+    [UnitTest]
     public async Task IMP09_RIMP02_ExportJobExecutor_WhenUploadReturnsFailure_FailsJobAndDoesNotMarkCompleted()
     {
         var jobId = "imp09-export-job";

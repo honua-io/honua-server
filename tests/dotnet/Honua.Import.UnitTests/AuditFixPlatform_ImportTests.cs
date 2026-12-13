@@ -194,12 +194,12 @@ public sealed class AuditFixPlatform_ImportTests
         var request = new GeoservicesImportRequest
         {
             JobId = "imp14-job",
-            ServiceUrl = "https://services.allowed.example/arcgis/rest/services/Roads/FeatureServer",
+            ServiceUrl = "https://services.allowed.example/geoservices/rest/services/Roads/FeatureServer",
             LayerId = 0,
             TableName = "roads",
             Credentials = new GeoservicesCredentialDescriptor
             {
-                Mode = "arcgis-token",
+                Mode = "portal-token",
                 Username = "svc",
                 Password = "secret",
                 TokenUrl = "https://1.1.1.1/sharing/rest/generateToken"

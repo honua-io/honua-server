@@ -138,11 +138,11 @@ public sealed class AuditWaveCoreRulesTests
         services.AddFederationCore();
         var planner = services.BuildServiceProvider().GetRequiredService<IFederationQueryPlanner>();
 
-        var esriSource = new FederatedSourceDescriptor
+        var remoteSource = new FederatedSourceDescriptor
         {
-            Id = "esri-1",
-            DisplayName = "Esri",
-            Kind = FederatedSourceKind.EsriRest,
+            Id = "wfs-1",
+            DisplayName = "Remote WFS",
+            Kind = FederatedSourceKind.OgcWfs,
             Endpoint = new Uri("https://remote.example.com/"),
             RemoteLayer = "0",
             RequestTimeout = TimeSpan.FromSeconds(10),
@@ -159,7 +159,7 @@ public sealed class AuditWaveCoreRulesTests
             Offset = 10,
             Limit = 25,
         };
-        var temporalPlan = planner.Plan(esriSource, in temporalQuery, joinsLocalLayer: false);
+        var temporalPlan = planner.Plan(remoteSource, in temporalQuery, joinsLocalLayer: false);
         temporalPlan.Decisions.Single(d => d.Predicate == FederationPredicateKind.Paging).PushedDown.Should().BeFalse();
 
         var exactSpatialQuery = new FeatureQuery
@@ -171,10 +171,10 @@ public sealed class AuditWaveCoreRulesTests
             },
             Limit = 10,
         };
-        var spatialPlan = planner.Plan(esriSource, in exactSpatialQuery, joinsLocalLayer: false);
+        var spatialPlan = planner.Plan(remoteSource, in exactSpatialQuery, joinsLocalLayer: false);
         spatialPlan.Decisions.Single(d => d.Predicate == FederationPredicateKind.Paging).PushedDown.Should().BeFalse();
 
-        var grpcSource = esriSource with { Id = "grpc-1", Kind = FederatedSourceKind.HonuaGrpc };
+        var grpcSource = remoteSource with { Id = "grpc-1", Kind = FederatedSourceKind.HonuaGrpc };
         var joinQuery = new FeatureQuery { Offset = 5, Limit = 10 };
         var joinPlan = planner.Plan(grpcSource, in joinQuery, joinsLocalLayer: true);
         joinPlan.Decisions.Single(d => d.Predicate == FederationPredicateKind.Paging).PushedDown.Should().BeFalse();
@@ -262,6 +262,12 @@ public sealed class AuditWaveCoreRulesTests
 
         allStrippedReport.Verified.Should().BeFalse();
         allStrippedReport.FirstBrokenAuditId.Should().Be(1);
+
+        // Authorized head-prefix retention pruning removes leading expired rows without leaving
+        // unhashed placeholders; the first surviving hashed row remains verifiable.
+        var prunedCursor = new AuditChainVerificationCursor();
+        prunedCursor.Observe(row3, ChainKey).Should().BeNull();
+        prunedCursor.Complete(ChainKey).Verified.Should().BeTrue();
     }
 
     [UnitTest]

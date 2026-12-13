@@ -396,6 +396,7 @@ public static class FeatureQuerySecurity
         var index = 0;
         var afterAccessor = false;
         var afterJsonPath = false;
+        var afterCast = false;
         while (index < text.Length)
         {
             var current = text[index];
@@ -416,6 +417,7 @@ public static class FeatureQuerySecurity
 
                 afterAccessor = false;
                 afterJsonPath = false;
+                afterCast = false;
                 continue;
             }
 
@@ -424,6 +426,7 @@ public static class FeatureQuerySecurity
                 yield return ReadDelimited(text, ref index, current == '[' ? ']' : current);
                 afterAccessor = false;
                 afterJsonPath = false;
+                afterCast = false;
                 continue;
             }
 
@@ -439,6 +442,16 @@ public static class FeatureQuerySecurity
 
                 afterAccessor = false;
                 afterJsonPath = false;
+                afterCast = false;
+                continue;
+            }
+
+            if (current == ':' && index + 1 < text.Length && text[index + 1] == ':')
+            {
+                index += 2;
+                afterAccessor = false;
+                afterJsonPath = false;
+                afterCast = true;
                 continue;
             }
 
@@ -450,9 +463,21 @@ public static class FeatureQuerySecurity
                     index++;
                 }
 
-                yield return text[start..index];
+                var lookahead = index;
+                while (lookahead < text.Length && char.IsWhiteSpace(text[lookahead]))
+                {
+                    lookahead++;
+                }
+
+                var isFunctionCall = lookahead < text.Length && text[lookahead] == '(';
+                if (!afterCast && !isFunctionCall)
+                {
+                    yield return text[start..index];
+                }
+
                 afterAccessor = false;
                 afterJsonPath = false;
+                afterCast = false;
                 continue;
             }
 
@@ -465,6 +490,7 @@ public static class FeatureQuerySecurity
 
                 afterAccessor = false;
                 afterJsonPath = false;
+                afterCast = false;
                 continue;
             }
 
@@ -473,6 +499,7 @@ public static class FeatureQuerySecurity
                 index += index + 2 < text.Length && text[index + 2] == '>' ? 3 : 2;
                 afterAccessor = true;
                 afterJsonPath = false;
+                afterCast = false;
                 continue;
             }
 
@@ -481,6 +508,7 @@ public static class FeatureQuerySecurity
                 index += index + 2 < text.Length && text[index + 2] == '>' ? 3 : 2;
                 afterAccessor = false;
                 afterJsonPath = true;
+                afterCast = false;
                 continue;
             }
 
@@ -488,6 +516,7 @@ public static class FeatureQuerySecurity
             {
                 afterAccessor = false;
                 afterJsonPath = false;
+                afterCast = false;
             }
 
             index++;

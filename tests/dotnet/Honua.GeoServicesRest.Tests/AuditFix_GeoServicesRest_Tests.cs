@@ -20,7 +20,7 @@ namespace Honua.Db.GeoServicesRest.Tests;
 public sealed class AuditFix_GeoServicesRest_Tests
 {
     private const int LayerId = 1;
-    private const string ServiceUrl = "https://services.arcgis.com/org/arcgis/rest/services/parcels/FeatureServer";
+    private const string ServiceUrl = "https://example.com/org/geoservices/rest/services/parcels/FeatureServer";
 
     private static readonly ParcelsLayerFixture Parcels = new(DataProviderNames.GeoServicesRest, "remote.parcels")
     {

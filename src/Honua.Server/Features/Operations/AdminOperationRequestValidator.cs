@@ -47,7 +47,7 @@ internal static class AdminOperationRequestValidator
             return $"Route parameter '{name}' must not be a dot segment.";
         }
 
-        if (value.IndexOfAny(['/', '\\', '?', '#']) >= 0 || value.Any(char.IsControl))
+        if (value.IndexOfAny(['\\', '?', '#']) >= 0 || value.Any(char.IsControl))
         {
             return $"Route parameter '{name}' contains disallowed path characters.";
         }

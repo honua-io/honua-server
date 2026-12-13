@@ -17,6 +17,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     private const int MutationLockStripeCount = 64;
     private readonly LocalStorageOptions _options;
     private readonly ConcurrentDictionary<string, CloudFile> _fileIndex;
+    private readonly ConcurrentDictionary<string, string> _metadataFilePaths = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim[] _mutationLocks = Enumerable.Range(0, MutationLockStripeCount)
         .Select(_ => new SemaphoreSlim(1, 1))
         .ToArray();
@@ -416,6 +417,13 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                 File.Delete(metadataFile);
             }
 
+            if (_metadataFilePaths.TryRemove(fileId, out var loadedMetadataFile)
+                && !string.Equals(loadedMetadataFile, metadataFile, StringComparison.Ordinal)
+                && File.Exists(loadedMetadataFile))
+            {
+                File.Delete(loadedMetadataFile);
+            }
+
             // Remove from batch index if present
             foreach (var batch in BatchIndex)
             {
@@ -625,6 +633,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                     }
 
                     _fileIndex[cloudFile.FileId] = cloudFile;
+                    _metadataFilePaths[cloudFile.FileId] = file;
 
                     // Rebuild batch index
                     if (cloudFile.Metadata.TryGetValue("BatchId", out var batchId))
@@ -656,6 +665,14 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             await File.WriteAllTextAsync(pending, json, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(pending, metadataFile, overwrite: true);
+            if (_metadataFilePaths.TryGetValue(cloudFile.FileId, out var previousMetadataFile)
+                && !string.Equals(previousMetadataFile, metadataFile, StringComparison.Ordinal)
+                && File.Exists(previousMetadataFile))
+            {
+                TryDeleteGeneration(previousMetadataFile, cloudFile.FileId);
+            }
+
+            _metadataFilePaths[cloudFile.FileId] = metadataFile;
         }
         finally
         {

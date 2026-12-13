@@ -108,11 +108,11 @@ internal sealed class AuditChainVerificationCursor
                     $"prev_hash mismatch at audit_id {link.AuditId}: chain link broken (row deleted or reordered).");
             }
         }
-        else if (previousHash is not null)
+        else if (_unhashedRows > 0 && previousHash is not null)
         {
             return Failed(
                 link.AuditId,
-                $"prev_hash mismatch at audit_id {link.AuditId}: first hashed row references an unverified predecessor (leading chain prefix stripped or deleted).");
+                $"prev_hash mismatch at audit_id {link.AuditId}: first hashed row references an unverified predecessor after leading unhashed rows (leading chain prefix stripped).");
         }
 
         _chainStarted = true;

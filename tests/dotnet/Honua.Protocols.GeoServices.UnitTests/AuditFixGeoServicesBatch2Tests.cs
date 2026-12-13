@@ -418,8 +418,7 @@ public sealed class AuditFixGeoServicesBatch2Tests
         var mValues = new Dictionary<string, StringValues>(StringComparer.OrdinalIgnoreCase)
         {
             ["fromGeometry"] = "NaN,NaN",
-            ["geometryType"] = "esriGeometryPoint",
-            ["measureOperation"] = "esriMensurationPoint"
+            ["measureOperation"] = "point"
         };
         var mResult = await measureHandler.MeasureAsync(mCtx, 1, mValues, CancellationToken.None);
         await mResult.ExecuteAsync(mCtx);
@@ -456,11 +455,11 @@ public sealed class AuditFixGeoServicesBatch2Tests
             .AddResource("res-img", "public-img", MetadataV2ObjectType.RasterDataset, accessPolicy: new AccessPolicy { AllowAnonymous = true })
             .AddStorageBinding("bind-img", "res-img", "rasters:1", storageLayerId: 1)
             .AddService("svc-img", "public-img-svc", protocols: [ServiceProtocols.ImageServer], accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddPublication("pub-img", "svc-img", "res-img", layerIndex: 0, storageBindingId: "bind-img", publicationType: MetadataV2LayerType.EsriImageLayer)
+            .AddPublication("pub-img", "svc-img", "res-img", layerIndex: 0, storageBindingId: "bind-img")
             .AddResource("res-dem", "restricted-dem", MetadataV2ObjectType.RasterDataset, accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["dem-reader"] })
             .AddStorageBinding("bind-dem", "res-dem", "rasters:999", storageLayerId: 999)
             .AddService("svc-dem", "restricted-dem-svc", protocols: [ServiceProtocols.ImageServer], accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["dem-reader"] })
-            .AddPublication("pub-dem", "svc-dem", "res-dem", layerIndex: 0, storageBindingId: "bind-dem", publicationType: MetadataV2LayerType.EsriImageLayer)
+            .AddPublication("pub-dem", "svc-dem", "res-dem", layerIndex: 0, storageBindingId: "bind-dem")
             .BuildProvider();
 
         var rasterStore = Substitute.For<IRasterStore>();

@@ -273,6 +273,7 @@ internal sealed partial class JobExecutionService : BackgroundService
         Log.WorkerStarted(logger, workerId);
 
         var claimBuckets = BuildClaimBuckets(acceptedKinds);
+        var nextBucketOffset = 0;
         while (!claimToken.IsCancellationRequested)
         {
             pacer.BeginPoll();
@@ -280,14 +281,22 @@ internal sealed partial class JobExecutionService : BackgroundService
 
             try
             {
-                foreach (var (bucketKinds, bucketProfiles) in claimBuckets)
+                for (var attempt = 0; attempt < claimBuckets.Length; attempt++)
                 {
+                    var bucketIndex = (nextBucketOffset + attempt) % claimBuckets.Length;
+                    var (bucketKinds, bucketProfiles) = claimBuckets[bucketIndex];
                     claimedId = await jobQueue.TryClaimAsync(
                         workerId, bucketKinds, bucketProfiles, claimToken).ConfigureAwait(false);
                     if (claimedId != null)
                     {
+                        nextBucketOffset = (bucketIndex + 1) % claimBuckets.Length;
                         break;
                     }
+                }
+
+                if (claimedId == null && claimBuckets.Length > 1)
+                {
+                    nextBucketOffset = (nextBucketOffset + 1) % claimBuckets.Length;
                 }
 
                 if (claimedId != null)

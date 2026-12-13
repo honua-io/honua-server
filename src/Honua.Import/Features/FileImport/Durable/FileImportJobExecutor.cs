@@ -515,28 +515,44 @@ internal sealed partial class FileImportJobExecutor(
             }
 
             var spoolTemp = Path.Join(Path.GetTempPath(), $"honua-import-spool-{Guid.NewGuid():N}");
-            await using (var dest = new FileStream(spoolTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            try
             {
-                await stream.CopyToAsync(dest, cancellationToken).ConfigureAwait(false);
-            }
+                await using (var dest = new FileStream(spoolTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                {
+                    await stream.CopyToAsync(dest, cancellationToken).ConfigureAwait(false);
+                }
 
-            if (materializedStream is not null)
+                if (materializedStream is not null)
+                {
+                    await materializedStream.DisposeAsync().ConfigureAwait(false);
+                    materializedStream = null;
+                }
+
+                materializedTemp = spoolTemp;
+                active = active with { FileStream = null, LocalFilePath = spoolTemp };
+                var spooledSize = declaredFileSize > 0 ? declaredFileSize : new FileInfo(spoolTemp).Length;
+                var spooledValidation = await FileUploadSecurity.ValidateFileContentAsync(
+                    active.FileName,
+                    octetStream,
+                    spooledSize,
+                    () => File.OpenRead(spoolTemp),
+                    maxScanSizeBytes: null,
+                    cancellationToken).ConfigureAwait(false);
+                return (active, materializedStream, materializedTemp, spooledValidation.IsValid ? null : (spooledValidation.ErrorMessage ?? "File content validation failed."));
+            }
+            catch
             {
-                await materializedStream.DisposeAsync().ConfigureAwait(false);
-                materializedStream = null;
-            }
+                try
+                {
+                    File.Delete(spoolTemp);
+                }
+                catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup of interrupted spool file before rethrowing.
+                }
 
-            materializedTemp = spoolTemp;
-            active = active with { FileStream = null, LocalFilePath = spoolTemp };
-            var spooledSize = declaredFileSize > 0 ? declaredFileSize : new FileInfo(spoolTemp).Length;
-            var spooledValidation = await FileUploadSecurity.ValidateFileContentAsync(
-                active.FileName,
-                octetStream,
-                spooledSize,
-                () => File.OpenRead(spoolTemp),
-                maxScanSizeBytes: null,
-                cancellationToken).ConfigureAwait(false);
-            return (active, materializedStream, materializedTemp, spooledValidation.IsValid ? null : (spooledValidation.ErrorMessage ?? "File content validation failed."));
+                throw;
+            }
         }
 
         return (active, materializedStream, materializedTemp, null);

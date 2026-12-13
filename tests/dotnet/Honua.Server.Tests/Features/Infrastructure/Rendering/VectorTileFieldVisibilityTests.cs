@@ -44,7 +44,7 @@ public sealed class VectorTileFieldVisibilityTests
         var served = await ServeAsync(TileTestLayer.Create(hiddenField: null), callerMasks: ["salary"]);
 
         served.StatusCode.Should().Be(StatusCodes.Status200OK);
-        served.Query!.Value.EnforcedMaskedFields.Should().BeNull();
+        served.Query!.Value.EnforcedMaskedFields!.Value.Should().BeEquivalentTo("salary");
     }
 
     [Theory]

@@ -247,6 +247,19 @@ public sealed class AuditWaveCoreEditQueryTests
     }
 
     [UnitTest]
+    public void CEQ07_FeatureQuerySecurity_IgnoresSqlFunctionAndCastTypeNamesMatchingMaskedField()
+    {
+        var query = new FeatureQuery
+        {
+            SqlFilter = new SqlFragment("LOWER(attributes->>'name')::text = @p0", ["alice"]),
+            EnforcedMaskedFields = ["lower", "text"],
+        };
+
+        var act = () => FeatureQuerySecurity.Validate(query);
+        act.Should().NotThrow();
+    }
+
+    [UnitTest]
     public void CEQ07_FeatureQuerySecurity_AllowsStringLiteralMatchingMaskedFieldName()
     {
         var query = new FeatureQuery

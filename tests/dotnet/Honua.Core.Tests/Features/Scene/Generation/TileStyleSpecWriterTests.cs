@@ -377,7 +377,10 @@ public sealed class TileStyleSpecWriterTests
         roundTripped.DefaultMaterial.Color.Should().Be("#0a141e");
         roundTripped.DefaultMaterial.Opacity.Should().Be(0.5);
         roundTripped.Style.Color!.Conditions[0][1].Should().Be("color('#c86432', 0.9)");
-        roundTripped.Style.Show!.Conditions[0][0].Should().Be("${hidden} === 'yes'");
+        roundTripped.Style.Show!.Conditions[0][0].Should().Be("${height} >= 50");
+        roundTripped.Style.Show!.Conditions[0][1].Should().Be("true");
+        roundTripped.Style.Show!.Conditions[1][0].Should().Be("${hidden} === 'yes'");
+        roundTripped.Style.Show!.Conditions[1][1].Should().Be("false");
     }
 
     [UnitTest]

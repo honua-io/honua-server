@@ -589,9 +589,9 @@ internal sealed partial class PostgresVersionManager
         // geometry change is copied from the live row.
         //
         // Rebase the overlay's captured base image onto the live DEFAULT row in the SAME statement —
-        // even for convergent edits where no attribute/geometry patch needs to be copied (PG-06) —
+        // even for convergent edits where no attribute/geometry patch needs to be copied —
         // while verifying that live DEFAULT still matches the reconciled snapshot so concurrent DEFAULT
-        // edits are never silently clobbered (PG-05).
+        // edits are never silently clobbered.
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
         var hasAttrPatch = merge.DefaultChangedFields.Count > 0;
         var sql = BuildFieldMergeUpdateSql(featuresTable, hasAttrPatch, merge.MergeDefaultGeometry);
@@ -751,7 +751,7 @@ internal sealed partial class PostgresVersionManager
             // Rebase both Update (2) and DeleteUpdate (3) overlays onto DEFAULT only when live DEFAULT
             // still matches the reconciled conflict snapshot. If a concurrent DEFAULT edit landed after
             // reconcile, leave ve.base_* untouched so PostAsync's drift guard detects it instead of
-            // silently overwriting the concurrent DEFAULT edit (PG-04, PG-05).
+            // silently overwriting the concurrent DEFAULT edit.
             await using var rebaseCommand = new NpgsqlCommand(BuildTakeVersionRebaseSql(featuresTable), connection);
             rebaseCommand.Parameters.AddWithValue("version", versionId);
             rebaseCommand.Parameters.AddWithValue("layer", layerId);

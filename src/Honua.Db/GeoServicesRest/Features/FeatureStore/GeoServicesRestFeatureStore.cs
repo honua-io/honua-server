@@ -125,8 +125,7 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             var matched = Math.Max(0L, emptyCountResponse.Count);
             var moreAvailable = matched > baseOffset;
 
-            activity?.SetTag("honua.arcgisrest.page_count", 0);
-            activity?.SetTag("honua.arcgisrest.feature_count", 0);
+            RecordQueryTags(activity, 0, 0);
             GeoServicesRestFeatureStoreLog.QueryPagesFetched(_logger, context.GeoServicesLayerId, 0, 0);
 
             return QueryResult<Feature>.Create(matched, ImmutableArray<Feature>.Empty, moreAvailable);
@@ -220,11 +219,16 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             totalCount = countResponse.Count;
         }
 
-        activity?.SetTag("honua.arcgisrest.page_count", pageCount);
-        activity?.SetTag("honua.arcgisrest.feature_count", built.Length);
+        RecordQueryTags(activity, pageCount, built.Length);
         GeoServicesRestFeatureStoreLog.QueryPagesFetched(_logger, context.GeoServicesLayerId, pageCount, built.Length);
 
         return QueryResult<Feature>.Create(totalCount, built, exceededTransferLimit);
+    }
+
+    private static void RecordQueryTags(Activity? activity, int pageCount, int featureCount)
+    {
+        activity?.SetTag("honua.arcgisrest.page_count", pageCount);
+        activity?.SetTag("honua.arcgisrest.feature_count", featureCount);
     }
 
     public Task<byte[]?> QueryFlatGeobufAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
