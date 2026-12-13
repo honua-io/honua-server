@@ -272,7 +272,9 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
                 }
             }
 
-            if ((header.HasZ && !_state.HasZ) || (header.HasM && !_state.HasM))
+            if (!_state.HasNonFiniteCoordinate
+                || (header.HasZ && !_state.HasZ)
+                || (header.HasM && !_state.HasM))
             {
                 UpdateDimensionsForVertex(pos, header);
             }
@@ -283,20 +285,28 @@ internal ref struct WkbGeometryScanner(ReadOnlySpan<byte> wkb)
 
     private void UpdateDimensionsForVertex(int vertexOffset, WkbNodeHeader header)
     {
-        if (header.HasZ && !_state.HasZ)
+        if (header.HasZ)
         {
             var z = ReadDouble(_wkb.Slice(vertexOffset + (2 * sizeof(double)), sizeof(double)), header.Flags);
-            if (!double.IsNaN(z))
+            if (double.IsInfinity(z))
+            {
+                _state.HasNonFiniteCoordinate = true;
+            }
+            else if (!double.IsNaN(z))
             {
                 _state.HasZ = true;
             }
         }
 
-        if (header.HasM && !_state.HasM)
+        if (header.HasM)
         {
             var mOffset = (header.HasZ ? 3 : 2) * sizeof(double);
             var m = ReadDouble(_wkb.Slice(vertexOffset + mOffset, sizeof(double)), header.Flags);
-            if (!double.IsNaN(m))
+            if (double.IsInfinity(m))
+            {
+                _state.HasNonFiniteCoordinate = true;
+            }
+            else if (!double.IsNaN(m))
             {
                 _state.HasM = true;
             }

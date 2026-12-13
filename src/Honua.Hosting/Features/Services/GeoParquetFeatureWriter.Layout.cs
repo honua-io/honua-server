@@ -36,7 +36,7 @@ public static partial class GeoParquetFeatureWriter
     {
         public Task WriteAsync(RecordBatch batch, CancellationToken cancellationToken)
         {
-            statistics?.Add(batch);
+            _ = statistics;
             return limits.RowsPerRowGroup is null
                 ? writer.WriteRecordBatchAsync(batch, limits.MaxRowsPerBatch, cancellationToken)
                 : writer.WriteBufferedRecordBatchAsync(batch, cancellationToken);
@@ -93,8 +93,11 @@ public static partial class GeoParquetFeatureWriter
 
     private static async Task EncodeArrowParquetAsync(ArrowEncode encode, CancellationToken cancellationToken)
     {
-        await using var writer = await ArrowParquetFileWriter.CreateAsync(encode.Stream, WriteOptions(encode.Schema, encode.Limits),
-            cancellationToken).ConfigureAwait(false);
+        await using var writer = await ArrowParquetFileWriter.CreateAsync(
+                encode.Stream,
+                WriteOptions(encode.Schema, encode.Limits, encode.Statistics),
+                cancellationToken)
+            .ConfigureAwait(false);
         if (encode.WriteBatches is { } writeBatches)
         {
             await writeBatches(writer).ConfigureAwait(false);
@@ -103,11 +106,16 @@ public static partial class GeoParquetFeatureWriter
         await writer.CloseAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static ArrowParquetWriteOptions WriteOptions(Schema schema, GeoParquetLimits? limits) => new()
+    private static ArrowParquetWriteOptions WriteOptions(
+        Schema schema,
+        GeoParquetLimits? limits,
+        NativeGeometryStatistics? statistics = null) => new()
     {
         Schema = schema,
         RowsPerRowGroup = limits?.RowsPerRowGroup,
         CompressWithZstd = limits?.CompressWithZstd == true,
+        OnRowsAppended = statistics is null ? null : statistics.AddSlice,
+        OnRowGroupWritten = statistics is null ? null : statistics.CompleteRowGroup,
     };
 
     private static Schema DocumentedSchema(Schema schema, ArtifactNotes notes)

@@ -60,12 +60,11 @@ internal static class TileExportGridPlanner
     private static TileRange CreateRange(TileExportJobPlan plan, int level)
     {
         var matrixSize = 1 << level;
-        return new(
-            level,
-            LongitudeToMinimumColumn(plan.West, matrixSize),
-            LatitudeToMinimumRow(plan.North, matrixSize),
-            LongitudeToMaximumColumn(plan.East, matrixSize),
-            LatitudeToMaximumRow(plan.South, matrixSize));
+        var minColumn = LongitudeToMinimumColumn(plan.West, matrixSize);
+        var minRow = LatitudeToMinimumRow(plan.North, matrixSize);
+        var maxColumn = Math.Max(minColumn, LongitudeToMaximumColumn(plan.East, matrixSize));
+        var maxRow = Math.Max(minRow, LatitudeToMaximumRow(plan.South, matrixSize));
+        return new(level, minColumn, minRow, maxColumn, maxRow);
     }
 
     private static int LongitudeToMinimumColumn(double longitude, int matrixSize)

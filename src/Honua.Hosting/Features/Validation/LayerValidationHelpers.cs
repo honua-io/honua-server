@@ -97,14 +97,14 @@ internal static partial class LayerValidationHelpers
         HttpContext context,
         MetadataV2Object resource,
         MetadataV2Service? service,
-        AccessScope scope,
+        AuthorizationOperation operation,
         CancellationToken cancellationToken)
     {
         var decision = await AccessPolicyHelpers.EvaluateResourceAccessAsync(
             context,
             resource,
             service,
-            AccessPolicyHelpers.DefaultOperationForScope(scope),
+            operation,
             cancellationToken).ConfigureAwait(false);
         if (decision.IsAllowed)
         {
@@ -120,22 +120,39 @@ internal static partial class LayerValidationHelpers
     // from the V2 graph snapshot for the given layer id (or collection id) and applies
     // the same access-policy + protocol-enablement checks as the v1 methods above.
 
-    public static async Task<MetadataV2ValidationResult> ValidateLayerWithAccessV2Async(
+    public static Task<MetadataV2ValidationResult> ValidateLayerWithAccessV2Async(
         HttpContext context,
         int layerId,
         ValidationProtocol protocol,
         AccessScope scope = AccessScope.Read,
         string? requiredProtocol = null,
         CancellationToken cancellationToken = default)
+        => ValidateLayerWithAccessV2CoreAsync(
+            context,
+            layerId,
+            protocol,
+            scope,
+            requiredProtocol,
+            operation: null,
+            cancellationToken);
+
+    private static async Task<MetadataV2ValidationResult> ValidateLayerWithAccessV2CoreAsync(
+        HttpContext context,
+        int layerId,
+        ValidationProtocol protocol,
+        AccessScope scope,
+        string? requiredProtocol,
+        AuthorizationOperation? operation,
+        CancellationToken cancellationToken)
     {
         var effectiveToken = protocol == ValidationProtocol.OData && ODataCancellationTokenResolverOverride is not null
             ? ODataCancellationTokenResolverOverride(context)
             : cancellationToken;
 
         var snapshot = await GetV2SnapshotAsync(context, effectiveToken).ConfigureAwait(false);
-        var operation = AccessPolicyHelpers.DefaultOperationForScope(scope);
+        var resolvedOperation = operation ?? AccessPolicyHelpers.DefaultOperationForScope(scope);
         var (publication, resource, service, ambiguityError) = await ResolveV2TripleAsync(
-            context, (snapshot, layerId, requiredProtocol, operation), effectiveToken).ConfigureAwait(false);
+            context, (snapshot, layerId, requiredProtocol, resolvedOperation), effectiveToken).ConfigureAwait(false);
         if (TryCreateAmbiguousLayerResult(context, ambiguityError, protocol) is { } ambiguousResult)
         {
             return ambiguousResult;
@@ -167,9 +184,9 @@ internal static partial class LayerValidationHelpers
         // would otherwise wrap as a GeoServices 200-envelope for /tiles. Evaluate the
         // decision directly and format it as problem+json here.
         var accessError = protocol == ValidationProtocol.ProblemJson
-            ? await RequireResourceAccessAsProblemJsonAsync(context, resource!, service, scope, effectiveToken).ConfigureAwait(false)
+            ? await RequireResourceAccessAsProblemJsonAsync(context, resource!, service, resolvedOperation, effectiveToken).ConfigureAwait(false)
             : await AccessPolicyHelpers.RequireResourceAccessAsync(
-                context, resource!, service, scope, effectiveToken).ConfigureAwait(false);
+                context, resource!, resolvedOperation, service, effectiveToken).ConfigureAwait(false);
         if (accessError != null)
         {
             return new MetadataV2ValidationResult(false, publication, resource, service, accessError);
@@ -308,7 +325,7 @@ internal static partial class LayerValidationHelpers
             snapshot,
             preferExactPublicationId,
             preferAdvertisedCollectionId,
-            cancellationToken);
+            cancellationToken: cancellationToken);
 
     public static Task<MetadataV2ValidationResult> ValidateStorageCollectionWithAccessV2Async(
         HttpContext context,
@@ -425,6 +442,7 @@ internal static partial class LayerValidationHelpers
         MetadataV2GraphSnapshot? snapshot = null,
         bool preferExactPublicationId = false,
         bool preferAdvertisedCollectionId = false,
+        AuthorizationOperation? operation = null,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(collectionId))
@@ -438,12 +456,18 @@ internal static partial class LayerValidationHelpers
         }
 
         snapshot ??= await GetV2SnapshotAsync(context, cancellationToken).ConfigureAwait(false);
+        var resolvedOperation = operation ?? AccessPolicyHelpers.DefaultOperationForScope(scope);
 
         if (resolveByStorageLayerId &&
             int.TryParse(collectionId, NumberStyles.None, CultureInfo.InvariantCulture, out var storageLayerId))
         {
             var collections = await ResolveStorageCollectionsWithAccessV2Async(
-                context, snapshot, new(requiredProtocol, scope, cancellationToken) { StorageLayerId = storageLayerId }).ConfigureAwait(false);
+                snapshot,
+                new StorageCollectionAccess(new(context, resolvedOperation, cancellationToken))
+                {
+                    RequiredProtocol = requiredProtocol,
+                    StorageLayerId = storageLayerId,
+                }).ConfigureAwait(false);
             return collections.TryGetValue(storageLayerId, out var collection)
                 ? collection
                 : new MetadataV2ValidationResult(false, null, null, null,
@@ -475,7 +499,7 @@ internal static partial class LayerValidationHelpers
 
         var (numericPublication, numericAmbiguity) = await TryResolveNumericCollectionAsync(
             context,
-            (snapshot, collectionId, requiredProtocol, IsTenantVisible, AccessPolicyHelpers.DefaultOperationForScope(scope)),
+            (snapshot, collectionId, requiredProtocol, IsTenantVisible, resolvedOperation),
             cancellationToken).ConfigureAwait(false);
         if (TryCreateAmbiguousLayerResult(context, numericAmbiguity) is { } ambiguousResult) return ambiguousResult;
         publication = numericPublication;
@@ -559,7 +583,7 @@ internal static partial class LayerValidationHelpers
         }
 
         var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
-            context, resource!, service, scope, cancellationToken).ConfigureAwait(false);
+            context, resource!, resolvedOperation, service, cancellationToken).ConfigureAwait(false);
         if (accessError != null)
         {
             return new MetadataV2ValidationResult(false, publication, resource, service, accessError);
@@ -857,12 +881,17 @@ internal static partial class LayerValidationHelpers
         AuthorizationOperation? operation = null,
         CancellationToken cancellationToken = default)
     {
-        var validation = await ValidateCollectionWithAccessV2Async(
+        var validation = await ValidateCollectionWithAccessV2CoreAsync(
             context,
             collectionId,
+            resolveByStorageLayerId: false,
             scope: AccessScope.Write,
             requiredProtocol: requiredProtocol,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            snapshot: null,
+            preferExactPublicationId: false,
+            preferAdvertisedCollectionId: false,
+            cancellationToken: cancellationToken,
+            operation: operation).ConfigureAwait(false);
         if (!validation.IsValid)
         {
             return validation;
@@ -1134,12 +1163,13 @@ internal static partial class LayerValidationHelpers
         AuthorizationOperation? operation = null,
         CancellationToken cancellationToken = default)
     {
-        var validation = await ValidateLayerWithAccessV2Async(
+        var validation = await ValidateLayerWithAccessV2CoreAsync(
             context,
             layerId,
             protocol,
             AccessScope.Write,
             requiredProtocol,
+            operation,
             cancellationToken).ConfigureAwait(false);
         if (!validation.IsValid)
         {

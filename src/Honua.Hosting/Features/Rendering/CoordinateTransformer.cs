@@ -410,13 +410,29 @@ internal static class CoordinateTransformer
         var minX = extent.MinX;
         var maxX = extent.MaxX;
 
-        if (maxX > 180.0)
+        if (maxX - minX >= 360.0)
+        {
+            return new SkiaMapRenderer.RenderExtent(-180.0, extent.MinY, 180.0, extent.MaxY);
+        }
+
+        while (minX < -180.0)
+        {
+            minX += 360.0;
+        }
+
+        while (minX > 180.0)
+        {
+            minX -= 360.0;
+        }
+
+        while (maxX > 180.0)
         {
             maxX -= 360.0;
         }
-        else if (minX < -180.0)
+
+        while (maxX < -180.0)
         {
-            minX += 360.0;
+            maxX += 360.0;
         }
 
         return new SkiaMapRenderer.RenderExtent(minX, extent.MinY, maxX, extent.MaxY);

@@ -159,38 +159,50 @@ public static partial class GeoParquetFeatureWriter
     private sealed class NativeGeometryStatistics
     {
         private readonly string _column;
-        private readonly int? _rowsPerRowGroup;
-        private readonly int _rowsPerChunk;
         private readonly List<StatisticsSegment> _segments = [];
-        private long _fileRows;
+        private StatisticsSegment? _currentSegment;
 
-        private NativeGeometryStatistics(string column, GeoParquetLimits limits)
+        private NativeGeometryStatistics(string column)
         {
             _column = column;
-            _rowsPerRowGroup = limits.RowsPerRowGroup;
-            _rowsPerChunk = limits.MaxRowsPerBatch;
         }
 
         public static NativeGeometryStatistics? For(Schema schema, GeoParquetLimits limits)
-            => NativeGeometryColumnOf(schema) is { } column ? new NativeGeometryStatistics(column.Name, limits) : null;
-
-        public void Add(RecordBatch batch)
         {
-            var geometry = (BinaryArray)batch.Column(batch.Schema.GetFieldIndex(_column));
-            var batchStart = _fileRows;
-            for (var row = 0; row < geometry.Length; row++, _fileRows++)
-            {
-                if (StartsRowGroup(_fileRows - batchStart))
-                {
-                    _segments.Add(new StatisticsSegment());
-                }
+            _ = limits;
+            return NativeGeometryColumnOf(schema) is { } column ? new NativeGeometryStatistics(column.Name) : null;
+        }
 
-                _segments[^1].Add(geometry.IsNull(row) ? null : geometry.GetBytes(row).ToArray());
+        public void AddSlice(RecordBatch batch, int start, int count)
+        {
+            if (count <= 0)
+            {
+                return;
             }
+
+            var geometry = (BinaryArray)batch.Column(batch.Schema.GetFieldIndex(_column));
+            _currentSegment ??= new StatisticsSegment();
+            var end = start + count;
+            for (var row = start; row < end; row++)
+            {
+                _currentSegment.Add(geometry.IsNull(row) ? null : geometry.GetBytes(row).ToArray());
+            }
+        }
+
+        public void CompleteRowGroup()
+        {
+            if (_currentSegment is null)
+            {
+                return;
+            }
+
+            _segments.Add(_currentSegment);
+            _currentSegment = null;
         }
 
         public GeospatialStatistics[] ForRowGroups(IReadOnlyList<long> rowGroupRows)
         {
+            CompleteRowGroup();
             var pending = new Queue<StatisticsSegment>(_segments);
             var merged = rowGroupRows.Select(rows => MergeRowGroup(pending, rows)).ToArray();
             return pending.Count == 0
@@ -213,11 +225,6 @@ public static partial class GeoParquetFeatureWriter
 
             return statistics;
         }
-
-        private bool StartsRowGroup(long batchRow)
-            => _rowsPerRowGroup is int rowsPerRowGroup
-                ? _fileRows % rowsPerRowGroup == 0
-                : batchRow % _rowsPerChunk == 0;
 
         private sealed class StatisticsSegment
         {

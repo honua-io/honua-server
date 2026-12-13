@@ -23,6 +23,10 @@ internal sealed record ArrowParquetWriteOptions
     public long MaxBufferedValueBytes { get; init; } = 64L * 1024 * 1024;
 
     public bool CompressWithZstd { get; init; }
+
+    public Action<RecordBatch, int, int>? OnRowsAppended { get; init; }
+
+    public Action? OnRowGroupWritten { get; init; }
 }
 
 // Encodes Arrow record batches as Parquet with the managed Parquet.Net encoder. The footer keeps the Arrow
@@ -42,6 +46,8 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
     private int _bufferedRows;
     private long _bufferedValueBytes;
     private readonly long _maxBufferedValueBytes;
+    private readonly Action<RecordBatch, int, int>? _onRowsAppended;
+    private readonly Action? _onRowGroupWritten;
     private bool _closed;
 
     private ArrowParquetFileWriter(ParquetWriter writer, ColumnBuffer[] columns, ArrowParquetWriteOptions options)
@@ -50,6 +56,8 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
         _columns = columns;
         _maxRowGroupLength = options.RowsPerRowGroup ?? DefaultMaxRowGroupLength;
         _maxBufferedValueBytes = options.MaxBufferedValueBytes;
+        _onRowsAppended = options.OnRowsAppended;
+        _onRowGroupWritten = options.OnRowGroupWritten;
     }
 
     public static async Task<ArrowParquetFileWriter> CreateAsync(
@@ -141,6 +149,7 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
             _columns[i].Append(batch.Column(i), start, count);
         }
 
+        _onRowsAppended?.Invoke(batch, start, count);
         _bufferedRows += count;
     }
 
@@ -162,6 +171,7 @@ internal sealed class ArrowParquetFileWriter : IAsyncDisposable
 
         _bufferedRows -= rows;
         _bufferedValueBytes = 0;
+        _onRowGroupWritten?.Invoke();
     }
 
     private static long VariableLengthBytes(RecordBatch batch, int start, int count)
