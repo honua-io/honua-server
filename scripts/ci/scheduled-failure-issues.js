@@ -281,9 +281,8 @@ async function reopenIssue(ctx, issue) {
   await github.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', {
     owner, repo, issue_number: issue.number, state: 'open',
   });
-  issue.state = 'open';
-  issue.state_reason = 'reopened';
   report.reopened.push(ref(ctx, issue.number));
+  return { ...issue, state: 'open', state_reason: 'reopened' };
 }
 
 // A run already recorded on a closed issue (closed by hand or by a fix PR) is not filed again.
@@ -318,9 +317,10 @@ async function fileRunFailures(ctx, { path, run, issues }) {
       const workflowName = await workflowNameOf(ctx, run);
       const closed = await closedRollingIssue(ctx, { issues, key, title: titleOf(workflowName, job.name) });
       if (closed) {
-        await reopenIssue(ctx, closed);
-        if (!issues.includes(closed)) issues.push(closed);
-        await recordFailure(ctx, { issue: closed, run, job, jobs, lane, due });
+        const reopened = await reopenIssue(ctx, closed);
+        const known = issues.indexOf(closed);
+        issues.splice(known < 0 ? issues.length : known, known < 0 ? 0 : 1, reopened);
+        await recordFailure(ctx, { issue: reopened, run, job, jobs, lane, due });
       } else {
         issues.push(await openIssue(ctx, { run, job, jobs, lane, key, due, labels, workflowName }));
       }
