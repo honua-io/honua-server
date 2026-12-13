@@ -763,8 +763,9 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     public void BuildFeatureSelect_GeographicStorageToWebMercator_ClampsBeforeTransform()
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 102100 }, storageSrid: 4326);
-        var geometry = FiniteGeometrySql.NullIfNonFinite("\"geom\"::geometry");
+        const string geometry = "\"geom\"::geometry";
 
+        sql.Should().Contain($"CASE WHEN {FiniteGeometrySql.IsFinite(geometry)} THEN ST_Transform(CASE ST_GeometryType({geometry})");
         sql.Should().Contain("WHEN 'ST_Point' THEN");
         sql.Should().Contain($"LEAST(GREATEST(ST_Y({geometry}), -85.0511287798066), 85.0511287798066)");
         sql.Should().Contain($"ELSE ST_ClipByBox2D({geometry}, ST_MakeEnvelope(-180, -85.0511287798066, 180, 85.0511287798066, 4326))");
@@ -776,7 +777,8 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     {
         var sql = BuildFeatureSelect(new FeatureQuery { OutputSrid = 4269 }, storageSrid: 4326);
 
-        sql.Should().Contain($"ST_Transform({FiniteGeometrySql.NullIfNonFinite("\"geom\"::geometry")}, 4269)");
+        const string geometry = "\"geom\"::geometry";
+        sql.Should().Contain($"CASE WHEN {FiniteGeometrySql.IsFinite(geometry)} THEN ST_Transform({geometry}, 4269) END");
         sql.Should().NotContain("ST_ClipByBox2D");
     }
 
@@ -801,7 +803,8 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     {
         var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000 });
 
-        sql.Should().Contain($"CASE WHEN GeometryType(\"geom\"::geometry) = 'POINT' THEN ({FiniteGeometrySql.NullIfNonFinitePoint("\"geom\"::geometry")})::pg_catalog.point END AS xy",
+        const string geometry = "\"geom\"::geometry";
+        sql.Should().Contain($"CASE WHEN GeometryType({geometry}) = 'POINT' THEN (CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} THEN {geometry} END)::pg_catalog.point END AS xy",
             "the finite-coordinate guard must run only for points before casting both coordinates");
         sql.Should().NotContain("ST_3DPerimeter", "its planner cost moves a page of points onto a parallel plan");
         sql.Should().NotContain("ST_Centroid");
@@ -812,7 +815,8 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
     {
         var sql = BuildRawPointSelect(new FeatureQuery { Limit = 1000, OutputSrid = 32604 }, storageSrid: 4326);
 
-        sql.Should().Contain($"ST_Transform({FiniteGeometrySql.NullIfNonFinitePointOrOutsideGeographicRange("\"geom\"::geometry")}, 32604)");
+        const string geometry = "\"geom\"::geometry";
+        sql.Should().Contain($"CASE WHEN {FiniteGeometrySql.IsFinitePoint(geometry)} AND {FiniteGeometrySql.IsInsideGeographicRange(geometry)} THEN ST_Transform({geometry}, 32604) END");
         sql.Should().NotContain("ST_3DPerimeter");
     }
 

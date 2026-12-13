@@ -63,12 +63,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                " AND (pg_catalog.current_schemas(true))[1] OPERATOR(pg_catalog.=) 'pg_catalog'";
     }
 
-    private NpgsqlBatch CreateSmallintReadBatch(NpgsqlConnection connection, SqlBuilder sql, bool useSerialPlan)
+    private NpgsqlBatch CreateSmallintReadBatch(NpgsqlConnection connection, SqlBuilder sql, ScopedPlannerStatement? plan)
     {
-        var batch = useSerialPlan
-            ? CreateSerialSpatialReadBatch(connection, sql)
+        var batch = plan is not null
+            ? CreateScopedPlannerReadBatch(connection, sql, plan)
             : new NpgsqlBatch(connection) { EnableErrorBarriers = false };
-        if (!useSerialPlan)
+        if (plan is null)
         {
             PostgresSqlSafety.ValidateReadOnlySingleStatement(sql.ToString());
             var queryCommand = new NpgsqlBatchCommand(sql.ToString());
@@ -122,7 +122,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CancellationToken cancellationToken)
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
-        var allowSerialPlan = options.PlanMode == FeatureReadPlanMode.AllowSerial;
         var sql = options.Projection == FeatureSelectProjection.RasterGeometry
             ? BuildFeatureSelectCore(query, probeLimit, TryGetSmallintComparison(query), options.Projection)
             : BuildSessionSelect(query, options.PagingMode);
@@ -144,7 +143,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 // does not introduce a new prepared-result failure in that scope.
                 sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.Json);
             }
-            var useSerialPlan = allowSerialPlan && connection.Transaction is null && ShouldUseSerialSpatialPlan(query);
+            var plan = connection.Transaction is null ? ResolveFeatureReadPlan(query, options, sql) : null;
             for (var attempt = 0; ; attempt++)
             {
                 try
@@ -152,7 +151,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                     if (sql.SmallintComparison is not null && connection.Transaction is null &&
                         System.Transactions.Transaction.Current is null)
                     {
-                        session.Batch = CreateSmallintReadBatch(connection, sql, useSerialPlan);
+                        session.Batch = CreateSmallintReadBatch(connection, sql, plan);
                         var guardedReader = await session.Batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                         session.Reader = guardedReader;
                         if (!await guardedReader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -162,7 +161,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
                         if (guardedReader.GetBoolean(0))
                         {
-                            await AdvanceToSmallintFeaturesAsync(guardedReader, useSerialPlan, cancellationToken).ConfigureAwait(false);
+                            await AdvanceToSmallintFeaturesAsync(guardedReader, plan, cancellationToken).ConfigureAwait(false);
                             session.NativeAttributes = BindNativeAttributeDecoder(sql, guardedReader);
                             return session;
                         }
@@ -175,7 +174,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                         // result metadata revalidation is handled separately below.
                         try
                         {
-                            await AdvanceToSmallintFeaturesAsync(guardedReader, useSerialPlan, cancellationToken).ConfigureAwait(false);
+                            await AdvanceToSmallintFeaturesAsync(guardedReader, plan, cancellationToken).ConfigureAwait(false);
                             if (await guardedReader.ReadAsync(cancellationToken).ConfigureAwait(false))
                             {
                                 throw new InvalidOperationException("A rejected smallint query unexpectedly returned features.");
@@ -195,10 +194,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                         sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, options.Projection);
                     }
 
-                    if (useSerialPlan)
+                    if (plan is not null)
                     {
-                        session.Batch = CreateScopedPlannerReadBatch(
-                            connection, sql, sql.CountsMatchedKeys ? FirstPageTotalPlan : SerialSpatialPlan);
+                        session.Batch = CreateScopedPlannerReadBatch(connection, sql, plan);
                         session.Reader = await session.Batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                         if (!await session.Reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
                         {
@@ -370,10 +368,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     }
 
     private static async Task AdvanceToSmallintFeaturesAsync(
-        NpgsqlDataReader reader, bool useSerialPlan, CancellationToken cancellationToken)
+        NpgsqlDataReader reader, ScopedPlannerStatement? plan, CancellationToken cancellationToken)
     {
         if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false) ||
-            (useSerialPlan && !await reader.NextResultAsync(cancellationToken).ConfigureAwait(false)))
+            (plan is not null && !await reader.NextResultAsync(cancellationToken).ConfigureAwait(false)))
         {
             throw new InvalidOperationException("The smallint batch did not return feature query results.");
         }

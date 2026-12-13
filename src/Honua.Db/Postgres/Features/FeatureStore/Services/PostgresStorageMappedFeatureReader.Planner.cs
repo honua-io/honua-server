@@ -13,7 +13,7 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
     private bool ShouldDisableJitForSpatialCount(FeatureQuery query) =>
-        _disableJitForSourceSpatialCounts && CanUseScopedSourceSpatialCount(query);
+        _disableJitForSourceSpatialCounts && CanUseScopedPointViewportPlan(query);
 
     private bool ShouldUseSerialSpatialPlan(FeatureQuery query) =>
         _preferSerialBoundedSpatialReads is not false && CanUseBoundedSpatialPlan(query);
@@ -26,14 +26,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     internal const int MaxBoundedSpatialPlanOffset = 1000;
 
     private bool CanUseBoundedSpatialPlan(FeatureQuery query) =>
-        _mapping.IsSourceBacked &&
-        _geometryColumn != null &&
-        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        CanUseScopedPointViewportPlan(query) &&
         query.Limit is > 0 and <= MaxBoundedSpatialPlanLimit &&
         query.Offset.GetValueOrDefault() is >= 0 and <= MaxBoundedSpatialPlanOffset &&
         HasDefaultPlannerOrder(query) &&
+        !query.IncludeNullGeometry;
+
+    private bool CanUseScopedPointViewportPlan(FeatureQuery query) =>
+        _mapping.IsSourceBacked &&
+        _geometryColumn != null &&
+        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
         !query.Distinct &&
-        !query.IncludeNullGeometry &&
         query.VersionContext is not { IsDefault: false } &&
         query.SpatialFilter is
         {
@@ -64,6 +67,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                    StringComparison.OrdinalIgnoreCase);
     }
 
+    private const string DisableJitSettings = "SELECT pg_catalog.set_config('jit', 'off', true)";
+
     private const string SerialSpatialPlanSettings =
         "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
 
@@ -76,8 +81,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
         "SELECT ALL /* honua:custom-point-viewport */");
 
-    private static NpgsqlBatch CreateSerialSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql) =>
-        CreateScopedPlannerReadBatch(connection, sql, SerialSpatialPlan);
+    private static readonly ScopedPlannerStatement ProjectedPointPlan = new(
+        DisableJitSettings, "SELECT ALL /* honua:projected-point-viewport */");
+
+    private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
+    {
+        if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
+        {
+            return sql.CountsMatchedKeys ? FirstPageTotalPlan : SerialSpatialPlan;
+        }
+
+        // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
+        return options.Projection == FeatureSelectProjection.RasterGeometry &&
+               query.StatementBudget is null &&
+               GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
+               SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
+               CanUseScopedPointViewportPlan(query)
+            ? ProjectedPointPlan
+            : null;
+    }
 
     // For a first 100-point viewport page the best access path depends on the actual
     // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very
