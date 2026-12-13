@@ -315,7 +315,7 @@ internal sealed class PortalTokenAuthenticationMiddleware(
         => context.User?.Identity?.IsAuthenticated == true;
 
     private static bool HasGeoServicesAuthorizationHeader(HttpContext context)
-        => context.Request.Headers.TryGetValue(GeoServicesAuthorizationHeader, out var values) && HasBearerPrefix(values);
+        => context.Request.Headers.ContainsKey(GeoServicesAuthorizationHeader);
 
     private static bool CarriesPortalTokenIndicator(HttpContext context)
     {
@@ -324,8 +324,7 @@ internal sealed class PortalTokenAuthenticationMiddleware(
             return true;
         }
 
-        if (context.Request.Headers.TryGetValue(GeoServicesAuthorizationHeader, out var esri) &&
-            HasBearerPrefix(esri))
+        if (context.Request.Headers.ContainsKey(GeoServicesAuthorizationHeader))
         {
             return true;
         }

@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -227,7 +228,7 @@ internal sealed class MetadataDocumentByteCache
         }
     }
 
-    private static bool ShouldBypassForCallerScopedReadSecurity(HttpContext context)
+    internal static bool ShouldBypassForCallerScopedReadSecurity(HttpContext context)
         => context.User?.Identity?.IsAuthenticated == true
            && context.RequestServices?.GetService<IRowLevelSecurityFilterSource>() is not null;
 
@@ -239,11 +240,15 @@ internal sealed class MetadataDocumentByteCache
             return;
         }
 
+        var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
+            ?? principal.FindFirstValue("iss")
+            ?? string.Empty;
         var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
             ?? principal.FindFirstValue("sub")
             ?? principal.Identity.Name
             ?? string.Empty;
-        sb.Append(subject);
+        sb.Append(issuer.Length).Append(':').Append(issuer)
+            .Append('|').Append(subject.Length).Append(':').Append(subject);
 
         var roles = principal.Claims
             .Where(static claim =>

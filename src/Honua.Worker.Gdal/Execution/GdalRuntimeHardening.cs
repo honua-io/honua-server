@@ -22,7 +22,8 @@ internal static class GdalRuntimeHardening
         AzureBlobOptions? azureOptions = null,
         bool inputReferencesS3Vsi = false,
         bool inputReferencesAzureVsi = false,
-        Func<string, string?>? environmentVariableReader = null)
+        Func<string, string?>? environmentVariableReader = null,
+        bool allowVrtOutputProbe = false)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -30,8 +31,9 @@ internal static class GdalRuntimeHardening
         {
             // Exclude the indirection / network / archive drivers so a content-sniffed
             // VRT / OGR VRT / WMS / … is never registered and cannot open, no matter
-            // what bytes an untrusted input claims to be.
-            ["GDAL_SKIP"] = string.Join(' ', EffectiveSkipDrivers(options)),
+            // what bytes an untrusted input claims to be. Only an explicit
+            // GdalVrtProbeScope-authorized gdalwarp -of VRT probe omits "VRT".
+            ["GDAL_SKIP"] = string.Join(' ', EffectiveSkipDrivers(options, allowVrtOutputProbe)),
 
             // Never negotiate around an invalid TLS certificate.
             ["GDAL_HTTP_UNSAFESSL"] = "NO",
@@ -79,7 +81,9 @@ internal static class GdalRuntimeHardening
         return env;
     }
 
-    public static IReadOnlyList<string> EffectiveSkipDrivers(GdalHardeningOptions options)
+    public static IReadOnlyList<string> EffectiveSkipDrivers(
+        GdalHardeningOptions options,
+        bool allowVrtOutputProbe = false)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -91,7 +95,13 @@ internal static class GdalRuntimeHardening
                 continue;
             }
 
-            skipped.Add(driver.Trim());
+            var trimmed = driver.Trim();
+            if (allowVrtOutputProbe && string.Equals(trimmed, "VRT", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            skipped.Add(trimmed);
         }
 
         return skipped;

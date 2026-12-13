@@ -87,8 +87,7 @@ internal static partial class FeatureStreamEndpoints
         // resume cursor has fallen outside the retained window.
         string? snapshotReason = null;
         if (addDefaultSubscription &&
-            (cursor.HasValue || IsSnapshotMode(mode)) &&
-            subscriptionFilter is StreamSubscriptionFilter)
+            (cursor.HasValue || (IsSnapshotMode(mode) && subscriptionFilter is StreamSubscriptionFilter)))
         {
             try
             {
@@ -116,6 +115,11 @@ internal static partial class FeatureStreamEndpoints
                     return;
                 }
 
+                if (subscriptionFilter is not StreamSubscriptionFilter snapshotFilter)
+                {
+                    return;
+                }
+
                 var snapshotResult = await EmitSnapshotAsync(
                     deps,
                     logger,
@@ -123,7 +127,7 @@ internal static partial class FeatureStreamEndpoints
                     session.SessionId,
                     FeatureStreamSessionManager.DefaultSubscriptionId,
                     defaultSubscriptionGeneration,
-                    (StreamSubscriptionFilter)subscriptionFilter!,
+                    snapshotFilter,
                     snapshotReason,
                     linkedCts.Token).ConfigureAwait(false);
 

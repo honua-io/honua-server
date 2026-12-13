@@ -271,6 +271,11 @@ internal sealed partial class Wfs20Handler
         XElement root,
         CancellationToken cancellationToken)
     {
+        if (ExceedsTransactionActionLimit(root, _editLimits))
+        {
+            return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
+        }
+
         var published = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
         var descriptors = published.Select(static type => type with { }).ToImmutableArray();
         var operations = ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
@@ -1152,6 +1157,24 @@ internal sealed partial class Wfs20Handler
             "InvalidParameterValue",
             $"Transaction exceeds the maximum of {_editLimits.MaxEditsPerTransaction.ToString(CultureInfo.InvariantCulture)} edits.",
             "Transaction");
+
+    internal static bool ExceedsTransactionActionLimit(XElement root, EditLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(limits);
+
+        var maxActions = Math.Max(0, limits.MaxEditsPerTransaction);
+        var count = 0;
+        foreach (var _ in root.Elements())
+        {
+            if (++count > maxActions)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static int TransactionIdProbeLimit(EditLimits limits, int preparedCount, bool singleTarget)
     {

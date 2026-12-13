@@ -105,6 +105,47 @@ internal static class GdalGeoTiffBoundsReader
         }
     }
 
+    internal static bool HasGeoreferencingTags(ReadOnlySpan<byte> data)
+    {
+        var layout = LocateFirstIfd(data);
+        if (layout is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var tags = ScanGeoTiffTags(data, layout);
+            return tags.ScaleOffset.HasValue
+                || tags.TiepointOffset.HasValue
+                || tags.TransformOffset.HasValue
+                || tags.GeoKeyOffset.HasValue;
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
+        {
+            return false;
+        }
+    }
+
+    internal static int? ReadEpsgCode(ReadOnlySpan<byte> data)
+    {
+        var layout = LocateFirstIfd(data);
+        if (layout is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var tags = ScanGeoTiffTags(data, layout);
+            return ReadGeoKeyEpsg(data, layout.ByteOrder, tags);
+        }
+        catch (Exception ex) when (ex is ArgumentOutOfRangeException or IndexOutOfRangeException or OverflowException)
+        {
+            return null;
+        }
+    }
+
     private static TiffIfdLayout? LocateFirstIfd(ReadOnlySpan<byte> data)
     {
         if (GdalRasterDimensionGuard.ClassifyContainer(data) is not GdalRasterDimensionGuard.RasterContainerFormat.Tiff

@@ -177,6 +177,16 @@ internal sealed partial class StreamingFileImportService
                 if (!double.IsNaN(z) && double.IsInfinity(z))
                 {
                     AllFinite = false;
+                    return;
+                }
+            }
+
+            if (seq.HasM)
+            {
+                var m = seq.GetM(i);
+                if (!double.IsNaN(m) && double.IsInfinity(m))
+                {
+                    AllFinite = false;
                 }
             }
         }

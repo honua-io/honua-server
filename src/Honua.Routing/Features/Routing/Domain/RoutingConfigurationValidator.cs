@@ -38,6 +38,21 @@ public sealed class RoutingConfigurationValidator : IValidateOptions<RoutingConf
             errors.Add("Routing:MaxBarriers must be greater than 0.");
         }
 
+        if (options.MaxVerticesPerBarrier <= 0)
+        {
+            errors.Add("Routing:MaxVerticesPerBarrier must be greater than 0.");
+        }
+
+        if (options.MaxTotalBarrierVertices <= 0)
+        {
+            errors.Add("Routing:MaxTotalBarrierVertices must be greater than 0.");
+        }
+
+        if (options.MaxPartsPerBarrier <= 0)
+        {
+            errors.Add("Routing:MaxPartsPerBarrier must be greater than 0.");
+        }
+
         if (options.MaxIncidents <= 0)
         {
             errors.Add("Routing:MaxIncidents must be greater than 0.");

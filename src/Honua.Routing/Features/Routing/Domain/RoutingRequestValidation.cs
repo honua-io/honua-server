@@ -27,6 +27,6 @@ public static class RoutingRequestValidation
             return $"travelMode '{travelMode}' is not supported by the configured routing provider.";
         }
 
-        return null;
+        return RoutingBarrierValidation.ValidateComplexity(barriers);
     }
 }

@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Honua.Core.Configuration;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.GPServer;
@@ -10,6 +11,7 @@ using Honua.Protocols.GeoServices.NAServer;
 using Honua.Protocols.GeoServices.NAServer.Models;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
+using Honua.Routing.Features.Routing.Providers;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices;
@@ -52,8 +54,9 @@ internal static class FindRoutesWebTool
         try
         {
             var translated = TranslateParameters(parameters);
+            var limits = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value;
             var request = NAServerParameterTranslation.BuildRouteSolveRequest(
-                translated, NAServerInputCaps.FromConfiguration(configuration));
+                translated, NAServerInputCaps.FromConfiguration(configuration, limits));
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(
                 capabilities, request.Barriers, request.TravelMode);
             if (capabilityError is not null)
@@ -91,6 +94,17 @@ internal static class FindRoutesWebTool
         catch (NAServerParameterTranslation.NAServerParameterException exception)
         {
             return StandardErrorHelpers.CreateBadRequest(context, exception.Message);
+        }
+        catch (RoutingSolveBudgetExceededException exception)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, exception.Message);
+        }
+        catch (RoutingSolveCapacityExceededException exception)
+        {
+            return StandardErrorHelpers.CreateServiceUnavailable(
+                context,
+                exception.Message,
+                RoutingSolveCapacityLimiter.RetryAfterSeconds);
         }
     }
 

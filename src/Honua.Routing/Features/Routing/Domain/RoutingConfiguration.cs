@@ -17,6 +17,12 @@ public sealed class RoutingConfiguration
 
     public int MaxBarriers { get; set; } = 1000;
 
+    public int MaxVerticesPerBarrier { get; set; } = RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
+
+    public int MaxTotalBarrierVertices { get; set; } = RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
+
+    public int MaxPartsPerBarrier { get; set; } = RoutingBarrierValidation.DefaultMaxPartsPerBarrier;
+
     public int MaxIncidents { get; set; } = 1000;
 
     public int MaxClosestFacilities { get; set; } = 1000;

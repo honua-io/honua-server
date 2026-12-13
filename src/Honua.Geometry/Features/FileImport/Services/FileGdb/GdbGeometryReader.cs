@@ -59,11 +59,43 @@ internal sealed class GdbGeometryReader
 
     public GdbGeometryReader(GeometryFactory factory, GdbGeometryDef geomDef, ImportLimits? limits = null)
     {
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(geomDef);
+        ValidateActiveGeometryDef(geomDef);
+
         _factory = factory;
         _geomDef = geomDef;
         var effectiveLimits = limits ?? ImportLimits.Default;
         _maxVertices = effectiveLimits.MaxVertices > 0 ? effectiveLimits.MaxVertices : ImportLimits.Default.MaxVertices;
         _maxRings = effectiveLimits.MaxRings > 0 ? effectiveLimits.MaxRings : ImportLimits.Default.MaxRings;
+    }
+
+    private static void ValidateActiveGeometryDef(GdbGeometryDef geomDef)
+    {
+        ValidateOriginAndScale(geomDef.XOrigin, geomDef.XYScale, "X");
+        ValidateOriginAndScale(geomDef.YOrigin, geomDef.XYScale, "Y");
+        if (geomDef.HasZ)
+        {
+            ValidateOriginAndScale(geomDef.ZOrigin, geomDef.ZScale, "Z");
+        }
+
+        if (geomDef.HasM)
+        {
+            ValidateOriginAndScale(geomDef.MOrigin, geomDef.MScale, "M");
+        }
+    }
+
+    internal static void ValidateOriginAndScale(double origin, double scale, string axis)
+    {
+        if (!double.IsFinite(origin))
+        {
+            throw new InvalidDataException($"FileGDB geometry definition has a non-finite {axis} origin.");
+        }
+
+        if (!double.IsFinite(scale) || Math.Abs(scale) <= 0d)
+        {
+            throw new InvalidDataException($"FileGDB geometry definition has an invalid {axis} scale.");
+        }
     }
 
     public NtsGeometry? ReadGeometry(ReadOnlySpan<byte> blob)
@@ -151,11 +183,22 @@ internal sealed class GdbGeometryReader
         // Point ordinates are unsigned varints stored one above the scaled value.
         var x = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.XOrigin;
         var y = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.XYScale + _geomDef.YOrigin;
+        if (!double.IsFinite(x) || !double.IsFinite(y))
+        {
+            throw new InvalidDataException("FileGDB point geometry contains non-finite coordinates.");
+        }
 
         double? z = null;
         if (hasZ && offset < blob.Length)
         {
-            z = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.ZScale + _geomDef.ZOrigin;
+            ValidateOriginAndScale(_geomDef.ZOrigin, _geomDef.ZScale, "Z");
+            var zValue = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.ZScale + _geomDef.ZOrigin;
+            if (!double.IsFinite(zValue))
+            {
+                throw new InvalidDataException("FileGDB point geometry contains a non-finite Z ordinate.");
+            }
+
+            z = zValue;
         }
 
         // Carry the M (measure) ordinate so XYM/XYZM points round-trip instead of
@@ -163,7 +206,14 @@ internal sealed class GdbGeometryReader
         double? m = null;
         if (hasM && offset < blob.Length)
         {
-            m = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.MScale + _geomDef.MOrigin;
+            ValidateOriginAndScale(_geomDef.MOrigin, _geomDef.MScale, "M");
+            var mValue = StoredPointOrdinate(GdbVarInt.ReadVarUInt(blob, ref offset)) / _geomDef.MScale + _geomDef.MOrigin;
+            if (!double.IsFinite(mValue))
+            {
+                throw new InvalidDataException("FileGDB point geometry contains a non-finite M ordinate.");
+            }
+
+            m = mValue;
         }
 
         return _factory.CreatePoint(BuildCoordinate(x, y, z, m));
@@ -308,6 +358,10 @@ internal sealed class GdbGeometryReader
 
             var x = (double)xAcc / _geomDef.XYScale + _geomDef.XOrigin;
             var y = (double)yAcc / _geomDef.XYScale + _geomDef.YOrigin;
+            if (!double.IsFinite(x) || !double.IsFinite(y))
+            {
+                throw new InvalidDataException("FileGDB geometry contains non-finite coordinates.");
+            }
 
             coords[i] = new Coordinate(x, y);
         }
@@ -322,6 +376,7 @@ internal sealed class GdbGeometryReader
             return null;
         }
 
+        ValidateOriginAndScale(_geomDef.ZOrigin, _geomDef.ZScale, "Z");
         var zValues = new double[numPoints];
         long zAcc = 0;
 
@@ -334,7 +389,13 @@ internal sealed class GdbGeometryReader
 
             var dz = GdbVarInt.ReadVarInt(blob, ref offset);
             zAcc += dz;
-            zValues[i] = (double)zAcc / _geomDef.ZScale + _geomDef.ZOrigin;
+            var z = (double)zAcc / _geomDef.ZScale + _geomDef.ZOrigin;
+            if (!double.IsFinite(z))
+            {
+                throw new InvalidDataException("FileGDB geometry contains a non-finite Z ordinate.");
+            }
+
+            zValues[i] = z;
         }
 
         return zValues;
@@ -347,6 +408,7 @@ internal sealed class GdbGeometryReader
             return null;
         }
 
+        ValidateOriginAndScale(_geomDef.MOrigin, _geomDef.MScale, "M");
         // M values use the same zigzag-encoded signed varints as coordinates:
         // first absolute, subsequent delta-encoded, then descaled with the M
         // origin/scale from the geometry definition.
@@ -362,7 +424,13 @@ internal sealed class GdbGeometryReader
 
             var dm = GdbVarInt.ReadVarInt(blob, ref offset);
             mAcc += dm;
-            mValues[i] = (double)mAcc / _geomDef.MScale + _geomDef.MOrigin;
+            var m = (double)mAcc / _geomDef.MScale + _geomDef.MOrigin;
+            if (!double.IsFinite(m))
+            {
+                throw new InvalidDataException("FileGDB geometry contains a non-finite M ordinate.");
+            }
+
+            mValues[i] = m;
         }
 
         return mValues;

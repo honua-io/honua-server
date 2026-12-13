@@ -224,6 +224,8 @@ internal static partial class GeoServicesGeometryConverter
         var ntsGeometry = CreateGeometryFromGeoServices(geometry, factory)
             ?? throw new ArgumentException(UnsupportedGeometryMessage);
 
+        ValidateFiniteCoordinates(ntsGeometry);
+
         if (targetSrid.HasValue)
         {
             ntsGeometry.SRID = targetSrid.Value;
@@ -239,6 +241,7 @@ internal static partial class GeoServicesGeometryConverter
     public static byte[] WriteWkb(Geometry ntsGeometry)
     {
         ArgumentNullException.ThrowIfNull(ntsGeometry);
+        ValidateFiniteCoordinates(ntsGeometry);
         if (ntsGeometry.SRID > 0 && IsGeographicSrid(ntsGeometry.SRID))
         {
             ValidateGeographicCoordinateRange(ntsGeometry, ntsGeometry.SRID);
@@ -343,6 +346,11 @@ internal static partial class GeoServicesGeometryConverter
         double maxX,
         double maxY)
     {
+        if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(maxX) || !double.IsFinite(maxY))
+        {
+            throw new ArgumentException("Envelope coordinates must be finite.");
+        }
+
         if (IsGeographicSrid(factory.SRID)
             && GeographicEnvelope.TryNormalize(minX, minY, maxX, maxY, out var parts, out _))
         {
@@ -379,13 +387,28 @@ internal static partial class GeoServicesGeometryConverter
     private static bool IsGeographicSrid(int srid)
         => SpatialReference.Create(srid).IsGeographic;
 
+    private static void ValidateFiniteCoordinates(Geometry geometry)
+    {
+        if (geometry.IsEmpty)
+        {
+            return;
+        }
+
+        var filter = new FiniteCoordinateFilter();
+        geometry.Apply(filter);
+        if (!filter.AllFinite)
+        {
+            throw new ArgumentException("Geometry contains non-finite coordinates.");
+        }
+    }
+
     // Rejects geographic geometries with coordinates outside the WGS84/geodetic bounds.
     // PostGIS silently normalizes out-of-range values which masks client bugs and can
     // produce topologically invalid geometries after downstream transformation.
     private static void ValidateGeographicCoordinateRange(Geometry geometry, int srid)
     {
         var outOfRange = geometry.Coordinates.FirstOrDefault(coord =>
-            coord.X < -180.0 || coord.X > 180.0 || coord.Y < -90.0 || coord.Y > 90.0);
+            !(coord.X >= -180.0 && coord.X <= 180.0 && coord.Y >= -90.0 && coord.Y <= 90.0));
         if (outOfRange != null)
         {
             throw new ArgumentException(
@@ -396,8 +419,50 @@ internal static partial class GeoServicesGeometryConverter
         }
     }
 
+    private sealed class FiniteCoordinateFilter : ICoordinateSequenceFilter
+    {
+        public bool AllFinite { get; private set; } = true;
+
+        public bool Done => !AllFinite;
+
+        public bool GeometryChanged => false;
+
+        public void Filter(CoordinateSequence seq, int i)
+        {
+            if (!double.IsFinite(seq.GetX(i)) || !double.IsFinite(seq.GetY(i)))
+            {
+                AllFinite = false;
+                return;
+            }
+
+            if (seq.HasZ && double.IsInfinity(seq.GetZ(i)))
+            {
+                AllFinite = false;
+                return;
+            }
+
+            if (seq.HasM && double.IsInfinity(seq.GetM(i)))
+            {
+                AllFinite = false;
+            }
+        }
+    }
+
     private static Coordinate CreateCoordinate(double[] ordinates, bool? hasZ = null, bool? hasM = null)
     {
+        if (!double.IsFinite(ordinates[0]) || !double.IsFinite(ordinates[1]))
+        {
+            throw new ArgumentException("Geometry contains non-finite coordinates.");
+        }
+
+        for (var i = 2; i < ordinates.Length && i < 4; i++)
+        {
+            if (double.IsInfinity(ordinates[i]))
+            {
+                throw new ArgumentException("Geometry contains non-finite coordinates.");
+            }
+        }
+
         if (hasZ == true && hasM == true)
         {
             if (ordinates.Length >= 4)

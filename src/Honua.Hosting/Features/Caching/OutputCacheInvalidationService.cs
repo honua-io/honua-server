@@ -73,8 +73,10 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
         {
             AddPublicationCollectionAliases(collectionIds, publication, snapshot.ResolveResource(publication));
         }
-        await Task.WhenAll(collectionIds.Select(collectionId => EvictCollectionAsync(collectionId, cancellationToken)))
-            .ConfigureAwait(false);
+        if (collectionIds.Count > 0)
+        {
+            await EvictResolvedCollectionsAsync(collectionIds, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // The in-process eviction and the CDN purge of a storage edit must reach the same publications, including those that name
@@ -157,6 +159,13 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
     private async Task EvictCollectionAsync(string collectionId, CancellationToken cancellationToken)
     {
         var collectionIds = await ResolveCollectionIdsAsync(collectionId, cancellationToken).ConfigureAwait(false);
+        await EvictResolvedCollectionsAsync(collectionIds, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task EvictResolvedCollectionsAsync(
+        IReadOnlyCollection<string> collectionIds,
+        CancellationToken cancellationToken)
+    {
         var tags = new List<string>
         {
             "ogc-metadata",

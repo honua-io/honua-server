@@ -26,7 +26,6 @@ internal sealed partial class MetadataReleaseControlService(
     private const int MaxCorrelationIdLength = 128;
     private const int MaxDataPopulateFieldsCount = 64;
 
-    private static readonly Regex UnsafeOperationIdCharacters = new("[^a-z0-9]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private readonly IWorkflowOperationStore? _workflowStore = workflowStores.FirstOrDefault();
 
     [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]{0,127}\z", RegexOptions.CultureInvariant)]
@@ -48,7 +47,8 @@ internal sealed partial class MetadataReleaseControlService(
         EnsureDurableStoreConfigured();
 
         var now = DateTimeOffset.UtcNow;
-        var operationId = CreateOperationId(plan.PackageId, idempotencyKey);
+        var normalizedIdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey.Trim();
+        var operationId = CreateOperationId(plan.PackageId, normalizedIdempotencyKey);
         var requestFingerprint = CreateRequestFingerprint(plan, root);
 
         var release = new MetadataReleaseContext
@@ -74,7 +74,7 @@ internal sealed partial class MetadataReleaseControlService(
             {
                 RequestedBy = requestedBy,
                 Reason = reason,
-                IdempotencyKey = idempotencyKey,
+                IdempotencyKey = normalizedIdempotencyKey,
                 CorrelationId = correlationId,
                 RequestFingerprint = requestFingerprint
             },
@@ -97,7 +97,7 @@ internal sealed partial class MetadataReleaseControlService(
                 // provisioning root: returning the prior operation in that case would report success
                 // while silently dropping the new request.
                 RootProvisioningOperationIds.RejectRelabel(existing.RootProvisioningOperationId, root);
-                EnsureMatchingIdempotentRequest(existing, requestFingerprint);
+                EnsureMatchingIdempotentRequest(existing, normalizedIdempotencyKey, requestFingerprint);
                 return existing;
             }
 
@@ -107,11 +107,15 @@ internal sealed partial class MetadataReleaseControlService(
         return operation;
     }
 
-    private static void EnsureMatchingIdempotentRequest(WorkflowOperationRecord existing, string requestFingerprint)
+    private static void EnsureMatchingIdempotentRequest(
+        WorkflowOperationRecord existing,
+        string? idempotencyKey,
+        string requestFingerprint)
     {
         var existingFingerprint = existing.Audit.RequestFingerprint;
         if (!string.IsNullOrWhiteSpace(existingFingerprint) &&
-            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal))
+            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal) &&
+            string.Equals(existing.Audit.IdempotencyKey, idempotencyKey, StringComparison.Ordinal))
         {
             return;
         }
@@ -159,13 +163,34 @@ internal sealed partial class MetadataReleaseControlService(
         return await _workflowStore!.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
     }
 
-    private static string CreateOperationId(string packageId, string? idempotencyKey)
+    internal static string CreateOperationId(string packageId, string? idempotencyKey)
     {
-        var seed = string.IsNullOrWhiteSpace(idempotencyKey) ? packageId : idempotencyKey;
-        var slug = UnsafeOperationIdCharacters.Replace(seed.ToLowerInvariant(), "-").Trim('-');
+        if (string.IsNullOrWhiteSpace(idempotencyKey))
+        {
+            var packageSlug = NormalizeOperationIdSlug(packageId);
+            return packageSlug is null
+                ? $"metadata-release-{Guid.NewGuid():N}"
+                : $"metadata-release-{packageSlug}-{Guid.NewGuid():N}";
+        }
+
+        return CreateHashedOperationId("metadata-release", idempotencyKey);
+    }
+
+    internal static string CreateHashedOperationId(string prefix, string key)
+    {
+        var normalizedKey = key.Trim();
+        var slug = NormalizeOperationIdSlug(normalizedKey) ?? "key";
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(normalizedKey));
+        var hash = Convert.ToHexStringLower(hashBytes.AsSpan(0, 6));
+        return $"{prefix}-{slug}-{hash}";
+    }
+
+    private static string? NormalizeOperationIdSlug(string value)
+    {
+        var slug = UnsafeOperationIdCharacters().Replace(value.ToLowerInvariant(), "-").Trim('-');
         if (string.IsNullOrWhiteSpace(slug))
         {
-            return $"metadata-release-{Guid.NewGuid():N}";
+            return null;
         }
 
         if (slug.Length > 48)
@@ -173,10 +198,11 @@ internal sealed partial class MetadataReleaseControlService(
             slug = slug[..48].Trim('-');
         }
 
-        return string.IsNullOrWhiteSpace(idempotencyKey)
-            ? $"metadata-release-{slug}-{Guid.NewGuid():N}"
-            : $"metadata-release-{slug}";
+        return string.IsNullOrWhiteSpace(slug) ? null : slug;
     }
+
+    [GeneratedRegex("[^a-z0-9]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UnsafeOperationIdCharacters();
 
     private void EnsureDurableStoreConfigured()
     {

@@ -14,6 +14,8 @@ namespace Honua.Protocols.GeoServices.FeatureServer;
 
 internal static partial class FeatureServerEndpoints
 {
+    internal const int ServiceEditsIdempotencyLayerId = -1;
+
     private const string ServiceEditsRolledBackDescription =
         "Operation rolled back because an edit in another layer failed.";
 
@@ -35,44 +37,67 @@ internal static partial class FeatureServerEndpoints
         };
 
     // With rollbackOnFailure=true every layer writes through one writer transaction, so a failure in any layer leaves nothing committed in any layer.
-    private static async Task<IResult> ApplyServiceEditsInSharedTransactionAsync(
+    private static async Task<ServiceEditTransactionOutcome> ApplyServiceEditsInSharedTransactionAsync(
         ServiceEditTransactionRequest request,
         CancellationToken cancellationToken)
     {
-        var context = request.Context;
-        if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
-        {
-            return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
-        }
-
         if (await RejectVersionedServiceEditsAsync(request, cancellationToken).ConfigureAwait(false) is { } versionRejection)
         {
-            return versionRejection;
+            return ServiceEditTransactionOutcome.FailedWithoutCommit(versionRejection);
         }
 
         var (transaction, beginError) = await BeginServiceEditTransactionAsync(request, cancellationToken).ConfigureAwait(false);
         if (transaction is null)
         {
-            return beginError!;
+            return ServiceEditTransactionOutcome.FailedWithoutCommit(beginError!);
         }
 
-        var serviceEditsKey = idempotencyKey is null
-            ? new ApplyEditsIdempotencyChoice(null)
-            : new ApplyEditsIdempotencyChoice(
-                ServiceEditsIdempotencyKey(idempotencyKey),
-                ApplyEditsRequestFingerprint.Of(request.SharedOptions, request.Layers));
-        return await RunInSharedEditTransactionAsync(
+        var state = new SharedServiceEditTransactionState();
+        var result = await RunInSharedEditTransactionAsync(
             new SharedEditTransactionWork
             {
                 EditsHandler = request.EditsHandler,
                 Transaction = transaction,
-                StageAsync = (ambient, ct) => StageServiceEditsForCommitAsync(request, new SharedServiceEdits(ambient, serviceEditsKey), ct),
-                CommitOutcomeUnknown = () => CreateServiceApplyEditsResult(BuildLayerFailureResults(
-                    request.Layers,
-                    ServiceEditsCommitUnknownDescription,
-                    GeoServicesEditErrorCodes.CommitOutcomeUnknown)),
+                StageAsync = async (ambient, ct) =>
+                {
+                    var stage = await StageServiceEditsForCommitAsync(request, ambient, ct).ConfigureAwait(false);
+                    if (stage.Commit)
+                    {
+                        state.CommitAttempted = true;
+                        state.CommittedResults = stage.CommittedResults;
+                    }
+
+                    return stage.Stage;
+                },
+                CommitOutcomeUnknown = () =>
+                {
+                    state.CommitUnknown = true;
+                    state.CommittedResults = null;
+                    return CreateServiceApplyEditsResult(BuildLayerFailureResults(
+                        request.Layers,
+                        ServiceEditsCommitUnknownDescription,
+                        GeoServicesEditErrorCodes.CommitOutcomeUnknown));
+                },
             },
             cancellationToken).ConfigureAwait(false);
+
+        if (state.CommitUnknown)
+        {
+            return ServiceEditTransactionOutcome.CommitUnknown(result);
+        }
+
+        return state.CommitAttempted && state.CommittedResults is not null
+            ? ServiceEditTransactionOutcome.Committed(result, state.CommittedResults)
+            : ServiceEditTransactionOutcome.FailedWithoutCommit(result);
+    }
+
+    private sealed class SharedServiceEditTransactionState
+    {
+        public bool CommitAttempted { get; set; }
+
+        public bool CommitUnknown { get; set; }
+
+        public ServiceLayerEditResult[]? CommittedResults { get; set; }
     }
 
     private static async Task<(IFeatureWriterTransaction? Transaction, IResult? Error)> BeginServiceEditTransactionAsync(
@@ -109,43 +134,47 @@ internal static partial class FeatureServerEndpoints
             ["Edits to a named version across several layers cannot be applied in one transaction. Set rollbackOnFailure=false or submit each layer separately."]);
     }
 
-    private static async Task<SharedEditStage> StageServiceEditsForCommitAsync(
+    private static async Task<(SharedEditStage Stage, bool Commit, ServiceLayerEditResult[]? CommittedResults)> StageServiceEditsForCommitAsync(
         ServiceEditTransactionRequest request,
-        SharedServiceEdits shared,
+        AmbientFeatureEditTransaction ambient,
         CancellationToken cancellationToken)
     {
-        var staged = await StageServiceLayerEditsAsync(request, shared, cancellationToken).ConfigureAwait(false);
+        var staged = await StageServiceLayerEditsAsync(request, ambient, cancellationToken).ConfigureAwait(false);
         if (staged.Error is not null)
         {
-            return SharedEditStage.ReturnWithoutCommit(staged.Error);
+            return (SharedEditStage.ReturnWithoutCommit(staged.Error), false, null);
         }
 
-        return staged.FailedLayerIndex is { } failedLayerIndex
-            ? SharedEditStage.ReturnWithoutCommit(CreateServiceApplyEditsResult(
-                BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex)))
-            : SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!));
+        if (staged.FailedLayerIndex is { } failedLayerIndex)
+        {
+            return (SharedEditStage.ReturnWithoutCommit(CreateServiceApplyEditsResult(
+                BuildRolledBackServiceResults(request.Layers, staged.Results, failedLayerIndex))), false, null);
+        }
+
+        return (SharedEditStage.CommitThenReturn(CreateServiceApplyEditsResult(staged.Results!)), true, staged.Results);
     }
 
-    // Caller keys cannot hold control characters, so this prefix keeps a multi-layer request's receipts out of reach of any standalone edit key.
-    private static string ServiceEditsIdempotencyKey(string callerKey)
+    // Caller keys cannot hold control characters, so this prefix keeps a service-level request's receipt out of reach of any standalone edit key.
+    internal static string ServiceEditsIdempotencyKey(string callerKey)
         => "\u001fservice-edits\u001f" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(callerKey))).ToLowerInvariant();
 
     private static async Task<StagedServiceEdits> StageServiceLayerEditsAsync(
         ServiceEditTransactionRequest request,
-        SharedServiceEdits shared,
+        AmbientFeatureEditTransaction ambient,
         CancellationToken cancellationToken)
     {
         var results = new ServiceLayerEditResult[request.Layers.Length];
         for (var i = 0; i < request.Layers.Length; i++)
         {
             var entry = request.Layers[i];
+            // Service-level idempotency is reserved and recorded once in HandleServiceApplyEdits, so suppress per-layer idempotency reads.
             var layerResult = await request.EditsHandler.HandleApplyEditsAsync(
                 request.ServiceId,
                 entry.Id,
                 CreateLayerApplyEditsRequest(entry, request.SharedOptions),
                 request.EditLimits,
-                shared.IdempotencyKey,
-                shared.Ambient,
+                new ApplyEditsIdempotencyChoice(null),
+                ambient,
                 cancellationToken).ConfigureAwait(false);
 
             if (layerResult is not JsonHttpResult<ApplyEditsResponse> { Value: { } response })
@@ -233,7 +262,23 @@ internal static partial class FeatureServerEndpoints
         public required FeatureServerEditsHandler EditsHandler { get; init; }
     }
 
-    private sealed record SharedServiceEdits(AmbientFeatureEditTransaction Ambient, ApplyEditsIdempotencyChoice IdempotencyKey);
+    private sealed class ServiceEditTransactionOutcome
+    {
+        public required IResult Result { get; init; }
+
+        public bool MayHaveCommitted { get; private init; }
+
+        public ServiceLayerEditResult[]? CommittedResults { get; private init; }
+
+        public static ServiceEditTransactionOutcome Committed(IResult result, ServiceLayerEditResult[] committedResults)
+            => new() { Result = result, MayHaveCommitted = true, CommittedResults = committedResults };
+
+        public static ServiceEditTransactionOutcome CommitUnknown(IResult result)
+            => new() { Result = result, MayHaveCommitted = true };
+
+        public static ServiceEditTransactionOutcome FailedWithoutCommit(IResult result)
+            => new() { Result = result };
+    }
 
     private sealed class StagedServiceEdits
     {

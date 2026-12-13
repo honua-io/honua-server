@@ -569,7 +569,8 @@ internal sealed partial class ODataBatchOperationHandler(
             .GroupBy(static request => request.Id, StringComparer.Ordinal)
             .ToDictionary(static group => group.Key, static group => group.First(), StringComparer.Ordinal);
 
-        var mutatedLayers = new HashSet<int>();
+        var mutatedStorageLayers = new HashSet<int>();
+        var fallbackMutatedLayers = new HashSet<int>();
         var hasSuccessfulMutationWithoutLayerId = false;
 
         foreach (var responseItem in response.Responses)
@@ -585,27 +586,35 @@ internal sealed partial class ODataBatchOperationHandler(
                 continue;
             }
 
+            if (responseItem.StorageLayerId is { } storageLayerId)
+            {
+                mutatedStorageLayers.Add(storageLayerId);
+                continue;
+            }
+
             if (TryResolveLayerId(request, out var layerId))
             {
-                mutatedLayers.Add(layerId);
+                fallbackMutatedLayers.Add(layerId);
                 continue;
             }
 
             hasSuccessfulMutationWithoutLayerId = true;
         }
 
-        // MutationEventService.InvalidateLayerAsync does not depend on OutputCacheInvalidationService
-        // and must run regardless of whether response-cache invalidation is registered.
-        if (mutatedLayers.Count > 0)
+        // MutationEventService.InvalidateStorageLayerAsync / InvalidateLayerAsync do not depend on
+        // OutputCacheInvalidationService and must run regardless of whether response-cache invalidation is registered.
+        foreach (var storageLayerId in mutatedStorageLayers)
         {
-            foreach (var mutatedLayerId in mutatedLayers)
-            {
-                await _batchDependencies.MutationEventService.InvalidateLayerAsync(null, mutatedLayerId, cancellationToken);
-            }
+            await _batchDependencies.MutationEventService.InvalidateStorageLayerAsync(storageLayerId, cancellationToken);
+        }
+
+        foreach (var mutatedLayerId in fallbackMutatedLayers)
+        {
+            await _batchDependencies.MutationEventService.InvalidateLayerAsync(null, mutatedLayerId, cancellationToken);
         }
 
         // Response-cache invalidation (OGC metadata) requires the optional service.
-        if (hasSuccessfulMutationWithoutLayerId && mutatedLayers.Count == 0)
+        if (hasSuccessfulMutationWithoutLayerId && mutatedStorageLayers.Count == 0 && fallbackMutatedLayers.Count == 0)
         {
             var cacheInvalidator = context.RequestServices.GetService<OutputCacheInvalidationService>();
             if (cacheInvalidator != null)

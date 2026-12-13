@@ -44,7 +44,8 @@ internal sealed partial class ODataBatchHandler
         int status,
         object? body,
         Dictionary<string, string>? headers = null,
-        Feature? mutationFeature = null)
+        Feature? mutationFeature = null,
+        int? storageLayerId = null)
     {
         return new ODataBatchResponseItem
         {
@@ -52,7 +53,8 @@ internal sealed partial class ODataBatchHandler
             Status = status,
             Headers = headers,
             Body = body,
-            MutationFeature = mutationFeature
+            MutationFeature = mutationFeature,
+            StorageLayerId = storageLayerId
         };
     }
 

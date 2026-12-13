@@ -336,8 +336,8 @@ public sealed partial class FeatureStreamEndpointsTests
 
         using var rejected = CredentialStreamProof.SseRequest(credential.Token, proof.LastCursor);
         using var denied = await fixture.Client.SendAsync(rejected, HttpCompletionOption.ResponseHeadersRead, ct);
-        denied.StatusCode.Should().Be(HttpStatusCode.Forbidden,
-            "an expired or revoked credential has no tenant binding and cannot see the tenant-owned layer");
+        denied.StatusCode.Should().Be(HttpStatusCode.Unauthorized,
+            "an expired or revoked portal token is refused at authentication instead of degrading to anonymous");
 
         foreach (var tenant in new string?[] { "tenant-b", null })
         {

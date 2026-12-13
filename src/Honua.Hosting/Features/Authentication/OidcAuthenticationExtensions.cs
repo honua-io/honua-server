@@ -680,6 +680,7 @@ public static partial class OidcAuthenticationExtensions
                 {
                     var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<OidcAuthenticationOptions>>();
                     OidcAuthenticationLog.JwtAuthenticationFailed(logger, context.Exception.Message);
+                    MarkBearerFailureIfApplicable(context.HttpContext);
                     return Task.CompletedTask;
                 },
                 OnTokenValidated = async context =>
@@ -732,6 +733,7 @@ public static partial class OidcAuthenticationExtensions
                             var expiresOn = GetReplayCacheExpiration(context.SecurityToken, oidcOptions.TokenValidation, DateTime.UtcNow);
                             if (expiresOn is not { } expiration)
                             {
+                                MarkBearerFailureIfApplicable(context.HttpContext);
                                 context.Fail("Token exceeds the replay protection retention limit");
                                 return;
                             }
@@ -748,6 +750,7 @@ public static partial class OidcAuthenticationExtensions
                             if (registration.Result == TokenReplayRegistrationResult.ReplayDetected)
                             {
                                 OidcAuthenticationLog.TokenReplayDetected(logger);
+                                MarkBearerFailureIfApplicable(context.HttpContext);
                                 context.Fail("Token replay detected");
                                 return;
                             }
@@ -755,6 +758,7 @@ public static partial class OidcAuthenticationExtensions
                             if (registration.Result == TokenReplayRegistrationResult.Unavailable)
                             {
                                 OidcAuthenticationLog.TokenReplayProtectionUnavailableFailClosed(logger);
+                                MarkBearerFailureIfApplicable(context.HttpContext);
                                 context.Fail("Token replay protection unavailable");
                                 return;
                             }
@@ -775,6 +779,14 @@ public static partial class OidcAuthenticationExtensions
         });
 
         ConfigureJwtBearerBackchannel(builder, discoveryAuthorities, oidcOptions);
+    }
+
+    private static void MarkBearerFailureIfApplicable(HttpContext context)
+    {
+        if (!ApiKeyAuthenticationFailure.IsOAuth2EndpointPath(context.Request.Path))
+        {
+            ApiKeyAuthenticationFailure.MarkBearerFailure(context);
+        }
     }
 
     private static List<AuthorityDefinition> CollectDiscoveryAuthorities(OidcAuthenticationOptions oidcOptions)

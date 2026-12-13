@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -98,6 +100,7 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
             .ConfigureAwait(false);
         if (existing is not null)
         {
+            EnsureMatchingIdempotentCommand(existing, command);
             var replayed = await ReadLifecycleAsync(connection, transaction, command.EventId, cancellationToken)
                 .ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
@@ -331,12 +334,13 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
             RETURNING outbox_id
             """;
 
+        var details = ResolveStoredDetails(command);
         await using var insert = new NpgsqlCommand(sql, connection, transaction);
         insert.Parameters.AddWithValue("event_id", NpgsqlDbType.Bigint, command.EventId);
         insert.Parameters.AddWithValue("action", NpgsqlDbType.Text, command.AuditAction);
         insert.Parameters.AddWithValue("actor", NpgsqlDbType.Text, command.Actor);
         insert.Parameters.AddWithValue("note", NpgsqlDbType.Text, (object?)command.Note ?? DBNull.Value);
-        insert.Parameters.AddWithValue("details", NpgsqlDbType.Text, command.Details);
+        insert.Parameters.AddWithValue("details", NpgsqlDbType.Text, details);
         insert.Parameters.AddWithValue("correlation_id", NpgsqlDbType.Text, command.CorrelationId);
         insert.Parameters.AddWithValue("idempotency_key", NpgsqlDbType.Text, command.IdempotencyKey);
         insert.Parameters.AddWithValue("occurred_at", NpgsqlDbType.TimestampTz, command.OccurredAt);
@@ -349,7 +353,7 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
             Action = command.AuditAction,
             Actor = command.Actor,
             Note = command.Note,
-            Details = command.Details,
+            Details = details,
             CorrelationId = command.CorrelationId,
             IdempotencyKey = command.IdempotencyKey,
             OccurredAt = command.OccurredAt,
@@ -364,9 +368,44 @@ internal sealed class PostgresAlertLifecycleStore : IAlertLifecycleStore
             .OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         var winner = await ReadIntentByKeyAsync(connection, transaction: null, command.IdempotencyKey, cancellationToken)
             .ConfigureAwait(false);
+        if (winner is not null)
+        {
+            EnsureMatchingIdempotentCommand(winner, command);
+        }
+
         var lifecycle = await ReadLifecycleAsync(connection, transaction: null, command.EventId, cancellationToken)
             .ConfigureAwait(false);
         return new AlertLifecycleTransition { Lifecycle = lifecycle, Intent = winner, Replayed = true };
+    }
+
+    internal static string ResolveStoredDetails(AlertLifecycleCommand command)
+    {
+        if (!string.IsNullOrEmpty(command.Details))
+        {
+            return command.Details;
+        }
+
+        return command.Action == AlertLifecycleAction.Suppress && command.SuppressUntil is { } suppressUntil
+            ? $"{{\"suppressUntil\":\"{suppressUntil.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)}\"}}"
+            : string.Empty;
+    }
+
+    internal static void EnsureMatchingIdempotentCommand(
+        AlertAuditOutboxEntry existing,
+        AlertLifecycleCommand command)
+    {
+        var expectedDetails = ResolveStoredDetails(command);
+        if (existing.EventId == command.EventId &&
+            string.Equals(existing.Action, command.AuditAction, StringComparison.Ordinal) &&
+            string.Equals(existing.Actor, command.Actor, StringComparison.Ordinal) &&
+            string.Equals(existing.Note, command.Note, StringComparison.Ordinal) &&
+            string.Equals(existing.Details, expectedDetails, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        throw new ResourceConflictException(
+            "Idempotency key is already associated with a different alert lifecycle request.");
     }
 
     private async Task<AlertAuditOutboxEntry?> ReadIntentByKeyAsync(
