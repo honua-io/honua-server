@@ -915,7 +915,7 @@ internal static class RequestTelemetryClassifier
                 return "taskInfo";
             }
 
-            // ArcGIS SOAP GPServer dispatches Execute/SubmitJob via POST /services/{serviceId}/GPServer.
+            // SOAP GPServer dispatches Execute/SubmitJob via POST /services/{serviceId}/GPServer.
             if (HttpMethods.IsPost(context.Request.Method) &&
                 path.StartsWith("/services/", StringComparison.OrdinalIgnoreCase))
             {

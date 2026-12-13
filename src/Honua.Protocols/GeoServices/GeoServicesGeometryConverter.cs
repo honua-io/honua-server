@@ -389,14 +389,7 @@ internal static partial class GeoServicesGeometryConverter
 
     private static void ValidateFiniteCoordinates(Geometry geometry)
     {
-        if (geometry.IsEmpty)
-        {
-            return;
-        }
-
-        var filter = new FiniteCoordinateFilter();
-        geometry.Apply(filter);
-        if (!filter.AllFinite)
+        if (!FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry))
         {
             throw new ArgumentException("Geometry contains non-finite coordinates.");
         }
@@ -416,35 +409,6 @@ internal static partial class GeoServicesGeometryConverter
                 + $"{outOfRange.Y.ToString("G17", System.Globalization.CultureInfo.InvariantCulture)}) "
                 + $"is outside the valid range for geographic CRS EPSG:{srid} "
                 + "(longitude -180..180, latitude -90..90).");
-        }
-    }
-
-    private sealed class FiniteCoordinateFilter : ICoordinateSequenceFilter
-    {
-        public bool AllFinite { get; private set; } = true;
-
-        public bool Done => !AllFinite;
-
-        public bool GeometryChanged => false;
-
-        public void Filter(CoordinateSequence seq, int i)
-        {
-            if (!double.IsFinite(seq.GetX(i)) || !double.IsFinite(seq.GetY(i)))
-            {
-                AllFinite = false;
-                return;
-            }
-
-            if (seq.HasZ && double.IsInfinity(seq.GetZ(i)))
-            {
-                AllFinite = false;
-                return;
-            }
-
-            if (seq.HasM && double.IsInfinity(seq.GetM(i)))
-            {
-                AllFinite = false;
-            }
         }
     }
 

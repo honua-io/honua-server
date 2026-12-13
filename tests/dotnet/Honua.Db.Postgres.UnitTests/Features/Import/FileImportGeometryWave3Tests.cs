@@ -4,8 +4,10 @@
 using System.Buffers.Binary;
 using System.Reflection;
 using FlatGeobuf;
+using FlatGeobuf.NTS;
 using FluentAssertions;
 using Google.FlatBuffers;
+using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.FileImport.Services;
 using Honua.Core.Features.Import.Domain;
 using Honua.Db.Postgres.Features.FileImport;
@@ -126,6 +128,45 @@ public sealed class FileImportGeometryWave3Tests
         act.Should().Throw<InvalidDataException>().WithMessage("*overflows*");
     }
 
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task PreviewFileAsync_FlatGeobuf_EnforcesConfiguredImportLimits()
+    {
+        var bytes = BuildFourVertexLineFlatGeobufBytes();
+
+        await using var restrictedStream = new MemoryStream(bytes);
+        var restrictedService = CreateService(new ImportLimits { MaxVertices = 2 });
+        Func<Task> act = () => restrictedService.PreviewFileAsync(restrictedStream, "line.fgb");
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*exceeds the maximum allowed*");
+
+        await using var allowedStream = new MemoryStream(bytes);
+        var allowedService = CreateService(new ImportLimits { MaxVertices = 10 });
+        var preview = await allowedService.PreviewFileAsync(allowedStream, "line.fgb");
+
+        preview.TotalFeatureCount.Should().Be(1);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task ReadImportFeatures_FlatGeobuf_EnforcesConfiguredImportLimits()
+    {
+        await using var stream = new MemoryStream(BuildFourVertexLineFlatGeobufBytes());
+        var service = CreateService(new ImportLimits { MaxVertices = 2 });
+        var features = new List<IFeature>();
+
+        Func<Task> act = async () =>
+        {
+            await foreach (var feature in InvokeReadImportFeatures(service, stream, SupportedFileFormat.FlatGeobuf))
+            {
+                features.Add(feature);
+            }
+        };
+
+        await act.Should().ThrowAsync<InvalidDataException>().WithMessage("*exceeds the maximum allowed*");
+        features.Should().BeEmpty();
+    }
+
     // --- GEOM-4 / GEOM-6 / GEOM-7: StreamingFileImportService Batch & Validation ---
 
     [UnitTest]
@@ -214,6 +255,47 @@ public sealed class FileImportGeometryWave3Tests
             new NoopPerformanceMonitor(),
             NullLogger<StreamingFileImportService>.Instance,
             limits: limits);
+
+    private static byte[] BuildFourVertexLineFlatGeobufBytes()
+    {
+        var factory = new GeometryFactory(new PrecisionModel(), 4326);
+        var line = factory.CreateLineString(
+        [
+            new Coordinate(0, 0),
+            new Coordinate(1, 0),
+            new Coordinate(1, 1),
+            new Coordinate(0, 1)
+        ]);
+        var collection = new FeatureCollection
+        {
+            new Feature(line, new AttributesTable { { "name", "four-vertex-line" } })
+        };
+
+        return FeatureCollectionConversions.Serialize(collection, FlatGeobuf.GeometryType.LineString);
+    }
+
+    private static IAsyncEnumerable<IFeature> InvokeReadImportFeatures(
+        StreamingFileImportService service,
+        Stream source,
+        SupportedFileFormat format)
+    {
+        var contextType = typeof(StreamingFileImportService).GetNestedType(
+            "FeatureReadContext",
+            BindingFlags.NonPublic);
+        var context = Activator.CreateInstance(
+            contextType!,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null,
+            args: [source, format, ImportLoadMode.Replace],
+            culture: null);
+        contextType!.GetProperty("Request")!.SetValue(
+            context,
+            new ImportRequest { FileName = "line.fgb", TableName = "lines" });
+        var method = typeof(StreamingFileImportService).GetMethod(
+            "ReadImportFeatures",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        return (IAsyncEnumerable<IFeature>)method!.Invoke(service, [context!, CancellationToken.None])!;
+    }
 
     private static (byte[]? Wkb, bool Skipped) InvokeCreateWkb(
         StreamingFileImportService service,

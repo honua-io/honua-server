@@ -147,13 +147,14 @@ internal sealed class PortalTokenAuthenticationHandler(
             return;
         }
 
-        if (ApiKeyAuthenticationFailure.IsOAuth2EndpointPath(Request.Path))
+        if (ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(Request.Path))
         {
             return;
         }
 
         if (HasPortalTokenShape(token)
-            || (!IsMcpTransportPath(Request.Path) && (HasJwtShape(token) || transport == PortalTokenTransport.Authorization)))
+            || HasJwtShape(token)
+            || transport == PortalTokenTransport.Authorization)
         {
             ApiKeyAuthenticationFailure.MarkRefusedBearerCredential(Context);
         }
@@ -184,10 +185,6 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     private static bool HasJwtShape(string token)
         => token.StartsWith("eyJ", StringComparison.Ordinal) && token.Count(character => character == '.') == 2;
-
-    private static bool IsMcpTransportPath(PathString path)
-        => path.Equals("/mcp", StringComparison.OrdinalIgnoreCase)
-           || path.Equals("/mcp/", StringComparison.OrdinalIgnoreCase);
 
     private async Task<ApiKeyValidation> TryAuthenticateApiKeyAsync(string token)
     {

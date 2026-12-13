@@ -136,7 +136,7 @@ public sealed class NAServerSecurityWave3Tests
         var limits = new LimitsOptions { Geometry = new GeometryLimits { MaxVerticesPerGeometry = 10 } };
         var caps = NAServerInputCaps.FromConfiguration(new RoutingConfiguration(), limits);
 
-        var denseRing = BuildEsriPolygonJson(vertexCount: 15, ringCount: 1);
+        var denseRing = BuildGeoServicesPolygonJson(vertexCount: 15, ringCount: 1);
         var denseAct = () => NAServerParameterTranslation.ParseBarriers(
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["polygonBarriers"] = denseRing },
             caps);
@@ -144,7 +144,7 @@ public sealed class NAServerSecurityWave3Tests
             .WithMessage("*vertex count exceeds*");
 
         var tightCaps = caps with { MaxPartsPerBarrier = 2, MaxVerticesPerBarrier = 100, MaxTotalBarrierVertices = 100 };
-        var manyRings = BuildEsriPolygonJson(vertexCount: 4, ringCount: 3);
+        var manyRings = BuildGeoServicesPolygonJson(vertexCount: 4, ringCount: 3);
         var ringsAct = () => NAServerParameterTranslation.ParseBarriers(
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["polygonBarriers"] = manyRings },
             tightCaps);
@@ -254,7 +254,7 @@ public sealed class NAServerSecurityWave3Tests
     private static string DelimitedPoints(int count)
         => string.Join(';', Enumerable.Range(0, count).Select(i => string.Create(CultureInfo.InvariantCulture, $"{i * 0.001},0")));
 
-    private static string BuildEsriPolygonJson(int vertexCount, int ringCount)
+    private static string BuildGeoServicesPolygonJson(int vertexCount, int ringCount)
     {
         var sb = new StringBuilder("{\"rings\":[");
         for (var r = 0; r < ringCount; r++)

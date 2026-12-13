@@ -319,7 +319,7 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
 
         var sqlTranslator = Substitute.For<ISqlFilterTranslator>();
         sqlTranslator.Translate(Arg.Any<FilterExpression>(), resource)
-            .Returns(new SqlFragment("[asset_code] IS NULL", Array.Empty<object?>()));
+            .Returns(new SqlFragment("(attributes->>'asset_code') IS NULL", Array.Empty<object?>()));
         var filterService = new FilterExpressionService(new FilterExpressionTranslator(sqlTranslator));
 
         var validator = new AssetProfileActivationValidator(defaultReader, router, filterService);
@@ -337,9 +337,73 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
         defaultReader.ReceivedCalls().Should().BeEmpty("validator must route through FeatureProviderQueryRouter, not default IFeatureReader");
         await boundReader.Received(1).CountAsync(77, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
         await boundReader.Received(1).QueryStatisticsAsync(77, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        // Non-Postgres providers (such as SQL Server and Oracle) reject Postgres-dialect SqlFilter
+        // fragments and require canonical Where predicates instead.
         capturedCountQuery.Should().NotBeNull();
-        capturedCountQuery!.Value.SqlFilter.Should().NotBeNull("null check must use IFilterExpressionService translated SqlFilter");
-        capturedCountQuery.Value.SqlFilter!.Sql.Should().Be("[asset_code] IS NULL");
+        capturedCountQuery!.Value.Where.Should().Be("asset_code IS NULL");
+        capturedCountQuery.Value.SqlFilter.Should().BeNull();
+        sqlTranslator.DidNotReceiveWithAnyArgs().Translate(default!, default!);
+
+        var postgresReader = Substitute.For<IFeatureReader>();
+        FeatureQuery? capturedPostgresCountQuery = null;
+        postgresReader.CountAsync(77, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                capturedPostgresCountQuery = call.Arg<FeatureQuery>();
+                return Task.FromResult(0L);
+            });
+        postgresReader.QueryStatisticsAsync(77, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(ImmutableArray<IReadOnlyDictionary<string, object?>>.Empty));
+
+        var postgresProvider = Substitute.For<IFeatureDataProvider>();
+        postgresProvider.ProviderName.Returns(DataProviderNames.Postgis);
+        postgresProvider.Capabilities.Returns(FeatureProviderCapabilities.ReadOnlyAnalytical);
+        postgresProvider.Reader.Returns(postgresReader);
+
+        var postgresGraph = new TestMetadataV2GraphBuilder()
+            .AddConnection("conn-pg", "PostgresWarehouse", MetadataV2ConnectionType.Database, provider: DataProviderNames.Postgis)
+            .AddResource("res-assets", "Assets", fields: resource.SchemaFields)
+            .AddStorageBinding("bind-assets", "res-assets", "public.assets", connectionId: "conn-pg", storageLayerId: 77)
+            .AddService("svc-assets", "assets")
+            .AddPublication("pub-assets", "svc-assets", "res-assets", layerIndex: 0)
+            .Build();
+        var postgresSnapshot = new MetadataV2GraphSnapshot(postgresGraph, "etag-2", DateTimeOffset.UtcNow);
+        var postgresResource = postgresSnapshot.Graph.Resources.Single();
+        sqlTranslator.Translate(Arg.Any<FilterExpression>(), postgresResource)
+            .Returns(new SqlFragment("(attributes->>'asset_code') IS NULL", Array.Empty<object?>()));
+
+        var postgresRegistry = Substitute.For<ISecureConnectionRegistry>();
+        postgresRegistry.GetConnectionAsync("conn-pg", Arg.Any<CancellationToken>())
+            .Returns(new DataConnection
+            {
+                Id = "conn-pg",
+                Name = "PostgresWarehouse",
+                Provider = DataProviderNames.Postgis,
+                ConnectionString = "Host=localhost;Database=assets;",
+            });
+        var postgresRouter = new FeatureProviderQueryRouter(
+            postgresRegistry,
+            new FeatureDataProviderRegistry([postgresProvider]));
+        var postgresValidator = new AssetProfileActivationValidator(defaultReader, postgresRouter, filterService);
+        var postgresTarget = new FormTargetMetadataResolution(
+            postgresSnapshot.Graph.Services.Single(),
+            postgresSnapshot.Graph.Publications.Single(),
+            postgresResource,
+            77)
+        {
+            Snapshot = postgresSnapshot,
+        };
+
+        var postgresErrors = await postgresValidator.ValidateAsync(
+            postgresTarget,
+            new AssetProfileFieldMap { AssetId = "asset_code" },
+            CancellationToken.None);
+
+        postgresErrors.Should().BeEmpty();
+        capturedPostgresCountQuery.Should().NotBeNull();
+        capturedPostgresCountQuery!.Value.SqlFilter.Should().NotBeNull("Postgres layers use IFilterExpressionService translated SqlFilter");
+        capturedPostgresCountQuery.Value.SqlFilter!.Sql.Should().Be("(attributes->>'asset_code') IS NULL");
+        capturedPostgresCountQuery.Value.Where.Should().BeNull();
     }
 
     [UnitTest]

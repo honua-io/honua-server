@@ -314,6 +314,41 @@ public sealed class AuthLicensingWave3Tests
         ApiKeyAuthenticationFailure.HasFailure(context).Should().BeTrue();
     }
 
+    [UnitTheory]
+    [InlineData("/scim/v2/Users")]
+    [InlineData("/scim/v2/ServiceProviderConfig")]
+    [InlineData("/internal/control-plane/scheduled-tick")]
+    [InlineData("/internal/control-plane/backstop/sweep")]
+    [InlineData("/api/v1/cloud-demo/reset")]
+    [InlineData("/sharing/rest/oauth2/userinfo")]
+    [InlineData("/mcp")]
+    public async Task EndpointOwnedBearerPaths_BearerCredentials_PassThroughToEndpointContract(string path)
+    {
+        await using var portalServices = CreatePortalTokenServices(new InMemoryAdminApiKeyStore());
+        foreach (var token in new[] { "static-endpoint-bearer-token", UnknownPortalToken, FakeJwt })
+        {
+            var portalContext = CreatePortalContext(portalServices, path);
+            portalContext.Request.Headers.Authorization = "Bearer " + token;
+            await RunPortalMiddlewareAsync(portalContext);
+            ApiKeyAuthenticationFailure.HasFailure(portalContext).Should().BeFalse(
+                $"{path} validates its own Bearer contract rather than failing in PortalToken refusal");
+        }
+
+        var operatorService = CreateOperatorBearerService();
+        var invalidOperatorBearer = operatorService.Issue(
+        [
+            new AdminAuthSessionClaim { Type = ClaimTypes.NameIdentifier, Value = "operator-1" },
+            new AdminAuthSessionClaim { Type = ClaimTypes.Role, Value = "admin" },
+        ], DateTimeOffset.UtcNow.AddMinutes(10), new OperatorBearerBinding(Session: "ended-session"))!.Token;
+
+        await using var operatorServices = new ServiceCollection().AddLogging().BuildServiceProvider();
+        var operatorContext = CreateBearerContext(operatorServices, path, invalidOperatorBearer);
+        var operatorResult = await AuthenticateOperatorBearerAsync(operatorService, operatorContext);
+        operatorResult.Succeeded.Should().BeFalse();
+        ApiKeyAuthenticationFailure.HasFailure(operatorContext).Should().BeFalse(
+            $"{path} validates its own Bearer contract rather than failing in OperatorBearer refusal");
+    }
+
     [UnitTest]
     public async Task PortalTokenAuthenticationHandler_OAuth2AndMcpExternalJwtAndStacCursor_PreserveExpectedExclusions()
     {

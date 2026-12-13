@@ -783,7 +783,7 @@ public static partial class OidcAuthenticationExtensions
 
     private static void MarkBearerFailureIfApplicable(HttpContext context)
     {
-        if (!ApiKeyAuthenticationFailure.IsOAuth2EndpointPath(context.Request.Path))
+        if (!ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(context.Request.Path))
         {
             ApiKeyAuthenticationFailure.MarkBearerFailure(context);
         }

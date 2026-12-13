@@ -95,7 +95,7 @@ internal sealed class OperatorBearerAuthenticationHandler(
 
     private AuthenticateResult FailOperatorBearer(string message)
     {
-        if (!ApiKeyAuthenticationFailure.IsOAuth2EndpointPath(Request.Path))
+        if (!ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(Request.Path))
         {
             ApiKeyAuthenticationFailure.MarkRefusedBearerCredential(Context);
         }

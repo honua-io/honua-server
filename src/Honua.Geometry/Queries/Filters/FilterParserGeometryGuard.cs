@@ -4,6 +4,7 @@
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Validation;
+using Honua.Core.Geometries;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
@@ -126,9 +127,7 @@ internal static class FilterParserGeometryGuard
 
     public static void EnsureFiniteCoordinates(Geometry geometry, string description)
     {
-        var filter = new FiniteCoordinateGuardFilter();
-        geometry.Apply(filter);
-        if (!filter.AllFinite)
+        if (!FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry))
         {
             throw new ArgumentException($"{description} contains non-finite coordinates.");
         }
@@ -140,35 +139,6 @@ internal static class FilterParserGeometryGuard
         {
             throw new ArgumentException(
                 $"{description} exceeds the maximum geometry size of {FilterParserGuard.MaxGeometryTextBytes} bytes.");
-        }
-    }
-
-    private sealed class FiniteCoordinateGuardFilter : ICoordinateSequenceFilter
-    {
-        public bool AllFinite { get; private set; } = true;
-
-        public bool Done => !AllFinite;
-
-        public bool GeometryChanged => false;
-
-        public void Filter(CoordinateSequence seq, int i)
-        {
-            if (!double.IsFinite(seq.GetX(i)) || !double.IsFinite(seq.GetY(i)))
-            {
-                AllFinite = false;
-                return;
-            }
-
-            if (seq.HasZ && double.IsInfinity(seq.GetZ(i)))
-            {
-                AllFinite = false;
-                return;
-            }
-
-            if (seq.HasM && double.IsInfinity(seq.GetM(i)))
-            {
-                AllFinite = false;
-            }
         }
     }
 }

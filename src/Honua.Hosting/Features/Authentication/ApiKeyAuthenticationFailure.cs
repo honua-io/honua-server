@@ -78,8 +78,15 @@ internal static class ApiKeyAuthenticationFailure
             && (trimmed.Length == ApiKeySchemeName.Length || char.IsWhiteSpace(trimmed[ApiKeySchemeName.Length]));
     }
 
-    internal static bool IsOAuth2EndpointPath(PathString path)
-        => path.StartsWithSegments("/sharing/rest/oauth2", StringComparison.OrdinalIgnoreCase);
+    // Endpoints that authenticate Authorization: Bearer (or token operands) against their own
+    // static/OAuth2/MCP credential contract judge those tokens themselves rather than through the
+    // shared OIDC/OperatorBearer/PortalToken refusal middleware.
+    internal static bool IsEndpointOwnedBearerPath(PathString path)
+        => path.StartsWithSegments("/sharing/rest/oauth2", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/scim/v2", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/internal/control-plane", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/api/v1/cloud-demo/reset", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/mcp", StringComparison.OrdinalIgnoreCase);
 
     internal static IApplicationBuilder UseApiKeyAuthenticationRejection(this IApplicationBuilder app)
     {
