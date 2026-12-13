@@ -160,10 +160,7 @@ internal sealed class LimitsEnforcementMiddleware(
            && !IsEditOrUploadPath(context.Request.Path.Value);
 
     internal static bool HasCallerCredential(HttpContext context)
-        => context.User?.Identity?.IsAuthenticated == true
-           || context.Request.Headers.ContainsKey("Authorization")
-           || context.Request.Headers.ContainsKey("X-API-Key")
-           || context.Request.Headers.ContainsKey("X-Esri-Authorization");
+        => context.User?.Identity?.IsAuthenticated == true;
 
     internal static bool IsEditOrUploadPath(string? path)
     {

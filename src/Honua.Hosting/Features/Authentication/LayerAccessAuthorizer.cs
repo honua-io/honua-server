@@ -115,7 +115,7 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
                 service,
                 operation,
                 cancellationToken,
-                httpContext.Items).ConfigureAwait(false);
+                ReferenceEquals(principal, httpContext.User) ? httpContext.Items : null).ConfigureAwait(false);
         }
 
         using var scope = _scopeFactory.CreateScope();
@@ -327,12 +327,22 @@ internal sealed class LayerAccessAuthorizer : ILayerAccessAuthorizer
 
         foreach (var publication in publications)
         {
+            var service = snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId);
+            if (applyTenantScope
+                && !MetadataV2TenantVisibility.IsVisibleToTenant(
+                    publication,
+                    storageResource,
+                    service,
+                    tenantId))
+            {
+                return AccessDecision.Forbidden(DenialReason);
+            }
+
             if (!evaluatedServiceIds.Add(publication.ServiceId))
             {
                 continue;
             }
 
-            var service = snapshot.Index.ServicesById.GetValueOrDefault(publication.ServiceId);
             var decision = await AccessPolicyHelpers.EvaluateResourceAccessCoreAsync(
                 services,
                 principal,

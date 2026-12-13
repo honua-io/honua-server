@@ -95,13 +95,31 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
 
     // Saving such a policy is refused, so one can only predate that rule. Masking the identifier would
     // still have to name it in every layer description, so the layer is refused until the policy is fixed.
-    private void RefuseObjectIdMask(MetadataV2Object resource, HashSet<string> maskedFields)
+    internal void RefuseObjectIdMask(MetadataV2Object resource, HashSet<string> maskedFields)
     {
         var objectIdField = MetadataV2ObjectIdField.ResolveName(resource);
         if (maskedFields.Contains(objectIdField))
         {
             FieldMaskLog.ObjectIdMasked(_logger, resource.Metadata.Name, objectIdField);
             throw new ResourceAccessDeniedException();
+        }
+    }
+
+    internal void RefuseObjectIdMask(MetadataV2Object resource, ImmutableArray<string> maskedFields)
+    {
+        if (maskedFields.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var objectIdField = MetadataV2ObjectIdField.ResolveName(resource);
+        foreach (var field in maskedFields)
+        {
+            if (string.Equals(field, objectIdField, StringComparison.OrdinalIgnoreCase))
+            {
+                FieldMaskLog.ObjectIdMasked(_logger, resource.Metadata.Name, objectIdField);
+                throw new ResourceAccessDeniedException();
+            }
         }
     }
 

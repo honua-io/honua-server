@@ -8,9 +8,24 @@ namespace Honua.Infrastructure.Security;
 // For a host with no system database, which is one process by definition, and for tests.
 internal sealed class InMemoryIdempotencyReservationStore(TimeProvider? timeProvider = null) : IIdempotencyReservationStore
 {
+    private static readonly TimeSpan SweepCooldown = TimeSpan.FromMilliseconds(50);
+
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private DateTimeOffset _earliestExpiry = DateTimeOffset.MaxValue;
+    private DateTimeOffset _nextSweepAt = DateTimeOffset.MinValue;
+
+    internal int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _entries.Count;
+            }
+        }
+    }
 
     public Task<byte[]?> FindReceiptAsync(string scopeKey, CancellationToken cancellationToken)
     {
@@ -24,13 +39,21 @@ internal sealed class InMemoryIdempotencyReservationStore(TimeProvider? timeProv
     {
         lock (_gate)
         {
+            var now = _timeProvider.GetUtcNow();
+            PruneExpiredIfDue(now);
             if (TryGetLive(scopeKey, out _))
             {
                 return Task.FromResult<IdempotencyReservation?>(null);
             }
 
             var reservation = new IdempotencyReservation(scopeKey, Guid.NewGuid().ToString("N"));
-            _entries[scopeKey] = new Entry(reservation.ReservationToken, Receipt: null, _timeProvider.GetUtcNow().Add(reservationWindow));
+            var expiresAt = now.Add(reservationWindow);
+            _entries[scopeKey] = new Entry(reservation.ReservationToken, Receipt: null, expiresAt);
+            if (expiresAt < _earliestExpiry)
+            {
+                _earliestExpiry = expiresAt;
+            }
+
             return Task.FromResult<IdempotencyReservation?>(reservation);
         }
     }
@@ -42,14 +65,22 @@ internal sealed class InMemoryIdempotencyReservationStore(TimeProvider? timeProv
     {
         lock (_gate)
         {
+            var now = _timeProvider.GetUtcNow();
+            PruneExpiredIfDue(now);
             if (TryGetLive(write.Reservation.ScopeKey, out var current)
                 && (current.Receipt is not null || current.ReservationToken != write.Reservation.ReservationToken))
             {
                 return Task.FromResult(false);
             }
 
+            var expiresAt = now.Add(receiptRetention);
             _entries[write.Reservation.ScopeKey] = new Entry(
-                write.Reservation.ReservationToken, write.Payload.ToArray(), _timeProvider.GetUtcNow().Add(receiptRetention));
+                write.Reservation.ReservationToken, write.Payload.ToArray(), expiresAt);
+            if (expiresAt < _earliestExpiry)
+            {
+                _earliestExpiry = expiresAt;
+            }
+
             return Task.FromResult(true);
         }
     }
@@ -67,6 +98,39 @@ internal sealed class InMemoryIdempotencyReservationStore(TimeProvider? timeProv
 
             return Task.CompletedTask;
         }
+    }
+
+    private void PruneExpiredIfDue(DateTimeOffset now)
+    {
+        if (now < _earliestExpiry || now < _nextSweepAt)
+        {
+            return;
+        }
+
+        List<string>? expired = null;
+        var minLive = DateTimeOffset.MaxValue;
+        foreach (var (key, entry) in _entries)
+        {
+            if (entry.ExpiresAt <= now)
+            {
+                (expired ??= []).Add(key);
+            }
+            else if (entry.ExpiresAt < minLive)
+            {
+                minLive = entry.ExpiresAt;
+            }
+        }
+
+        if (expired is not null)
+        {
+            foreach (var key in expired)
+            {
+                _entries.Remove(key);
+            }
+        }
+
+        _earliestExpiry = minLive;
+        _nextSweepAt = now.Add(SweepCooldown);
     }
 
     private bool TryGetLive(string scopeKey, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Entry? entry)

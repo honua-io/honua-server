@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Security.Claims;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Microsoft.AspNetCore.Http;
@@ -33,6 +34,27 @@ public static class FeatureEditLockEnforcement
     public static int ResolveLayerId(MetadataV2Layer? publication, int fallbackLayerId)
         => publication?.LayerIndex ?? fallbackLayerId;
 
+    /// <summary>
+    /// Resolves a stable authenticated principal identifier for feature lock ownership.
+    /// </summary>
+    public static string? ResolvePrincipalName(ClaimsPrincipal? principal)
+    {
+        if (principal?.Identity?.IsAuthenticated != true)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(principal.Identity.Name))
+        {
+            return principal.Identity.Name;
+        }
+
+        var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? principal.FindFirstValue("sub")
+            ?? principal.FindFirstValue("api_key_id");
+        return string.IsNullOrWhiteSpace(subject) ? null : subject;
+    }
+
     // An unidentifiable holder fails any active lease instead of being allowed through.
     public static LockHolder? ResolveHolder(HttpContext? context)
     {
@@ -41,9 +63,7 @@ public static class FeatureEditLockEnforcement
             return null;
         }
 
-        var principalName = context.User?.Identity?.IsAuthenticated == true
-            ? context.User.Identity.Name
-            : null;
+        var principalName = ResolvePrincipalName(context.User);
 
         var holderId = Header(context, HolderHeaderName);
         if (string.IsNullOrWhiteSpace(holderId))

@@ -76,15 +76,40 @@ internal static class LayerIndexPublicationAuthorizer
         MetadataV2GraphSnapshot snapshot,
         int layerId)
     {
-        if (snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage)
-            && !byStorage.IsDefaultOrEmpty)
+        var hasByStorage = snapshot.Index.RoutablePublicationsByStorageLayerId.TryGetValue(layerId, out var byStorage)
+            && !byStorage.IsDefaultOrEmpty;
+        var hasByIndex = snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex)
+            && !byIndex.IsDefaultOrEmpty;
+
+        if (!hasByStorage)
+        {
+            return hasByIndex ? byIndex : default;
+        }
+
+        if (!hasByIndex)
         {
             return byStorage;
         }
 
-        return snapshot.Index.RoutablePublicationsByLayerIndex.TryGetValue(layerId, out var byIndex)
-            ? byIndex
-            : default;
+        var builder = System.Collections.Immutable.ImmutableArray.CreateBuilder<MetadataV2Layer>(byStorage.Length + byIndex.Length);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var publication in byStorage)
+        {
+            if (seen.Add(publication.Metadata.Id))
+            {
+                builder.Add(publication);
+            }
+        }
+
+        foreach (var publication in byIndex)
+        {
+            if (seen.Add(publication.Metadata.Id))
+            {
+                builder.Add(publication);
+            }
+        }
+
+        return builder.ToImmutable();
     }
 
     private static IResult CreateDeniedResult(HttpContext context, AccessDecision access)
