@@ -9,8 +9,6 @@ using System.Text.Json;
 using System.Text;
 using System.Xml.Linq;
 using System.Xml;
-using Honua.Core.Configuration;
-using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -24,7 +22,6 @@ using Honua.Core.Features.Shared.Services;
 using Honua.Core.Queries.Filters.Fes20;
 using Honua.Core.Queries.Filters;
 using Honua.Infrastructure.Authentication;
-using Honua.Infrastructure.Events;
 using Honua.Infrastructure.GeoJson;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -56,35 +53,31 @@ internal sealed partial class Wfs20Handler
 
     private readonly ILogger<Wfs20Handler> _logger;
     private readonly IFeatureReader _featureReader;
+    private readonly Lazy<Wfs20EditServices> _editServices;
     private readonly FeatureProviderQueryRouter? _providerQueryRouter;
-    private readonly IFeatureWriter _featureWriter;
-    private readonly IGmlFeatureStore _gmlFeatureStore;
     private readonly IMetadataV2GraphProvider _metadataV2GraphProvider;
     private readonly IFilterExpressionService _filterExpressionService;
     private readonly Wfs20QueryParameterAdapter _queryParameterAdapter;
     private readonly IQueryProcessor _queryProcessor;
-    private readonly Wfs20EditParameterAdapter _editParameterAdapter;
-    private readonly IEditProcessor _editProcessor;
     private readonly OgcFeaturesGeometryServices _geometryServices;
     private readonly Wfs20Options _wfs20Options;
     private readonly string? _dataSourceProvider;
     private readonly ICoordinateTransformService _coordinateTransformService;
     private readonly ICrsRegistry _crsRegistry;
-    private readonly FeatureMutationValidator _mutationValidator;
-    private readonly FeatureMutationEventService _mutationEventService;
-    private readonly EditLimits _editLimits;
+
+    // Only transaction operations need the write pipeline.
+    private Wfs20EditServices Edits => _editServices.Value;
 
     public Wfs20Handler(
         ILogger<Wfs20Handler> logger,
         Wfs20QueryServices queryServices,
-        Wfs20EditServices editServices,
+        Lazy<Wfs20EditServices> editServices,
         Wfs20SpatialServices spatialServices)
     {
         _logger = logger;
 
         _featureReader = queryServices.FeatureReader;
         _providerQueryRouter = queryServices.ProviderQueryRouter;
-        _gmlFeatureStore = queryServices.GmlFeatureStore;
         _metadataV2GraphProvider = queryServices.MetadataV2GraphProvider;
         _filterExpressionService = queryServices.FilterExpressionService;
         _queryParameterAdapter = queryServices.QueryParameterAdapter;
@@ -92,12 +85,7 @@ internal sealed partial class Wfs20Handler
         _wfs20Options = queryServices.Wfs20Options;
         _dataSourceProvider = queryServices.DataSourceProvider;
 
-        _featureWriter = editServices.FeatureWriter;
-        _editParameterAdapter = editServices.EditParameterAdapter;
-        _editProcessor = editServices.EditProcessor;
-        _mutationValidator = editServices.MutationValidator;
-        _mutationEventService = editServices.MutationEventService;
-        _editLimits = editServices.EditLimits;
+        _editServices = editServices;
 
         _geometryServices = spatialServices.GeometryServices;
         _coordinateTransformService = spatialServices.CoordinateTransformService;

@@ -82,7 +82,7 @@ internal sealed partial class Wfs20Handler
         WfsPreparedEditRequest request,
         CancellationToken cancellationToken)
     {
-        var editAdapterResult = await _editParameterAdapter.ConvertAsync(
+        var editAdapterResult = await Edits.EditParameterAdapter.ConvertAsync(
             new Wfs20EditRequest
             {
                 Operations = request.Operations,
@@ -94,14 +94,14 @@ internal sealed partial class Wfs20Handler
             throw new InvalidOperationException(editAdapterResult.ErrorMessage ?? "Invalid WFS transaction.");
         }
 
-        var optimizedEdit = _editProcessor.OptimizeEdit(editAdapterResult.EditRequest.Value, request.Resource);
-        var editValidation = _editProcessor.ValidateEdit(optimizedEdit, request.Resource);
+        var optimizedEdit = Edits.EditProcessor.OptimizeEdit(editAdapterResult.EditRequest.Value, request.Resource);
+        var editValidation = Edits.EditProcessor.ValidateEdit(optimizedEdit, request.Resource);
         if (!editValidation.IsValid)
         {
             throw new InvalidOperationException(editValidation.ErrorMessage ?? "Invalid WFS transaction.");
         }
 
-        return _editProcessor.ToFeatureEditBatch(optimizedEdit, request.Resource);
+        return Edits.EditProcessor.ToFeatureEditBatch(optimizedEdit, request.Resource);
     }
 
     private async Task<FeatureEditResult> WriteGatedEditBatchAsync(
@@ -121,8 +121,8 @@ internal sealed partial class Wfs20Handler
             batchToWrite.Operations,
             effectiveGeometryChangedFlags);
         var mutationEvents = request.EditStore is not null
-            ? _mutationEventService.ForWriter(request.EditStore.Writer)
-            : _mutationEventService;
+            ? Edits.MutationEventService.ForWriter(request.EditStore.Writer)
+            : Edits.MutationEventService;
         var outboxScopeData = await mutationEvents.ResolveOutboxScopeAsync(
             context,
             request.LayerId,
@@ -133,7 +133,7 @@ internal sealed partial class Wfs20Handler
             cancellationToken: cancellationToken).ConfigureAwait(false);
         using var outboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(outboxScopeData);
         var written = request.WriterTransaction is null
-            ? await (request.EditStore?.Writer ?? _featureWriter).ApplyEditsAsync(request.LayerId, batchToWrite, cancellationToken).ConfigureAwait(false)
+            ? await (request.EditStore?.Writer ?? Edits.FeatureWriter).ApplyEditsAsync(request.LayerId, batchToWrite, cancellationToken).ConfigureAwait(false)
             : await request.WriterTransaction.ApplyEditsAsync(request.LayerId, batchToWrite, cancellationToken).ConfigureAwait(false);
         return gate.Rejections.Count == 0
             ? written

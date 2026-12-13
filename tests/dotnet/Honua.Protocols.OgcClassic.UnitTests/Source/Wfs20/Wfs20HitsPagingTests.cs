@@ -241,7 +241,6 @@ public sealed class Wfs20HitsPagingTests
     {
         var queryServices = new Wfs20QueryServices(
             reader,
-            Substitute.For<IGmlFeatureStore>(),
             new TestMetadataV2GraphProvider(CreateGraph()),
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),

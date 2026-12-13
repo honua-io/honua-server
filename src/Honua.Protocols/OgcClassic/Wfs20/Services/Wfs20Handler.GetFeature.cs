@@ -128,6 +128,7 @@ internal sealed partial class Wfs20Handler
                 WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
                 return await HandleGetFeatureXmlQueriesAsync(
                     context,
+                    publishedTypes,
                     xmlQueries,
                     normalizedFormat,
                     outputFormat,
@@ -142,10 +143,11 @@ internal sealed partial class Wfs20Handler
                     cancellationToken);
             }
 
-            if (TryParseMultiQueryKvp(typeNames, propertyName, filter, sortBy, srsName, out var kvpQueries))
+            if (TryParseMultiQueryKvp(requestedTypes, propertyName, filter, sortBy, srsName, out var kvpQueries))
             {
                 return await HandleGetFeatureXmlQueriesAsync(
                     context,
+                    publishedTypes,
                     kvpQueries,
                     normalizedFormat,
                     outputFormat,
@@ -361,6 +363,7 @@ internal sealed partial class Wfs20Handler
 
     private async Task<IResult> HandleGetFeatureXmlQueriesAsync(
         HttpContext context,
+        ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
         IReadOnlyList<Wfs20XmlQueryParameters> xmlQueries,
         string normalizedFormat,
         string? outputFormat,
@@ -374,7 +377,6 @@ internal sealed partial class Wfs20Handler
         bool isHitsRequest,
         CancellationToken cancellationToken)
     {
-        var publishedTypes = await GetPublishedFeatureTypesAsync(context, cancellationToken);
         if (ValidateQueryCount(context, xmlQueries, publishedTypes) is { } queryCountError)
         {
             return queryCountError;
@@ -644,7 +646,7 @@ internal sealed partial class Wfs20Handler
     }
 
     private static bool TryParseMultiQueryKvp(
-        string? typeNames,
+        string[] typeNameTokens,
         string? propertyName,
         string? filter,
         string? sortBy,
@@ -652,9 +654,6 @@ internal sealed partial class Wfs20Handler
         out Wfs20XmlQueryParameters[] queries)
     {
         queries = [];
-        var typeNameTokens = typeNames?
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            ?? [];
         if (typeNameTokens.Length < 2)
         {
             return false;

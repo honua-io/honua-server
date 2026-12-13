@@ -10,6 +10,7 @@ using System.Xml.Linq;
 using FluentAssertions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.Ogc.Classic.Wfs20;
+using Honua.Protocols.Ogc.Classic.Wfs20.Services;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
@@ -35,10 +36,16 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
     private readonly WebAppFixture _fixture = new();
     private readonly ConcurrentQueue<string> _commands = new();
     private readonly ConcurrentQueue<string> _batches = new();
+    private int _editServiceActivations;
 
     public async Task InitializeAsync()
     {
         ConfigureCallerAuthentication();
+        _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Scoped<Wfs20EditServices>(provider =>
+        {
+            Interlocked.Increment(ref _editServiceActivations);
+            return ActivatorUtilities.CreateInstance<Wfs20EditServices>(provider);
+        })));
         _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ =>
         {
             var builder = new NpgsqlDataSourceBuilder(_fixture.Postgres.ConnectionString);
@@ -83,6 +90,20 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_DoesNotActivateEditServices()
+    {
+        var before = Volatile.Read(ref _editServiceActivations);
+        var body = await ReadAsync($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}" +
+            "&COUNT=1&BBOX=19,9,21,11&OUTPUTFORMAT=application/json");
+
+        body.Should().Contain(Marker);
+        Volatile.Read(ref _editServiceActivations).Should().Be(before);
+    }
 
     [IntegrationTest]
     [Endpoint("GET /wfs")]
