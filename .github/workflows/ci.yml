@@ -3917,3 +3917,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run scheduled-failure-issues.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f after_run="${GITHUB_RUN_ID}"
+
+      # For the same reason a green dispatched full or routed run asks the hold release to lift trunk-red holds.
+      - name: Request the trunk-red hold release for this run
+        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && (inputs.inherit_verdict_from || !inputs.deferred_shards && (inputs.full_ci || !inputs.selective_base))
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run trunk-red-hold-release.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f after_run="${GITHUB_RUN_ID}"

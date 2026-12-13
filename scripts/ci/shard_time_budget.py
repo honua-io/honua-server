@@ -7,7 +7,7 @@ cap, are named under `deferred_to_trunk` for the trunk runs after merge.
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 TIME_BUDGET_KEY = "pr_time_budget"
 DEFERRED_SKIP_REASON = "affected_shards_deferred_to_trunk"
@@ -173,17 +173,31 @@ def packed_minutes(durations: Sequence[float], runners: int) -> float:
     return max(loads)
 
 
+def measured_test_minutes(catalog: dict[str, Any]) -> dict[str, float]:
+    """Each shard's measured p90 test-run minutes from the shard map, by shard name."""
+    return {
+        shard["shard_name"]: float(shard["p90_test_minutes"])
+        for shard in catalog.get("shards", [])
+        if isinstance(shard.get("p90_test_minutes"), (int, float)) and not isinstance(shard["p90_test_minutes"], bool)
+    }
+
+
 def place_light(
-    matrix: Sequence[dict[str, Any]], placement: dict[str, float], runners: int
+    matrix: Sequence[dict[str, Any]],
+    placement: dict[str, float],
+    runners: int,
+    test_minutes: Mapping[str, float] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split a full-run matrix into (hosted, light) so both pools drain at about the same time.
 
     Shortest shards go light first, while the light estimate (the slowed ranks packed longest first
     onto the runners) stays within the hosted estimate (the remaining ranks spread over
     hosted_parallel, never below the longest shard).
-    The longest shard stays hosted, and so does a shard whose slowed rank would pass its test
-    budget's target utilization.
+    The longest shard stays hosted, and so does a shard whose slowed test run would pass its test
+    budget's target utilization. The test budget caps the test run alone, so the check uses the
+    shard's measured p90 test minutes, or its whole-job rank when it has no measurement.
     """
+    test_minutes = test_minutes or {}
     ranks = [entry.get("dispatch_rank") or 0.0 for entry in matrix]
     if runners < 1 or len(matrix) <= 1:
         return list(matrix), []
@@ -192,7 +206,8 @@ def place_light(
     hosted_total = sum(ranks)
     chosen: list[int] = []
     for rank, index in sorted((rank, index) for index, rank in enumerate(ranks) if index != longest and rank > 0):
-        if rank * slowdown > (matrix[index].get("test_timeout_minutes") or 0) * placement["target_utilization"]:
+        test_run = test_minutes.get(matrix[index].get("shard_name"), rank)
+        if test_run * slowdown > (matrix[index].get("test_timeout_minutes") or 0) * placement["target_utilization"]:
             continue
         light_drain = packed_minutes([ranks[i] * slowdown for i in chosen + [index]], runners)
         hosted_drain = max((hosted_total - rank) / placement["hosted_parallel"], ranks[longest])

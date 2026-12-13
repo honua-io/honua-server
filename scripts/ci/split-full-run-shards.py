@@ -12,13 +12,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shard_time_budget import light_runners, load_light_placement, place_light
+from shard_time_budget import light_runners, load_light_placement, measured_test_minutes, place_light
 
 
 def split(matrix, catalog, idle):
     placement = load_light_placement(catalog)
     runners = light_runners(placement, idle)
-    hosted, light = place_light(matrix, placement, runners)
+    hosted, light = place_light(matrix, placement, runners, measured_test_minutes(catalog))
     return {"hosted": hosted, "light": light, "max_parallel": max(min(runners, len(light)), 1)}
 
 

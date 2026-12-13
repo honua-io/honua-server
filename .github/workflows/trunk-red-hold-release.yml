@@ -5,35 +5,82 @@ name: Trunk-red hold release
 # open PR; the bot's unlabeled event re-runs auto-merge-ready.yml, which now sees a green trunk and
 # arms the PR. While the repository variable CLIENT_INTEROP_BLOCKS_TRUNK is
 # `true`, the newest full Real-Client Interop Matrix run on trunk must be green
-# too, and its green run also releases holds. The job checks out nothing and
-# only calls the API.
+# too, and its green run also releases holds. A full CI run dispatched with the
+# Actions token raises no workflow_run event, so its CI Gate dispatches this
+# workflow with its own run id, and the job waits for that run to settle and
+# applies the same conditions to it. The job checks out nothing and only calls the API.
 on:
   workflow_run:
     workflows: [CI, "Real-Client Interop Matrix (Nightly)"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      after_run:
+        description: 'Run id of a full CI run on trunk to wait for (up to 20 min) before releasing holds.'
+        required: true
 
 permissions: {}
 
-concurrency:
-  group: trunk-red-hold-release
-  cancel-in-progress: false
-
 jobs:
+  dispatched-run:
+    name: Wait for the dispatching full run and read its verdict
+    if: github.repository == 'honua-io/honua-server' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+    outputs:
+      release: ${{ steps.verdict.outputs.release }}
+      run_url: ${{ steps.verdict.outputs.run_url }}
+    steps:
+      - name: Read the run's verdict once it settles
+        id: verdict
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          AFTER_RUN: ${{ inputs.after_run }}
+        with:
+          script: |
+            const runId = process.env.AFTER_RUN;
+            if (!/^[0-9]+$/.test(runId)) throw new Error('after_run must be a run id');
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+              const { data: run } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(runId) });
+              if (run.status === 'completed') {
+                const fullTrunkRun = run.conclusion === 'success'
+                  && run.head_branch === 'trunk'
+                  && run.head_repository?.full_name === `${context.repo.owner}/${context.repo.repo}`
+                  && run.path === '.github/workflows/ci.yml'
+                  && ['schedule', 'workflow_dispatch'].includes(run.event)
+                  && (run.display_title.startsWith('CI full') || run.display_title.startsWith('CI routed '));
+                core.info(`${run.html_url} concluded ${run.conclusion}; ${fullTrunkRun ? 'releasing holds' : 'holds stay'}.`);
+                core.setOutput('release', String(fullTrunkRun));
+                core.setOutput('run_url', run.html_url);
+                return;
+              }
+              await new Promise(resolve => setTimeout(resolve, 30000));
+            }
+            core.warning(`run ${runId} has not settled; holds stay until the next green full run.`);
+
   release:
     name: Release trunk-red holds after a green full run
+    needs: dispatched-run
     if: >-
-      github.repository == 'honua-io/honua-server'
-      && github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.head_branch == 'trunk'
-      && github.event.workflow_run.head_repository.full_name == github.repository
-      && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
-      && (startsWith(github.event.workflow_run.display_title, 'CI full')
-        || startsWith(github.event.workflow_run.display_title, 'CI routed ')
-        || (vars.CLIENT_INTEROP_BLOCKS_TRUNK == 'true'
-          && startsWith(github.event.workflow_run.display_title, 'Real-Client Interop full')))
+      always()
+      && github.repository == 'honua-io/honua-server'
+      && ((github.event_name == 'workflow_dispatch' && needs.dispatched-run.outputs.release == 'true')
+        || (github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.head_branch == 'trunk'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+          && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+          && (startsWith(github.event.workflow_run.display_title, 'CI full')
+            || startsWith(github.event.workflow_run.display_title, 'CI routed ')
+            || (vars.CLIENT_INTEROP_BLOCKS_TRUNK == 'true'
+              && startsWith(github.event.workflow_run.display_title, 'Real-Client Interop full')))))
     runs-on: ubuntu-latest
     # A label removed with the Actions token starts no workflow, so the bot removes it.
     environment: bot-app
+    concurrency:
+      group: trunk-red-hold-release
+      cancel-in-progress: false
     timeout-minutes: 5
     steps:
       - name: Create repository-scoped bot token
@@ -50,6 +97,7 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CLIENT_INTEROP_BLOCKS_TRUNK: ${{ vars.CLIENT_INTEROP_BLOCKS_TRUNK }}
+          GREEN_RUN_URL: ${{ github.event.workflow_run.html_url || needs.dispatched-run.outputs.run_url }}
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
@@ -77,4 +125,4 @@ jobs:
                 if (error.status !== 404) throw error;
               }
             }
-            await core.summary.addRaw(`Released ${pulls.length} trunk-red hold(s) after ${context.payload.workflow_run.html_url}.`).write();
+            await core.summary.addRaw(`Released ${pulls.length} trunk-red hold(s) after ${process.env.GREEN_RUN_URL}.`).write();
