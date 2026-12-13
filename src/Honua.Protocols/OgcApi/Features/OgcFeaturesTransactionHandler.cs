@@ -884,13 +884,6 @@ internal sealed partial class OgcFeaturesTransactionHandler(
                         continue;
                     }
 
-                    if (fieldsByName.TryGetValue(existingKey, out var existingField) &&
-                        existingField is not null &&
-                        AttributeMutationPolicy.IsReadOnlyOnUpdate(resource, existingField))
-                    {
-                        continue;
-                    }
-
                     attributesBuilder.Remove(existingKey);
                 }
             }

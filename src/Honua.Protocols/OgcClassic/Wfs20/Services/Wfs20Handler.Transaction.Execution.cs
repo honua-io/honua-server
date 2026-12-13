@@ -80,7 +80,7 @@ internal sealed partial class Wfs20Handler
         FeatureEditBatch editBatch,
         CancellationToken cancellationToken)
     {
-        var locks = context.RequestServices.GetService<IFeatureLockService>();
+        var locks = context.RequestServices?.GetService<IFeatureLockService>();
         if (!await FeatureEditLockEnforcement.IsEvaluationRequiredAsync(locks, cancellationToken).ConfigureAwait(false))
         {
             return Array.Empty<FeatureEditHookRejection>();
