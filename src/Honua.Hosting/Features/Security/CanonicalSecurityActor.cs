@@ -141,12 +141,15 @@ internal static class CanonicalSecurityActor
             ?? NormalizeValue(identity.FindFirst(SubjectClaim)?.Value);
         if (subject is not null)
         {
-            var stampedSubjectIssuer = NormalizeValue(FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim));
+            var isOperatorBearer = string.Equals(
+                scheme,
+                OidcAuthenticationExtensions.OperatorBearerScheme,
+                StringComparison.OrdinalIgnoreCase);
+            var stampedSubjectIssuer = isOperatorBearer
+                ? NormalizeValue(FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim))
+                : null;
             var validatedIssuer = stampedSubjectIssuer ?? NormalizeValue(identity.FindFirst(IssuerClaim)?.Value);
-            var issuer = stampedSubjectIssuer
-                ?? (string.Equals(scheme, OidcAuthenticationExtensions.OperatorBearerScheme, StringComparison.OrdinalIgnoreCase)
-                    ? null
-                    : validatedIssuer);
+            var issuer = isOperatorBearer ? stampedSubjectIssuer : validatedIssuer;
             return new CanonicalSecurityActorIdentity(
                 $"{scheme}:subject:{Encode(issuer ?? "-")}:{Encode(subject)}",
                 scheme, subject, validatedIssuer, null, true);

@@ -92,6 +92,26 @@ public sealed class AuthLicensingWave3Tests
     }
 
     [UnitTest]
+    public void CanonicalSecurityActor_ExchangedPortalTokenWithStampedSubjectIssuer_PreservesUnqualifiedActorId()
+    {
+        const string idpIssuer = "https://idp.example.com";
+        var portalIdentity = new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "crew-42"),
+        ], PortalTokenAuthenticationExtensions.PortalTokenScheme);
+        CanonicalSecurityActor.StampFrameworkClaim(portalIdentity, OwnerIdentityScope.SubjectIssuerClaim, idpIssuer);
+        var portalPrincipal = new ClaimsPrincipal(portalIdentity);
+
+        var actor = CanonicalSecurityActor.Resolve(portalPrincipal);
+
+        actor.Should().NotBeNull();
+        actor!.ActorId.Should().Be("portaltoken:subject:-:crew-42");
+        actor.SubjectIssuer.Should().BeNull();
+        OwnerIdentityScope.TryResolvePrincipalBindingKey(portalPrincipal)
+            .Should().Be($"portaltoken:subject:{Uri.EscapeDataString(idpIssuer)}:crew-42:tenant:-");
+    }
+
+    [UnitTest]
     public async Task OperatorBearerTokenService_AdminPasswordBinding_IsServerKeyedAndRejectsUnkeyedMarker()
     {
         var service = CreateOperatorBearerService();
