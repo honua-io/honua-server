@@ -504,7 +504,9 @@ internal static partial class FeatureStreamEndpoints
                     }
 
                     var masked = await fieldSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
-                    policy = new StreamLayerReadPolicy(predicates, new HashSet<string>(masked, StringComparer.OrdinalIgnoreCase));
+                    var unavailable = new HashSet<string>(masked, StringComparer.OrdinalIgnoreCase);
+                    unavailable.UnionWith(layer.Resource.HiddenSchemaFieldNames());
+                    policy = new StreamLayerReadPolicy(predicates, unavailable);
                     policies.Add(layer.Resource.Metadata.Id, policy);
                 }
 
@@ -914,12 +916,12 @@ internal static partial class FeatureStreamEndpoints
                bboxCrs.Equals("http://www.opengis.net/def/crs/EPSG/0/4326", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool TryValidateAttributeFilterFields(
+    internal static bool TryValidateAttributeFilterFields(
         FilterExpression expression,
         StreamLayerDescriptor layer,
         out string error)
     {
-        var schema = FilterFieldSchema.From(layer.Resource);
+        var schema = FilterFieldSchema.From(layer.Resource.WithoutHiddenSchemaFields());
 
         var unknownProperty = EnumeratePropertyReferences(expression)
             .FirstOrDefault(property => !schema.TryGetFieldType(property.PropertyName, out _));

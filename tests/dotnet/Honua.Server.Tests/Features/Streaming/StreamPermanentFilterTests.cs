@@ -176,7 +176,7 @@ public sealed class StreamPermanentFilterTests
     {
         var predicates = new List<FilterExpression>();
         var act = () => FeatureStreamEndpoints.AppendPermanentFilterPredicate(
-            Resource("classification NOT IN ('a', 1)"), Filters(), predicates);
+            Resource("classification NOT IN ('a', 1)", fieldType: MetadataV2FieldType.Integer), Filters(), predicates);
 
         act.Should().Throw<InvalidOperationException>();
         predicates.Should().BeEmpty();

@@ -62,7 +62,15 @@ internal sealed class BinaryNode(ExpressionTokenKind op, ExpressionNode left, Ex
                 // string, numeric addition otherwise.
                 if (l is string || r is string)
                 {
-                    return ExpressionEngine.ToInvariantString(l) + ExpressionEngine.ToInvariantString(r);
+                    var leftStr = ExpressionEngine.ToInvariantString(l);
+                    var rightStr = ExpressionEngine.ToInvariantString(r);
+                    if ((long)leftStr.Length + rightStr.Length > ExpressionFunctions.MaxOutputStringLength)
+                    {
+                        throw new ExpressionEvaluationException(
+                            $"String concatenation exceeds maximum output length of {ExpressionFunctions.MaxOutputStringLength} characters.");
+                    }
+
+                    return leftStr + rightStr;
                 }
 
                 return ExpressionValues.ToNumber(l) + ExpressionValues.ToNumber(r);

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Catalog.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Exceptions;
@@ -201,7 +202,15 @@ internal sealed class MySqlSqlFilterTranslator : SqlFilterExpressionVisitorBase,
                             $"Pre-project geometries to the layer SRID before filtering.");
                     }
 
-                    var wkbParam = AddParameter(geometry.Wkb);
+                    if (WkbSridNormalizer.HasZOrMOrdinates(geometry.Wkb))
+                    {
+                        throw MySqlUnsupportedFeature.Create(
+                            "Z/M-dimensioned spatial filter geometries are not supported by the MySQL/MariaDB " +
+                            "provider. MySQL/MariaDB GIS types are 2D-only; pre-flatten the filter geometry to " +
+                            "X/Y before querying.");
+                    }
+
+                    var wkbParam = AddParameter(WkbSridNormalizer.RemoveEmbeddedSrid(geometry.Wkb));
                     return MySqlSpatialSql.GeomFromWkb(wkbParam, context.Wkid, _engineFlavor);
                 }
             case PropertyReference property:

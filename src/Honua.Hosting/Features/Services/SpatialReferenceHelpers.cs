@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Honua.Core.Features.Infrastructure.Crs;
 using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Infrastructure.Services;
@@ -136,7 +137,8 @@ internal static class SpatialReferenceHelpers
     private static CrsDefinition CreateEpsgDefinition(int srid)
     {
         var isGeographic = SpatialReference.Create(srid).IsGeographic;
-        var axisOrder = isGeographic ? AxisOrder.NorthEast : AxisOrder.EastNorth;
+        var axisOrder = EpsgAxisOrderCatalog.ResolveOfficialEpsgAxisOrder(srid)
+            ?? (isGeographic ? AxisOrder.NorthEast : AxisOrder.EastNorth);
         return new CrsDefinition(
             FormattableString.Invariant($"{EpsgUriPrefix}{srid}"),
             srid,

@@ -17,6 +17,56 @@ namespace Honua.Db.Postgres.Features.GeometryService;
 internal sealed class PostgresGeometryOperationService(
     IAdoNetDatabaseConnectionProvider connectionProvider) : IGeometryOperationService
 {
+    internal const string WktUnitFallbackRegex =
+        @"UNIT\[[^,\]]+,\s*([0-9.eE+-]+)(?:,\s*AUTHORITY\[[^\]]*\])?\](?:\s*,\s*(?:AXIS|AUTHORITY)\[[^\]]*\])*\s*\]$";
+
+    internal const string CrsMetricsSql = $"""
+        SELECT
+            CASE
+                WHEN COALESCE(proj4text, '') ILIKE '%+proj=geocent%'
+                    OR upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOCCS[%'
+                    OR (
+                        upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEODCRS[%'
+                        AND upper(COALESCE(srtext, '')) LIKE '%CS[CARTESIAN%'
+                    )
+                THEN FALSE
+                WHEN upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOGCS[%'
+                    OR upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOGRAPHICCRS[%'
+                    OR upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOGCRS[%'
+                    OR COALESCE(proj4text, '') ILIKE '%+proj=longlat%'
+                    OR COALESCE(proj4text, '') ILIKE '%+proj=latlong%'
+                    OR COALESCE(proj4text, '') ILIKE '%+proj=latlon%'
+                    OR (
+                        upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEODCRS[%'
+                        AND (
+                            upper(COALESCE(srtext, '')) LIKE '%CS[ELLIPSOIDAL%'
+                            OR upper(COALESCE(srtext, '')) LIKE '%AXIS["LATITUDE"%'
+                            OR upper(COALESCE(srtext, '')) LIKE '%AXIS["LONGITUDE"%'
+                        )
+                    )
+                THEN TRUE
+                ELSE FALSE
+            END AS is_geographic,
+            COALESCE(
+                NULLIF((regexp_match(COALESCE(proj4text, ''), '[+]to_meter=([0-9.eE+-]+)'))[1], '')::double precision,
+                CASE
+                    WHEN COALESCE(proj4text, '') ~ '\+units=m(\s|$)' THEN 1.0
+                    WHEN COALESCE(proj4text, '') ILIKE '%+units=km%' THEN 1000.0
+                    WHEN COALESCE(proj4text, '') ILIKE '%+units=us-ft%' THEN 0.3048006096012192
+                    WHEN COALESCE(proj4text, '') ILIKE '%+units=ft%' THEN 0.3048
+                    WHEN COALESCE(proj4text, '') ILIKE '%+units=mi%' THEN 1609.344
+                    WHEN COALESCE(proj4text, '') ILIKE '%+units=yd%' THEN 0.9144
+                    WHEN COALESCE(proj4text, '') ILIKE '%+units=nm%' THEN 1852.0
+                    ELSE NULL
+                END,
+                NULLIF((regexp_match(COALESCE(srtext, ''), '{WktUnitFallbackRegex}'))[1], '')::double precision,
+                1.0
+            ) AS meters_per_unit
+        FROM spatial_ref_sys
+        WHERE srid = $1
+        LIMIT 1
+        """;
+
     // A class rather than a struct so numeric CRS factors do not cross async chains as structs on Native AOT.
     private sealed record CrsMetrics(bool IsGeographic, double MetersPerUnit)
     {
@@ -554,52 +604,7 @@ internal sealed class PostgresGeometryOperationService(
         // mirrors SpatialReference.IsGeocentricByWkt: GEOCCS, +proj=geocent, and
         // GEODCRS whose CS is Cartesian are not geographic. Ellipsoidal GEODCRS stays
         // geographic.
-        cmd.CommandText = """
-            SELECT
-                CASE
-                    WHEN COALESCE(proj4text, '') ILIKE '%+proj=geocent%'
-                        OR upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOCCS[%'
-                        OR (
-                            upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEODCRS[%'
-                            AND upper(COALESCE(srtext, '')) LIKE '%CS[CARTESIAN%'
-                        )
-                    THEN FALSE
-                    WHEN upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOGCS[%'
-                        OR upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOGRAPHICCRS[%'
-                        OR upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEOGCRS[%'
-                        OR COALESCE(proj4text, '') ILIKE '%+proj=longlat%'
-                        OR COALESCE(proj4text, '') ILIKE '%+proj=latlong%'
-                        OR COALESCE(proj4text, '') ILIKE '%+proj=latlon%'
-                        OR (
-                            upper(ltrim(COALESCE(srtext, ''))) LIKE 'GEODCRS[%'
-                            AND (
-                                upper(COALESCE(srtext, '')) LIKE '%CS[ELLIPSOIDAL%'
-                                OR upper(COALESCE(srtext, '')) LIKE '%AXIS["LATITUDE"%'
-                                OR upper(COALESCE(srtext, '')) LIKE '%AXIS["LONGITUDE"%'
-                            )
-                        )
-                    THEN TRUE
-                    ELSE FALSE
-                END AS is_geographic,
-                COALESCE(
-                    NULLIF((regexp_match(COALESCE(proj4text, ''), '[+]to_meter=([0-9.eE+-]+)'))[1], '')::double precision,
-                    CASE
-                        WHEN COALESCE(proj4text, '') ~ '\+units=m(\s|$)' THEN 1.0
-                        WHEN COALESCE(proj4text, '') ILIKE '%+units=km%' THEN 1000.0
-                        WHEN COALESCE(proj4text, '') ILIKE '%+units=us-ft%' THEN 0.3048006096012192
-                        WHEN COALESCE(proj4text, '') ILIKE '%+units=ft%' THEN 0.3048
-                        WHEN COALESCE(proj4text, '') ILIKE '%+units=mi%' THEN 1609.344
-                        WHEN COALESCE(proj4text, '') ILIKE '%+units=yd%' THEN 0.9144
-                        WHEN COALESCE(proj4text, '') ILIKE '%+units=nm%' THEN 1852.0
-                        ELSE NULL
-                    END,
-                    NULLIF((regexp_match(COALESCE(srtext, ''), 'UNIT\\[[^\\]]*,\\s*([0-9.eE+-]+)\\]\\s*\\]$'))[1], '')::double precision,
-                    1.0
-                ) AS meters_per_unit
-            FROM spatial_ref_sys
-            WHERE srid = $1
-            LIMIT 1
-            """;
+        cmd.CommandText = CrsMetricsSql;
         cmd.Parameters.Add(new NpgsqlParameter { Value = srid });
 
         await using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);

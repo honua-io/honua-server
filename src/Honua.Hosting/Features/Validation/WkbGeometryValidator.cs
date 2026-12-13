@@ -77,7 +77,7 @@ internal sealed partial class WkbGeometryValidator : IGeometryValidator
         {
             return GeometryValidationResult.Failure(
                 ValidationErrorCode.TooManyVertices,
-                $"Geometry has {state.VertexCount:N0} vertices, exceeds maximum allowed ({maxVertices:N0})");
+                GeometryLimitExceededException.TooManyVerticesMessage(state.VertexCount, maxVertices));
         }
 
         // Count rings for polygons
@@ -85,7 +85,7 @@ internal sealed partial class WkbGeometryValidator : IGeometryValidator
         {
             return GeometryValidationResult.Failure(
                 ValidationErrorCode.TooManyRings,
-                $"Geometry has {state.RingCount:N0} rings, exceeds maximum allowed ({_options.MaxRings:N0})");
+                GeometryLimitExceededException.TooManyRingsMessage(state.RingCount, _options.MaxRings));
         }
 
         var stats = new GeometryStats

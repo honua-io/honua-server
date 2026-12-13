@@ -37,7 +37,8 @@ internal static class TileCachePackageEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("TileCachePackageImport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = importGroup.MapPost("/", HandleImport)
             .WithName("ImportTileCachePackage")

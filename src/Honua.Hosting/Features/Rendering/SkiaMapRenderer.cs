@@ -162,7 +162,8 @@ internal sealed class SkiaMapRenderer : IDisposable
 
                     if (lineStyle.DashArray is { Length: > 0 })
                     {
-                        using var dashEffect = SKPathEffect.CreateDash(lineStyle.DashArray, 0);
+                        using var dashEffect = SKPathEffect.CreateDash(
+                            SkiaFeatureDrawing.NormalizeDashArray(lineStyle.DashArray), 0);
                         linePaint.PathEffect = dashEffect;
                     }
 

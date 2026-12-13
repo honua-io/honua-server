@@ -63,9 +63,11 @@ internal static partial class ConfigurationRuntimeMiddleware
             : refresh.GetCurrentGenerationAsync(context.RequestAborted);
     }
 
-    private static bool IsExemptHealthPath(PathString path)
+    internal static bool IsExemptHealthPath(PathString path)
         => path.Equals("/healthz/live", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/healthz/live/", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/healthz/ready", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/healthz/ready/", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/healthz/deep", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/healthz/deep/", StringComparison.OrdinalIgnoreCase);
 

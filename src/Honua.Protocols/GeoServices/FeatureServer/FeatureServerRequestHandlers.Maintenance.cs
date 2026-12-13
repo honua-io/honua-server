@@ -256,7 +256,8 @@ internal static partial class FeatureServerEndpoints
                     ["upsertMatchingField is required when upsert is true."]);
             }
 
-            if (!IsAppendMatchField(resource, appendOptions.UpsertMatchingField))
+            var callerResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+            if (!IsAppendMatchField(callerResource, appendOptions.UpsertMatchingField))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
                     "Invalid upsertMatchingField",
@@ -303,7 +304,7 @@ internal static partial class FeatureServerEndpoints
             var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
                 featureReader,
                 filterService,
-                resource,
+                callerResource,
                 storageLayerId.Value,
                 features,
                 appendOptions.UpsertMatchingField,
@@ -332,7 +333,12 @@ internal static partial class FeatureServerEndpoints
 
         var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
         var result = await editsHandler.HandleApplyEditsAsync(
-            serviceId, layerId, request, limitsOptions.Value.Edits, cancellationToken: cancellationToken);
+            serviceId,
+            layerId,
+            request,
+            limitsOptions.Value.Edits,
+            ApplyEditsIdempotency.ForDerivedEdits(context, () => ApplyEditsRequestFingerprint.Of("append", values)),
+            cancellationToken: cancellationToken);
 
         if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
             jsonResult.Value != null)
@@ -443,6 +449,10 @@ internal static partial class FeatureServerEndpoints
 
             values = mergedValues;
         }
+
+        var calculateIdempotency = new ApplyEditsIdempotencyChoice(
+            calculateIdempotencyKey,
+            calculateIdempotencyKey is null ? null : ApplyEditsRequestFingerprint.Of("calculate", values));
 
         var calcExpression = GetValueString(values, "calcExpression");
         if (string.IsNullOrWhiteSpace(calcExpression))
@@ -627,7 +637,7 @@ internal static partial class FeatureServerEndpoints
                 layerId,
                 built.Updates!,
                 gdbVersion,
-                calculateIdempotencyKey,
+                calculateIdempotency,
                 editLimits,
                 batchSize,
                 versioned,
@@ -639,7 +649,7 @@ internal static partial class FeatureServerEndpoints
 
             // A keyed calculate is not re-planned: its per-batch receipts belong to the candidate set
             // read first, so the caller retries the whole request under the same key instead.
-            if (attempt >= CalculateMaxAttempts || calculateIdempotencyKey is not null)
+            if (attempt >= CalculateMaxAttempts || calculateIdempotency.Key is not null)
             {
                 return StandardErrorHelpers.CreateConflict(context,
                     "Features matching the calculate filter kept changing during the calculate. Retry the request.");
@@ -693,7 +703,7 @@ internal static partial class FeatureServerEndpoints
         int layerId,
         CalculateUpdates updates,
         string? gdbVersion,
-        string? calculateIdempotencyKey,
+        ApplyEditsIdempotencyChoice calculateIdempotency,
         EditLimits editLimits,
         int batchSize,
         bool versioned,
@@ -707,7 +717,7 @@ internal static partial class FeatureServerEndpoints
                 layerId,
                 updates,
                 gdbVersion,
-                calculateIdempotencyKey,
+                calculateIdempotency,
                 editLimits,
                 batchSize,
                 ambient: null,
@@ -750,7 +760,7 @@ internal static partial class FeatureServerEndpoints
                         layerId,
                         updates,
                         gdbVersion,
-                        calculateIdempotencyKey,
+                        calculateIdempotency,
                         editLimits,
                         batchSize,
                         ambient,
@@ -772,7 +782,7 @@ internal static partial class FeatureServerEndpoints
         int layerId,
         CalculateUpdates updates,
         string? gdbVersion,
-        string? calculateIdempotencyKey,
+        ApplyEditsIdempotencyChoice calculateIdempotency,
         EditLimits editLimits,
         int batchSize,
         AmbientFeatureEditTransaction? ambient,
@@ -792,9 +802,9 @@ internal static partial class FeatureServerEndpoints
             // A shared Idempotency-Key would make later batches replay batch 1 and skip the write.
             // Derive a stable per-batch key so a retry replays each batch instead of the first one.
             // With no header, suppress header reads so the batches do not independently re-read it.
-            var batchKey = calculateIdempotencyKey is null
+            var batchKey = calculateIdempotency.Key is null
                 ? new ApplyEditsIdempotencyChoice(null)
-                : new ApplyEditsIdempotencyChoice(DeriveCalculateBatchKey(calculateIdempotencyKey, batchIndex));
+                : calculateIdempotency with { Key = DeriveCalculateBatchKey(calculateIdempotency.Key, batchIndex) };
             var batchResult = await editsHandler.HandleApplyEditsAsync(
                 serviceId,
                 layerId,

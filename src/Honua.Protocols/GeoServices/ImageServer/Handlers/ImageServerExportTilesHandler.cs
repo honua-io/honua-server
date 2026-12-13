@@ -49,6 +49,7 @@ internal sealed class ImageServerExportTilesHandler
         int LayerId,
         RasterMergeStrategy MergeStrategy,
         ExportTileCoordinate[] Tiles,
+        long TotalTileCount,
         double[] Bounds,
         int MinZoom,
         int MaxZoom,
@@ -97,10 +98,13 @@ internal sealed class ImageServerExportTilesHandler
             return error;
         }
 
-        var estimatedSizeBytes = checked(plan!.Tiles.LongLength * ExportTilesTileSizeBytesEstimate);
+        var tileCount = plan!.TotalTileCount;
+        var estimatedSizeBytes = tileCount > long.MaxValue / ExportTilesTileSizeBytesEstimate
+            ? long.MaxValue
+            : tileCount * ExportTilesTileSizeBytesEstimate;
         var response = new ImageServerExportTilesEstimateResponse
         {
-            TileCount = plan.Tiles.LongLength,
+            TileCount = tileCount,
             Size = estimatedSizeBytes,
             SizeUnit = "bytes",
             EstimatedSizeBytes = estimatedSizeBytes,
@@ -539,6 +543,7 @@ internal sealed class ImageServerExportTilesHandler
             storageLayerId,
             mergeStrategy,
             selectedTiles,
+            totalTileCount,
             bounds,
             minZoom,
             maxZoom,

@@ -80,10 +80,8 @@ public sealed partial class TemporalHistoryService
             changes.Add(BuildFeatureDiff(serviceId, layerId, group, attributesById));
         }
 
-        // Summary counts are derived from the full window, not just the page. Recompute per-class totals
-        // from the store using lightweight passes would require extra round-trips; instead we report the
-        // page-accurate class split plus the authoritative total of distinct changed features.
-        foreach (var group in grouped)
+        // The class split covers this page only, without the look-ahead group; Total covers the whole window.
+        foreach (var group in pageGroups)
         {
             switch (group.NetOperation)
             {

@@ -29,9 +29,12 @@ public sealed class AdminUploadTenantScopeTests
     public async Task UploadEndpoints_AcceptedUpload_UseSubmittingTenant(string caller, string role, int expected)
     {
         var (stored, store, storage) = AcceptedUploadStorage();
+        var authorization = Substitute.For<IAuthorizationService>();
+        authorization.AuthorizeAsync(Arg.Any<System.Security.Claims.ClaimsPrincipal>(), Arg.Any<object>(), Arg.Any<string>())
+            .Returns(AuthorizationResult.Success());
         TenantScopeFixture Scope(string tenant) => new(tenant)
         {
-            Configure = services => services.AddSingleton(store).AddSingleton(storage)
+            Configure = services => services.AddSingleton(store).AddSingleton(storage).AddSingleton(authorization)
         };
         var writer = Scope("tenant-a").Context("admin");
         var request = new ImportExecutionRequest

@@ -228,7 +228,9 @@ public sealed class FeatureProviderQueryRouter
         var v2Connection = snapshot.ResolveConnection(storageBinding);
         if (v2Connection == null)
         {
-            return (null, _defaultProviderName, null);
+            return !string.IsNullOrWhiteSpace(storageBinding.ConnectionId)
+                ? (null, null, storageBinding.ConnectionId)
+                : (null, _defaultProviderName, null);
         }
 
         var connection = await _connectionRegistry

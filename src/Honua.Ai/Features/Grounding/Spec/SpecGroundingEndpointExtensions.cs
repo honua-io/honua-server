@@ -69,6 +69,15 @@ internal static partial class SpecGroundingEndpointExtensions
             return InvalidRequest($"turn must be at most {MaxTurnLength} characters.");
         }
 
+        var entitlementGate = LicenseGate.RequireEntitlement(
+            httpContext,
+            FeatureCatalog.AiGroundingKey,
+            "Spec grounding mutations");
+        if (entitlementGate is not null)
+        {
+            return entitlementGate;
+        }
+
         var specRead = ReadSpecDocument(request.Spec, CreateLogger(httpContext));
         if (specRead.Document is not { } currentSpec)
         {
@@ -78,15 +87,6 @@ internal static partial class SpecGroundingEndpointExtensions
         if (!TryMapClarificationAnswer(request.ClarificationAnswer, out var clarificationAnswer, out var clarificationError))
         {
             return InvalidRequest(clarificationError);
-        }
-
-        var entitlementGate = LicenseGate.RequireEntitlement(
-            httpContext,
-            FeatureCatalog.AiGroundingKey,
-            "Spec grounding mutations");
-        if (entitlementGate is not null)
-        {
-            return entitlementGate;
         }
 
         var result = await groundingService.MutateAsync(

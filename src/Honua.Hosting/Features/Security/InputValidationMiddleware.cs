@@ -343,7 +343,7 @@ internal sealed class InputValidationMiddleware
         => (endpoint.Metadata.GetMetadata<HandlerAuthorizedEndpointMetadata>() is not null
             || (endpoint.Metadata.GetMetadata<IAuthorizeData>() is not null
                 && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null))
-           && !LimitsEnforcementMiddleware.HasCallerCredential(context);
+           && context.User?.Identity?.IsAuthenticated != true;
 
     private static async Task ReadBoundedFormAsync(
         HttpContext context,

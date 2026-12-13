@@ -49,10 +49,10 @@ public sealed class AlertDispatchBackgroundServiceTests
         services.AddSingleton(store);
         services.AddSingleton(Substitute.For<IAlertEventStore>());
         services.AddSingleton(Substitute.For<IAlertLifecycleStore>());
+        services.AddAlertChannelGate(options);
         await using var provider = services.BuildServiceProvider();
         using var dispatcher = new AlertDispatchBackgroundService(
-            provider.GetRequiredService<IServiceScopeFactory>(), [], new AlertNotificationRateLimiter(),
-            new AlertChannelCircuitBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
+            provider.GetRequiredService<IServiceScopeFactory>(), [], options, TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance, time);
 
         await dispatcher.StartAsync(CancellationToken.None);
@@ -105,10 +105,10 @@ public sealed class AlertDispatchBackgroundServiceTests
         services.AddSingleton(store);
         services.AddSingleton(Substitute.For<IAlertEventStore>());
         services.AddSingleton(Substitute.For<IAlertLifecycleStore>());
+        services.AddAlertChannelGate(options);
         await using var provider = services.BuildServiceProvider();
         using var dispatcher = new AlertDispatchBackgroundService(
-            provider.GetRequiredService<IServiceScopeFactory>(), [], new AlertNotificationRateLimiter(),
-            new AlertChannelCircuitBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
+            provider.GetRequiredService<IServiceScopeFactory>(), [], options, TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance);
         dispatcher.BacklogObservedAt.Should().BeNull("an uncollected source has no observation timestamp");
         var startedAt = DateTimeOffset.UtcNow;
@@ -207,14 +207,15 @@ public sealed class AlertDispatchBackgroundServiceTests
         var sink = new RecordingSink();
         // Trip the breaker open for the webhook channel before the dispatcher runs.
         var options = BuildOptions(circuitThreshold: 1);
-        var breaker = new AlertChannelCircuitBreaker(options);
-        breaker.RecordDeadLetter(AlertChannelType.Webhook, DateTimeOffset.UtcNow);
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        await AlertChannelGateTestServices.CreateBreaker(options, channelState)
+            .RecordDeadLetterAsync(AlertChannelType.Webhook, CancellationToken.None);
 
         await RunDispatcherAsync(
             dispatchStore, eventStore, lifecycleStore, sink,
             stopWhen: () => false,
             options: options,
-            breaker: breaker,
+            channelState: channelState,
             settleDelayMs: 400);
 
         sink.Delivered.Should().BeEmpty("an open channel defers delivery rather than driving it to dead-letter");
@@ -347,11 +348,10 @@ public sealed class AlertDispatchBackgroundServiceTests
         Func<bool> stopWhen,
         IAlertEditionPolicy? editionPolicy = null,
         IOptions<AlertOptions>? options = null,
-        AlertChannelCircuitBreaker? breaker = null,
+        IAlertChannelDeliveryStateStore? channelState = null,
         int settleDelayMs = 2000)
     {
         options ??= BuildOptions();
-        breaker ??= new AlertChannelCircuitBreaker(options);
 
         var services = new ServiceCollection();
         services.AddScoped(_ => dispatchStore);
@@ -361,13 +361,12 @@ public sealed class AlertDispatchBackgroundServiceTests
         {
             services.AddScoped<IAlertEditionPolicy>(_ => editionPolicy);
         }
+        services.AddAlertChannelGate(options, channelState);
         await using var provider = services.BuildServiceProvider();
 
-        var dispatcher = new AlertDispatchBackgroundService(
+        using var dispatcher = new AlertDispatchBackgroundService(
             provider.GetRequiredService<IServiceScopeFactory>(),
             new[] { sink },
-            new AlertNotificationRateLimiter(),
-            breaker,
             options,
             TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance);

@@ -276,12 +276,15 @@ internal sealed class PortalTokenAuthenticationMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
+        // A GeoServices credential header is judged even beside another credential, so a refused value is never masked;
+        // it never replaces an identity another credential already established.
+        var authenticated = IsAuthenticated(context);
         if (!ScopedJobAuthentication.HasCandidate(context) && _options.CurrentValue.Enabled &&
-            !IsAuthenticated(context) &&
+            (!authenticated || HasGeoServicesAuthorizationHeader(context)) &&
             CarriesPortalTokenIndicator(context))
         {
             var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme).ConfigureAwait(false);
-            if (result.Succeeded && result.Principal is not null)
+            if (result.Succeeded && result.Principal is not null && !authenticated)
             {
                 context.User = result.Principal;
                 context.Features.Set(new LiveStreamAdmissionFeature(PortalTokenAuthenticationExtensions.PortalTokenScheme, result.Properties?.ExpiresUtc));
@@ -301,6 +304,7 @@ internal sealed class PortalTokenAuthenticationMiddleware(
             else if (!result.Succeeded && result.Failure is not null && IsGeoServicesPortalRequest(context))
             {
                 context.Items[PortalTokenAuthenticationExtensions.AuthenticationFailureKey] = true;
+                ApiKeyAuthenticationFailure.Clear(context);
             }
         }
 
@@ -309,6 +313,9 @@ internal sealed class PortalTokenAuthenticationMiddleware(
 
     private static bool IsAuthenticated(HttpContext context)
         => context.User?.Identity?.IsAuthenticated == true;
+
+    private static bool HasGeoServicesAuthorizationHeader(HttpContext context)
+        => context.Request.Headers.TryGetValue(GeoServicesAuthorizationHeader, out var values) && HasBearerPrefix(values);
 
     private static bool CarriesPortalTokenIndicator(HttpContext context)
     {

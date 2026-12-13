@@ -90,7 +90,7 @@ public sealed partial class GrpcGlobalIdEditTests : IDisposable
     [UnitTest]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
     public Task CachedAddReplay_AfterGlobalIdBecomesMasked_ReturnsNoGlobalId() =>
-        AssertMaskedReplayAsync(_ => _sut);
+        AssertMaskedReplayAsync((_, _) => _sut);
 
     [UnitTest]
     [Endpoint("POST /geospatial.v1.FeatureService/ApplyEdits")]
@@ -98,17 +98,17 @@ public sealed partial class GrpcGlobalIdEditTests : IDisposable
     {
         var durableStore = Substitute.For<IFeatureEditIdempotencyReceipts>();
         using var otherNodeReceipts = new GrpcApplyEditsReceipts(durableStore);
-        await AssertMaskedReplayAsync(original =>
+        await AssertMaskedReplayAsync((original, fingerprint) =>
         {
 #pragma warning disable CA2012 // NSubstitute setup for ValueTask-returning members.
             durableStore.TryReadAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
-                .Returns(_ => new ValueTask<ReadOnlyMemory<byte>?>(GrpcApplyEditsReceipts.EncodeReceipt(original)));
+                .Returns(_ => new ValueTask<ReadOnlyMemory<byte>?>(GrpcApplyEditsReceipts.EncodeReceipt(original, fingerprint)));
 #pragma warning restore CA2012
             return CreateService(otherNodeReceipts);
         });
     }
 
-    private async Task AssertMaskedReplayAsync(Func<Proto.ApplyEditsResponse, HonuaFeatureService> serviceFactory)
+    private async Task AssertMaskedReplayAsync(Func<Proto.ApplyEditsResponse, string, HonuaFeatureService> serviceFactory)
     {
         _featureWriter.ApplyEditsAsync(
                 default, default, default(FeatureEditIdempotencyReceipt), default)
@@ -123,7 +123,7 @@ public sealed partial class GrpcGlobalIdEditTests : IDisposable
         var masks = Substitute.For<IFieldMaskSource>();
         masks.ResolveAsync(Arg.Any<MetadataV2Object>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(ImmutableArray.Create("globalid")));
-        var service = serviceFactory(original);
+        var service = serviceFactory(original, GrpcApplyEditsReceipts.Fingerprint(request));
 
         var replayed = await service.ApplyEdits(request, MaskedContext(masks, "insert"));
 

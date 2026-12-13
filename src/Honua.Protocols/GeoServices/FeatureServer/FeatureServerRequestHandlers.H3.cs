@@ -181,6 +181,15 @@ internal static partial class FeatureServerEndpoints
             return accessError;
         }
 
+        var callerResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        if (outStatistics is { IsDefaultOrEmpty: false } stats &&
+            !TryValidateStatisticsFields(callerResource, stats, out var statsFieldError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid outStatistics parameter",
+                [statsFieldError ?? "outStatistics references an unknown field."]);
+        }
+
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
@@ -212,7 +221,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var where = GetValueString(values, "where");
-        var (sqlFilter, whereError) = TranslateCallerWhere(context, resource, where);
+        var (sqlFilter, whereError) = TranslateCallerWhere(context, callerResource, where);
         if (whereError != null)
         {
             return whereError;
@@ -247,7 +256,7 @@ internal static partial class FeatureServerEndpoints
                     values,
                     serviceName,
                     layerId,
-                    resource,
+                    callerResource,
                     storageLayerId.Value,
                     featureReader,
                     featureQuery,

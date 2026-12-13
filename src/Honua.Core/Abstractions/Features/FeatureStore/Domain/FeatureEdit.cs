@@ -258,6 +258,11 @@ public readonly record struct EditOperationResult
 {
     public const int PreconditionFailedErrorCode = 412;
 
+    public const int ConcurrentChangeErrorCode = 409;
+
+    public const string ConcurrentChangeMessage =
+        "The feature changed during the update. Read the current resource and retry the update.";
+
     // A row-level security rejection means the operation was not applied.
     public const int NotPermittedErrorCode = 403;
 
@@ -316,6 +321,10 @@ public readonly record struct EditOperationResult
             ErrorCode = errorCode,
             IsCommitOutcomeUnknown = true
         };
+
+    public static bool AnyPreconditionFailure(ImmutableArray<EditOperationResult> results)
+        => !results.IsDefaultOrEmpty && results.Any(static result =>
+            result.IsPreconditionFailure || result.ErrorCode == PreconditionFailedErrorCode);
 
     public static EditOperationResult PreconditionFailed(long? objectId, string? errorMessage = null)
         => new()

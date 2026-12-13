@@ -42,18 +42,23 @@ internal sealed class ManagedHotSpotExecutor(
 
         var n = points.Count;
 
-        double sum = 0;
-        double sumSquares = 0;
+        // Welford's single-pass algorithm avoids catastrophic cancellation in (sumSquares/n - mean^2)
+        // for high-magnitude datasets with small spread (e.g., [1e9+1, 1e9+2, 1e9+3]).
+        double mean = 0d;
+        double m2 = 0d;
+        var count = 0;
         foreach (var point in points)
         {
-            sum += point.Value;
-            sumSquares += point.Value * point.Value;
+            count++;
+            var delta = point.Value - mean;
+            mean += delta / count;
+            var delta2 = point.Value - mean;
+            m2 += delta * delta2;
         }
 
-        var mean = sum / n;
         // Population standard deviation (matches the Getis-Ord Gi* definition).
-        var variance = (sumSquares / n) - (mean * mean);
-        if (variance <= 0)
+        var variance = m2 / n;
+        if (!double.IsFinite(variance) || variance <= 0)
         {
             throw new TransformInputException(
                 $"Hot Spot Analysis requires variation in '{field}'; all analysis values are identical (zero variance)");

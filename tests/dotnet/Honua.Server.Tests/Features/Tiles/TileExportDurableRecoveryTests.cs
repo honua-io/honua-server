@@ -462,8 +462,7 @@ public sealed class TileExportDurableRecoveryTests(DatabaseFixtureAdapter databa
                 [],
                 LogStore,
                 NullLogger<JobReconciliationService>.Instance,
-                Store,
-                Store);
+                new JobReconciliationContext(Store, Store));
             await reconciler.StartAsync(CancellationToken.None);
             try
             {

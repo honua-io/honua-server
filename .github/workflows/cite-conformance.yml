@@ -1,6 +1,9 @@
 name: OGC CITE Conformance Tests
 
 on:
+  schedule:
+    # Weekly regression signal between release candidates; the failure bot files a red run.
+    - cron: '0 6 * * 1'
   workflow_dispatch:
     inputs:
       profile:

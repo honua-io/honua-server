@@ -159,6 +159,8 @@ internal sealed class PostgresAlertStateStore : IAlertStateStore
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    // A pending edge due further out than one cooldown, like a dwell entered in the future, was
+    // stamped before the clock went backwards; it is swept now so the evaluator can restart its timer.
     public async Task<IReadOnlyList<AlertStateSnapshot>> GetDwellCandidatesAsync(
         DateTimeOffset dueBefore,
         int maxCount,
@@ -172,11 +174,11 @@ internal sealed class PostgresAlertStateStore : IAlertStateStore
               AND (
                     (r.trigger_type = @dwell_trigger_type
                      AND s.inside = TRUE
-                     AND s.entered_at IS NOT NULL
-                     AND s.entered_at <= @due_before)
+                     AND s.entered_at IS NOT NULL)
                  OR (s.threshold_state ? 'pendingDueAt'
                      AND NULLIF(s.threshold_state->>'pendingDueAt', '') IS NOT NULL
-                     AND (s.threshold_state->>'pendingDueAt')::timestamptz <= @due_before)
+                     AND (s.threshold_state->>'pendingDueAt')::timestamptz NOT BETWEEN @due_before + interval '1 microsecond'
+                         AND @due_before + make_interval(secs => r.cooldown_seconds))
                   )
             ORDER BY s.entered_at NULLS LAST, s.rule_id
             LIMIT @max_count

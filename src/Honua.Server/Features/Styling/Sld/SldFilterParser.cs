@@ -148,6 +148,7 @@ internal static class SldFilterParser
     {
         string? property = null;
         string? literal = null;
+        var literalFirst = false;
 
         foreach (var child in element.Elements())
         {
@@ -158,6 +159,11 @@ internal static class SldFilterParser
                     property = child.Value?.Trim();
                     break;
                 case "Literal":
+                    if (property is null)
+                    {
+                        literalFirst = true;
+                    }
+
                     literal = child.Value;
                     break;
             }
@@ -170,6 +176,18 @@ internal static class SldFilterParser
                 $"{element.Name.LocalName} requires a PropertyName/Literal pair; complex expression dropped.",
                 ruleName));
             return new SldFilterUnsupported(element.Name.LocalName, null);
+        }
+
+        if (literalFirst)
+        {
+            op = op switch
+            {
+                SldFilterComparisonOperator.LessThan => SldFilterComparisonOperator.GreaterThan,
+                SldFilterComparisonOperator.LessThanOrEqual => SldFilterComparisonOperator.GreaterThanOrEqual,
+                SldFilterComparisonOperator.GreaterThan => SldFilterComparisonOperator.LessThan,
+                SldFilterComparisonOperator.GreaterThanOrEqual => SldFilterComparisonOperator.LessThanOrEqual,
+                _ => op,
+            };
         }
 
         return new SldFilterComparison(op, property, literal);

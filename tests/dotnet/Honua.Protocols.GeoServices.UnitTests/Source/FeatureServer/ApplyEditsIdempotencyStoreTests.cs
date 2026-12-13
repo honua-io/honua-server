@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -29,7 +30,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
         string service = "svc",
         int layer = 0,
         string principal = "alice")
-        => new(service, layer, new IdempotencyCaller("none", principal), key);
+        => new(service, layer, new IdempotencyCaller("none", principal), new ApplyEditsRequestIdentity(key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
     [UnitTest]
     [Operation(Operations.ApplyEdits)]
@@ -57,9 +58,9 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var replay = await store.TryGetAsync(Scope());
 
         replay.Should().NotBeNull();
-        replay!.Success.Should().BeTrue();
-        replay.AddResults.Should().ContainSingle();
-        replay.AddResults![0].ObjectId.Should().Be(99);
+        replay!.Response.Success.Should().BeTrue();
+        replay.Response.AddResults.Should().ContainSingle();
+        replay.Response.AddResults![0].ObjectId.Should().Be(99);
     }
 
     [UnitTest]
@@ -76,8 +77,94 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var replay = await store.TryGetAsync(Scope());
 
         replay.Should().NotBeNull();
-        replay!.AddResults![0].ObjectId.Should().Be(7);
+        replay!.Response.AddResults![0].ObjectId.Should().Be(7);
     }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_SameKeyForADifferentRequest_ReportsTheMismatch()
+    {
+        var store = new DistributedApplyEditsIdempotencyStore(
+            new InMemoryIdempotencyReservationStore(),
+            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
+        var recorded = Scope() with { Request = new ApplyEditsRequestIdentity("key-1", ApplyEditsRequestFingerprint.Of(AddRequest("a"))) };
+        var reused = Scope() with { Request = new ApplyEditsRequestIdentity("key-1", ApplyEditsRequestFingerprint.Of(AddRequest("b"))) };
+
+        (await store.SetAsync(recorded, "unreserved", SampleResponse())).Should().BeTrue();
+
+        var receipt = await store.TryGetAsync(reused);
+        receipt.Should().NotBeNull();
+        receipt!.IsFor(recorded).Should().BeTrue();
+        receipt.IsFor(reused).Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void RequestFingerprint_CoversTheEditsAndInSr()
+    {
+        var baseline = ApplyEditsRequestFingerprint.Of(AddRequest("a"));
+
+        ApplyEditsRequestFingerprint.Of(AddRequest("a")).Should().Be(baseline);
+        ApplyEditsRequestFingerprint.Of(AddRequest("b")).Should().NotBe(baseline);
+        var reprojected = AddRequest("a");
+        reprojected.InSr = "3857";
+        ApplyEditsRequestFingerprint.Of(reprojected).Should().NotBe(baseline);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void RequestFingerprint_KeepsTheJsonTypeOfAttributeValues()
+    {
+        static ApplyEditsRequest WithCode(string json)
+            => new()
+            {
+                Adds = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = JsonElement.Parse(json) } }]
+            };
+
+        ApplyEditsRequestFingerprint.Of(WithCode("7")).Should().NotBe(ApplyEditsRequestFingerprint.Of(WithCode("\"7\"")));
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void RequestFingerprint_TreatsAnObjectIdAsOneDeleteWhateverItsEncoding()
+    {
+        var asNumber = ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest { Deletes = [42L] });
+
+        ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest { Deletes = ["42"] }).Should().Be(asNumber);
+        ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest { Deletes = [double.PositiveInfinity] }).Should().NotBe(asNumber);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void ServiceRequestFingerprint_ChangesWhenALayerIsAdded()
+    {
+        var options = new ApplyEditsRequest();
+        var layerA = new ServiceLayerEdits { Id = 0, Adds = AddRequest("a").Adds };
+        var layerC = new ServiceLayerEdits { Id = 2, Adds = AddRequest("c").Adds };
+
+        ApplyEditsRequestFingerprint.Of(options, [layerA])
+            .Should().NotBe(ApplyEditsRequestFingerprint.Of(options, [layerA, layerC]));
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void ParameterFingerprint_IgnoresARefreshedToken()
+    {
+        static Dictionary<string, Microsoft.Extensions.Primitives.StringValues> Calculate(string token, string where)
+            => new() { ["where"] = where, ["calcExpression"] = "[]", ["token"] = token };
+
+        var first = ApplyEditsRequestFingerprint.Of("calculate", Calculate("t1", "a = 1"));
+
+        ApplyEditsRequestFingerprint.Of("calculate", Calculate("t2", "a = 1")).Should().Be(first);
+        ApplyEditsRequestFingerprint.Of("calculate", Calculate("t1", "a = 2")).Should().NotBe(first);
+        ApplyEditsRequestFingerprint.Of("append", Calculate("t1", "a = 1")).Should().NotBe(first);
+    }
+
+    private static ApplyEditsRequest AddRequest(string name)
+        => new()
+        {
+            Adds = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["name"] = name } }]
+        };
 
     [UnitTest]
     [Operation(Operations.ApplyEdits)]
@@ -163,7 +250,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
 
         var replay = await store.TryGetAsync(scope);
         replay.Should().NotBeNull("a recorded response must survive a release");
-        replay!.AddResults![0].ObjectId.Should().Be(1234);
+        replay!.Response.AddResults![0].ObjectId.Should().Be(1234);
     }
 
     [UnitTest]

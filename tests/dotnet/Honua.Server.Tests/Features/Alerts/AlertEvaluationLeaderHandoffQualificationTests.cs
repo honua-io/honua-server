@@ -77,7 +77,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
             KeepAlive = 0,
         }.ConnectionString;
         await using var dataSource = NpgsqlDataSource.Create(connectionString);
-        await InitializeSchemaAsync(dataSource);
+        await InitializeSchemaAsync(container.GetConnectionString());
 
         var options = new AlertOptions
         {
@@ -402,8 +402,17 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
     private static void Note(List<string> timeline, string message)
         => timeline.Add($"{DateTimeOffset.UtcNow:O} {message}");
 
-    private static async Task InitializeSchemaAsync(NpgsqlDataSource dataSource)
+    // The replicas' two- and five-second limits model lease loss; schema setup on a loaded host
+    // needs ordinary limits, or a slow first connection or migration fails the test before it starts.
+    private static async Task InitializeSchemaAsync(string containerConnectionString)
     {
+        var setup = new NpgsqlConnectionStringBuilder(containerConnectionString)
+        {
+            Timeout = 60,
+            CommandTimeout = 300,
+            Pooling = false,
+        };
+        await using var dataSource = NpgsqlDataSource.Create(setup.ConnectionString);
         await using var connection = await dataSource.OpenConnectionAsync();
         await using (var jobSubstrate = new NpgsqlCommand(ReadJobSubstrateMigration(), connection))
         {
@@ -655,7 +664,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
         public async Task<long> ProcessChangesAsync(
             long lastProcessedGeneration,
             int batchSize,
-            DateTimeOffset? evaluatedAt = null,
+            DateTimeOffset evaluatedAt,
             CancellationToken cancellationToken = default)
         {
             await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

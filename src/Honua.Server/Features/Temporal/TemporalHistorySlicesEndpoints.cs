@@ -69,7 +69,7 @@ internal static partial class TemporalHistorySlicesEndpoints
         return endpoints;
     }
 
-    private static async Task<IResult> HandleDiffAsync(
+    internal static async Task<IResult> HandleDiffAsync(
         string serviceId,
         int layerId,
         [FromQuery] string? from,
@@ -79,6 +79,12 @@ internal static partial class TemporalHistorySlicesEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             if (!TryParseCheckpoint(from, required: true, context, "from", out var fromCheckpoint, out var badFrom))
             {
                 return badFrom;
@@ -115,7 +121,7 @@ internal static partial class TemporalHistorySlicesEndpoints
         }
     }
 
-    private static async Task<IResult> HandleTimelineAsync(
+    internal static async Task<IResult> HandleTimelineAsync(
         string serviceId,
         int layerId,
         long featureId,
@@ -124,6 +130,12 @@ internal static partial class TemporalHistorySlicesEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             var limit = ReadIntQuery(context, "limit");
             var cursor = context.Request.Query["cursor"].FirstOrDefault();
 
@@ -144,7 +156,7 @@ internal static partial class TemporalHistorySlicesEndpoints
         }
     }
 
-    private static async Task<IResult> HandleRollbackPlanAsync(
+    internal static async Task<IResult> HandleRollbackPlanAsync(
         string serviceId,
         int layerId,
         [FromBody] TemporalRollbackPlanRequestBody? body,
@@ -153,6 +165,12 @@ internal static partial class TemporalHistorySlicesEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             if (!TryBuildCheckpointFromBody(body?.Checkpoint, context, out var checkpoint, out var bad))
             {
                 return bad;
@@ -175,7 +193,7 @@ internal static partial class TemporalHistorySlicesEndpoints
         }
     }
 
-    private static async Task<IResult> HandleRollbackExecuteAsync(
+    internal static async Task<IResult> HandleRollbackExecuteAsync(
         string serviceId,
         int layerId,
         [FromBody] TemporalRollbackExecuteRequestBody? body,
@@ -184,6 +202,12 @@ internal static partial class TemporalHistorySlicesEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: true, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             if (!TryBuildCheckpointFromBody(body?.Checkpoint, context, out var checkpoint, out var bad))
             {
                 return bad;

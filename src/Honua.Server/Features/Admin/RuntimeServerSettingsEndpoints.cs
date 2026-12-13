@@ -75,33 +75,64 @@ internal static class RuntimeServerSettingsEndpoints
             ["publicCatalogEnabled"] = settings.PublicCatalogEnabled ? "true" : "false",
             ["defaultMaxRecordCount"] = settings.DefaultMaxRecordCount?.ToString(CultureInfo.InvariantCulture) ?? "configured",
             ["defaultBasemapUrlSet"] = settings.DefaultBasemapUrl is null ? "false" : "true",
-            ["basemapTokenChanged"] = request.BasemapToken is null ? "false" : "true",
+            ["basemapTokenChanged"] = !string.Equals(stored?.BasemapToken, settings.BasemapToken, StringComparison.Ordinal) ? "true" : "false",
         };
         return SettingsResult(ToResponse(settings, ceiling));
     }
 
     // A field left out keeps its stored value; an empty basemap URL or token removes it.
-    private static RuntimeServerSettings Merge(UpdateServerSettingsRequest request, RuntimeServerSettings? saved) => new()
+    // Changing the basemap URL origin without supplying a new token clears the stored write-only
+    // token so an admin cannot redirect it to a different host.
+    internal static RuntimeServerSettings Merge(UpdateServerSettingsRequest request, RuntimeServerSettings? saved)
     {
-        PublicCatalogEnabled = request.PublicCatalogEnabled ?? saved?.PublicCatalogEnabled ?? true,
-        DefaultMaxRecordCount = request.ResetDefaultMaxRecordCount is true
-            ? null
-            : request.DefaultMaxRecordCount ?? saved?.DefaultMaxRecordCount,
-        DefaultBasemapUrl = request.DefaultBasemapUrl switch
+        var defaultBasemapUrl = request.DefaultBasemapUrl switch
         {
             null => saved?.DefaultBasemapUrl,
             var url when string.IsNullOrWhiteSpace(url) => null,
             var url => url.Trim(),
-        },
-        BasemapToken = request.BasemapToken switch
+        };
+
+        var basemapOriginChanged = request.DefaultBasemapUrl is not null
+            && !HaveSameOrigin(saved?.DefaultBasemapUrl, defaultBasemapUrl);
+
+        var basemapToken = request.BasemapToken switch
         {
+            null when basemapOriginChanged => null,
             null => saved?.BasemapToken,
             "" => null,
             var token => token.Trim(),
-        },
-        UpdatedAt = saved?.UpdatedAt,
-        UpdatedBy = saved?.UpdatedBy,
-    };
+        };
+
+        return new()
+        {
+            PublicCatalogEnabled = request.PublicCatalogEnabled ?? saved?.PublicCatalogEnabled ?? true,
+            DefaultMaxRecordCount = request.ResetDefaultMaxRecordCount is true
+                ? null
+                : request.DefaultMaxRecordCount ?? saved?.DefaultMaxRecordCount,
+            DefaultBasemapUrl = defaultBasemapUrl,
+            BasemapToken = basemapToken,
+            UpdatedAt = saved?.UpdatedAt,
+            UpdatedBy = saved?.UpdatedBy,
+        };
+    }
+
+    private static bool HaveSameOrigin(string? left, string? right)
+    {
+        if (left is null && right is null)
+        {
+            return true;
+        }
+
+        if (!Uri.TryCreate(left, UriKind.Absolute, out var leftUri)
+            || !Uri.TryCreate(right, UriKind.Absolute, out var rightUri))
+        {
+            return false;
+        }
+
+        return string.Equals(leftUri.Scheme, rightUri.Scheme, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(leftUri.IdnHost, rightUri.IdnHost, StringComparison.OrdinalIgnoreCase)
+            && leftUri.Port == rightUri.Port;
+    }
 
     private static string? ValidateMerged(RuntimeServerSettings merged)
         => merged.DefaultBasemapUrl?.Contains("{token}", StringComparison.Ordinal) == true && string.IsNullOrEmpty(merged.BasemapToken)

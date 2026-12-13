@@ -80,7 +80,14 @@ internal sealed partial class Wfs20Handler
         return SpatialReferenceHelpers.TryParseCrsDefinition(
             string.IsNullOrWhiteSpace(srsName) ? defaultSrid.ToString(CultureInfo.InvariantCulture) : srsName,
             out var crs)
-            ? crs
+            ? crs with { AxisOrder = ResolveConventionalAxisOrder(crs) }
             : null;
     }
+
+    private static AxisOrder ResolveConventionalAxisOrder(CrsDefinition crs)
+        => string.Equals(crs.Uri, SpatialReferenceHelpers.Crs84Uri, StringComparison.Ordinal)
+            ? AxisOrder.EastNorth
+            : crs.IsGeographic
+                ? AxisOrder.NorthEast
+                : AxisOrder.EastNorth;
 }

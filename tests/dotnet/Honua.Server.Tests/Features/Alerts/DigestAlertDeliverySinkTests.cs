@@ -233,6 +233,7 @@ public sealed class DigestAlertDeliverySinkTests
     private static AlertOptions CreateDigestOptions(string? webhookUrl = null) =>
         new()
         {
+            Enabled = true,
             Dispatch = new AlertDispatchOptions
             {
                 Digest = new DigestAlertOptions

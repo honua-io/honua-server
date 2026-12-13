@@ -2,10 +2,12 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Concurrent;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
@@ -158,6 +160,7 @@ internal sealed class MetadataDocumentByteCache
         var cacheKey = request.CacheKey;
         if (cacheKey is null ||
             HasQueryToken(context.Request) ||
+            ShouldBypassForCallerScopedReadSecurity(context) ||
             context.RequestServices.GetService<MetadataDocumentByteCache>() is not { } docCache)
         {
             return request.Respond(await request.BuildAsync().ConfigureAwait(false));
@@ -213,12 +216,47 @@ internal sealed class MetadataDocumentByteCache
                     .Append(licenseSnapshot.SnapshotVersion);
             }
 
+            sb.Append("|u:");
+            AppendCallerIdentityScope(sb, context.User);
             sb.Append("|k:").Append(cacheKey);
             return HashKey(sb);
         }
         finally
         {
             PooledTextBuilder.Return(sb);
+        }
+    }
+
+    private static bool ShouldBypassForCallerScopedReadSecurity(HttpContext context)
+        => context.User?.Identity?.IsAuthenticated == true
+           && context.RequestServices?.GetService<IRowLevelSecurityFilterSource>() is not null;
+
+    private static void AppendCallerIdentityScope(StringBuilder sb, ClaimsPrincipal? principal)
+    {
+        if (principal?.Identity?.IsAuthenticated != true)
+        {
+            sb.Append("anon");
+            return;
+        }
+
+        var subject = principal.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? principal.FindFirstValue("sub")
+            ?? principal.Identity.Name
+            ?? string.Empty;
+        sb.Append(subject);
+
+        var roles = principal.Claims
+            .Where(static claim =>
+                string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(claim.Type, "role", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(claim.Type, "roles", StringComparison.OrdinalIgnoreCase))
+            .Select(static claim => claim.Value)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(static role => role, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var role in roles)
+        {
+            sb.Append(',').Append(role);
         }
     }
 

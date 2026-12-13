@@ -117,6 +117,29 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Diff_WithAnotherPage_CountsOnlyThePageInTheClassSplit()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        var changedAt = DateTimeOffset.Parse("2026-05-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        _store.WindowRows = Enumerable.Range(1, 4)
+            .Select(objectId => new TemporalChangeRecord(objectId + 2, objectId, TemporalChangeKind.Insert, changedAt, null))
+            .ToArray();
+        _store.ChangedCount = 25;
+
+        var response = await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/diff?from=2&to=20&limit=3");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var root = (await ReadJsonAsync(response)).RootElement;
+        root.GetProperty("changes").GetArrayLength().Should().Be(3);
+        root.GetProperty("summary").GetProperty("added").GetInt32().Should().Be(3,
+            "the look-ahead row that detects the next page is not part of the page");
+        root.GetProperty("summary").GetProperty("total").GetInt32().Should().Be(25);
+        root.GetProperty("nextCursor").GetString().Should().NotBeNullOrEmpty();
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
     public async Task Diff_MissingFrom_ReturnsBadRequest()
     {
         _changeTracker.CurrentGeneration = 5;

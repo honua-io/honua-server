@@ -172,7 +172,7 @@ public sealed class OgcFeaturesGeometryServicesTests(ITestOutputHelper output)
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void TryCreateWkbFromGeoJson_WithTooManyVertices_ReturnsFailure()
+    public void TryCreateWkbFromGeoJson_WithTooManyVertices_NamesTheCountAndTheLimit()
     {
         var sut = CreateSut();
         var coordinates = string.Join(",", Enumerable.Range(0, 50_001).Select(i => $"[{i},0]"));
@@ -185,7 +185,7 @@ public sealed class OgcFeaturesGeometryServicesTests(ITestOutputHelper output)
         var result = sut.TryCreateWkbFromGeoJson(geometry, 4326);
 
         result.IsSuccess.Should().BeFalse();
-        result.ErrorMessage.Should().Be("Invalid geometry.");
+        result.ErrorMessage.Should().Be("Geometry has 50,001 vertices, exceeds maximum allowed (50,000)");
     }
 
     [UnitTheory]

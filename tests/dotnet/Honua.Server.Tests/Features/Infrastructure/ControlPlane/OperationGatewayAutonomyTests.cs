@@ -7,6 +7,7 @@ using Honua.Alerts;
 using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Server.Tests.Features.Alerts;
 using Honua.Core.Features.AuditLog.Abstractions;
 using Honua.Core.Features.AuditLog;
 using Honua.Core.Features.ControlPlane.Abstractions;
@@ -446,7 +447,7 @@ public sealed partial class OperationGatewayAutonomyTests
 
         return new OpsNotificationService(
             new AlertDispatchWriter(outbox, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
-            new AlertChannelCircuitBreaker(Options.Create(options)),
+            AlertChannelGateTestServices.CreateBreaker(Options.Create(options)),
             Options.Create(options),
             TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<OpsNotificationService>.Instance);

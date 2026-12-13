@@ -173,7 +173,7 @@ public sealed partial class OpsNotificationServiceTests
         });
         var service = new OpsNotificationService(
             new AlertDispatchWriter(outbox, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
-            new AlertChannelCircuitBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
+            AlertChannelGateTestServices.CreateBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<OpsNotificationService>.Instance);
 
         (await service.TryNotifyAsync(LatencyReminder(severity), CancellationToken.None)).Should().BeTrue();

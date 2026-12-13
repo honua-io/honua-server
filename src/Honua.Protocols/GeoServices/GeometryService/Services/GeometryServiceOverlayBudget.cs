@@ -68,6 +68,22 @@ internal sealed class GeometryServiceOverlayBudget
         Check(Array.ConvertAll(inputWkbs, reader.Read));
     }
 
+    public void CheckBuffer(byte[] inputWkb, double distance)
+    {
+        ArgumentNullException.ThrowIfNull(inputWkb);
+        var geometry = new WKBReader().Read(inputWkb);
+        Check(geometry);
+        if (!double.IsFinite(distance))
+        {
+            throw new ArgumentException("Buffer distance must be finite.");
+        }
+
+        if (distance != 0d)
+        {
+            CheckBufferCurves(geometry, distance, new BufferParameters());
+        }
+    }
+
     // A buffer nodes the offset curves it draws around its input, not the input, and those curves
     // can cross each other far more often than the input does. The same curves the buffer engine
     // nodes are drawn and counted first, and the buffer is refused past the budget. The engine's
@@ -75,6 +91,12 @@ internal sealed class GeometryServiceOverlayBudget
     public Geometry Buffer(Geometry geometry, double distance, BufferParameters bufferParameters)
     {
         ArgumentNullException.ThrowIfNull(geometry);
+        CheckBufferCurves(geometry, distance, bufferParameters);
+        return BufferOp.Buffer(geometry, distance, bufferParameters);
+    }
+
+    private void CheckBufferCurves(Geometry geometry, double distance, BufferParameters bufferParameters)
+    {
         // The curve builder dereferences its elevation model; a default one leaves X and Y unchanged.
         var curves = new BufferCurveSetBuilder(
             geometry, distance, geometry.PrecisionModel, new NetTopologySuite.Algorithm.ElevationModel(), bufferParameters).GetCurves();
@@ -82,7 +104,5 @@ internal sealed class GeometryServiceOverlayBudget
         {
             throw new GeometryServiceLimitException(RefusalMessage);
         }
-
-        return BufferOp.Buffer(geometry, distance, bufferParameters);
     }
 }

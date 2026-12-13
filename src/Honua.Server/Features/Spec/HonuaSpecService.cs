@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Grpc.Core;
+using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Spec.Abstractions;
 using Honua.Core.Features.Spec.Domain;
@@ -124,6 +125,8 @@ internal sealed class HonuaSpecService : Proto.SpecService.SpecServiceBase
             throw LicenseGate.CreateFailedPreconditionRpcException(requestServices, FeatureCatalog.AiSpecApplyKey);
         }
 
+        EnforceApplyGuardrails(requestServices);
+
         var options = new SpecApplyOptions
         {
             CacheMode = SpecProtoMapping.FromProto(request.CacheMode),
@@ -193,5 +196,31 @@ internal sealed class HonuaSpecService : Proto.SpecService.SpecServiceBase
             JobId = request.JobId,
             State = cancelled ? Proto.JobState.Cancelled : Proto.JobState.Unspecified
         });
+    }
+
+    private static void EnforceApplyGuardrails(IServiceProvider requestServices)
+    {
+        var guardrailPolicy = requestServices.GetService<IAgentGuardrailPolicy>();
+        if (guardrailPolicy is null)
+        {
+            return;
+        }
+
+        var decision = guardrailPolicy.Evaluate(SpecEndpoints.ApplyGuardrailDescriptor);
+        if (!decision.HasGuardrails)
+        {
+            return;
+        }
+
+        if (!LicenseGate.IsEntitlementActive(requestServices, FeatureCatalog.AiOperationsKey))
+        {
+            throw LicenseGate.CreateFailedPreconditionRpcException(requestServices, FeatureCatalog.AiOperationsKey);
+        }
+
+        if (decision.RequiresApproval
+            && !LicenseGate.IsEntitlementActive(requestServices, FeatureCatalog.AiApprovalWorkflowsKey))
+        {
+            throw LicenseGate.CreateFailedPreconditionRpcException(requestServices, FeatureCatalog.AiApprovalWorkflowsKey);
+        }
     }
 }

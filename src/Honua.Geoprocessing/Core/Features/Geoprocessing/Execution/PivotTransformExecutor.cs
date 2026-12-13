@@ -84,8 +84,9 @@ internal sealed class PivotTransformExecutor(
                 sb.Append('\u001f');
             }
 
-            sb.Append(attributes.Exists(groupBy[i])
-                ? Convert.ToString(attributes.GetOptionalValue(groupBy[i]), CultureInfo.InvariantCulture)
+            var value = attributes.Exists(groupBy[i]) ? attributes.GetOptionalValue(groupBy[i]) : null;
+            sb.Append(value is not null
+                ? Convert.ToString(value, CultureInfo.InvariantCulture)
                 : "\u0000<null>");
         }
 

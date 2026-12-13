@@ -18,6 +18,7 @@ import urllib.request
 
 from compose_quickstart import ALL_SECRET_KEYS
 from package_quickstart import CONSOLE_WEB_IMAGE, CONSOLE_MAX_FILES, CONSOLE_MAX_BYTES, ROOT
+import quickstart_dev_vault
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "docs-validation"))
 from validate_public_install import public_blocks, publication_filename, publish_sample, wait_ready
@@ -149,6 +150,12 @@ MAX_SERVICE_STATES = 32
 STATE_OPERATIONS = ("initialize", "service-health")
 
 
+# The last exception class a documented block raised, reported only from the public clients' and the
+# standard library's own exception types, and the HTTP status a client error reported: never a message.
+PYTHON_EXCEPTION = re.compile(
+    r"^((?:honua_sdk|honua_admin|httpx|httpcore|json|urllib\.error)\.[A-Za-z0-9_.]{1,96}(?:Error|Exception)"
+    r"|(?:Value|Key|Type|Runtime|OS|Connection|Timeout|FileNotFound|JSONDecode|Attribute|Index)Error)(?::|$)", re.M)
+HTTP_STATUS = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]{0,127}Error: HTTP ([1-5][0-9]{2})\b", re.M)
 COMPOSE_VERSION = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9.+-]{0,32}")
 
 
@@ -198,6 +205,17 @@ class CommandFailure(RuntimeError):
         output = result.stdout + result.stderr
         self.diagnostic = {"operation": operation, "exitCode": result.returncode,
                            "signals": failure_signals(output), "localBuildStarted": local_build_started(output)}
+        if exceptions := PYTHON_EXCEPTION.findall(output):
+            self.diagnostic["exceptionType"] = exceptions[-1]
+        if statuses := HTTP_STATUS.findall(output):
+            self.diagnostic["httpStatus"] = int(statuses[-1])
+        self._output = output
+
+    def script_line(self, filename: str) -> int | None:
+        """The last traceback line in the named documented script; the name comes from the runner, not the output."""
+        frame = re.compile(r'^\s*File "(?:[^"\n]*/)?' + re.escape(filename) + r'", line ([0-9]{1,5})\b', re.M)
+        lines = frame.findall(self._output)
+        return int(lines[-1]) if lines else None
 
 
 class Installation:
@@ -255,7 +273,17 @@ class Installation:
         return {row.get("Service") for row in compose_rows(self.compose("ps", "--format", "json"))}
 
     def publish(self, blocks: dict[str, str]) -> None:
-        publish_sample(self.directory, blocks, self.run)
+        def run_block(command: list[str], timeout: int) -> str:
+            try:
+                return self.run(command, timeout)
+            except CommandFailure as failure:
+                failure.diagnostic["documentedBlock"] = next(
+                    (name for name, body in blocks.items() if command[-1].endswith(body)), "unknown")
+                if (line := failure.script_line(publication_filename(blocks))) is not None:
+                    failure.diagnostic["scriptLine"] = line
+                raise
+
+        publish_sample(self.directory, blocks, run_block)
 
     def browser(self) -> None:
         # No credentials in argv, reports, screenshots, traces or inherited environment.
@@ -305,6 +333,7 @@ def check_console_version(installation: Installation) -> list[str]:
 
 def exercise(installation: Installation, blocks: dict[str, str]) -> dict:
     original = (installation.directory / "quickstart.py").read_bytes()
+    quickstart_dev_vault.prepare(installation.directory)
     installation.run(["python3", "quickstart.py"])
     default_count = installation.health()
     wait_ready("http://localhost:18080")

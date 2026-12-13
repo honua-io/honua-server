@@ -88,11 +88,6 @@ internal static class SkiaFeatureDrawing
 
             if (ShouldBatchCirclePoints(features.Count, count))
             {
-                using var circlePaint = CreateBatchedCirclePaint(
-                    circleStyle.FillColor,
-                    Math.Max(1f, circleStyle.Radius * 2f));
-                DrawPointBatch(canvas, rented, count, circlePaint);
-
                 if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
                 {
                     using var strokePaint = CreateBatchedCirclePaint(
@@ -100,6 +95,11 @@ internal static class SkiaFeatureDrawing
                         Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
                     DrawPointBatch(canvas, rented, count, strokePaint);
                 }
+
+                using var circlePaint = CreateBatchedCirclePaint(
+                    circleStyle.FillColor,
+                    Math.Max(1f, circleStyle.Radius * 2f));
+                DrawPointBatch(canvas, rented, count, circlePaint);
             }
             else
             {
@@ -186,7 +186,7 @@ internal static class SkiaFeatureDrawing
 
                         if (lineStyle.DashArray is { Length: > 0 })
                         {
-                            using var dashEffect = SKPathEffect.CreateDash(lineStyle.DashArray, 0);
+                            using var dashEffect = SKPathEffect.CreateDash(NormalizeDashArray(lineStyle.DashArray), 0);
                             linePaint.PathEffect = dashEffect;
                         }
 
@@ -342,6 +342,19 @@ internal static class SkiaFeatureDrawing
         }
 
         return count;
+    }
+
+    internal static float[] NormalizeDashArray(float[] dashArray)
+    {
+        if (dashArray.Length % 2 == 0)
+        {
+            return dashArray;
+        }
+
+        var doubled = new float[dashArray.Length * 2];
+        Array.Copy(dashArray, 0, doubled, 0, dashArray.Length);
+        Array.Copy(dashArray, 0, doubled, dashArray.Length, dashArray.Length);
+        return doubled;
     }
 
     private static long GetPointCellKey(SKPoint point, float cellSize)

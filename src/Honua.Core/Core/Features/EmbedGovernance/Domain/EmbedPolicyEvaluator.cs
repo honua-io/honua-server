@@ -1,11 +1,14 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
+
 namespace Honua.Core.Features.EmbedGovernance.Domain;
 
 public static class EmbedPolicyEvaluator
 {
     private static readonly string[] _defaultCapabilities = ["view", "search", "identify"];
+    private static readonly SearchValues<char> _disallowedOriginAuthorityChars = SearchValues.Create("/\\?#@");
 
     public static EmbedPolicyDecision Evaluate(EmbedKeyRecord key, EmbedPolicyRequest request, DateTimeOffset now)
     {
@@ -139,16 +142,49 @@ public static class EmbedPolicyEvaluator
             return null;
         }
 
-        var trimmed = origin.Trim().TrimEnd('/');
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        var trimmed = origin.Trim();
+        // Allow at most a single trailing slash (e.g. "https://app.example.com/").
+        if (trimmed.EndsWith('/'))
         {
-            var authority = uri.IsDefaultPort
-                ? uri.Host
-                : $"{uri.Host}:{uri.Port}";
-            return $"{uri.Scheme}://{authority}".ToLowerInvariant();
+            trimmed = trimmed[..^1];
         }
 
-        return trimmed.ToLowerInvariant();
+        var schemeSep = trimmed.IndexOf("://", StringComparison.Ordinal);
+        if (schemeSep <= 0)
+        {
+            return null;
+        }
+
+        var afterScheme = trimmed.AsSpan(schemeSep + 3);
+        if (afterScheme.IndexOfAny(_disallowedOriginAuthorityChars) >= 0)
+        {
+            return null;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo)
+            || !string.IsNullOrEmpty(uri.Query)
+            || !string.IsNullOrEmpty(uri.Fragment)
+            || !string.Equals(uri.AbsolutePath, "/", StringComparison.Ordinal)
+            || !IsValidOriginHost(uri))
+        {
+            return null;
+        }
+
+        var authority = uri.IsDefaultPort
+            ? uri.Host
+            : $"{uri.Host}:{uri.Port}";
+        return $"{uri.Scheme}://{authority}".ToLowerInvariant();
     }
 
     private static bool IsOriginAllowed(string? origin, IReadOnlyList<string> allowed)
@@ -160,10 +196,15 @@ public static class EmbedPolicyEvaluator
             return false;
         }
 
+        if (string.IsNullOrWhiteSpace(origin))
+        {
+            return allowed.Any(static entry => entry.Trim() == "*");
+        }
+
         var normalized = NormalizeOrigin(origin);
         if (normalized is null)
         {
-            return allowed.Any(static entry => entry.Trim() == "*");
+            return false;
         }
 
         var host = HostOf(normalized);
@@ -183,9 +224,16 @@ public static class EmbedPolicyEvaluator
             if (candidate.StartsWith("*.", StringComparison.Ordinal))
             {
                 var suffix = candidate[1..].ToLowerInvariant(); // ".example.com"
-                if (host is not null && host.EndsWith(suffix, StringComparison.Ordinal))
+                if (suffix.Length > 1
+                    && host is not null
+                    && host.Length > suffix.Length
+                    && host.EndsWith(suffix, StringComparison.Ordinal))
                 {
-                    return true;
+                    var prefix = host[..^suffix.Length];
+                    if (IsValidDnsName(prefix))
+                    {
+                        return true;
+                    }
                 }
 
                 continue;
@@ -199,7 +247,9 @@ public static class EmbedPolicyEvaluator
             }
 
             // Allow a bare host entry (no scheme) to match the request host.
-            if (host is not null && string.Equals(candidate.ToLowerInvariant(), host, StringComparison.Ordinal))
+            if (host is not null
+                && !candidate.Contains("://", StringComparison.Ordinal)
+                && string.Equals(candidate.ToLowerInvariant(), host, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -231,10 +281,67 @@ public static class EmbedPolicyEvaluator
     }
 
     private static string? HostOf(string normalizedOrigin)
+        => Uri.TryCreate(normalizedOrigin, UriKind.Absolute, out var uri)
+            ? uri.Host.ToLowerInvariant()
+            : null;
+
+    private static bool IsValidOriginHost(Uri uri)
     {
-        var schemeIndex = normalizedOrigin.IndexOf("://", StringComparison.Ordinal);
-        var afterScheme = schemeIndex >= 0 ? normalizedOrigin[(schemeIndex + 3)..] : normalizedOrigin;
-        var portIndex = afterScheme.IndexOf(':', StringComparison.Ordinal);
-        return portIndex >= 0 ? afterScheme[..portIndex] : afterScheme;
+        if (string.IsNullOrEmpty(uri.Host))
+        {
+            return false;
+        }
+
+        return uri.HostNameType switch
+        {
+            UriHostNameType.IPv4 or UriHostNameType.IPv6 => true,
+            UriHostNameType.Dns => IsValidDnsName(uri.IdnHost),
+            _ => false,
+        };
+    }
+
+    private static bool IsValidDnsName(string host)
+    {
+        if (string.IsNullOrEmpty(host) || host[0] == '.' || host[^1] == '.')
+        {
+            return false;
+        }
+
+        var labelLength = 0;
+        for (var i = 0; i < host.Length; i++)
+        {
+            var c = host[i];
+            if (c == '.')
+            {
+                if (labelLength == 0 || host[i - 1] == '-')
+                {
+                    return false;
+                }
+
+                labelLength = 0;
+                continue;
+            }
+
+            if (labelLength == 0 && c == '-')
+            {
+                return false;
+            }
+
+            if (!((c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c == '-'))
+            {
+                return false;
+            }
+
+            labelLength++;
+            if (labelLength > 63)
+            {
+                return false;
+            }
+        }
+
+        return labelLength > 0 && host[^1] != '-';
     }
 }

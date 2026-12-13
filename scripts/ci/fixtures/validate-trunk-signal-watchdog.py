@@ -14,6 +14,7 @@ DEFINITION = yaml.load(
     Loader=yaml.BaseLoader,
 )
 STEP = DEFINITION['jobs']['watch']['steps'][0]
+RED_STEP = DEFINITION['jobs']['watch']['steps'][1]
 WATCHDOG_HARNESS = r'''
 const vm = require('node:vm');
 const input = JSON.parse(process.argv[1]);
@@ -457,6 +458,83 @@ class WatchdogTests(unittest.TestCase):
         )['jobs']['publish']['runs-on']
         self.assertEqual(watch['runs-on'], canonical)
         self.assertIn('github.event.workflow_run.head_repository.full_name == github.repository', watch['if'])
+
+
+RED_ISSUE_NUMBER = 9
+
+
+def full_run(run_id, conclusion, minute):
+    return {'id': run_id, 'status': 'completed', 'conclusion': conclusion, 'display_title': 'CI full ',
+            'created_at': f'2026-11-11T{minute // 60:02d}:{minute % 60:02d}:00Z',
+            'updated_at': f'2026-11-11T{minute // 60:02d}:{minute % 60:02d}:30Z',
+            'html_url': f'https://example.test/runs/{run_id}', 'head_sha': f'{run_id}'.ljust(40, 'a')}
+
+
+def affected_run(run_id, conclusion, minute):
+    return {**full_run(run_id, conclusion, minute), 'display_title': 'CI affected affected a..b'}
+
+
+class RedTrunkAlarmTests(unittest.TestCase):
+    def run_alarm(self, runs, issues=()):
+        payload = dict(scheduled=[], issues=list(issues), runs=runs, jobs={}, jobErrors={},
+                       env=RED_STEP['env'], script=RED_STEP['with']['script'])
+        completed = subprocess.run(['node', '-e', WATCHDOG_HARNESS, json.dumps(payload)],
+                                   text=True, capture_output=True, check=True)
+        calls = json.loads(completed.stdout)
+        self.assertFalse(any(kind == 'exception' for kind, _ in calls), calls)
+        return calls
+
+    def test_two_consecutive_red_full_runs_open_one_issue(self):
+        calls = self.run_alarm([full_run(3, 'failure', 600), full_run(2, 'failure', 300),
+                                full_run(1, 'success', 100)])
+        created = [value for kind, value in calls if kind == 'create']
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0]['title'], 'Trunk CI is red')
+        self.assertEqual(created[0]['labels'], ['trunk-signal'])
+        self.assertIn('The last 2 full ci.yml runs on trunk failed', created[0]['body'])
+        self.assertIn('https://example.test/runs/1', created[0]['body'])
+
+    def test_timed_out_full_runs_count_as_red(self):
+        calls = self.run_alarm([full_run(3, 'timed_out', 600), full_run(2, 'failure', 300),
+                                full_run(1, 'success', 100)])
+        self.assertEqual(sum(kind == 'create' for kind, _ in calls), 1)
+
+    def test_one_red_full_run_does_not_alarm(self):
+        calls = self.run_alarm([full_run(2, 'failure', 300), full_run(1, 'success', 100)])
+        self.assertFalse(any(kind in ('create', 'update', 'comment') for kind, _ in calls))
+
+    def test_affected_and_cancelled_runs_neither_extend_nor_break_the_streak(self):
+        calls = self.run_alarm([
+            full_run(5, 'failure', 700), affected_run(4, 'success', 650),
+            full_run(3, 'cancelled', 600), full_run(2, 'failure', 300), full_run(1, 'success', 100)])
+        created = [value for kind, value in calls if kind == 'create']
+        self.assertEqual(len(created), 1)
+        self.assertIn('The last 2 full ci.yml runs', created[0]['body'])
+
+    def test_an_open_issue_is_updated_in_place_while_red(self):
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red'}
+        calls = self.run_alarm([full_run(3, 'failure', 600), full_run(2, 'failure', 300)], issues=[issue])
+        self.assertFalse(any(kind == 'create' for kind, _ in calls))
+        updates = [value for kind, value in calls if kind == 'update']
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(updates[0]['issue_number'], RED_ISSUE_NUMBER)
+        self.assertIn('no green full run', updates[0]['body'])
+
+    def test_a_green_full_run_closes_the_open_issue(self):
+        issue = {'number': RED_ISSUE_NUMBER, 'title': 'Trunk CI is red'}
+        calls = self.run_alarm([full_run(3, 'success', 600), full_run(2, 'failure', 300),
+                                full_run(1, 'failure', 100)], issues=[issue])
+        self.assertTrue(any(kind == 'comment' and value['issue_number'] == RED_ISSUE_NUMBER for kind, value in calls))
+        self.assertIn(['update', {'owner': 'example', 'repo': 'server', 'issue_number': RED_ISSUE_NUMBER,
+                                  'state': 'closed'}], calls)
+
+    def test_the_stale_signal_issue_is_left_alone(self):
+        stale = {'number': 4, 'title': 'Trunk CI signal is stale'}
+        calls = self.run_alarm([full_run(3, 'success', 600)], issues=[stale])
+        self.assertFalse(any(kind in ('update', 'comment') for kind, _ in calls))
+
+    def test_red_alarm_runs_even_when_the_staleness_check_fails(self):
+        self.assertEqual(RED_STEP['if'], '${{ !cancelled() }}')
 
 
 if __name__ == '__main__':

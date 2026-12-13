@@ -22,7 +22,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
             new InMemoryIdempotencyReservationStore(),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
 
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), "key-race");
+        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-race", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
         // Act: fire 10 concurrent reserve calls.
         var tasks = Enumerable.Range(0, 10)
@@ -47,7 +47,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
             new InMemoryIdempotencyReservationStore(),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
 
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), "key-sentinel");
+        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-sentinel", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
         var reserved = await store.TryReserveAsync(scope);
         reserved.Should().NotBeNull("first reserve must succeed");
@@ -67,7 +67,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
             new InMemoryIdempotencyReservationStore(),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
 
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), "key-full");
+        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-full", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         var expected = BuildTestResponse();
 
         var reserved = await store.TryReserveAsync(scope);
@@ -77,8 +77,8 @@ public sealed class ApplyEditsIdempotencyStoreTests
 
         var replayed = await store.TryGetAsync(scope);
         replayed.Should().NotBeNull("SetAsync must replace the pending sentinel with the actual response");
-        replayed!.Success.Should().BeTrue();
-        replayed.AddResults.Should().HaveCount(1);
+        replayed!.Response.Success.Should().BeTrue();
+        replayed.Response.AddResults.Should().HaveCount(1);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var store = new DistributedApplyEditsIdempotencyStore(
             new InMemoryIdempotencyReservationStore(),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), "key-owned");
+        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-owned", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         var owner = await store.TryReserveAsync(scope);
         owner.Should().NotBeNull();
 
@@ -116,7 +116,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var store = new DistributedApplyEditsIdempotencyStore(
             new InMemoryIdempotencyReservationStore(time),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), "key-slow");
+        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-slow", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         var slow = await store.TryReserveAsync(scope);
         slow.Should().NotBeNull();
 
@@ -142,7 +142,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
             new InMemoryIdempotencyReservationStore(time),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance,
             reservationWindow: window);
-        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), "key-long");
+        var scope = new ApplyEditsIdempotencyScope("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-long", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         (await store.TryReserveAsync(scope)).Should().NotBeNull();
 
         time.Advance(TimeSpan.FromMinutes(10));

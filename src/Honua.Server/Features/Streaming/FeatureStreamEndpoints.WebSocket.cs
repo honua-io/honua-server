@@ -110,6 +110,7 @@ internal static partial class FeatureStreamEndpoints
             {
                 if (cursor.HasValue && !await AdmitExpiredWebSocketCursorAsync(
                     new(webSocket, session, eventStore, subscriptionFilter, FeatureStreamSessionManager.DefaultSubscriptionId),
+                    ResetReasonFor(snapshotReason),
                     linkedCts.Token).ConfigureAwait(false))
                 {
                     return;
@@ -388,7 +389,8 @@ internal static partial class FeatureStreamEndpoints
                         sub.Filter,
                         sub.SubscriptionId,
                         sessionManager,
-                        sub.Generation).ConfigureAwait(false);
+                        sub.Generation,
+                        sub.DeliveredWindow).ConfigureAwait(false);
                     if (advanced > sub.LastPolledCursor)
                     {
                         sessionManager.TryAdvanceSubscriptionPollCursor(
@@ -591,7 +593,13 @@ internal static partial class FeatureStreamEndpoints
                     // Non-default subscriptions are protected by their pause/unpause/post-
                     // unpause-sweep choreography, so broadcast does not queue frames for
                     // them within their own replay range.
-                    if (isDefaultSubscription && defaultDelivered.IsHandled(message.Envelope.Cursor))
+                    if (isDefaultSubscription
+                        ? defaultDelivered.IsHandled(message.Envelope.Cursor)
+                        : sessionManager.IsSubscriptionCursorHandled(
+                            session.SessionId,
+                            subscriptionId,
+                            message.SubscriptionGeneration,
+                            message.Envelope.Cursor))
                     {
                         continue;
                     }
@@ -642,13 +650,9 @@ internal static partial class FeatureStreamEndpoints
                         continue;
                     }
 
-                    // Record the live send. For the default subscription the cursor is
-                    // remembered (not used as a high-water mark) so the next durable sweep,
-                    // which resumes from the swept floor, skips it while still recovering any
-                    // lower cursor whose live broadcast never arrived.
-                    // Non-default subscriptions advance their per-subscription poll
-                    // watermark so the next sweep does not re-emit frames whose dedup keys
-                    // were evicted from the bounded RecentEventIdCapacity LRU.
+                    // Record the live send without raising the durable-store sweep floor, so
+                    // an out-of-order higher live cursor never causes the next durable poll
+                    // to skip an unswept lower cursor on either default or control subscriptions.
                     var deliveredCursor = message.Envelope.Cursor;
                     if (isDefaultSubscription)
                     {
@@ -656,7 +660,7 @@ internal static partial class FeatureStreamEndpoints
                     }
                     else
                     {
-                        sessionManager.TryAdvanceSubscriptionPollCursor(
+                        sessionManager.TryMarkSubscriptionLiveDelivered(
                             session.SessionId,
                             subscriptionId,
                             message.SubscriptionGeneration,
@@ -905,10 +909,11 @@ internal static partial class FeatureStreamEndpoints
                 if (replayCursor.HasValue)
                 {
                     var head = await deps.EventStore.GetCurrentCursorAsync(cancellationToken).ConfigureAwait(false);
+                    var resetReason = ResetReasonFor(snapshotReason!);
                     await SendWebSocketResetAsync(
-                        new(webSocket, session.WriteLock, RealtimeResetReasons.Retention, head),
+                        new(webSocket, session.WriteLock, resetReason, head),
                         cancellationToken).ConfigureAwait(false);
-                    session.Lifecycle?.RecordReset(RealtimeResetReasons.Retention);
+                    session.Lifecycle?.RecordReset(resetReason);
                 }
 
                 var snapshotResult = await EmitSnapshotAsync(

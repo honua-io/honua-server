@@ -183,6 +183,20 @@ public sealed class InvalidTokenProtocolResponseTests
         ReadBody(context).Should().Contain("code=\"AuthenticationRequired\"");
     }
 
+    [UnitTheory]
+    [Operation(Operations.Security)]
+    [InlineData("/tiles/0/tile.json")]
+    [InlineData("/tiles/0/0/0/0.mvt")]
+    public async Task TileRoute_RefusedCredential_AnswersWithRealUnauthorizedStatus(string path)
+    {
+        var context = CreateContext(path, "?token=first&token=second");
+
+        await StandardErrorResponseFormatter.WriteErrorAsync(context, StandardErrorResponse.Unauthorized("Authentication required."));
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status401Unauthorized);
+        ReadBody(context).Should().NotContain("\"error\":{");
+    }
+
     private static async Task<DefaultHttpContext> RejectAsync(string path, string query)
     {
         var context = CreateContext(path, query);

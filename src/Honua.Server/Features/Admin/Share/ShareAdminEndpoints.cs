@@ -112,7 +112,8 @@ internal static class ShareAdminEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Share")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         serviceShare.MapGet("/traffic", HandleItemTrafficSummary)
             .WithName("GetItemShareTraffic")

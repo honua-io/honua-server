@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Licensing;
@@ -127,12 +128,21 @@ public static class PluginCustomEndpoints
             return Results.NotFound();
         }
 
-        var request = await BuildRequestAsync(context, cancellationToken).ConfigureAwait(false);
-        var response = await endpoint.HandleAsync(request, cancellationToken).ConfigureAwait(false);
+        var (request, payloadTooLarge) = await TryBuildRequestAsync(context, cancellationToken).ConfigureAwait(false);
+        if (payloadTooLarge)
+        {
+            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+        }
+
+        var response = await endpoint.HandleAsync(request!, cancellationToken).ConfigureAwait(false);
         return new PluginEndpointResult(response);
     }
 
-    private static async Task<PluginEndpointRequest> BuildRequestAsync(HttpContext context, CancellationToken cancellationToken)
+    private const long DefaultMaxRequestBodyBytes = 10 * 1024 * 1024;
+
+    private static async Task<(PluginEndpointRequest? Request, bool PayloadTooLarge)> TryBuildRequestAsync(
+        HttpContext context,
+        CancellationToken cancellationToken)
     {
         var routeValues = ImmutableDictionary.CreateBuilder<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in context.Request.RouteValues)
@@ -152,28 +162,66 @@ public static class PluginCustomEndpoints
             headers[key] = value.ToString();
         }
 
-        var body = await ReadBodyAsync(context, cancellationToken).ConfigureAwait(false);
+        var maxBodyBytes = ResolveMaxRequestBodyBytes(context);
+        var (body, payloadTooLarge) = await ReadBodyAsync(context, maxBodyBytes, cancellationToken).ConfigureAwait(false);
+        if (payloadTooLarge)
+        {
+            return (null, true);
+        }
 
-        return new PluginEndpointRequest(
+        return (new PluginEndpointRequest(
             context.Request.Method.ToUpperInvariant(),
             context.Request.Path.Value ?? string.Empty,
             routeValues.ToImmutable(),
             query.ToImmutable(),
             headers.ToImmutable(),
             body,
-            context.User?.Identity?.Name);
+            context.User?.Identity?.Name), false);
     }
 
-    private static async Task<ReadOnlyMemory<byte>> ReadBodyAsync(HttpContext context, CancellationToken cancellationToken)
+    private static long ResolveMaxRequestBodyBytes(HttpContext context)
     {
-        if (context.Request.ContentLength is null or 0)
+        var limits = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value;
+        var configured = limits?.Edits?.MaxPayloadSize ?? 0;
+        return configured > 0 ? configured : DefaultMaxRequestBodyBytes;
+    }
+
+    private static async Task<(ReadOnlyMemory<byte> Body, bool PayloadTooLarge)> ReadBodyAsync(
+        HttpContext context,
+        long maxBodyBytes,
+        CancellationToken cancellationToken)
+    {
+        if (context.Request.ContentLength == 0 || !context.Request.Body.CanRead)
         {
-            return ReadOnlyMemory<byte>.Empty;
+            return (ReadOnlyMemory<byte>.Empty, false);
+        }
+
+        if (context.Request.ContentLength is > 0 and var declared && declared > maxBodyBytes)
+        {
+            return (ReadOnlyMemory<byte>.Empty, true);
         }
 
         using var buffer = new MemoryStream();
-        await context.Request.Body.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
-        return buffer.ToArray();
+        var chunk = new byte[16 * 1024];
+        long totalRead = 0;
+        while (true)
+        {
+            var read = await context.Request.Body.ReadAsync(chunk, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            totalRead += read;
+            if (totalRead > maxBodyBytes)
+            {
+                return (ReadOnlyMemory<byte>.Empty, true);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return (buffer.Length == 0 ? ReadOnlyMemory<byte>.Empty : buffer.ToArray(), false);
     }
 
     private sealed class PluginEndpointResult(PluginEndpointResponse response) : IResult

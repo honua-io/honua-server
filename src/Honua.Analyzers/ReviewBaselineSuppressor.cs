@@ -35,7 +35,12 @@ public sealed class ReviewBaselineSuppressor : DiagnosticSuppressor
         }
 
         // The baseline's fixed repository-relative location is also the path root.
-        var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(baseline.Path))))!;
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(baseline.Path))));
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return;
+        }
+
         var budgets = ReadBudgets(text.ToString());
         var groups = context.ReportedDiagnostics
             .Where(diagnostic => diagnostic.Location.IsInSource && Rules.Any(rule => rule.SuppressedDiagnosticId == diagnostic.Id))
@@ -44,7 +49,7 @@ public sealed class ReviewBaselineSuppressor : DiagnosticSuppressor
         {
             // Fail every matching occurrence on growth, rather than arbitrarily exempting
             // whichever diagnostic happens to arrive first from concurrent analyzers.
-            if (!budgets.TryGetValue(group.Key, out var budget) || group.Count() > budget)
+            if (group.Key.Length == 0 || !budgets.TryGetValue(group.Key, out var budget) || group.Count() > budget)
             {
                 continue;
             }
@@ -80,7 +85,12 @@ public sealed class ReviewBaselineSuppressor : DiagnosticSuppressor
 
     private static string Key(Diagnostic diagnostic, string root)
     {
-        var tree = diagnostic.Location.SourceTree!;
+        var tree = diagnostic.Location.SourceTree;
+        if (tree is null || string.IsNullOrWhiteSpace(tree.FilePath))
+        {
+            return string.Empty;
+        }
+
         var path = Path.GetFullPath(tree.FilePath).Replace('\\', '/');
         var prefix = root.Replace('\\', '/').TrimEnd('/') + "/";
         if (!path.StartsWith(prefix, StringComparison.Ordinal))

@@ -309,9 +309,19 @@ internal static class StatisticsSupport
             case null:
                 return false;
             case double d:
+                if (!double.IsFinite(d))
+                {
+                    return false;
+                }
+
                 value = d;
                 return true;
             case float f:
+                if (!float.IsFinite(f))
+                {
+                    return false;
+                }
+
                 value = f;
                 return true;
             case int i:
@@ -327,11 +337,17 @@ internal static class StatisticsSupport
                 value = (double)m;
                 return true;
             default:
-                return double.TryParse(
-                    Convert.ToString(raw, CultureInfo.InvariantCulture),
-                    NumberStyles.Float,
-                    CultureInfo.InvariantCulture,
-                    out value);
+                if (double.TryParse(
+                        Convert.ToString(raw, CultureInfo.InvariantCulture),
+                        NumberStyles.Float,
+                        CultureInfo.InvariantCulture,
+                        out var parsed) && double.IsFinite(parsed))
+                {
+                    value = parsed;
+                    return true;
+                }
+
+                return false;
         }
     }
 

@@ -498,11 +498,18 @@ internal sealed class ImageServerCoordinateMetadataHandler
             var dx = x - transform[0];
             var dy = y - transform[3];
             var determinant = transform[1] * transform[5] - transform[2] * transform[4];
-            if (Math.Abs(determinant) > 1e-12)
+            if (double.IsFinite(determinant) && Math.Abs(determinant) > 1e-12)
             {
-                column = (dx * transform[5] - transform[2] * dy) / determinant;
-                row = (transform[1] * dy - dx * transform[4]) / determinant;
-                return true;
+                var col = (dx * transform[5] - transform[2] * dy) / determinant;
+                var rw = (transform[1] * dy - dx * transform[4]) / determinant;
+                if (double.IsFinite(col) && double.IsFinite(rw))
+                {
+                    column = col;
+                    row = rw;
+                    return true;
+                }
+
+                return false;
             }
         }
 
@@ -512,9 +519,14 @@ internal sealed class ImageServerCoordinateMetadataHandler
             Math.Abs(extent.XMax - extent.XMin) > 1e-12 &&
             Math.Abs(extent.YMax - extent.YMin) > 1e-12)
         {
-            column = (x - extent.XMin) / (extent.XMax - extent.XMin) * raster.Width;
-            row = (extent.YMax - y) / (extent.YMax - extent.YMin) * raster.Height;
-            return true;
+            var col = (x - extent.XMin) / (extent.XMax - extent.XMin) * raster.Width;
+            var rw = (extent.YMax - y) / (extent.YMax - extent.YMin) * raster.Height;
+            if (double.IsFinite(col) && double.IsFinite(rw))
+            {
+                column = col;
+                row = rw;
+                return true;
+            }
         }
 
         return false;

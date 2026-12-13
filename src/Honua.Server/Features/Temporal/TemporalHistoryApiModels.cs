@@ -90,6 +90,7 @@ public sealed class TemporalFeatureStateResponse
 [JsonSerializable(typeof(DateTimeOffset))]
 [JsonSerializable(typeof(Guid))]
 [JsonSerializable(typeof(byte[]))]
+[JsonSerializable(typeof(System.Text.Json.JsonElement))]
 internal sealed partial class TemporalHistoryApiJsonContext : System.Text.Json.Serialization.JsonSerializerContext
 {
 }

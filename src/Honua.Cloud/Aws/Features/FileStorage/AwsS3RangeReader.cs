@@ -90,11 +90,23 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
             ByteRange = new ByteRange(offset, offset + length - 1)
         };
 
-        using var response = await _client.GetObjectAsync(request, cancellationToken).ConfigureAwait(false);
-        var ms = new MemoryStream(length);
-        await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
-        ms.Position = 0;
-        return ms;
+        GetObjectResponse response;
+        try
+        {
+            response = await _client.GetObjectAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmazonS3Exception ex) when (IsNotFound(ex))
+        {
+            throw new FileNotFoundException($"S3 object '{key}' was not found in bucket '{bucket}'.", ex);
+        }
+
+        using (response)
+        {
+            var ms = new MemoryStream(length);
+            await response.ResponseStream.CopyToAsync(ms, cancellationToken).ConfigureAwait(false);
+            ms.Position = 0;
+            return ms;
+        }
     }
 
     public async Task<long> GetObjectSizeAsync(string bucket, string key, CancellationToken cancellationToken = default)
@@ -115,7 +127,16 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
         string key,
         CancellationToken cancellationToken = default)
     {
-        var metadata = await _client.GetObjectMetadataAsync(bucket, key, cancellationToken).ConfigureAwait(false);
+        GetObjectMetadataResponse metadata;
+        try
+        {
+            metadata = await _client.GetObjectMetadataAsync(bucket, key, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AmazonS3Exception ex) when (IsNotFound(ex))
+        {
+            throw new FileNotFoundException($"S3 object '{key}' was not found in bucket '{bucket}'.", ex);
+        }
+
         var checksum = NormalizeSha256(metadata.ChecksumSHA256);
         return new CloudObjectMetadata
         {
@@ -129,9 +150,24 @@ internal sealed class AwsS3RangeReader : ICloudRangeReader
     }
 
     private static string? NormalizeSha256(string? sha256)
-        => string.IsNullOrWhiteSpace(sha256)
-            ? null
-            : Convert.ToHexString(Convert.FromBase64String(sha256));
+    {
+        if (string.IsNullOrWhiteSpace(sha256))
+        {
+            return null;
+        }
+
+        var trimmed = sha256.Trim();
+        Span<byte> decoded = stackalloc byte[64];
+        if (Convert.TryFromBase64String(trimmed, decoded, out var bytesWritten))
+        {
+            return Convert.ToHexString(decoded[..bytesWritten]);
+        }
+
+        // AWS S3 multipart uploads return composite checksums in "<base64>-<partCount>" form,
+        // which is not a full-object raw Base64 SHA-256 digest. Return null instead of throwing
+        // FormatException so metadata reads on large multipart COGs/scenes succeed cleanly.
+        return null;
+    }
 
     private static bool IsNotFound(AmazonS3Exception exception)
         => exception.StatusCode == HttpStatusCode.NotFound

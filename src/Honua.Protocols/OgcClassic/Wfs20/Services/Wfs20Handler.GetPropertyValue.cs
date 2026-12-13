@@ -396,7 +396,10 @@ internal sealed partial class Wfs20Handler
                         writer.WriteStartElement("wfs", "member", Wfs20Utilities.WfsNamespace);
                         if (!string.IsNullOrWhiteSpace(feature.GeometryGml))
                         {
-                            writer.WriteRaw(RelabelCrs84SrsName(feature.GeometryGml, queryResult.Plan.Query, queryResult.Plan.RequestedSrsName));
+                            var valuePlan = queryResult.Plan;
+                            writer.WriteRaw(GeometryMarkup(
+                                RelabelCrs84SrsName(feature.GeometryGml, valuePlan.Query, valuePlan.RequestedSrsName),
+                                BuildFeatureId(valuePlan.Descriptor, feature.Id)));
                         }
                         writer.WriteEndElement();
                     }

@@ -27,7 +27,8 @@ internal static partial class OgcWfsImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("OgcWfsImport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/start", HandleStartImport)
             .WithName("StartOgcWfsImport")

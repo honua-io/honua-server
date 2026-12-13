@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
@@ -269,10 +270,10 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         // Geometry and attributes go through FeatureMutationValidator before the write.
 
         var prepared = await PrepareGrpcEditAsync(new EditCall(request, layer, context)).ConfigureAwait(false);
-        var editBatch = prepared.Batch;
         var globalIds = prepared.GlobalIds;
 
         var idempotencyKey = request.IdempotencyKey?.Trim();
+        var fingerprint = string.IsNullOrEmpty(idempotencyKey) ? string.Empty : GrpcApplyEditsReceipts.Fingerprint(request);
         GrpcApplyEditsReceipts.Entry? keyedEdit = null;
         if (!string.IsNullOrEmpty(idempotencyKey))
         {
@@ -295,38 +296,24 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         if (keyedEdit?.Response is not null)
         {
+            EnsureEditFingerprint(keyedEdit.RequestFingerprint, fingerprint);
             return FilterResultGlobalIds(globalIds, keyedEdit.Response);
         }
 
-        prepared = await PrepareGrpcTargetsAsync(prepared, CallerEditStamp(context)).ConfigureAwait(false);
-        editBatch = prepared.Batch;
+        var untargeted = prepared;
+        var editStamp = CallerEditStamp(context);
+        prepared = await PrepareGrpcTargetsAsync(untargeted, editStamp).ConfigureAwait(false);
         globalIds = prepared.GlobalIds;
         var requestBatch = prepared.RequestBatch;
         var gate = prepared.Gate!;
-        var perOperationGeometryChanged = BuildPerOperationGeometryChanged(gate.Without(requestBatch));
-        var grpcHttpContext = context.GetHttpContext()
-            ?? throw new InvalidOperationException("HttpContext is required for gRPC outbox dispatch.");
-        var outboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
-            grpcHttpContext,
-            layer.StorageLayerId,
-            HonuaTelemetry.Protocols.Grpc,
-            serviceId: request.ServiceId,
-            serviceProtocol: GrpcProtocolName,
-            // Use ToSrid() (LatestWkid ?? Wkid) so the outbox enrichment fallback
-            // emits the same SRID as the inline-publish path on layers like
-            // Wkid=102100/LatestWkid=3857. Passing Wkid alone would publish the
-            // deprecated WKID on outbox-active backends only.
-            layerSrid: layer.SpatialReference.ToSrid(),
-            perOperationGeometryChanged: perOperationGeometryChanged,
-            cancellationToken: context.CancellationToken).ConfigureAwait(false);
-        using var outboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(outboxScopeData);
-
         FeatureEditResult result;
         FeatureEditApplication? keyedApplication = null;
         try
         {
             if (keyedEdit is not null)
             {
+                using var outboxScope = FeatureMutationOutboxScope.BeginIfNotNull(
+                    await ResolveEditOutboxAsync(prepared).ConfigureAwait(false));
                 keyedApplication = await _featureWriter.ApplyEditsAsync(
                     layer.StorageLayerId,
                     gate.Written,
@@ -335,17 +322,18 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                         Scope = keyedEdit.Scope,
                         ExpiresAt = _editReceipts.ResponseExpiresAt,
                         Payload = staged => GrpcApplyEditsReceipts.EncodeReceipt(
-                            StampResultGlobalIds(globalIds, GrpcConversionHelpers.ToProtoApplyEditsResponse(gate.Merge(staged)))),
+                            StampResultGlobalIds(globalIds, GrpcConversionHelpers.ToProtoApplyEditsResponse(gate.Merge(staged))),
+                            fingerprint),
                     },
                     context.CancellationToken).ConfigureAwait(false);
                 result = keyedApplication.Value.Result;
             }
             else
             {
-                result = await _featureWriter.ApplyEditsAsync(
-                    layer.StorageLayerId,
-                    gate.Written,
-                    context.CancellationToken).ConfigureAwait(false);
+                (prepared, result) = await WriteUnkeyedEditAsync(untargeted, prepared, editStamp).ConfigureAwait(false);
+                globalIds = prepared.GlobalIds;
+                requestBatch = prepared.RequestBatch;
+                gate = prepared.Gate!;
             }
         }
         catch (OperationCanceledException) when (keyedEdit is not null)
@@ -363,7 +351,9 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         // A receipt committed under this key replaces this attempt's result, and no change
         // events are published for an attempt that did not commit.
         if (keyedEdit is not null
-            && await RecordKeyedOutcomeAsync(keyedEdit, keyedApplication!.Value, response, context.CancellationToken)
+            && await RecordKeyedOutcomeAsync(
+                    new KeyedEditOutcome(keyedEdit, keyedApplication!.Value, response) { Fingerprint = fingerprint },
+                    context.CancellationToken)
                 .ConfigureAwait(false) is { } committed)
         {
             return FilterResultGlobalIds(globalIds, committed);
@@ -373,7 +363,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         {
             await PublishFeatureChangeEventsAsync(
                 request.ServiceId ?? "unknown",
-                request.LayerId,
+                layer.StorageLayerId,
                 layer,
                 requestBatch,
                 reported,
@@ -391,27 +381,27 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     // Records this attempt on this node before any later step can fail, so a retry here
     // replays it, and returns the committed receipt to replay instead when one owns the key.
     private static async Task<Proto.ApplyEditsResponse?> RecordKeyedOutcomeAsync(
-        GrpcApplyEditsReceipts.Entry keyedEdit,
-        FeatureEditApplication application,
-        Proto.ApplyEditsResponse response,
+        KeyedEditOutcome outcome,
         CancellationToken cancellationToken)
     {
+        var (keyedEdit, application, response) = outcome;
+        var fingerprint = outcome.Fingerprint;
         // Another node's receipt already owned this scope, so this attempt was rolled back.
         if (application.SupersededByExistingReceipt)
         {
-            return await ReplayCommittedReceiptAsync(keyedEdit).ConfigureAwait(false);
+            return await ReplayCommittedReceiptAsync(keyedEdit, fingerprint).ConfigureAwait(false);
         }
 
         // An unknown commit is not a clean failure: keep the key from running again unless
         // the receipt from that same transaction is readable.
         if (IsAmbiguousCommit(application.Result))
         {
-            return await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, cancellationToken).ConfigureAwait(false);
+            return await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, fingerprint, cancellationToken).ConfigureAwait(false);
         }
 
         if (application.ReceiptDurable || !CommittedNothing(application.Result))
         {
-            keyedEdit.Complete(response);
+            keyedEdit.Complete(response, fingerprint);
             return null;
         }
 
@@ -427,7 +417,11 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         if (committed.Response is null)
         {
-            keyedEdit.CompleteUncommitted(response);
+            keyedEdit.CompleteUncommitted(response, fingerprint);
+        }
+        else
+        {
+            EnsureEditFingerprint(committed.RequestFingerprint, fingerprint);
         }
 
         return committed.Response;
@@ -436,12 +430,15 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     private static bool CommittedNothing(FeatureEditResult result)
         => result.WasRolledBack || result.CreatedCount + result.UpdatedCount + result.DeletedCount == 0;
 
-    private static async Task<Proto.ApplyEditsResponse> ReplayCommittedReceiptAsync(GrpcApplyEditsReceipts.Entry keyedEdit)
-        => await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, CancellationToken.None).ConfigureAwait(false)
+    private static async Task<Proto.ApplyEditsResponse> ReplayCommittedReceiptAsync(
+        GrpcApplyEditsReceipts.Entry keyedEdit, string fingerprint)
+        => await ReadCommittedOrRetainAmbiguousAsync(keyedEdit, fingerprint, CancellationToken.None).ConfigureAwait(false)
             ?? throw OutcomeMayHaveCommitted();
 
+    // The receipt that owns the key decides the outcome only for the request it was written for.
     private static async Task<Proto.ApplyEditsResponse?> ReadCommittedOrRetainAmbiguousAsync(
         GrpcApplyEditsReceipts.Entry keyedEdit,
+        string fingerprint,
         CancellationToken cancellationToken)
     {
         GrpcApplyEditsReceipts.DurableEditReceipt committed;
@@ -459,8 +456,20 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         {
             keyedEdit.RetainAmbiguous();
         }
+        else
+        {
+            EnsureEditFingerprint(committed.RequestFingerprint, fingerprint);
+        }
 
         return committed.Response;
+    }
+
+    private readonly record struct KeyedEditOutcome(
+        GrpcApplyEditsReceipts.Entry KeyedEdit,
+        FeatureEditApplication Application,
+        Proto.ApplyEditsResponse Response)
+    {
+        internal required string Fingerprint { get; init; }
     }
 
     private static RpcException OutcomeMayHaveCommitted() => new(new Status(
@@ -1284,7 +1293,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         public IReadOnlyList<MetadataV2Field> ResponseFields { get; init; } = [];
     }
 
-    private readonly record struct GrpcLayerContext(
+    internal readonly record struct GrpcLayerContext(
         MetadataV2Service Service,
         MetadataV2Layer Publication,
         MetadataV2Object Resource,

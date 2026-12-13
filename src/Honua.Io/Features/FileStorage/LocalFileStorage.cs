@@ -17,6 +17,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     private const int MutationLockStripeCount = 64;
     private readonly LocalStorageOptions _options;
     private readonly ConcurrentDictionary<string, CloudFile> _fileIndex;
+    private readonly ConcurrentDictionary<string, string> _metadataFilePaths = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim[] _mutationLocks = Enumerable.Range(0, MutationLockStripeCount)
         .Select(_ => new SemaphoreSlim(1, 1))
         .ToArray();
@@ -416,6 +417,13 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                 File.Delete(metadataFile);
             }
 
+            if (_metadataFilePaths.TryRemove(fileId, out var loadedMetadataFile)
+                && !string.Equals(loadedMetadataFile, metadataFile, StringComparison.Ordinal)
+                && File.Exists(loadedMetadataFile))
+            {
+                File.Delete(loadedMetadataFile);
+            }
+
             // Remove from batch index if present
             foreach (var batch in BatchIndex)
             {
@@ -625,6 +633,7 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                     }
 
                     _fileIndex[cloudFile.FileId] = cloudFile;
+                    _metadataFilePaths[cloudFile.FileId] = file;
 
                     // Rebuild batch index
                     if (cloudFile.Metadata.TryGetValue("BatchId", out var batchId))
@@ -656,6 +665,14 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
             await File.WriteAllTextAsync(pending, json, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(pending, metadataFile, overwrite: true);
+            if (_metadataFilePaths.TryGetValue(cloudFile.FileId, out var previousMetadataFile)
+                && !string.Equals(previousMetadataFile, metadataFile, StringComparison.Ordinal)
+                && File.Exists(previousMetadataFile))
+            {
+                TryDeleteGeneration(previousMetadataFile, cloudFile.FileId);
+            }
+
+            _metadataFilePaths[cloudFile.FileId] = metadataFile;
         }
         finally
         {
@@ -666,16 +683,17 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     private string GetMetadataFilePath(string fileId)
     {
         // Deterministic publish flows can use slash-bearing object keys as fileIds.
-        // Encode separators so the metadata file lives flat under _metadataPath
-        // and Directory.GetFiles(*.json) still finds it.
+        // Percent-encode '%' and path/drive delimiters injectively so distinct keys
+        // (such as "a/b" and "a_b") never collide while keeping the metadata file flat
+        // under _metadataPath so Directory.GetFiles(*.json) still finds it.
         var safeName = fileId
-            .Replace('/', '_')
-            .Replace('\\', '_');
+            .Replace("%", "%25", StringComparison.Ordinal)
+            .Replace("/", "%2F", StringComparison.Ordinal)
+            .Replace("\\", "%5C", StringComparison.Ordinal)
+            .Replace(":", "%3A", StringComparison.Ordinal);
 
-        // Defence-in-depth: the slash/backslash replacement above already prevents
-        // POSIX-style traversal, but it does not prevent a rooted result on platforms
-        // where a bare "C:" prefix (no separator) makes a path rooted. Resolve and
-        // verify containment the same way GetSafeFullPath does for storage paths.
+        // Defence-in-depth: resolve and verify containment the same way GetSafeFullPath
+        // does for storage paths.
         var candidate = Path.GetFullPath(Path.Join(_metadataPath, $"{safeName}.json"));
         var root = Path.GetFullPath(_metadataPath) + Path.DirectorySeparatorChar;
         if (!candidate.StartsWith(root, StringComparison.Ordinal))
@@ -705,6 +723,11 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         if (segments.Any(segment => segment == ".."))
         {
             throw new ArgumentException("Object key override must not contain relative traversal segments.", nameof(objectKey));
+        }
+
+        if (segments.Length > 0 && string.Equals(segments[0], ".metadata", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Object key override must not target the reserved '.metadata' directory.", nameof(objectKey));
         }
     }
 
@@ -745,6 +768,16 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                 nameof(storagePath));
         }
 
+        var metadataRoot = Path.GetFullPath(_metadataPath);
+        var metadataPrefix = metadataRoot + Path.DirectorySeparatorChar;
+        if (string.Equals(combined, metadataRoot, StringComparison.OrdinalIgnoreCase)
+            || combined.StartsWith(metadataPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "Storage path must not target the reserved '.metadata' directory.",
+                nameof(storagePath));
+        }
+
         return combined;
     }
 
@@ -771,6 +804,11 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         if (segments.Any(segment => segment == ".."))
         {
             throw new ArgumentException("Folder must not contain relative traversal segments.", nameof(folder));
+        }
+
+        if (segments.Length > 0 && string.Equals(segments[0], ".metadata", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Folder must not target the reserved '.metadata' directory.", nameof(folder));
         }
     }
 }

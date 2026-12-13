@@ -77,7 +77,7 @@ public sealed class AlertDispatchOptions
 
     public TimeSpan IdleDelay { get; set; } = TimeSpan.FromSeconds(2);
 
-    // The cap is per replica; a dispatch over the cap is rescheduled and is not dead-lettered, and zero disables the cap.
+    // The cap is shared by every dispatcher task; a dispatch over the cap is rescheduled and is not dead-lettered, and zero disables the cap.
     [Range(0, 1_000_000)]
     public int MaxNotificationsPerMinutePerChannel { get; set; } = 120;
 

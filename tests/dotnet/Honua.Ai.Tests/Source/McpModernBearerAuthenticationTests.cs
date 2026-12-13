@@ -32,7 +32,7 @@ public sealed class McpModernBearerAuthenticationTests(McpModernBearerAuthentica
 {
     private static readonly Claim[] Authority =
     [
-        new("tid", "tenant-a"), new("roles", "admin"), new("scope", "honua.mcp.full")
+        new("tid", "tenant-a"), new("roles", "admin"), new("roles", "platform_admin"), new("scope", "honua.mcp.full")
     ];
     private readonly WebAppFixture _fixture = host.Fixture;
 

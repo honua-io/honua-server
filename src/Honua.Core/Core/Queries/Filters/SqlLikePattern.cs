@@ -17,7 +17,8 @@ public static class SqlLikePattern
     public const int MaxWildcards = 32;
     private const int MaxCachedPatterns = 1024;
 
-    private const RegexOptions CaseSensitive = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
+    private const RegexOptions CaseSensitive =
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.Singleline;
 
     private static readonly ConcurrentDictionary<(string Pattern, RegexOptions Options), Regex> Cache = new();
 
@@ -67,9 +68,9 @@ public static class SqlLikePattern
 
     private static Regex Create(string pattern, RegexOptions options)
     {
-        var expression = "^" + Regex.Escape(pattern)
+        var expression = @"\A" + Regex.Escape(pattern)
             .Replace("%", ".*", StringComparison.Ordinal)
-            .Replace("_", ".", StringComparison.Ordinal) + "$";
+            .Replace("_", ".", StringComparison.Ordinal) + @"\z";
         return new Regex(expression, options);
     }
 }

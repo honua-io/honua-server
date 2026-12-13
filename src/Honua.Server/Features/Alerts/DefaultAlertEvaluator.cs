@@ -37,8 +37,8 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
         var previousInside = currentState?.Inside ?? false;
         var insideNow = DetermineInside(change, feature, zone, previousInside);
         var preservePreviousCondition = false;
-        var enteredAt = ResolveEnteredAt(previousInside, insideNow, currentState?.EnteredAt, evaluatedAt);
-        var lastAlertAt = currentState?.LastAlertAt;
+        var enteredAt = ResolveEnteredAt(previousInside, insideNow, NotAfter(currentState?.EnteredAt, evaluatedAt), evaluatedAt);
+        var lastAlertAt = NotAfter(currentState?.LastAlertAt, evaluatedAt);
         var thresholdStateJson = currentState?.ThresholdStateJson ?? "{}";
         var armedPending = false;
 
@@ -162,7 +162,7 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
             LayerId = change.LayerId,
             ObjectId = change.ObjectId,
             Inside = preservePreviousCondition ? previousInside : insideNow,
-            EnteredAt = preservePreviousCondition ? currentState?.EnteredAt : enteredAt,
+            EnteredAt = preservePreviousCondition ? NotAfter(currentState?.EnteredAt, evaluatedAt) : enteredAt,
             LastAlertAt = lastAlertAt,
             LastGeneration = change.Generation,
             ThresholdStateJson = thresholdStateJson
@@ -246,6 +246,11 @@ internal sealed class DefaultAlertEvaluator : IAlertEvaluator
 
     private static long OccurrenceToken(AlertChange change)
         => change.ChangedAt.ToUnixTimeSeconds();
+
+    // A stored instant later than the evaluation means the clock went backwards. Restarting the
+    // timer at the evaluation keeps cooldown and dwell from waiting out the size of the jump.
+    private static DateTimeOffset? NotAfter(DateTimeOffset? stored, DateTimeOffset evaluatedAt)
+        => stored > evaluatedAt ? evaluatedAt : stored;
 
     private static long NonNegativeDuration(DateTimeOffset evaluatedAt, DateTimeOffset startedAt)
         => Math.Max(0, (long)(evaluatedAt - startedAt).TotalMilliseconds);

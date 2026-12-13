@@ -31,7 +31,8 @@ internal static class GPServerSoapEndpoints
             .Produces(StatusCodes.Status501NotImplemented, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
             .Produces(StatusCodes.Status503ServiceUnavailable, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
             // Service access is enforced by the same helper used by REST metadata.
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(ApiKeyRefusal);
     }
 
     private static async Task<IResult> HandleRequestAsync(string serviceId, HttpContext context)

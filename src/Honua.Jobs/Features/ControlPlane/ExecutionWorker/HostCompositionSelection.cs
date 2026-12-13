@@ -50,7 +50,7 @@ internal sealed record ExecutionWorkerLaunch
 internal static class ExecutionWorkerLaunchEnvironment
 {
     // Workload environment passthrough must not set the launch variable names, or a worker could claim a different job than the provider was asked to run.
-    public static readonly IReadOnlySet<string> ReservedNames = new HashSet<string>(StringComparer.Ordinal)
+    public static readonly IReadOnlySet<string> ReservedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         ExecutionWorkerLaunch.OperationIdVariable,
         ExecutionWorkerLaunch.JobKindVariable,

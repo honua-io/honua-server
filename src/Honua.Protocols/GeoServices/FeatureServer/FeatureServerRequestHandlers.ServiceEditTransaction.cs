@@ -56,8 +56,11 @@ internal static partial class FeatureServerEndpoints
             return beginError!;
         }
 
-        var serviceEditsKey = new ApplyEditsIdempotencyChoice(
-            idempotencyKey is null ? null : ServiceEditsIdempotencyKey(idempotencyKey));
+        var serviceEditsKey = idempotencyKey is null
+            ? new ApplyEditsIdempotencyChoice(null)
+            : new ApplyEditsIdempotencyChoice(
+                ServiceEditsIdempotencyKey(idempotencyKey),
+                ApplyEditsRequestFingerprint.Of(request.SharedOptions, request.Layers));
         return await RunInSharedEditTransactionAsync(
             new SharedEditTransactionWork
             {

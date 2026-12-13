@@ -185,8 +185,23 @@ internal sealed partial class Wcs20Handler
         }
         else
         {
-            foreach (var token in SplitCsv(requested))
+            var requestedTokens = SplitCsv(requested).ToArray();
+            if (requestedTokens.Length > MaxDescribeCoverageIds)
             {
+                return Wcs10ErrorResults.CreateBadRequest(
+                    Wcs20Utilities.ExceptionCodes10.InvalidParameterValue,
+                    $"At most {MaxDescribeCoverageIds} coverages may be requested in a single DescribeCoverage request.",
+                    Wcs20Utilities.Parameters10.Coverage);
+            }
+
+            var seenCoverages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var token in requestedTokens)
+            {
+                if (!seenCoverages.Add(token))
+                {
+                    continue;
+                }
+
                 if (!TryParseCoverageId(token, out var identifier))
                 {
                     return Wcs10ErrorResults.CreateBadRequest(
@@ -494,15 +509,30 @@ internal sealed partial class Wcs20Handler
             Bands = bands,
         };
 
-        var result = await _coverageBackend.ExportImageAsync(
-            coverage.LayerId,
-            coverage.Raster.Id,
-            rasterQuery,
-            cancellationToken).ConfigureAwait(false);
+        var renderWidth = Math.Max(1, width);
+        var renderHeight = Math.Max(1, height);
+        var renderBands = Math.Max(1, bands?.Length ?? coverage.Raster.BandCount);
+        var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
+            context, (renderWidth, renderHeight, renderBands), cancellationToken).ConfigureAwait(false);
+        if (capacityRefusal is not null)
+        {
+            return capacityRefusal is ContentHttpResult
+                ? TranslateResolverError(capacityRefusal)
+                : capacityRefusal;
+        }
 
-        Wcs20Log.CoverageReturned(_logger, identifier.Raw, result.Data.Length, result.ContentType);
+        await using (renderLease)
+        {
+            var result = await _coverageBackend.ExportImageAsync(
+                coverage.LayerId,
+                coverage.Raster.Id,
+                rasterQuery,
+                cancellationToken).ConfigureAwait(false);
 
-        return EncodedRasterResults.File(result.Data, result.ContentType);
+            Wcs20Log.CoverageReturned(_logger, identifier.Raw, result.Data.Length, result.ContentType);
+
+            return EncodedRasterResults.File(result.Data, result.ContentType);
+        }
     }
 
     private static bool TryResolveWcs10Bands(
@@ -521,13 +551,16 @@ internal sealed partial class Wcs20Handler
 
         var bandCount = Math.Max(raster.BandCount, 1);
         var selected = new List<int>();
+        var seenBands = new HashSet<int>();
         if (values.Count == 1)
         {
             foreach (var token in (values[0] ?? string.Empty).Split(',', StringSplitOptions.TrimEntries))
             {
                 // Reuse the coverage band's validation; 1.0 sends enumerated axis
                 // indexes while 2.0 sends named range fields (band1..bandN).
-                if (!TryParseBandField("band" + token, bandCount, out var band))
+                if (!TryParseBandField("band" + token, bandCount, out var band)
+                    || !seenBands.Add(band)
+                    || selected.Count >= bandCount)
                 {
                     selected.Clear();
                     break;

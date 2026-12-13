@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Infrastructure.Geometries;
 using Microsoft.Extensions.Options;
@@ -378,13 +379,15 @@ internal sealed class GeometryService : IGeometryService
         var maxVertices = ResolveMaxVertices();
         if (maxVertices > 0 && geometry.NumPoints > maxVertices)
         {
-            throw new ArgumentException("Geometry exceeds the configured complexity limits.");
+            throw new GeometryLimitExceededException(
+                GeometryLimitExceededException.TooManyVerticesMessage(geometry.NumPoints, maxVertices));
         }
 
         var maxRings = _validationOptions.MaxRings;
-        if (maxRings > 0 && CountRings(geometry) > maxRings)
+        if (maxRings > 0 && CountRings(geometry) is var ringCount && ringCount > maxRings)
         {
-            throw new ArgumentException("Geometry exceeds the configured complexity limits.");
+            throw new GeometryLimitExceededException(
+                GeometryLimitExceededException.TooManyRingsMessage(ringCount, maxRings));
         }
     }
 

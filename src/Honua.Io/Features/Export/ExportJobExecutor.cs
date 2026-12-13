@@ -194,7 +194,14 @@ internal sealed class ExportJobExecutor(
                 Folder = "exports",
                 TimeToLive = ExportJobService.Retention
             }, cancellationToken).ConfigureAwait(false);
-            run.UploadedFileId = uploadResult.File?.FileId;
+            if (!uploadResult.Success || uploadResult.File is null || string.IsNullOrWhiteSpace(uploadResult.File.FileId))
+            {
+                var detail = string.IsNullOrWhiteSpace(uploadResult.ErrorMessage)
+                    ? "Storage upload returned failure."
+                    : uploadResult.ErrorMessage;
+                throw new IOException($"Failed to upload export artifact: {detail}");
+            }
+            run.UploadedFileId = uploadResult.File.FileId;
         }
     }
 

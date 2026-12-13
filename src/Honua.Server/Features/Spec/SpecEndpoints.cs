@@ -456,18 +456,18 @@ internal static class SpecEndpoints
         return Results.Stream(stream, contentType);
     }
 
+    internal static readonly AgentOperationDescriptor ApplyGuardrailDescriptor = new()
+    {
+        OperationId = "spec.apply",
+        Protocol = "spec",
+        IsMutating = true,
+        IsDestructive = false,
+        SupportsSnapshot = false,
+    };
+
     private static IResult? EnforceApplyGuardrails(HttpContext context, IAgentGuardrailPolicy guardrailPolicy)
     {
-        var descriptor = new AgentOperationDescriptor
-        {
-            OperationId = "spec.apply",
-            Protocol = "spec",
-            IsMutating = true,
-            IsDestructive = false,
-            SupportsSnapshot = false,
-        };
-
-        var decision = guardrailPolicy.Evaluate(descriptor);
+        var decision = guardrailPolicy.Evaluate(ApplyGuardrailDescriptor);
         if (!decision.HasGuardrails)
         {
             // Community/Direct posture: apply runs with no enforced guardrails.

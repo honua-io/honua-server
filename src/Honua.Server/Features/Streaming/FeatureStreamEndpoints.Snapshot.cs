@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Realtime;
 using Honua.Infrastructure.Events;
 using Honua.Infrastructure.Models;
 
@@ -539,6 +540,12 @@ internal static partial class FeatureStreamEndpoints
             ? FeatureStreamSnapshotReasons.CursorExpired
             : null;
     }
+
+    // A fabricated or future cursor is not expired history, so the reset says which it was.
+    private static string ResetReasonFor(string snapshotReason)
+        => snapshotReason == FeatureStreamSnapshotReasons.CursorInvalid
+            ? RealtimeResetReasons.CursorInvalid
+            : RealtimeResetReasons.Retention;
 
     private static async Task<SnapshotEmitResult> EmitSnapshotAsync(
         FeatureStreamDependencies deps,

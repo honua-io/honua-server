@@ -254,9 +254,12 @@ public static partial class GeoParquetFeatureWriter
             _schemaIncludesBbox = encoding.IncludeGeometry && _includeCovering;
 
             _stream = CreateBoundedSpool();
-            _writer = await ArrowParquetFileWriter.CreateAsync(_stream, WriteOptions(_schema, encoding.Limits), cancellationToken)
-                .ConfigureAwait(false);
             _statistics = NativeGeometryStatistics.For(_schema, encoding.Limits);
+            _writer = await ArrowParquetFileWriter.CreateAsync(
+                    _stream,
+                    WriteOptions(_schema, encoding.Limits, _statistics),
+                    cancellationToken)
+                .ConfigureAwait(false);
             _batchWriter = new ParquetBatchWriter(_writer, encoding.Limits, _statistics);
         }
 

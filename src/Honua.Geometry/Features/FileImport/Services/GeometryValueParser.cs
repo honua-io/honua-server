@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
 
@@ -102,6 +103,7 @@ internal static class GeometryValueParser
         try
         {
             var bytes = Convert.FromHexString(hex);
+            BoundedGeometryNestingGuard.EnsureWkbNestingDepth(bytes, "WKB geometry");
             return wkbReader.Read(bytes);
         }
         catch (Exception ex) when (ex is FormatException or NetTopologySuite.IO.ParseException or ArgumentException)
@@ -119,6 +121,7 @@ internal static class GeometryValueParser
 
         try
         {
+            BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "WKT geometry");
             return wktReader.Read(wkt);
         }
         catch (Exception ex) when (ex is NetTopologySuite.IO.ParseException or ArgumentException or FormatException)

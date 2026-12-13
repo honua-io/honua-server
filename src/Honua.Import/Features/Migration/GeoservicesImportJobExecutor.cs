@@ -142,6 +142,19 @@ internal sealed partial class GeoservicesImportJobExecutor : IJobExecutor, IJobO
             return NotRetryable(validation.ErrorMessage ?? ImportFailedMessage);
         }
 
+        if (!string.IsNullOrWhiteSpace(run.Request.Credentials?.TokenUrl))
+        {
+            var tokenValidation = await GeoservicesServiceUrlValidation.ValidateTokenUrlAsync(
+                run.Request.Credentials.TokenUrl, _allowedHostSuffixes, run.Token).ConfigureAwait(false);
+            if (!tokenValidation.IsValid)
+            {
+                await run.Progress.SetFinalProgressAsync(run.Terminal(GeoservicesImportStatus.Failed, tokenValidation.ErrorMessage,
+                    "Import blocked by token URL validation"), CancellationToken.None).ConfigureAwait(false);
+                Log.JobRejectedUnsafeServiceUrl(_logger, jobId, run.Request.Credentials.TokenUrl);
+                return NotRetryable(tokenValidation.ErrorMessage ?? ImportFailedMessage);
+            }
+        }
+
         return null;
     }
 
@@ -169,6 +182,15 @@ internal sealed partial class GeoservicesImportJobExecutor : IJobExecutor, IJobO
         GeoservicesImportPlanning.RestoreTenant(scope.ServiceProvider, run.Request.Target);
         var request = await GeoservicesCredentialResolution.ResolveSecretReferencesAsync(
             run.Request, scope.ServiceProvider, run.Token).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(request.Credentials?.TokenUrl))
+        {
+            var resolvedTokenValidation = await GeoservicesServiceUrlValidation.ValidateTokenUrlAsync(
+                request.Credentials.TokenUrl, _allowedHostSuffixes, run.Token).ConfigureAwait(false);
+            if (!resolvedTokenValidation.IsValid)
+            {
+                throw new InvalidOperationException(resolvedTokenValidation.ErrorMessage ?? "Token URL failed validation.");
+            }
+        }
         var importService = scope.ServiceProvider.GetRequiredService<IGeoservicesImportService>();
         var reporter = new Progress<GeoservicesImportProgress>(p =>
         {

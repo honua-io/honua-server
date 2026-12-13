@@ -527,12 +527,13 @@ internal static partial class SnowflakeFeatureQueryBuilder
 
         parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry));
 
-        if (mapping.GeometryColumnType == SnowflakeGeometryColumnType.Geometry && mapping.Srid is > 0)
+        if (mapping.GeometryColumnType == SnowflakeGeometryColumnType.Geometry)
         {
-            return $"TO_GEOMETRY(?, {mapping.Srid.Value.ToString(CultureInfo.InvariantCulture)}, TRUE)";
+            var srid = mapping.Srid is > 0 ? mapping.Srid.Value : 0;
+            return $"TO_GEOMETRY(?, {srid.ToString(CultureInfo.InvariantCulture)}, TRUE)";
         }
 
-        // TO_GEOGRAPHY/TO_GEOMETRY parse a WKB byte string when the trailing argument is true.
+        // TO_GEOGRAPHY parses a WKB byte string when the trailing argument is true.
         return $"{mapping.SpatialConstructor}(?, TRUE)";
     }
 
@@ -561,12 +562,17 @@ internal static partial class SnowflakeFeatureQueryBuilder
             sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
         }
 
+        var offset = query.Offset.GetValueOrDefault(0);
         if (query.Limit.HasValue)
         {
             sb.Append(" LIMIT ").Append(query.Limit.Value.ToString(CultureInfo.InvariantCulture));
         }
+        else if (offset > 0)
+        {
+            // Snowflake SQL requires a LIMIT clause before OFFSET; LIMIT NULL means unbounded.
+            sb.Append(" LIMIT NULL");
+        }
 
-        var offset = query.Offset.GetValueOrDefault(0);
         if (offset > 0)
         {
             sb.Append(" OFFSET ").Append(offset.ToString(CultureInfo.InvariantCulture));

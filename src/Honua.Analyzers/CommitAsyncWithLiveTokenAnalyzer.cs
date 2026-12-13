@@ -40,14 +40,16 @@ public sealed class CommitAsyncWithLiveTokenAnalyzer : DiagnosticAnalyzer
     {
         var invocation = (InvocationExpressionSyntax)context.Node;
 
-        // Must be a member-access call
-        if (invocation.Expression is not MemberAccessExpressionSyntax memberAccess)
+        var invokedName = invocation.Expression switch
         {
-            return;
-        }
+            MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.Text,
+            MemberBindingExpressionSyntax memberBinding => memberBinding.Name.Identifier.Text,
+            IdentifierNameSyntax identifier => identifier.Identifier.Text,
+            _ => null,
+        };
 
         // Must be named CommitAsync
-        if (!string.Equals(memberAccess.Name.Identifier.Text, "CommitAsync", System.StringComparison.Ordinal))
+        if (!string.Equals(invokedName, "CommitAsync", System.StringComparison.Ordinal))
         {
             return;
         }

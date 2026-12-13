@@ -431,6 +431,23 @@ internal sealed class ImageServerTileHandler
                 return Results.File(cachedTile.Data, cachedTile.ContentType, enableRangeProcessing: true);
             }
 
+            var (tileAdmissionLease, tileAdmissionError) = TryAdmitTile(context, selectedRasters.Length);
+            if (tileAdmissionError is not null)
+            {
+                return tileAdmissionError;
+            }
+
+            using var tileAdmissionScope = tileAdmissionLease;
+            var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+                .TryAcquireAsync(context, "imageserver.tile", cancellationToken)
+                .ConfigureAwait(false);
+            if (heavyError is not null)
+            {
+                return heavyError;
+            }
+
+            using var heavyScope = heavyLease;
+
             var tileResult = selectedRasters.Length == 1
                 ? await _rasterStore.GetImageTileAsync(
                     layerId,

@@ -14,19 +14,22 @@ public sealed class GrpcQuerySurface : IParitySurface
 {
     private const string Operation = "geospatial.v1.FeatureService/QueryFeatures";
     private const string CorrelationTrailer = "x-correlation-id";
+    private const string GrpcMediaType = "application/grpc";
 
     public string Name => "grpc";
 
     public bool Serves(ParityQuery query) => true;
 
-    public async Task<ParityOutcome> ReadAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityQuery query)
+    public Task<ParityOutcome> ReadAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityQuery query)
+        => QueryAsync(fixture, layer, CreateRequest(layer, query));
+
+    private static async Task<ParityOutcome> QueryAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, Proto.QueryFeaturesRequest request)
     {
         using var channel = GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
         {
             HttpHandler = new GrpcWebHandler(GrpcWebMode.GrpcWeb, fixture.Host.CreateHandler()),
         });
         var client = new Proto.FeatureService.FeatureServiceClient(channel);
-        var request = CreateRequest(layer, query);
         var description = $"{Operation} {request}";
         try
         {
@@ -49,6 +52,23 @@ public sealed class GrpcQuerySurface : IParitySurface
                 IsStructured = exception.StatusCode != StatusCode.Unknown && !string.IsNullOrWhiteSpace(exception.Status.Detail),
             });
         }
+    }
+
+    // gRPC has one method per call path and its own message size limit, so it reports only these two.
+    public bool Raises(ParityError error) => error is ParityError.MalformedParameter or ParityError.UnknownResource;
+
+    public async Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        var request = error switch
+        {
+            ParityError.MalformedParameter => CreateRequest(layer, ParityQuery.InvalidLimit),
+            ParityError.UnknownResource => new Proto.QueryFeaturesRequest { ServiceId = $"{layer.ServiceName}_{ParityErrors.UnknownSegment}", LayerId = layer.ServiceLayerIndex },
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        var outcome = await QueryAsync(fixture, layer, request);
+        return outcome.Refusal is { } refusal
+            ? new(outcome.Request, refusal.Status) { MediaType = GrpcMediaType, Body = refusal.Body, IsErrorDocument = refusal.IsStructured }
+            : new(outcome.Request, (int)System.Net.HttpStatusCode.OK) { MediaType = GrpcMediaType, Body = outcome.Excerpt, IsErrorDocument = false };
     }
 
     private static Metadata Headers(WebAppFixture host)

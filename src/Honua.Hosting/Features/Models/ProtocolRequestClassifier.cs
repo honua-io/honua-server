@@ -133,7 +133,8 @@ internal static class ProtocolRequestClassifier
         return span[ranges[1]].Equals("admin", StringComparison.OrdinalIgnoreCase);
     }
 
-    // Binary vector tile routes expect protobuf bytes or a real HTTP error status, never HTTP 200 JSON.
+    // Vector tile routes, binary tiles and their TileJSON alike, answer errors with a real HTTP status, never HTTP 200 JSON:
+    // a map client reads a 200 body as the tile or TileJSON document it asked for.
     internal static bool IsVectorTileRoute(PathString path)
     {
         if (path.StartsWithSegments("/rest/services", out var restRemaining))
@@ -141,14 +142,7 @@ internal static class ProtocolRequestClassifier
             return MatchesRestServiceAlias(restRemaining, "VectorTileServer", "tile");
         }
 
-        if (path.StartsWithSegments("/tiles", out var tilesRemaining))
-        {
-            var value = tilesRemaining.Value;
-            return !string.IsNullOrEmpty(value) &&
-                !value.EndsWith("/tile.json", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
+        return path.StartsWithSegments("/tiles", out var tilesRemaining) && tilesRemaining.HasValue;
     }
 
     internal static bool IsGeoServices(PathString path) =>

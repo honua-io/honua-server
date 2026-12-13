@@ -12,8 +12,14 @@ internal sealed record SpatialAnalyticsGeometry
     public required string Type { get; init; }
 
     [JsonPropertyName("coordinates")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonConverter(typeof(SpatialAnalyticsRawJsonConverter))]
     public string? CoordinatesJson { get; init; }
+
+    [JsonPropertyName("geometries")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonConverter(typeof(SpatialAnalyticsRawJsonConverter))]
+    public string? GeometriesJson { get; init; }
 }
 
 internal sealed class SpatialAnalyticsRawJsonConverter : JsonConverter<string?>

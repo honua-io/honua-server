@@ -584,11 +584,18 @@ public sealed class PortalOAuthClientCredentialsTests
             IHttpClientFactory? httpClientFactory = null,
             PortalOAuthClientCredentialsFederationOptions? federationOptions = null)
     {
-        var issuer = new PortalTokenIssuer(new Honua.Infrastructure.Security.InMemorySecurityTokenStore(), NullLogger<PortalTokenIssuer>.Instance);
         var store = new PortalOAuthStore(new InMemorySecurityTokenStore(), NullLogger<PortalOAuthStore>.Instance);
         var apiKeyStore = new InMemoryAdminApiKeyStore();
 
         var clientStore = new InMemoryOAuthClientStore();
+        var issuerServices = new ServiceCollection()
+            .AddSingleton<IOAuthClientStore>(clientStore)
+            .AddSingleton<IPortalTokenSourceValidator>(sp => new PortalTokenSourceValidator(sp))
+            .BuildServiceProvider();
+        var issuer = new PortalTokenIssuer(
+            new Honua.Infrastructure.Security.InMemorySecurityTokenStore(),
+            NullLogger<PortalTokenIssuer>.Instance,
+            serviceProvider: issuerServices);
         var created = await clientStore.CreateAsync(
             new OAuthClientRegistration(
                 Name: "etl-worker",

@@ -9,12 +9,14 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Builder;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace Honua.Ai.Protocols.Mcp;
 
 internal static class McpBearerAuthenticationEndpointExtensions
 {
     private const string BearerPrefix = "Bearer ";
+    private const long MaxRequestIdProbeBytes = 64 * 1024;
     private static readonly object AuthenticationFailureKey = new();
     private static readonly object ValidatedPrincipalKey = new();
 
@@ -24,6 +26,15 @@ internal static class McpBearerAuthenticationEndpointExtensions
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (httpContext, next) =>
         {
+            if (IsMcpTransportPath(httpContext.Request.Path)
+                && ApiKeyAuthenticationFailure.HasFailure(httpContext))
+            {
+                // A rejected API key gets the same MCP 401 as a rejected bearer, never anonymous discovery.
+                httpContext.Items[AuthenticationFailureKey] = true;
+                await next().ConfigureAwait(false);
+                return;
+            }
+
             if (!IsMcpTransportPath(httpContext.Request.Path)
                 || !HasBearerCredential(httpContext))
             {
@@ -76,7 +87,8 @@ internal static class McpBearerAuthenticationEndpointExtensions
 
             httpContext.Response.StatusCode = StatusCodes.Status401Unauthorized;
             McpProtectedResourceMetadataEndpointExtensions.StampChallengeOnUnauthorized(httpContext);
-            await BuildInvalidTokenResult().ExecuteAsync(httpContext).ConfigureAwait(false);
+            var requestId = await ReadRequestIdAsync(httpContext).ConfigureAwait(false);
+            await BuildUnauthorizedResult(McpErrorMapper.InvalidToken(), requestId).ExecuteAsync(httpContext).ConfigureAwait(false);
         });
     }
 
@@ -251,11 +263,56 @@ internal static class McpBearerAuthenticationEndpointExtensions
 
     internal static IResult BuildAuthenticationRequiredResult() => BuildUnauthorizedResult(McpErrorMapper.Unauthenticated());
 
-    private static IResult BuildUnauthorizedResult(McpJsonRpcError error)
+    // The client's pending JSON-RPC request resolves only when its id is echoed; a batch, oversized or unreadable body answers with a null id.
+    private static async ValueTask<JsonElement> ReadRequestIdAsync(HttpContext context)
+    {
+        var request = context.Request;
+        if (!HttpMethods.IsPost(request.Method) ||
+            request.ContentLength is 0 or > MaxRequestIdProbeBytes)
+        {
+            return McpEndpointExtensions.JsonNullId;
+        }
+
+        try
+        {
+            var body = await ReadBoundedBodyAsync(request.Body, context.RequestAborted).ConfigureAwait(false);
+            if (body is null)
+            {
+                return McpEndpointExtensions.JsonNullId;
+            }
+
+            using var document = JsonDocument.Parse(body);
+            return McpEndpointExtensions.ResponseIdForEarlyError(document.RootElement).Clone();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or BadHttpRequestException)
+        {
+            return McpEndpointExtensions.JsonNullId;
+        }
+    }
+
+    // A chunked body declares no length, so the probe stops itself at the limit.
+    private static async ValueTask<byte[]?> ReadBoundedBodyAsync(Stream body, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[MaxRequestIdProbeBytes + 1];
+        var length = 0;
+        int read;
+        while (length < buffer.Length &&
+               (read = await body.ReadAsync(buffer.AsMemory(length), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            length += read;
+        }
+
+        return length > MaxRequestIdProbeBytes ? null : buffer[..length];
+    }
+
+    private static IResult BuildUnauthorizedResult(McpJsonRpcError error) =>
+        BuildUnauthorizedResult(error, McpEndpointExtensions.JsonNullId);
+
+    private static IResult BuildUnauthorizedResult(McpJsonRpcError error, JsonElement requestId)
     {
         var response = new McpJsonRpcResponse
         {
-            Id = McpEndpointExtensions.JsonNullId,
+            Id = requestId,
             Error = error
         };
 

@@ -17,6 +17,7 @@ on:
       - Cloud Integration Harness
       - Protocol harness certification
       - Security Nightly
+      - Exact-candidate CITE protocol certification
     types: [completed]
   workflow_dispatch:
 

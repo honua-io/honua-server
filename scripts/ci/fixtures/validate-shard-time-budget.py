@@ -51,9 +51,9 @@ def check_selection_within_budget(config: dict[str, Any]) -> None:
         raise FixtureError(f"the time budget selected shards over {budget['max_shard_minutes']} min: {over_limit}")
     if result["projected_runner_minutes"] > budget["max_total_minutes"]:
         raise FixtureError(f"the time budget selected {result['projected_runner_minutes']} runner-minutes")
-    accounted = result["shards"] + result["dropped"] + [entry["name"] for entry in result["deferred_to_trunk"]]
+    accounted = result["shards"] + [entry["name"] for entry in result["deferred_to_trunk"]]
     if len(accounted) != len(set(accounted)) or len(accounted) != result["candidate_count"]:
-        raise FixtureError("selected, dropped and deferred shards must partition the candidates")
+        raise FixtureError("selected and deferred shards must partition the candidates")
 
 
 def overflow_config(config: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -161,6 +161,89 @@ def check_all_deferred_selection_through_the_cli(config: dict[str, Any]) -> None
         raise FixtureError("the step summary does not name the deferred shard")
 
 
+def run_all_descriptor(config: dict[str, Any]) -> dict[str, Any]:
+    return {"run_all": True, "reason": "infrastructure_change", "shards": [s["name"] for s in config["shards"]]}
+
+
+def check_deferred_names_every_shard_the_pr_does_not_run(result: dict[str, Any]) -> None:
+    deferred = {entry["name"]: entry["reason"] for entry in result["deferred_to_trunk"]}
+    unrun = set(result["dropped"]) | {name for name in deferred}
+    if set(result["shards"]) & unrun:
+        raise FixtureError("a shard is both selected and deferred")
+    if len(result["shards"]) + len(deferred) != result["candidate_count"]:
+        raise FixtureError(f"{result['candidate_count'] - len(result['shards']) - len(deferred)} candidate shards "
+                           "are neither run nor named under deferred_to_trunk")
+    if any(deferred.get(name) != budget_module.OVER_CAP_REASON for name in result["dropped"]):
+        raise FixtureError("a shard the cap dropped is missing from deferred_to_trunk as over_cap")
+
+
+def check_capped_selection_defers_every_dropped_shard(config: dict[str, Any]) -> None:
+    """A run_all answer over the cap names every shard it does not run, with and without the time budget."""
+    descriptor = run_all_descriptor(config)
+    budgeted = select_within_budget(config, [], descriptor)
+    capped = shard_fixtures.select_offline(config, [], descriptor=descriptor, cap=selector.DEFAULT_CAP)
+    for result in (budgeted, capped):
+        if not result["dropped"]:
+            raise FixtureError("a run_all answer dropped no shard past the cap; refresh this fixture")
+        check_deferred_names_every_shard_the_pr_does_not_run(result)
+
+
+def check_uncapped_selection_defers_nothing(config: dict[str, Any]) -> None:
+    """A cross-cutting change runs every shard, and a selection under the cap runs all it names."""
+    prefixes = config.get(selector.FULL_SHARD_PATHS_KEY) or []
+    if not prefixes:
+        raise FixtureError("the shard map declares no full_shard_paths; refresh this fixture")
+    changed = [f"{prefixes[0]}DeferredToTrunkFixtureProbe.cs"]
+    inputs = selector.SelectionInputs(run_all_descriptor(config), None, selector.DEFAULT_CAP,
+                                      selector.count_test_class_hits(REPO_ROOT, config, changed))
+    full = selector.select_full(config, changed, inputs)
+    one = next(s for s in config["shards"] if s["dispatch_rank"] <= budget_module.load_time_budget(config)["max_shard_minutes"])
+    targeted = select_within_budget(config, [], {"run_all": False, "reason": "targeted", "shards": [one["name"]]})
+    for label, result in (("cross-cutting", full), ("under-cap", targeted)):
+        if result["deferred_to_trunk"] or result["dropped"]:
+            raise FixtureError(f"an uncapped {label} selection deferred {result['deferred_to_trunk']}")
+
+
+def check_deferral_failure_injections(config: dict[str, Any]) -> None:
+    """Each deferral check rejects the defect it is written for."""
+    original_budget = selector.apply_time_budget
+    original_result = selector.selection_result
+    original_full = selector.select_full
+
+    def forgets_cap_drops(result: dict[str, Any], cap: int, budget: dict[str, float]) -> dict[str, Any]:
+        spent = original_budget(result, cap, budget)
+        spent["deferred_to_trunk"] = [e for e in spent["deferred_to_trunk"]
+                                      if e["reason"] != budget_module.OVER_CAP_REASON]
+        return spent
+
+    def forgets_cap_drops_unbudgeted(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = original_result(*args, **kwargs)
+        result["deferred_to_trunk"] = []
+        return result
+
+    def defers_a_shard_it_runs(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = original_full(*args, **kwargs)
+        result["deferred_to_trunk"] = [{"name": result["shards"][0], "minutes": 1.0,
+                                        "reason": budget_module.OVER_CAP_REASON}]
+        return result
+
+    injections = (
+        ("apply_time_budget", forgets_cap_drops, check_capped_selection_defers_every_dropped_shard),
+        ("selection_result", forgets_cap_drops_unbudgeted, check_capped_selection_defers_every_dropped_shard),
+        ("select_full", defers_a_shard_it_runs, check_uncapped_selection_defers_nothing),
+    )
+    for name, broken, check in injections:
+        original = getattr(selector, name)
+        setattr(selector, name, broken)
+        try:
+            check(config)
+        except FixtureError:
+            continue
+        finally:
+            setattr(selector, name, original)
+        raise FixtureError(f"{check.__name__} accepted {broken.__name__}")
+
+
 def check_failure_injections(config: dict[str, Any]) -> None:
     original = selector.apply_time_budget
 
@@ -200,6 +283,9 @@ def main() -> int:
     check_total_budget_defers_the_overflow(config)
     check_all_deferred_selection_skips_offline(config)
     check_all_deferred_selection_through_the_cli(config)
+    check_capped_selection_defers_every_dropped_shard(config)
+    check_uncapped_selection_defers_nothing(config)
+    check_deferral_failure_injections(config)
     check_failure_injections(config)
     limit = budget_module.load_time_budget(config)["max_shard_minutes"]
     selectable = sum(shard["dispatch_rank"] <= limit for shard in config["shards"])

@@ -42,8 +42,39 @@ public sealed class MigrationBatchOrchestratorTests
         var queued = await jobs.RequestStore.GetProgressAsync(child.JobId!);
         queued!.Target.Should().BeEquivalentTo(target);
         queued.ServiceName.Should().Be(target.ServiceName);
+        queued.TenantId.Should().Be(target.TenantId);
         await orchestrator.AdvanceAsync(batch.BatchId);
-        (await jobs.RequestStore.GetProgressAsync(child.JobId!))!.Target.Should().BeEquivalentTo(target);
+        var advanced = await jobs.RequestStore.GetProgressAsync(child.JobId!);
+        advanced!.Target.Should().BeEquivalentTo(target);
+        advanced.TenantId.Should().Be(target.TenantId);
+    }
+
+    [Trait("Tier", "Fast")]
+    [Fact]
+    public async Task RIMP06_QueueChildAsync_PropagatesTargetTenantIdToGeoservicesImportRequest()
+    {
+        var (orchestrator, catalog, jobs, _) = Build();
+        var request = NewRequest();
+        var target = new GeoservicesImportTarget
+        {
+            ServiceName = "tenant-parcels",
+            ServiceId = "svc-tenant",
+            PublicName = "Parcels",
+            FolderId = "folder-tenant",
+            FolderName = "Survey",
+            Namespace = "published",
+            TenantId = "tenant-acme"
+        };
+
+        var batch = await orchestrator.StartAsync(request with
+        {
+            Layers = [request.Layers[0] with { Target = target }]
+        });
+
+        var child = (await catalog.GetChildrenAsync(batch.BatchId)).Single();
+        var queuedRequest = await jobs.RequestStore.GetProgressAsync(child.JobId!);
+        queuedRequest.Should().NotBeNull();
+        queuedRequest!.TenantId.Should().Be("tenant-acme");
     }
 
     [Trait("Tier", "Fast")]

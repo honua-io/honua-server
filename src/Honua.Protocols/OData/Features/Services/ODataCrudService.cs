@@ -422,7 +422,7 @@ internal sealed partial class ODataCrudService
                 }
 
                 return ODataCrudResult<Dictionary<string, object?>>.Conflict(
-                    "The feature changed during the update. Read the current resource and retry the update.");
+                    EditOperationResult.ConcurrentChangeMessage);
             }
 
             if (FirstFailedRow(editResult.Result?.UpdateResults) is { } failedUpdate)

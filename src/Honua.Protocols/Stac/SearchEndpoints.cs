@@ -585,9 +585,10 @@ internal static partial class SearchEndpoints
                     continue;
                 }
 
-                if (globallyOrderedCandidates is not null && requestedItemIds is { Length: > 0 } unboundItemIds)
+                if (!isStorageBound && requestedItemIds is { Length: > 0 } unboundItemIds)
                 {
-                    var candidateLimit = checked(unboundItemIds.Length + 1);
+                    var requestedIdSet = unboundItemIds.ToHashSet(StringComparer.Ordinal);
+                    var candidateLimit = checked(Math.Max(unboundItemIds.Length, 1) * 2 + 1);
                     var result = await StacPageReader.ReadAsync(
                         targetReader,
                         storageLayerId,
@@ -600,24 +601,83 @@ internal static partial class SearchEndpoints
                         },
                         true,
                         cancellationToken).ConfigureAwait(false);
-                    if (result.TotalCount > unboundItemIds.Length || result.Items.Length > unboundItemIds.Length || result.HasMoreResults)
+                    if (result.Items.Length >= candidateLimit || result.HasMoreResults)
                     {
                         throw new StacItemIdConflictException(
                             $"STAC item id candidate query exceeded the {unboundItemIds.Length}-feature safety limit.");
                     }
 
-                    var incomingCount = result.Items.Length;
-                    if (ExceedsGlobalCandidateBudget(globallyOrderedCandidates.Count, incomingCount))
+                    var matchedPairs = result.Items
+                        .Select(feature => (Feature: feature, ItemId: StacMappingService.ResolveItemId(feature, target.Resource)))
+                        .Where(candidate => requestedIdSet.Contains(candidate.ItemId))
+                        .ToImmutableArray();
+
+                    var duplicateItemId = matchedPairs
+                        .GroupBy(static candidate => candidate.ItemId, StringComparer.Ordinal)
+                        .FirstOrDefault(static group => group.Skip(1).Any());
+                    if (duplicateItemId is not null)
                     {
-                        StacTelemetry.SetFailed(activity, "aggregate_id_candidate_limit");
-                        return StandardErrorHelpers.CreateBadRequest(
-                            context,
-                            $"ids with sortby supports at most {MaxItemIdCount} matches across selected collections.");
+                        throw new StacItemIdConflictException(
+                            $"STAC item id '{duplicateItemId.Key}' resolves to multiple provider features.");
                     }
 
-                    totalMatched += incomingCount;
-                    globallyOrderedCandidates.AddRange(result.Items.Select(feature =>
-                        new GlobalSearchCandidate(feature, target, projection, resolvedOrder)));
+                    var matchedFeatures = matchedPairs
+                        .Select(static candidate => candidate.Feature)
+                        .ToImmutableArray();
+
+                    if (globallyOrderedCandidates is not null)
+                    {
+                        var incomingCount = matchedFeatures.Length;
+                        if (ExceedsGlobalCandidateBudget(globallyOrderedCandidates.Count, incomingCount))
+                        {
+                            StacTelemetry.SetFailed(activity, "aggregate_id_candidate_limit");
+                            return StandardErrorHelpers.CreateBadRequest(
+                                context,
+                                $"ids with sortby supports at most {MaxItemIdCount} matches across selected collections.");
+                        }
+
+                        totalMatched += incomingCount;
+                        globallyOrderedCandidates.AddRange(matchedFeatures.Select(feature =>
+                            new GlobalSearchCandidate(feature, target, projection, resolvedOrder)));
+                        continue;
+                    }
+
+                    if (query.OrderBy is { IsDefaultOrEmpty: false } unboundOrderBy)
+                    {
+                        matchedFeatures = FeatureOrdering.Apply(matchedFeatures, unboundOrderBy, target.Resource);
+                    }
+
+                    totalMatched += matchedFeatures.Length;
+
+                    if (remainingSkip >= matchedFeatures.Length)
+                    {
+                        remainingSkip -= matchedFeatures.Length;
+                        continue;
+                    }
+
+                    var remaining = pageLimit - allItems.Count;
+                    if (remaining > 0)
+                    {
+                        var matchedCog = await CogForLayerAsync(collectionNumber, cancellationToken);
+                        var mappingContext = new StacMappingService.StacItemMappingContext(new StacMappingService.StacItemMappingOptions
+                        {
+                            Resource = target.Resource,
+                            Publication = target.Publication,
+                            LayerIndex = collectionNumber,
+                            BaseUrl = baseUrl,
+                            SelectedProperties = projection?.SelectedProperties,
+                            GeometrySrid = Wgs84Srid,
+                            CogArtifact = matchedCog
+                        });
+                        var takeEnd = Math.Min(matchedFeatures.Length, remainingSkip + remaining);
+                        for (var i = remainingSkip; i < takeEnd; i++)
+                        {
+                            allItems.Add(ApplyFieldProjection(
+                                StacMappingService.MapFeatureToItem(matchedFeatures[i], mappingContext), projection));
+                        }
+                    }
+
+                    remainingSkip = 0;
                     continue;
                 }
 
@@ -1037,7 +1097,7 @@ internal static partial class SearchEndpoints
             {
                 SqlFilter = SqlFragmentHelpers.CombineSqlFilters(
                     query.SqlFilter,
-                    BuildItemIdsSqlFilter(itemIds, includeObjectIdFallback: true))
+                    BuildItemIdsSqlFilter(resource, itemIds, includeObjectIdFallback: true))
             };
         }
 
@@ -1897,6 +1957,7 @@ internal static partial class SearchEndpoints
     }
 
     private static SqlFragment BuildItemIdsSqlFilter(
+        MetadataV2Object resource,
         ImmutableArray<string> itemIds,
         bool includeObjectIdFallback)
     {
@@ -1919,12 +1980,9 @@ internal static partial class SearchEndpoints
             .Distinct()
             .ToArray();
 
-        var clauses = new List<string>
-        {
-            "attributes->>'stac_id' = ANY(@p0)",
-            "attributes->>'item_id' = ANY(@p0)",
-            "attributes->>'id' = ANY(@p0)"
-        };
+        var clauses = StacItemIdWhereBuilder.UnboundAttributeNames(resource)
+            .Select(static name => $"attributes->>'{name.Replace("'", "''", StringComparison.Ordinal)}' = ANY(@p0)")
+            .ToList();
         var parameters = new List<object?> { distinctIds };
 
         if (includeObjectIdFallback && numericObjectIds.Length > 0)

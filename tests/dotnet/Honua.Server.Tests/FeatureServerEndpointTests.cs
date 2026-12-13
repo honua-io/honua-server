@@ -3606,7 +3606,7 @@ public sealed partial class FeatureServerEndpointTests
             }));
         await tenantResolution.InvokeAsync(context);
         caller.Should().NotBeNull("the tenant middleware admits the fixture's edit client");
-        var heldScope = new ApplyEditsIdempotencyScope(TestServiceId, TestLayerId, caller!, idempotencyKey);
+        var heldScope = new ApplyEditsIdempotencyScope(TestServiceId, TestLayerId, caller!, new ApplyEditsRequestIdentity(idempotencyKey, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         (await store.TryReserveAsync(heldScope)).Should().NotBeNull();
 
         var editsRequest = new ApplyEditsRequest

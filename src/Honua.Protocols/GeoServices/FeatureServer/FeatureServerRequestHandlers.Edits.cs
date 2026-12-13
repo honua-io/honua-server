@@ -250,13 +250,14 @@ internal static partial class FeatureServerEndpoints
         }
 
         var resolveResult = await TryResolveDeleteIdsFromFilterAsync(
-            serviceId, layerId, context, filter, EffectiveLimits.For(context.RequestServices), cancellationToken);
+            serviceId, layerId, context, filter, request.GdbVersion, EffectiveLimits.For(context.RequestServices), cancellationToken);
         if (resolveResult.Error != null)
         {
             return resolveResult.Error;
         }
 
         var deletesFromFilter = resolveResult.Ids != null;
+        var filterFingerprint = deletesFromFilter ? ApplyEditsRequestFingerprint.Of("deleteFeatures", filterValues, request) : null;
         if (resolveResult.Ids != null)
         {
             // A filter that selects no rows is still a well-formed request, so it returns an empty
@@ -297,6 +298,7 @@ internal static partial class FeatureServerEndpoints
                 Request = request,
                 EditLimits = limitsOptions.Value.Edits,
                 IdsFromFilter = deletesFromFilter,
+                FilterFingerprint = filterFingerprint,
             });
     }
 
@@ -329,6 +331,7 @@ internal static partial class FeatureServerEndpoints
         int layerId,
         HttpContext context,
         DeleteFilter filter,
+        string? gdbVersion,
         LimitsOptions limits,
         CancellationToken cancellationToken)
     {
@@ -380,6 +383,16 @@ internal static partial class FeatureServerEndpoints
             return (null, rbacError);
         }
 
+        // Resolve gdbVersion before querying so where/geometry filters execute against the
+        // target branch version (never DEFAULT) and invalid/unauthorized versions fail even
+        // when 0 rows match.
+        var (versionContext, versionError) = await FeatureServerVersioning.ResolveEditVersionAsync(
+            context, gdbVersion, cancellationToken).ConfigureAwait(false);
+        if (versionError != null)
+        {
+            return (null, versionError);
+        }
+
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var storageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);
@@ -402,7 +415,8 @@ internal static partial class FeatureServerEndpoints
             Where = whereClause,
             Limit = limits.Query.MaxRecordCount,
             SpatialReferenceSrid = resource.ReadSrid(),
-            OutFields = [objectIdFieldName]
+            OutFields = [objectIdFieldName],
+            VersionContext = versionContext is { IsDefault: false } ? versionContext : null
         };
 
         if (!string.IsNullOrWhiteSpace(geometry))
@@ -516,6 +530,9 @@ internal static partial class FeatureServerEndpoints
             call.LayerId,
             request,
             call.EditLimits,
+            call.FilterFingerprint is { } filterFingerprint
+                ? ApplyEditsIdempotency.ForDerivedEdits(context, () => filterFingerprint)
+                : null,
             cancellationToken: cancellationToken);
         return StampEditMoment(context, request, result);
     }

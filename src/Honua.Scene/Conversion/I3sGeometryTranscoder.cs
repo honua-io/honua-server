@@ -115,7 +115,24 @@ public static class I3sGeometryTranscoder
         MetadataV2ExtrusionInfo? extrusion,
         List<double> positions)
     {
-        var ring = feature.Geometry.Vertices;
+        if (feature.Geometry.Parts is { Count: > 0 } parts)
+        {
+            foreach (var part in parts)
+            {
+                AppendRingTriangles(feature, part, extrusion, positions);
+            }
+            return;
+        }
+
+        AppendRingTriangles(feature, feature.Geometry.Vertices, extrusion, positions);
+    }
+
+    private static void AppendRingTriangles(
+        SceneFeature feature,
+        IReadOnlyList<SceneVertex> ring,
+        MetadataV2ExtrusionInfo? extrusion,
+        List<double> positions)
+    {
         if (ring.Count < 3)
         {
             return;

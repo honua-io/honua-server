@@ -125,8 +125,7 @@ internal sealed class PostgresJobSubstrateHarness : IAsyncDisposable
             Array.Empty<IJobTerminalCallback>(),
             LogStore,
             NullLogger<JobReconciliationService>.Instance,
-            JobStore,
-            JobStore);
+            new JobReconciliationContext(JobStore, JobStore));
 
         await service.SweepActiveJobsAsync(cancellationToken);
     }
