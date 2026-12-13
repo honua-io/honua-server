@@ -333,7 +333,12 @@ internal static partial class FeatureServerEndpoints
 
         var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
         var result = await editsHandler.HandleApplyEditsAsync(
-            serviceId, layerId, request, limitsOptions.Value.Edits, cancellationToken: cancellationToken);
+            serviceId,
+            layerId,
+            request,
+            limitsOptions.Value.Edits,
+            ApplyEditsIdempotency.ForDerivedEdits(context, () => ApplyEditsRequestFingerprint.Of(values)),
+            cancellationToken: cancellationToken);
 
         if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
             jsonResult.Value != null)

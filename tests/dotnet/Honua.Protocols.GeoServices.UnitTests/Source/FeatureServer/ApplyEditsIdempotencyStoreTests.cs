@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.Json;
 using FluentAssertions;
 using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -106,6 +107,41 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var reprojected = AddRequest("a");
         reprojected.InSr = "3857";
         ApplyEditsRequestFingerprint.Of(reprojected).Should().NotBe(baseline);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void RequestFingerprint_KeepsTheJsonTypeOfAttributeValues()
+    {
+        static ApplyEditsRequest WithCode(string json)
+            => new()
+            {
+                Adds = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["code"] = JsonElement.Parse(json) } }]
+            };
+
+        ApplyEditsRequestFingerprint.Of(WithCode("7")).Should().NotBe(ApplyEditsRequestFingerprint.Of(WithCode("\"7\"")));
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void RequestFingerprint_TreatsAnObjectIdAsOneDeleteWhateverItsEncoding()
+    {
+        var asNumber = ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest { Deletes = [42L] });
+
+        ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest { Deletes = ["42"] }).Should().Be(asNumber);
+        ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest { Deletes = [double.PositiveInfinity] }).Should().NotBe(asNumber);
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void ServiceRequestFingerprint_ChangesWhenALayerIsAdded()
+    {
+        var options = new ApplyEditsRequest();
+        var layerA = new ServiceLayerEdits { Id = 0, Adds = AddRequest("a").Adds };
+        var layerC = new ServiceLayerEdits { Id = 2, Adds = AddRequest("c").Adds };
+
+        ApplyEditsRequestFingerprint.Of(options, [layerA])
+            .Should().NotBe(ApplyEditsRequestFingerprint.Of(options, [layerA, layerC]));
     }
 
     private static ApplyEditsRequest AddRequest(string name)

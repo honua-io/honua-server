@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Honua.Core.Features.Edit.Receipts;
 using Honua.Infrastructure.Security;
@@ -160,50 +158,6 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
     }
 }
 
-// A retry of the same request has the same fingerprint; any change to the edits or the inputs that shape the write does not.
-internal static class ApplyEditsRequestFingerprint
-{
-    public static string Of(ApplyEditsRequest request)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            writer.WritePropertyName("request");
-            JsonSerializer.Serialize(writer, request, FeatureServerJsonContext.Default.ApplyEditsRequest);
-            writer.WriteString("inSR", request.InSr);
-            writer.WriteEndObject();
-        }
-
-        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
-    }
-
-    public static string Of(IEnumerable<KeyValuePair<string, Microsoft.Extensions.Primitives.StringValues>> parameters)
-    {
-        ArgumentNullException.ThrowIfNull(parameters);
-        var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
-        {
-            writer.WriteStartObject();
-            foreach (var (name, values) in parameters.OrderBy(static pair => pair.Key.ToUpperInvariant(), StringComparer.Ordinal))
-            {
-                writer.WriteStartArray(name.ToUpperInvariant());
-                foreach (var value in values)
-                {
-                    writer.WriteStringValue(value);
-                }
-
-                writer.WriteEndArray();
-            }
-
-            writer.WriteEndObject();
-        }
-
-        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
-    }
-}
-
 // A caller that derives the edits on the server supplies the fingerprint of its own request, because a retry re-derives edits from rows the first attempt already changed.
 internal readonly record struct ApplyEditsIdempotencyChoice(string? Key, string? RequestFingerprint = null);
 
@@ -225,6 +179,12 @@ internal static class ApplyEditsIdempotency
 
         return TryValidateKey(values.Count > 0 ? values[0] : null, $"{HeaderName} header", out key, out error);
     }
+
+    // Binds the header key to the client's request when the server derives the edits from it, so a retry that derives different edits still replays.
+    public static ApplyEditsIdempotencyChoice? ForDerivedEdits(HttpContext httpContext, Func<string> clientRequestFingerprint)
+        => TryResolveKey(httpContext, out var key, out _) && key is not null
+            ? new ApplyEditsIdempotencyChoice(key, clientRequestFingerprint())
+            : null;
 
     public static bool TryValidateKey(string? raw, string label, out string? key, out string? error)
     {

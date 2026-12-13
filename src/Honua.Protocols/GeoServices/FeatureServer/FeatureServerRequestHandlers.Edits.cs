@@ -257,6 +257,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var deletesFromFilter = resolveResult.Ids != null;
+        var filterFingerprint = deletesFromFilter ? ApplyEditsRequestFingerprint.Of(filterValues, request) : null;
         if (resolveResult.Ids != null)
         {
             // A filter that selects no rows is still a well-formed request, so it returns an empty
@@ -297,6 +298,7 @@ internal static partial class FeatureServerEndpoints
                 Request = request,
                 EditLimits = limitsOptions.Value.Edits,
                 IdsFromFilter = deletesFromFilter,
+                FilterFingerprint = filterFingerprint,
             });
     }
 
@@ -528,6 +530,9 @@ internal static partial class FeatureServerEndpoints
             call.LayerId,
             request,
             call.EditLimits,
+            call.FilterFingerprint is { } filterFingerprint
+                ? ApplyEditsIdempotency.ForDerivedEdits(context, () => filterFingerprint)
+                : null,
             cancellationToken: cancellationToken);
         return StampEditMoment(context, request, result);
     }
