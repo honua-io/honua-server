@@ -39,18 +39,9 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
         sql.Should().Contain("ORDER BY page_source.\"__honua_page_order_0\" DESC, page_source.\"__honua_page_order_1\"");
     }
 
-    private static string ReadCountSql(PostgresStorageMappedFeatureReader reader, FeatureQuery query)
-    {
-        var type = typeof(PostgresStorageMappedFeatureReader);
-        var sql = Activator.CreateInstance(type.GetNestedType("SqlBuilder", BindingFlags.NonPublic)!)!;
-        type.GetMethod("AppendCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .Invoke(reader, [sql, query]);
-        return sql.ToString()!;
-    }
-
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void AppendCountSql_Distinct_CountsAttributeTuples()
+    public void BuildCountSql_Distinct_CountsAttributeTuples()
     {
         var reader = CreateReader(CreateResource());
         var query = new FeatureQuery
@@ -59,7 +50,10 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
             OutFields = ["status"]
         };
 
-        var sql = ReadCountSql(reader, query);
+        var sql = typeof(PostgresStorageMappedFeatureReader)
+            .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(reader, [query])!
+            .ToString()!;
 
         sql.Should().Contain("SELECT COUNT(*)::bigint FROM (SELECT DISTINCT");
         sql.Should().Contain("::text AS attributes FROM");
@@ -68,10 +62,13 @@ public sealed class PostgresStorageMappedFeatureReaderSqlTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public void AppendCountSql_WithoutDistinct_StaysAPlainCount()
+    public void BuildCountSql_WithoutDistinct_StaysAPlainCount()
     {
         var reader = CreateReader(CreateResource());
-        var sql = ReadCountSql(reader, new FeatureQuery());
+        var sql = typeof(PostgresStorageMappedFeatureReader)
+            .GetMethod("BuildCountSql", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(reader, [new FeatureQuery()])!
+            .ToString()!;
 
         sql.Should().Contain("SELECT COUNT(*)::bigint FROM");
         sql.Should().NotContain("SELECT DISTINCT");

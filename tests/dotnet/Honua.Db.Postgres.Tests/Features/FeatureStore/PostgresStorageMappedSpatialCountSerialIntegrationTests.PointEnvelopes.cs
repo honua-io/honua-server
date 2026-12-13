@@ -1,11 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Transactions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.FeatureStore.Services;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.ObjectPool;
 using NetTopologySuite.IO;
@@ -18,7 +15,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
     private static MetadataV2Bbox PointExtent => new() { West = -32, South = -32, East = 32, North = 32 };
 
     private PostgresStorageMappedFeatureReader CreatePointReader(
-        MetadataV2Bbox? extent, MetadataV2SpatialReference? crs = null, string? planner = null) => new(
+        MetadataV2Bbox? extent, MetadataV2SpatialReference? crs = null) => new(
         _provider,
         new DefaultObjectPoolProvider().Create(new DefaultPooledObjectPolicy<Dictionary<string, object?>>()),
         CreateResource(true) with
@@ -32,13 +29,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         },
         CreateMapping(true) with { TableName = "points" },
         connection: null, connectionEncryptionService: null,
-        preferSerialBoundedSpatialReads: false, disableJitForSourceSpatialCounts: planner == "jit-off",
-        preferSerialSourceSpatialCounts: planner switch
-        {
-            "serial" => true,
-            "opt-out" => false,
-            _ => null
-        });
+        preferSerialBoundedSpatialReads: false, preferSerialSourceSpatialCounts: false);
 
     [IntegrationTest]
     public async Task PointEnvelope_MixedSource_UsesExactPointRecheckAndFallsBackForOtherShapes()
@@ -66,104 +57,6 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
             statement.Should().Contain("&&").And.Contain("ST_X(").And.Contain("ST_Y(").And.Contain("ST_Intersects("));
     }
 
-    private static MetadataV2Bbox RegionalExtent => new() { West = -9, East = 9, South = -2.5, North = 2.5 };
-
-    [IntegrationTheory]
-    [InlineData(null)]
-    [InlineData("1=1")]
-    public async Task CountAsync_RegionalPointWindow_BindsFreshBoundsOncePerStandaloneCount(string? where)
-    {
-        var reader = CreatePointReader(RegionalExtent);
-        var query = BboxQuery() with { Where = where };
-        (await reader.CountAsync(1, query)).Should().Be(3);
-        var shifted = query with
-        {
-            SpatialFilter = query.SpatialFilter!.Value with { EnvelopeMinX = 0, EnvelopeMaxX = 1.5 }
-        };
-        (await reader.CountAsync(1, shifted)).Should().Be(2);
-        (await reader.QueryObjectIdsAsync(1, shifted)).Should().Equal(2L, 3L);
-
-        var statements = await ReadPointEnvelopeStatementsAsync();
-        statements.Single(sql => sql.Contains("COUNT(*)", StringComparison.Ordinal)).Should()
-            .Contain("ST_Intersects(").And.Contain("(SELECT ST_MakeEnvelope($1, $2, $3, $4, 4326))");
-        statements.Single(sql => !sql.Contains("COUNT(*)", StringComparison.Ordinal)).Should()
-            .NotContain("(SELECT ST_MakeEnvelope(");
-    }
-
-    [IntegrationTheory]
-    [InlineData("jit-off")]
-    [InlineData("serial")]
-    [InlineData("opt-out")]
-    public async Task CountAsync_ExplicitPointCountPolicy_PreservesInlineEnvelope(string policy)
-    {
-        var reader = CreatePointReader(RegionalExtent, planner: policy);
-        var query = BboxQuery();
-        (await reader.CountAsync(1, query)).Should().Be(3);
-        await AssertInlinePointStatementsAsync(reader);
-    }
-
-    private async Task AssertInlinePointStatementsAsync(PostgresStorageMappedFeatureReader reader)
-    {
-        (await reader.QueryObjectIdsAsync(1, BboxQuery())).Should().Equal(1L, 2L, 3L);
-
-        var statements = await ReadPointEnvelopeStatementsAsync();
-        statements.Should().AllSatisfy(statement =>
-            statement.Should().Contain("ST_MakeEnvelope(").And.NotContain("(SELECT ST_MakeEnvelope("));
-        await AssertSessionRestoredAsync();
-    }
-
-    [IntegrationTest]
-    public async Task CountAsync_BorrowedPointTransaction_KeepsInlineEnvelope()
-    {
-        var reader = CreatePointReader(RegionalExtent);
-        await PostgresMutationTransaction.ExecuteAsync(_provider, async () =>
-        {
-            (await reader.CountAsync(1, BboxQuery())).Should().Be(3);
-            return true;
-        }, _ => true, CancellationToken.None);
-
-        await AssertInlinePointStatementsAsync(reader);
-    }
-
-    [IntegrationTest]
-    public async Task CountAsync_AmbientPointTransaction_KeepsInlineEnvelope()
-    {
-        var reader = CreatePointReader(RegionalExtent);
-        using (var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled))
-        {
-            (await reader.CountAsync(1, BboxQuery())).Should().Be(3);
-            scope.Complete();
-        }
-
-        await AssertInlinePointStatementsAsync(reader);
-    }
-
-    [IntegrationTest]
-    public async Task QueryAsync_RegionalPointPage_AssociatedCountRetainsInlineEnvelope()
-    {
-        var reader = CreatePointReader(RegionalExtent);
-        var page = await reader.QueryAsync(1, BboxQuery() with { Limit = 2 });
-        page.TotalCount.Should().Be(3);
-        page.Items.Select(item => item.Id).Should().Equal(1L, 2L);
-
-        var statements = await ReadPointEnvelopeStatementsAsync();
-        statements.Single(sql => sql.Contains("COUNT(*)", StringComparison.Ordinal)).Should()
-            .Contain("ST_MakeEnvelope(").And.NotContain("(SELECT ST_MakeEnvelope(");
-    }
-
-    [IntegrationTest]
-    public async Task CountAsync_FilteredRegionalPointWindow_KeepsEnvelopeVisibleToPlanner()
-    {
-        var reader = CreatePointReader(RegionalExtent);
-        var query = BboxQuery() with { EnforcedSqlFilter = new SqlFragment("\"id\" >= @p0", [2L]) };
-        (await reader.CountAsync(1, query)).Should().Be(2);
-        (await reader.QueryObjectIdsAsync(1, query)).Should().Equal(2L, 3L);
-
-        var statements = await ReadPointEnvelopeStatementsAsync();
-        statements.Should().AllSatisfy(statement => statement.Should().Contain("ST_MakeEnvelope($2")
-            .And.NotContain("(SELECT ST_MakeEnvelope("));
-    }
-
     [IntegrationTheory]
     [InlineData("missing")]
     [InlineData("wrapped")]
@@ -171,8 +64,6 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
     [InlineData("different-crs")]
     [InlineData("full")]
     [InlineData("regional")]
-    [InlineData("half")]
-    [InlineData("strip")]
     [InlineData("wide")]
     [InlineData("tall")]
     public async Task PointEnvelope_LargeOrUnknownCoverage_RetainsPostgisIntersection(string coverage)
@@ -183,9 +74,7 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
             "wrapped" => PointExtent with { West = 179, East = -179 },
             "nonfinite" => PointExtent with { East = double.PositiveInfinity },
             "different-crs" => PointExtent,
-            "regional" => RegionalExtent,
-            "half" => new MetadataV2Bbox { West = -2, East = 2, South = -2, North = 2 },
-            "strip" => PointExtent with { West = -1, East = 1 },
+            "regional" => new MetadataV2Bbox { West = -9, East = 9, South = -2.5, North = 2.5 },
             "wide" => PointExtent with { East = 31.9 },
             "tall" => PointExtent with { North = 31.9 },
             _ => new MetadataV2Bbox { West = -1, East = 1, South = -1, North = 1 }
@@ -197,9 +86,6 @@ public sealed partial class PostgresStorageMappedSpatialCountSerialIntegrationTe
         var statements = await ReadPointEnvelopeStatementsAsync();
         statements.Should().AllSatisfy(statement =>
             statement.Should().Contain("ST_Intersects(").And.NotContain("ST_X(").And.NotContain("ST_Y("));
-        var countSql = statements.Single(sql => sql.Contains("COUNT(*)", StringComparison.Ordinal));
-        countSql.Contains("(SELECT ST_MakeEnvelope(", StringComparison.Ordinal).Should()
-            .Be(coverage is "regional" or "wide" or "tall");
     }
 
     private async Task<List<string>> ReadPointEnvelopeStatementsAsync()
