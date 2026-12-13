@@ -337,13 +337,15 @@ public sealed class AlertDispatchBackgroundServiceTests
         lifecycleStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns((AlertEventLifecycle?)null);
         var deadLettered = false;
         dispatchStore.DeadLetterAsync(
-                dispatchId, Arg.Any<Guid>(), Arg.Any<DateTimeOffset>(), Arg.Any<string?>(),
-                Arg.Is<AlertCircuitTrip?>(trip => trip != null && trip.Channel == AlertChannelType.Webhook && trip.Threshold == 5),
+                Arg.Is<AlertDeadLetter>(deadLetter => deadLetter.DispatchId == dispatchId
+                    && deadLetter.CircuitTrip != null
+                    && deadLetter.CircuitTrip.Channel == AlertChannelType.Webhook
+                    && deadLetter.CircuitTrip.Threshold == 5),
                 Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
                 deadLettered = true;
-                return new AlertDeadLetterOutcome(Marked: true, CircuitOpened: false);
+                return AlertDeadLetterOutcome.DeadLettered;
             });
 
         await RunDispatcherAsync(

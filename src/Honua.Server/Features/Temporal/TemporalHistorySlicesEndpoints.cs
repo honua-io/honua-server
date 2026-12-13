@@ -101,14 +101,15 @@ internal static partial class TemporalHistorySlicesEndpoints
                 toCheckpoint = parsedTo;
             }
 
-            if (!TemporalRequestValues.TryReadQueryInt32(context, "limit", out var limit, out var badLimit))
+            var limit = TemporalRequestValues.QueryLimit(context);
+            if (limit.Problem is { } badLimit)
             {
                 return badLimit;
             }
 
             var cursor = context.Request.Query["cursor"].FirstOrDefault();
 
-            var request = new TemporalDiffRequest(fromCheckpoint!, toCheckpoint, limit, cursor);
+            var request = new TemporalDiffRequest(fromCheckpoint!, toCheckpoint, limit.Value, cursor);
             var result = await service.DiffAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistorySlicesJsonContext.Default.TemporalDiffResponse);
         }
@@ -140,19 +141,12 @@ internal static partial class TemporalHistorySlicesEndpoints
                 return denied;
             }
 
-            if (!TemporalRequestValues.TryParseRouteInt64(context, "featureId", featureId, out var parsedFeatureId, out var badFeatureId))
+            var parsed = TemporalRequestValues.TimelineRequest(context, featureId);
+            if (parsed is not { Value: { } request })
             {
-                return badFeatureId;
+                return parsed.Problem!;
             }
 
-            if (!TemporalRequestValues.TryReadQueryInt32(context, "limit", out var limit, out var badLimit))
-            {
-                return badLimit;
-            }
-
-            var cursor = context.Request.Query["cursor"].FirstOrDefault();
-
-            var request = new TemporalTimelineRequest(parsedFeatureId, limit, cursor);
             var result = await service.GetTimelineAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistorySlicesJsonContext.Default.TemporalTimelineResponse);
         }

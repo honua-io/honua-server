@@ -91,36 +91,12 @@ internal static partial class TemporalHistoryEndpoints
                 return denied;
             }
 
-            if (!TemporalRequestValues.TryParseQueryInt64(context, "generation", generation, out var generationCursor, out var badGeneration))
+            var parsed = TemporalRequestValues.AsOfRequest(context, new TemporalAsOfQuery(generation, timestamp, limit));
+            if (parsed is not { Value: { } request })
             {
-                return badGeneration;
+                return parsed.Problem!;
             }
 
-            if (!TemporalRequestValues.TryParseQueryInt32(context, "limit", limit, out var pageLimit, out var badLimit))
-            {
-                return badLimit;
-            }
-
-            DateTimeOffset? parsedTimestamp = null;
-            if (!string.IsNullOrWhiteSpace(timestamp))
-            {
-                if (!DateTimeOffset.TryParse(
-                        timestamp,
-                        CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                        out var ts))
-                {
-                    return ProblemDetailsHelpers.CreateAdminProblem(
-                        context,
-                        StatusCodes.Status400BadRequest,
-                        ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
-                        "Query parameter 'timestamp' must be a valid ISO-8601 date-time.");
-                }
-
-                parsedTimestamp = ts;
-            }
-
-            var request = new TemporalAsOfRequest(generationCursor, parsedTimestamp, pageLimit);
             var result = await service.ReadAsOfAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistoryApiJsonContext.Default.TemporalAsOfResponse);
         }

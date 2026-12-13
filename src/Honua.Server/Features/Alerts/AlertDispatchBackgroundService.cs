@@ -284,15 +284,21 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
 
         if (exhausted)
         {
-            var deadLettered = await dispatchStore
-                .DeadLetterAsync(item.DispatchId, item.ClaimToken, now, result.Error, services.CircuitBreaker.DeadLetterTrip(item.ChannelType), cancellationToken)
-                .ConfigureAwait(false);
-            if (!deadLettered.Marked)
+            var deadLetter = new AlertDeadLetter
+            {
+                DispatchId = item.DispatchId,
+                ClaimToken = item.ClaimToken,
+                AttemptedAt = now,
+                ErrorMessage = result.Error,
+                CircuitTrip = services.CircuitBreaker.DeadLetterTrip(item.ChannelType),
+            };
+            var outcome = await dispatchStore.DeadLetterAsync(deadLetter, cancellationToken).ConfigureAwait(false);
+            if (outcome == AlertDeadLetterOutcome.ClaimLost)
             {
                 return;
             }
 
-            if (deadLettered.CircuitOpened)
+            if (outcome == AlertDeadLetterOutcome.CircuitOpened)
             {
                 LogChannelCircuitOpened(_logger, item.ChannelType, _options.Dispatch.CircuitBreakerCooldown);
             }

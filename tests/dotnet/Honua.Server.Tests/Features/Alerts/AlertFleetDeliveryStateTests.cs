@@ -56,9 +56,9 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         var first = Breaker(options);
         var second = Breaker(options);
 
-        (await DeadLetterClaimedDispatchAsync(first)).CircuitOpened.Should().BeFalse();
-        (await DeadLetterClaimedDispatchAsync(first)).CircuitOpened.Should().BeFalse();
-        (await DeadLetterClaimedDispatchAsync(second)).CircuitOpened.Should().BeTrue("the third dead-letter in the fleet reaches the threshold");
+        (await DeadLetterClaimedDispatchAsync(first)).Should().Be(AlertDeadLetterOutcome.DeadLettered);
+        (await DeadLetterClaimedDispatchAsync(first)).Should().Be(AlertDeadLetterOutcome.DeadLettered);
+        (await DeadLetterClaimedDispatchAsync(second)).Should().Be(AlertDeadLetterOutcome.CircuitOpened, "the third dead-letter in the fleet reaches the threshold");
         (await first.AdmitDeliveryAsync(Channel, CancellationToken.None)).Should().Be(AlertCircuitAdmission.Denied, "the other task sees the open circuit");
 
         _clock.Advance(Cooldown);
@@ -115,26 +115,26 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         var lostClaim = await DeadLetterClaimedDispatchAsync(breaker, claimToken: Guid.NewGuid());
         var counted = await DeadLetterClaimedDispatchAsync(breaker);
 
-        lostClaim.Should().Be(new AlertDeadLetterOutcome(Marked: false, CircuitOpened: false));
-        counted.Should().Be(new AlertDeadLetterOutcome(Marked: true, CircuitOpened: false));
+        lostClaim.Should().Be(AlertDeadLetterOutcome.ClaimLost);
+        counted.Should().Be(AlertDeadLetterOutcome.DeadLettered);
         (await CountDispatchesAsync("status = 4")).Should().Be(1, "only the dispatch whose claim held is dead-lettered");
         (await ConsecutiveDeadLettersAsync()).Should().Be(1, "the streak counts the dead-letter written with it and nothing else");
     }
 
     [IntegrationTheory]
-    [InlineData(1, true, 0)]
-    [InlineData(0, false, 0)]
-    public async Task DeadLetter_AtThresholdOneOrWithCircuitBreakingOff(int threshold, bool opens, int streak)
+    [InlineData(1, AlertDeadLetterOutcome.CircuitOpened)]
+    [InlineData(0, AlertDeadLetterOutcome.DeadLettered)]
+    public async Task DeadLetter_AtThresholdOneOrWithCircuitBreakingOff(int threshold, AlertDeadLetterOutcome expected)
     {
         await ResetAsync();
         var breaker = Breaker(Configure(maxPerMinute: 0, circuitThreshold: threshold));
 
         var outcome = await DeadLetterClaimedDispatchAsync(breaker);
 
-        outcome.Should().Be(new AlertDeadLetterOutcome(Marked: true, CircuitOpened: opens));
+        outcome.Should().Be(expected);
         (await CountDispatchesAsync("status = 4")).Should().Be(1);
-        (await ConsecutiveDeadLettersAsync()).Should().Be(streak);
-        (await breaker.IsOpenAsync(Channel, CancellationToken.None)).Should().Be(opens);
+        (await ConsecutiveDeadLettersAsync()).Should().Be(0, "an opened circuit restarts the streak, and a disabled one never counts");
+        (await breaker.IsOpenAsync(Channel, CancellationToken.None)).Should().Be(expected == AlertDeadLetterOutcome.CircuitOpened);
     }
 
     private async Task<AlertDeadLetterOutcome> DeadLetterClaimedDispatchAsync(AlertChannelCircuitBreaker breaker, Guid? claimToken = null)
@@ -155,7 +155,14 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         var dispatchId = (long)(await seed.ExecuteScalarAsync())!;
 
         var store = new PostgresAlertDispatchStore(new TestDatabaseConnectionProvider(database.DataSource), NullLogger<PostgresAlertDispatchStore>.Instance);
-        return await store.DeadLetterAsync(dispatchId, claimToken ?? claim, _clock.Now, "delivery failed", breaker.DeadLetterTrip(Channel));
+        return await store.DeadLetterAsync(new AlertDeadLetter
+        {
+            DispatchId = dispatchId,
+            ClaimToken = claimToken ?? claim,
+            AttemptedAt = _clock.Now,
+            ErrorMessage = "delivery failed",
+            CircuitTrip = breaker.DeadLetterTrip(Channel),
+        });
     }
 
     private async Task<int> ConsecutiveDeadLettersAsync()

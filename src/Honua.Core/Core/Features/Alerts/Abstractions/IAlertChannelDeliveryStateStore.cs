@@ -38,5 +38,26 @@ public sealed record AlertCircuitProbe(AlertChannelType Channel, DateTimeOffset 
 
 public sealed record AlertCircuitTrip(AlertChannelType Channel, int Threshold, DateTimeOffset OpenUntil);
 
-// Marked is false when the claim was lost; CircuitOpened is true when this dead-letter completed the streak.
-public readonly record struct AlertDeadLetterOutcome(bool Marked, bool CircuitOpened);
+// A claimed dispatch whose delivery is exhausted. CircuitTrip is the circuit its dead-letter counts toward;
+// none while circuit breaking is off.
+public sealed record AlertDeadLetter
+{
+    public required long DispatchId { get; init; }
+
+    public required Guid ClaimToken { get; init; }
+
+    public required DateTimeOffset AttemptedAt { get; init; }
+
+    public string? ErrorMessage { get; init; }
+
+    public AlertCircuitTrip? CircuitTrip { get; init; }
+}
+
+public enum AlertDeadLetterOutcome
+{
+    // Another worker holds the dispatch now; nothing was written.
+    ClaimLost,
+    DeadLettered,
+    // This dead-letter completed the channel's streak and opened its circuit.
+    CircuitOpened,
+}
