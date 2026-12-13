@@ -48,7 +48,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
     public async Task<long> ProcessChangesAsync(
         long lastProcessedGeneration,
         int batchSize,
-        DateTimeOffset? evaluatedAt = null,
+        DateTimeOffset evaluatedAt,
         CancellationToken cancellationToken = default)
     {
         var changes = await _changeReader
@@ -87,7 +87,6 @@ internal sealed partial class AlertPipeline : IAlertPipeline
             // A committed image belongs to this generation. Load it on its own, after row
             // visibility and field masks, and do not replace a hidden image with the live row.
             // The live row is only a fallback for changes recorded before that image existed.
-            var instant = evaluatedAt ?? DateTimeOffset.UtcNow;
             var feature = await SelectFeatureAsync(change, cancellationToken).ConfigureAwait(false);
             var pendingStateUpdates = new List<AlertStateSnapshot>(rules.Count);
             var pendingDispatches = new List<PendingAlertDispatch>();
@@ -111,7 +110,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
                 var zone = ResolveZone(rule.ZoneId, zones);
 
                 var evaluation = await _evaluator
-                    .EvaluateAsync(change, feature, rule, zone, currentState, instant, cancellationToken)
+                    .EvaluateAsync(change, feature, rule, zone, currentState, evaluatedAt, cancellationToken)
                     .ConfigureAwait(false);
 
                 if (evaluation.UpdatedState is not null)
