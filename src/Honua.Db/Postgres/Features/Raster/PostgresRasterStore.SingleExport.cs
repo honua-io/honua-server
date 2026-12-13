@@ -12,32 +12,24 @@ internal sealed partial class PostgresRasterStore
     private sealed record SingleRasterExport(int LayerId, long RasterId, RasterQuery Query);
 
     // Samples stored blocks in process when the request is one the block window can serve.
-    private async Task<RasterResult?> TryExportStoredBlocksAsync(
+    private async Task<(RasterResult? Image, bool NeedsStatistics)> TryExportStoredBlocksAsync(
         DbConnection connection, SingleRasterExport export, CancellationToken cancellationToken)
     {
         if (RasterNativeBlockWindow.Plan(export.Query) is not { } window)
         {
-            return null;
+            return default;
         }
 
         var request = new NativeBlockExport(export.LayerId, export.RasterId, window);
-        var (copied, needsStatistics) = await _nativeBlockWindow.TryExportAsync(
+        var attempt = await _nativeBlockWindow.TryExportAsync(
             connection, request, cancellationToken).ConfigureAwait(false);
-        if (needsStatistics)
-        {
-            // Older imports have no display range. Use the same bilinear kernel for their
-            // first render as later requests, even when GDAL would widen it for downsampling.
-            await BackfillRasterStatisticsAsync(connection, export.LayerId, export.RasterId, cancellationToken).ConfigureAwait(false);
-            (copied, _) = await _nativeBlockWindow.TryExportAsync(connection, request, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (copied is { } result)
+        if (attempt.Image is { } result)
         {
             PostgresRasterLog.ImageExported(
                 _logger, export.LayerId, export.RasterId, result.Width, result.Height, result.Data.Length);
         }
 
-        return copied;
+        return attempt;
     }
 
     private RasterResult RasterNotFound(SingleRasterExport export)
