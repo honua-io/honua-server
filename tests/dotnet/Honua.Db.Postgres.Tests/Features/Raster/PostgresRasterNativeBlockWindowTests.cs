@@ -112,6 +112,154 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
         }
     }
 
+    [IntegrationTheory]
+    [InlineData(new[] { 256.0, 256.0, 1.0, 1.0 }, 0, 0)] // NoData.
+    [InlineData(new[] { 257.0, 256.0, 1.0, 1.0 }, 0, 255)] // Valid minimum.
+    [InlineData(new[] { 256.95, 256.0, 0.1, 1.0 }, 0, 255)] // Decimal resolution, centred on the NoData/valid edge.
+    [InlineData(new[] { 257.0, 255.75, 1.0, 0.25 }, 131, 255)] // 5/8 of 35343 and 3/8 of zero across a block seam.
+    [InlineData(new[] { 257.0, 256.0, 0.25, 1.0 }, 0, 255)] // Ignore the NoData neighbour.
+    [InlineData(new[] { 256.75, 256.0, 0.25, 1.0 }, 0, 0)] // The centre itself is NoData.
+    [InlineData(new[] { 254.0, 254.0, 2.0, 2.0 }, 209, 255)] // Four-cell average.
+    [InlineData(new[] { -1.0, -1.0, 1.5, 1.5 }, 0, 0)] // Outside the coverage.
+    [InlineData(new[] { 0.0, 0.0, 0.25, 0.25 }, 1, 255)] // Inside the coverage.
+    public async Task TryExportAsync_BilinearGrayPng_PreservesValidityAndSourceRange(double[] sourceCells, int gray, int alpha)
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterNativeBlockWindowTests));
+        try
+        {
+            const double cell = 0.05;
+            var rasterId = await InsertPatternRasterAsync(schemaName, 4326, cell);
+            await InsertRangeAsync(schemaName, rasterId);
+            var query = CreateQuery(new Window(SourceBox(sourceCells, cell), 1, 1), 4326) with
+            {
+                OutputFormat = RasterFormat.PNG,
+                OutputSrid = 4326,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
+            };
+
+            var copied = await TryCopyAsync(schemaName, rasterId, query);
+            copied.Should().NotBeNull();
+            var served = await CreateStore(schemaName).ExportImageAsync(LayerId, rasterId, query);
+            served.Data.Should().Equal(copied!.Value.Data);
+            (served.Width, served.Height, served.Srid, served.ContentType).Should().Be((1, 1, 4326, "image/png"));
+            await AssertGrayAlphaAsync(schemaName, served.Data, (gray, alpha));
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task InsertRangeAsync(string schemaName, long rasterId)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            CREATE TABLE IF NOT EXISTS raster_statistics (
+                raster_data_id BIGINT, band_number INTEGER, min_value FLOAT8, max_value FLOAT8,
+                UNIQUE (raster_data_id, band_number));
+            INSERT INTO raster_statistics (raster_data_id, band_number, min_value, max_value)
+            VALUES (@id, 1, 0, 42941)
+            """;
+        command.Parameters.AddWithValue("id", rasterId);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task AssertGrayAlphaAsync(string schemaName, byte[] png, (int Gray, int Alpha) pixel)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT ARRAY[ST_Width(r), ST_Height(r), ST_NumBands(r),
+                         ST_Value(r, 1, 1, 1, FALSE)::int, ST_Value(r, 2, 1, 1, FALSE)::int]
+            FROM ST_FromGDALRaster(@data) r
+            """;
+        command.Parameters.AddWithValue("data", png);
+        ((int[])(await command.ExecuteScalarAsync())!).Should().Equal(1, 1, 2, pixel.Gray, pixel.Alpha);
+    }
+
+    [IntegrationTest]
+    public async Task TryExportAsync_PngWithoutSourceStatisticsOrNoData_Declines()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterNativeBlockWindowTests));
+        try
+        {
+            var rasterId = await InsertPatternRasterAsync(schemaName, 4326);
+            await InsertRangeAsync(schemaName, rasterId);
+            var query = CreateQuery(NativeWindow(250, 250, [12, 10]), 4326) with
+            {
+                OutputFormat = RasterFormat.PNG,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
+            };
+            await fixture.ExecuteAsync("UPDATE raster_statistics SET min_value = NULL", schemaName);
+            (await TryCopyAsync(schemaName, rasterId, query)).Should().BeNull();
+            await fixture.ExecuteAsync(
+                "UPDATE raster_statistics SET min_value = 0; UPDATE raster_blocks SET band_nodata = ARRAY[NULL::float8]",
+                schemaName);
+            (await TryCopyAsync(schemaName, rasterId, query)).Should().BeNull();
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task TryExportAsync_Wgs84ToWebMercatorPng_InverseProjectsEachRow()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterNativeBlockWindowTests));
+        try
+        {
+            var rasterId = await InsertPatternRasterAsync(schemaName, 4326);
+            await InsertRangeAsync(schemaName, rasterId);
+            // Longitude 100..160, latitude 2..50. Projected row centres are 45.297, 34.621, 22.374 and 8.952 degrees.
+            var box = new Envelope(11131949.079327356, 17811118.526923772, 222684.20850554455, 6446275.841017158);
+            var query = CreateQuery(new Window(box, 3, 4), 3857) with
+            {
+                OutputFormat = RasterFormat.PNG,
+                OutputSrid = 3857,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
+            };
+
+            var copied = await TryCopyAsync(schemaName, rasterId, query);
+            copied.Should().NotBeNull();
+            var served = await CreateStore(schemaName).ExportImageAsync(LayerId, rasterId, query);
+            served.Data.Should().Equal(copied!.Value.Data);
+            (served.Width, served.Height, served.Srid).Should().Be((3, 4, 3857));
+            served.Extent!.Value.YMax.Should().BeApproximately(box.MaxY, 1e-7);
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT ARRAY(SELECT unnest(ST_DumpValues(ST_FromGDALRaster(@data), 1, FALSE))::int)
+                """;
+            command.Parameters.AddWithValue("data", served.Data);
+            ((int[])(await command.ExecuteScalarAsync())!).Should().Equal(9, 10, 12, 25, 27, 29, 44, 46, 48, 65, 67, 68);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [UnitTest]
+    public void Plan_OnlyPlainBilinearPngFrames_Accepts()
+    {
+        var png = CreateQuery(NativeWindow(250, 250, [12, 10]), 4326) with
+        {
+            OutputFormat = RasterFormat.PNG,
+            ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
+        };
+        RasterNativeBlockWindow.Plan(png).Should().NotBeNull();
+        RasterNativeBlockWindow.Plan(png with { ResamplingAlgorithm = ResamplingAlgorithm.Bicubic }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { OutputFormat = RasterFormat.JPEG }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { OutputSrid = 3857 }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { Bands = [1] }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { RenderingClip = png.ClipRegion }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { CoverClipExtent = false }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { PixelSize = new PixelSize { Height = 1, Width = 1 } }).Should().BeNull();
+        RasterNativeBlockWindow.Plan(png with { OutputWidth = 4096, OutputHeight = 4096 }).Should().BeNull();
+    }
+
     [UnitTest]
     public void Plan_RequestTheCopyCannotServe_Declines()
     {
@@ -136,11 +284,11 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
         => new(SourceBox([column, row, size[0], size[1]]), size[0], size[1]);
 
     // The extent of source cells given as first column, first row, column count and row count.
-    private static Envelope SourceBox(double[] cells)
+    private static Envelope SourceBox(double[] cells, double cell = Cell)
     {
-        var west = West + cells[0] * Cell;
-        var north = North - cells[1] * Cell;
-        return new Envelope(west, west + cells[2] * Cell, north - cells[3] * Cell, north);
+        var west = West + cells[0] * cell;
+        var north = North - cells[1] * cell;
+        return new Envelope(west, west + cells[2] * cell, north - cells[3] * cell, north);
     }
 
     private static RasterQuery CreateQuery(Window window, int srid)
@@ -161,13 +309,14 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
     private async Task<RasterResult?> TryCopyAsync(string schemaName, long rasterId, RasterQuery query)
     {
         var copy = new RasterNativeBlockWindow(
-            SchemaSearchPath.QualifyTable("raster_data", schemaName), SchemaSearchPath.QualifyTable("raster_blocks", schemaName));
+            SchemaSearchPath.QualifyTable("raster_data", schemaName), SchemaSearchPath.QualifyTable("raster_blocks", schemaName),
+            SchemaSearchPath.QualifyTable("raster_statistics", schemaName));
         await using var connection = await fixture.DataSource.OpenConnectionAsync();
         return await copy.TryExportAsync(
             connection, new NativeBlockExport(LayerId, rasterId, RasterNativeBlockWindow.Plan(query)!.Value), default);
     }
 
-    private async Task<long> InsertPatternRasterAsync(string schemaName, int srid)
+    private async Task<long> InsertPatternRasterAsync(string schemaName, int srid, double cell = Cell)
     {
         await fixture.CreateRasterDataTableAsync(schemaName);
         await using var connection = await fixture.GetConnectionAsync(schemaName);
@@ -184,7 +333,7 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
         command.Parameters.AddWithValue("layerId", LayerId);
         command.Parameters.AddWithValue("west", West);
         command.Parameters.AddWithValue("north", North);
-        command.Parameters.AddWithValue("cell", Cell);
+        command.Parameters.AddWithValue("cell", cell);
         command.Parameters.AddWithValue("srid", srid);
         return (long)(await command.ExecuteScalarAsync())!;
     }

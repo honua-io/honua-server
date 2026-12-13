@@ -26,7 +26,13 @@ internal static class PngEncoder
         BinaryPrimitives.WriteInt32BigEndian(ihdr[..4], width);
         BinaryPrimitives.WriteInt32BigEndian(ihdr.Slice(4, 4), height);
         ihdr[8] = (byte)bits;
-        ihdr[9] = bands == 1 ? (byte)0 : (byte)2;
+        ihdr[9] = bands switch
+        {
+            1 => 0, // Grayscale.
+            2 when transparency is null => 4, // Grayscale with explicit alpha.
+            3 => 2, // RGB.
+            _ => throw new ArgumentException("Unsupported PNG band or transparency layout.", nameof(bands)),
+        };
         WriteChunk(output, "IHDR", ihdr);
         if (transparency is not null)
         {
@@ -34,7 +40,8 @@ internal static class PngEncoder
         }
 
         using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+        var level = bands == 2 ? CompressionLevel.Fastest : CompressionLevel.Optimal;
+        using (var zlib = new ZLibStream(compressed, level, leaveOpen: true))
         {
             for (var y = 0; y < height; y++)
             {
@@ -42,7 +49,7 @@ internal static class PngEncoder
                 zlib.Write(samples.AsSpan(y * stride, stride));
             }
         }
-        WriteChunk(output, "IDAT", compressed.ToArray());
+        WriteChunk(output, "IDAT", compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
         WriteChunk(output, "IEND", ReadOnlySpan<byte>.Empty);
         return output.ToArray();
     }
