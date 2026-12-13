@@ -21,6 +21,8 @@ finish() {
   exit "$result"
 }
 trap finish EXIT
+# Bare assertions ([[ ]], grep -q) fail without output; name the failing line in the job log.
+trap 'echo "ERROR: ${suite:-setup}: line ${LINENO} exited $?: ${BASH_COMMAND}" >&2' ERR
 # Random host ports keep this test isolated from other local/CI fixtures.
 export HONUA_CITE_WFS10_SERVER_PORT=0 HONUA_CITE_WFS10_POSTGRES_PORT=0
 export HONUA_CITE_WFS11_SERVER_PORT=0 HONUA_CITE_WFS11_POSTGRES_PORT=0
