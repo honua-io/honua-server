@@ -61,12 +61,21 @@ internal sealed class RasterNativeBlockWindow
         var (statisticsTable, projected) = png;
         // Select the matching envelope by source SRID in the same round trip as the block fetch.
         var alternate = projected ? ", (4326, @westLon, @southLat, @eastLon, @northLat)" : string.Empty;
+        // A 2x2 kernel can miss entire rows or columns beyond 2x reduction. Let GDAL
+        // widen its filter there. Allow for coordinate roundoff at an exact 2x step.
+        var rowHeight = projected ? "(CASE WHEN a.srid = 4326 THEN @maxRowDegrees ELSE @cellHeight END)" : "@cellHeight";
+        var scale = statisticsTable is null ? string.Empty
+            : $"AND a.east - a.west <= rd.scale_x * @columns * 2.000000001 AND {rowHeight} <= -rd.scale_y * 2.000000001";
         const string box = "ST_MakeEnvelope(s.west, s.south, s.east, s.north)";
         // Bilinear interpolation may need a sample across a block edge, outside the frame.
         var search = statisticsTable is null ? box : $"ST_Expand({box}, s.scalex, -s.scaley)";
         var range = statisticsTable is null ? string.Empty : ", stats.min_value, stats.max_value, s.srid <> @srid";
         var statistics = statisticsTable is null ? string.Empty
-            : $"JOIN {statisticsTable} stats ON stats.raster_data_id = s.id AND stats.band_number = 1";
+            : $"LEFT JOIN {statisticsTable} stats ON stats.raster_data_id = s.id AND stats.band_number = 1";
+        // A missing statistics row requires a one-time backfill. Signal it without sending
+        // block pixels twice. A stored row with NULL extrema is an all-NoData source.
+        var pixels = statisticsTable is null ? "ST_AsBinary(b.rast)"
+            : "CASE WHEN stats.raster_data_id IS NOT NULL THEN ST_AsBinary(b.rast) END";
         return $"""
             WITH source AS MATERIALIZED (
                 SELECT rd.id, rd.upper_left_x AS upperleftx, rd.upper_left_y AS upperlefty,
@@ -77,10 +86,11 @@ internal sealed class RasterNativeBlockWindow
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
                   AND rd.band_count = 1
                   AND rd.skew_x = 0 AND rd.skew_y = 0 AND rd.scale_x > 0 AND rd.scale_y < 0
+                  {scale}
                   AND ((a.east - a.west) / rd.scale_x) * ((a.north - a.south) / -rd.scale_y) <= {MaximumCells}
             )
             SELECT s.upperleftx, s.upperlefty, s.scalex, s.scaley, crs.auth_srid, crs.projected,
-                   b.band_nodata, ST_AsBinary(b.rast){range}
+                   b.band_nodata, {pixels}{range}
             FROM source s
             {statistics}
             JOIN LATERAL (
@@ -160,6 +170,8 @@ internal sealed class RasterNativeBlockWindow
             return _tiffSql;
         }
 
+        command.AddParameter("@columns", window.Columns);
+        command.AddParameter("@cellHeight", window.CellHeight);
         const double limit = SpatialConstants.WebMercatorExtent;
         if (window.Srid != 3857 || window.West < -limit || window.South < -limit || window.East > limit || window.North > limit)
         {
@@ -172,10 +184,20 @@ internal sealed class RasterNativeBlockWindow
         command.AddParameter("@southLat", south);
         command.AddParameter("@eastLon", east);
         command.AddParameter("@northLat", north);
+        command.AddParameter("@maxRowDegrees", MaximumLatitudeStep(window));
         return _projectedPngSql;
     }
 
-    public async Task<RasterResult?> TryExportAsync(
+    // Inverse Mercator has its largest latitude span in the row nearest the equator.
+    private static double MaximumLatitudeStep(NativeBlockWindow window)
+    {
+        var row = Math.Clamp(Math.Floor(window.North / window.CellHeight), 0, window.Rows - 1);
+        var north = window.North - row * window.CellHeight;
+        return WebMercatorMath.WebMercatorToLonLat(0, north).Lat
+            - WebMercatorMath.WebMercatorToLonLat(0, north - window.CellHeight).Lat;
+    }
+
+    public async Task<(RasterResult? Image, bool NeedsStatistics)> TryExportAsync(
         DbConnection connection, NativeBlockExport export, CancellationToken cancellationToken)
     {
         var window = export.Window;
@@ -193,14 +215,19 @@ internal sealed class RasterNativeBlockWindow
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
+            if (window.Format == RasterFormat.PNG && reader.IsDBNull(7))
+            {
+                return (null, reader.GetFieldValue<double?[]>(6) is [{ }]);
+            }
+
             canvas ??= RasterBlockCanvas.TryCreate(reader, window);
             if (canvas is null || !TryPlaceBlock(reader, canvas, ArrayPool<byte>.Shared))
             {
-                return null;
+                return default;
             }
         }
 
-        return canvas?.ToResult(cancellationToken);
+        return (canvas?.ToResult(cancellationToken), false);
     }
 
     internal static bool TryPlaceBlock(DbDataReader reader, RasterBlockCanvas canvas, ArrayPool<byte> pool)

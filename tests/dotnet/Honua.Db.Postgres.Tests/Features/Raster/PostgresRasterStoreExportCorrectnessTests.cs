@@ -227,6 +227,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 CoverClipExtent = true,
                 OutputWidth = 6,
                 OutputHeight = 4,
+                PixelSize = new PixelSize { Width = 0.5, Height = 0.5 }, // Exercise the SQL fallback even with statistics.
                 ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
             });
 
@@ -241,6 +242,53 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 var rightAlpha = bottomRightIsNoData && row >= 2 ? 0 : 255;
                 alpha.Skip(row * 6).Take(6).Should().Equal(0, 0, 255, 255, rightAlpha, rightAlpha);
             }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTheory]
+    [InlineData(1, 4)] // Severe decimation requires a wider filter.
+    [InlineData(4, 3)] // Exactly 2x still samples four source cells.
+    public async Task ExportImageAsync_BilinearDownsampleBeforeStatisticsBackfill_MatchesSubsequentRequest(
+        int size, int firstCell)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            // One output pixel's four nearest cells are black. A wider filter also sees white.
+            var id = await InsertGridRasterAsync(schemaName, "decimate",
+                ("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 0], ARRAY[0, 0]]::double precision[][]"),
+                side: 8, firstCell: firstCell);
+            var query = new RasterQuery
+            {
+                OutputFormat = RasterFormat.PNG,
+                ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((0, 0, 8, 8)), Srid = 4326 },
+                CoverClipExtent = true,
+                OutputWidth = size,
+                OutputHeight = size,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
+            };
+
+            var store = CreateStore(schemaName);
+            var first = await store.ExportImageAsync(LayerId, id, query);
+            var next = await store.ExportImageAsync(LayerId, id, query);
+            var before = await ReadFramedPixelsAsync(schemaName, first.Data);
+            var after = await ReadFramedPixelsAsync(schemaName, next.Data);
+            if (size == 1)
+            {
+                after.Gray.Single().Should().BeInRange(225, 235);
+            }
+            else
+            {
+                after.Gray[5].Should().Be(0);
+            }
+
+            after.Alpha.Should().OnlyContain(a => a == 255);
+            before.Gray.Should().Equal(after.Gray);
+            before.Alpha.Should().Equal(after.Alpha);
         }
         finally
         {
@@ -312,7 +360,9 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     private async Task<long> InsertGridRasterAsync(
         string schemaName,
         string name,
-        (string BandSpecSql, string ValuesSql) grid)
+        (string BandSpecSql, string ValuesSql) grid,
+        int side = 2,
+        int firstCell = 1)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -322,9 +372,9 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 @name,
                 ST_SetValues(
                     ST_AddBand(
-                        ST_MakeEmptyRaster(2, 2, 0, 2, 1, -1, 0, 0, 4326),
+                        ST_MakeEmptyRaster({side}, {side}, 0, {side}, 1, -1, 0, 0, 4326),
                         {grid.BandSpecSql}),
-                    1, 1, 1,
+                    1, {firstCell}, {firstCell},
                     {grid.ValuesSql}),
                 NULL, NOW(), FALSE, NOW());
             """;
