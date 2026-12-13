@@ -106,7 +106,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
         _blocks = new RasterBlockSql(schemaName);
         _nativeBlockWindow = new RasterNativeBlockWindow(
-            _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName));
+            _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName),
+            _rasterStatisticsTable);
     }
 
     internal string? FeatureSchemaName

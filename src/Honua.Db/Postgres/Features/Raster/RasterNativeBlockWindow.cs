@@ -3,6 +3,7 @@
 
 using System.Data.Common;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Postgres.Features.Infrastructure;
 using NetTopologySuite.IO;
@@ -25,6 +26,8 @@ internal readonly record struct NativeBlockWindow
 
     public required int Srid { get; init; }
 
+    public required RasterFormat Format { get; init; }
+
     public double CellWidth => (East - West) / Columns;
 
     public double CellHeight => (North - South) / Rows;
@@ -32,30 +35,50 @@ internal readonly record struct NativeBlockWindow
 
 internal readonly record struct NativeBlockExport(int LayerId, long RasterId, NativeBlockWindow Window);
 
-// Serves a nearest-neighbour framed TIFF by sampling stored native blocks in process, so PostGIS
-// neither unions, clips, warps nor encodes them. Every decline returns null and the caller runs
-// the general SQL export.
+// Sample stored blocks in process for simple framed exports. A decline runs the general SQL export.
 internal sealed class RasterNativeBlockWindow
 {
-    private const int MaximumCells = 4_194_304;
+    internal const int MaximumCells = 4_194_304;
 
-    private readonly string _sql;
+    private readonly string _tiffSql;
+    private readonly string _pngSql;
+    private readonly string _projectedPngSql;
 
-    public RasterNativeBlockWindow(string rasterDataTable, string blocksTable)
+    public RasterNativeBlockWindow(string rasterDataTable, string blocksTable, string statisticsTable)
     {
-        _sql = $"""
+        _tiffSql = BuildSql(rasterDataTable, blocksTable, (null, false));
+        _pngSql = BuildSql(rasterDataTable, blocksTable, (statisticsTable, false));
+        _projectedPngSql = BuildSql(rasterDataTable, blocksTable, (statisticsTable, true));
+    }
+
+    private static string BuildSql(
+        string rasterDataTable, string blocksTable, (string? StatisticsTable, bool Projected) png)
+    {
+        var (statisticsTable, projected) = png;
+        // Select the matching envelope by source SRID in the same round trip as the block fetch.
+        var alternate = projected ? ", (4326, @westLon, @southLat, @eastLon, @northLat)" : string.Empty;
+        const string box = "ST_MakeEnvelope(s.west, s.south, s.east, s.north)";
+        // Bilinear interpolation may need a sample across a block edge, outside the frame.
+        var search = statisticsTable is null ? box : $"ST_Expand({box}, s.scalex, -s.scaley)";
+        var range = statisticsTable is null ? string.Empty : ", stats.min_value, stats.max_value, s.srid <> @srid";
+        var statistics = statisticsTable is null ? string.Empty
+            : $"JOIN {statisticsTable} stats ON stats.raster_data_id = s.id AND stats.band_number = 1";
+        return $"""
             WITH source AS MATERIALIZED (
                 SELECT rd.id, rd.upper_left_x AS upperleftx, rd.upper_left_y AS upperlefty,
-                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid
+                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid, a.west, a.south, a.east, a.north
                 FROM {rasterDataTable} rd
+                JOIN (VALUES (@srid, @west, @south, @east, @north){alternate}) a(srid, west, south, east, north)
+                    ON a.srid = rd.srid
                 WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                  AND rd.srid = @srid AND rd.band_count = 1
+                  AND rd.band_count = 1
                   AND rd.skew_x = 0 AND rd.skew_y = 0 AND rd.scale_x > 0 AND rd.scale_y < 0
-                  AND ((@east - @west) / rd.scale_x) * ((@north - @south) / -rd.scale_y) <= {MaximumCells}
+                  AND ((a.east - a.west) / rd.scale_x) * ((a.north - a.south) / -rd.scale_y) <= {MaximumCells}
             )
             SELECT s.upperleftx, s.upperlefty, s.scalex, s.scaley, crs.auth_srid, crs.projected,
-                   b.band_nodata, ST_AsBinary(b.rast)
+                   b.band_nodata, ST_AsBinary(b.rast){range}
             FROM source s
+            {statistics}
             JOIN LATERAL (
                 SELECT r.auth_srid, r.srtext LIKE 'PROJCS%' AS projected
                 FROM spatial_ref_sys r
@@ -63,32 +86,37 @@ internal sealed class RasterNativeBlockWindow
                   AND (r.srtext LIKE 'PROJCS%' OR r.srtext LIKE 'GEOGCS%')
             ) AS crs ON TRUE
             JOIN {blocksTable} b ON b.raster_data_id = s.id AND b.overview_factor = 1
-                AND b.extent && ST_MakeEnvelope(@west, @south, @east, @north)
+                AND b.extent && {search}
             ORDER BY b.id
             """;
     }
 
     // The request shape whose framed output is nearest-neighbour native cells in the clip CRS.
     internal static bool IsNativeFramedTiff(RasterQuery query)
+        => query.OutputFormat == RasterFormat.TIFF && query.ResamplingAlgorithm == ResamplingAlgorithm.NearestNeighbor
+            && IsSimpleFrame(query);
+
+    private static bool IsSimpleFrame(RasterQuery query)
         => query.ClipRegion is { Inverted: false, Srid: > 0 } clip
             && (query.OutputSrid is null || query.OutputSrid == clip.Srid)
             && query is
             {
-                CoverClipExtent: true, OutputFormat: RasterFormat.TIFF, OutputWidth: > 0, OutputHeight: > 0,
-                ResamplingAlgorithm: ResamplingAlgorithm.NearestNeighbor, RenderingClip: null,
+                CoverClipExtent: true, OutputWidth: > 0, OutputHeight: > 0, RenderingClip: null,
                 Bands: null or { Length: 0 }, BandArithmetic: null, Terrain: null, Stretch: null, Colormap: null
             };
 
     internal static NativeBlockWindow? Plan(RasterQuery query)
     {
-        if (!IsNativeFramedTiff(query) || query.TiffCompression is not (null or TiffCompression.None))
+        var png = query is { OutputFormat: RasterFormat.PNG, ResamplingAlgorithm: ResamplingAlgorithm.Bilinear, PixelSize: null }
+            && IsSimpleFrame(query);
+        if (!png && (!IsNativeFramedTiff(query) || query.TiffCompression is not (null or TiffCompression.None)))
         {
             return null;
         }
 
         var columns = query.OutputWidth!.Value;
         var rows = query.OutputHeight!.Value;
-        if ((long)columns * rows > MaximumCells)
+        if ((long)columns * rows > MaximumCells || (png && Math.Max(columns, rows) > ushort.MaxValue))
         {
             return null;
         }
@@ -97,13 +125,15 @@ internal sealed class RasterNativeBlockWindow
         {
             var clip = FilterParserGeometryGuard.ParseWkbGeometry(query.ClipRegion!.Value.Geometry, "Raster clip region");
             var box = clip.EnvelopeInternal;
-            if (!clip.IsRectangle || box.Width <= 0 || box.Height <= 0)
+            if (!clip.IsRectangle || box.Width <= 0 || box.Height <= 0
+                || !double.IsFinite(box.Width) || !double.IsFinite(box.Height))
             {
                 return null;
             }
 
             return new NativeBlockWindow
             {
+                Format = query.OutputFormat,
                 West = box.MinX,
                 South = box.MinY,
                 East = box.MaxX,
@@ -119,12 +149,34 @@ internal sealed class RasterNativeBlockWindow
         }
     }
 
+    private string BindBlockQuery(DbCommand command, NativeBlockWindow window)
+    {
+        if (window.Format != RasterFormat.PNG)
+        {
+            return _tiffSql;
+        }
+
+        const double limit = SpatialConstants.WebMercatorExtent;
+        if (window.Srid != 3857 || window.West < -limit || window.South < -limit || window.East > limit || window.North > limit)
+        {
+            return _pngSql;
+        }
+
+        var (west, south) = WebMercatorMath.WebMercatorToLonLat(window.West, window.South);
+        var (east, north) = WebMercatorMath.WebMercatorToLonLat(window.East, window.North);
+        command.AddParameter("@westLon", west);
+        command.AddParameter("@southLat", south);
+        command.AddParameter("@eastLon", east);
+        command.AddParameter("@northLat", north);
+        return _projectedPngSql;
+    }
+
     public async Task<RasterResult?> TryExportAsync(
         DbConnection connection, NativeBlockExport export, CancellationToken cancellationToken)
     {
         var window = export.Window;
         await using var command = connection.CreateCommand();
-        command.CommandText = _sql;
+        command.CommandText = BindBlockQuery(command, window);
         command.AddParameter("@layerId", export.LayerId);
         command.AddParameter("@rasterId", export.RasterId);
         command.AddParameter("@srid", window.Srid);
@@ -145,6 +197,6 @@ internal sealed class RasterNativeBlockWindow
             }
         }
 
-        return canvas?.ToResult();
+        return canvas?.ToResult(cancellationToken);
     }
 }
