@@ -686,6 +686,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             : $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})";
         if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
         {
+            if (projection == FeatureSelectProjection.RasterPoints && CanStreamNativeRasterPoints(query))
+            {
+                AppendRasterPointStream(sql, query, geometrySelect);
+                return sql;
+            }
+
             var columns = projection == FeatureSelectProjection.RasterPoints
                 ? BuildRasterPointColumns(query, geometrySelect)
                 : $"{geometrySelect} AS geometry";

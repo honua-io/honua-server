@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Queries.Filters;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.IO;
 
@@ -10,10 +11,52 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
+    [IntegrationTest]
+    public async Task RasterPoints_StreamingViewport_RechecksNativeCoordinatesBeforeBatching()
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.shapes VALUES
+                (7, 'outside Y', ST_GeomFromText('POINT (1 2.5000000001)', 4326)),
+                (6, 'edge', ST_GeomFromText('POINT (2.5 2.5)', 4326)),
+                (5, 'overlapping box only', ST_GeomFromText('LINESTRING (-1 2.1, 0 3.1)', 4326)),
+                (4, 'crosses', ST_GeomFromText('LINESTRING (-3 1, 4 1)', 4326)),
+                (3, 'filtered', ST_GeomFromText('POINT (0 0)', 4326)),
+                (2, 'outside', ST_GeomFromText('POINT (2.5000000001 1)', 4326)),
+                (1, 'edge', ST_GeomFromText('POINT (-0.5 -0.5)', 4326));
+            """);
+        var reader = CreateReader("shapes", Reads.OnePass).Should().BeAssignableTo<IRasterPointBatchReader>().Which;
+        var query = Viewport(2, 2) with
+        {
+            Limit = null,
+            Offset = 0,
+            EnforcedSqlFilter = new SqlFragment("\"id\" <> @p0", [3L]),
+            ExcludeAttributes = true
+        };
+        var rows = new List<(double X, double Y)?>();
+        var batch = new RasterPointBatch(2, bytes =>
+        {
+            new WKBReader().Read(bytes.ToArray()).GeometryType.Should().Be("LineString");
+            rows.Add(null);
+        }, (x, y) => rows.Add((x, y)));
+        var counts = new List<int>();
+        await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch))
+        {
+            counts.Add(count);
+        }
+
+        counts.Should().Equal(2, 1);
+        rows.Should().Equal((-0.5, -0.5), null, (2.5, 2.5));
+        (await PreparedStatementsAsync()).Should().Contain(sql => sql.Contains(")[0] BETWEEN", StringComparison.Ordinal));
+        await AssertSessionRestoredAsync();
+    }
+
     [IntegrationTheory]
-    [InlineData(4326)]
-    [InlineData(3857)]
-    public async Task RasterPoints_ExactViewport_SeparatesOnlyPlainWgs84Points(int srid)
+    [InlineData(4326, 100)]
+    [InlineData(3857, 100)]
+    [InlineData(4326, null)]
+    [InlineData(3857, null)]
+    public async Task RasterPoints_ExactViewport_SeparatesOnlyPlainWgs84Points(int srid, int? limit)
     {
         await fixture.ExecuteAsync($$"""
             CREATE TABLE {{_schema}}.mixed_coordinates (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
@@ -28,6 +71,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var query = viewport with
         {
             SpatialFilter = viewport.SpatialFilter!.Value with { EnvelopeMinX = -1, EnvelopeMinY = -1 },
+            Limit = limit,
             OutputSrid = srid,
             ExcludeAttributes = true,
             IncludeZ = true,

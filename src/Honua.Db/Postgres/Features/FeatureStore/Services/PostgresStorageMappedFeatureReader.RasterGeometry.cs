@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -160,12 +161,53 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
     private string IsOrdinaryRasterPoint(string column) =>
         $"ST_GeometryType({column}) = 'ST_Point' AND ST_Zmflag({column}) = 0 AND ST_SRID({column}) = {_storageSrid}";
 
-    private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
+    private bool CanReadNativeRasterPoints(FeatureQuery query)
     {
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
-        if (query.ExcludeGeometry || _geometryColumn is null || _storageSrid != 4326 ||
-            outputSrid is not (4326 or 3857) ||
-            !CanReadGeographicPoints(query, outputSrid == 4326 ? 90 : SpatialConstants.WebMercatorMaxLatitude))
+        return !query.ExcludeGeometry && _geometryColumn is not null && _storageSrid == 4326 &&
+               outputSrid is 4326 or 3857 &&
+               CanReadGeographicPoints(query, outputSrid == 4326 ? 90 : SpatialConstants.WebMercatorMaxLatitude);
+    }
+
+    private bool CanStreamNativeRasterPoints(FeatureQuery query) =>
+        query.Limit is null && query.Offset.GetValueOrDefault() == 0 && HasDefaultPlannerOrder(query) &&
+        _geometryColumn != "\"__honua_wgs84_point\"" && _primaryKeyColumn != "\"__honua_wgs84_point\"" &&
+        CanReadNativeRasterPoints(query);
+
+    private void AppendRasterPointStream(SqlBuilder sql, FeatureQuery query, string geometrySelect)
+    {
+        var filter = query.SpatialFilter!.Value;
+        var column = $"{_geometryColumn}::geometry";
+        var source = BuildFeatureSource(query, sql);
+        var conditions = BuildFilterConditions(sql, query with { SpatialFilter = null });
+        var bounds = BindEnvelope(filter, sql);
+        var envelope = bounds.MakeEnvelope(_storageSrid);
+        conditions.Add($"{column} && {envelope}");
+
+        // OFFSET 0 keeps the point cast below the exact recheck so PostgreSQL can reuse
+        // the same coordinates for filtering and drawing. GiST boxes alone round outwards.
+        sql.Append(CultureInfo.InvariantCulture, $"""
+            SELECT {_primaryKeyColumn}::bigint AS objectid,
+                   CASE WHEN __honua_wgs84_point IS NULL THEN {geometrySelect} END AS geometry,
+                   __honua_wgs84_point
+            FROM (SELECT {_primaryKeyColumn}, {_geometryColumn},
+                         CASE WHEN {IsOrdinaryRasterPoint(column)} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point
+                  FROM {source}
+            """);
+        AppendConditions(sql, conditions, "WHERE");
+        sql.Append(CultureInfo.InvariantCulture, $"""
+
+                  OFFSET 0) AS candidates
+            WHERE CASE WHEN __honua_wgs84_point IS NULL THEN ST_Intersects({column}, {envelope})
+                       ELSE (__honua_wgs84_point)[0] BETWEEN {bounds.Min.X} AND {bounds.Max.X}
+                        AND (__honua_wgs84_point)[1] BETWEEN {bounds.Min.Y} AND {bounds.Max.Y} END
+            ORDER BY candidates.{_primaryKeyColumn}
+            """);
+    }
+
+    private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
+    {
+        if (!CanReadNativeRasterPoints(query))
         {
             return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
         }
