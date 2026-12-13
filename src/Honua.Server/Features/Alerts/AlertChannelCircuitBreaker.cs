@@ -70,16 +70,10 @@ internal sealed class AlertChannelCircuitBreaker
             : _store.ResetDeadLetterStreakAsync(channel, cancellationToken);
     }
 
-    // The streak restarts when the circuit opens, so a failed probe needs a fresh run of failures to re-trip.
-    public Task<bool> RecordDeadLetterAsync(AlertChannelType channel, CancellationToken cancellationToken)
-    {
-        if (IsDisabled)
-        {
-            return Task.FromResult(false);
-        }
-
-        var openUntil = _time.GetUtcNow() + _dispatch.CircuitBreakerCooldown;
-        var trip = new AlertCircuitTrip(channel, _dispatch.CircuitBreakerThreshold, openUntil);
-        return _store.RecordDeadLetterAsync(trip, cancellationToken);
-    }
+    // The trip a dead-letter on this channel counts toward; none while circuit breaking is off. The streak
+    // restarts when the circuit opens, so a failed probe needs a fresh run of failures to re-trip.
+    public AlertCircuitTrip? DeadLetterTrip(AlertChannelType channel)
+        => IsDisabled
+            ? null
+            : new AlertCircuitTrip(channel, _dispatch.CircuitBreakerThreshold, _time.GetUtcNow() + _dispatch.CircuitBreakerCooldown);
 }

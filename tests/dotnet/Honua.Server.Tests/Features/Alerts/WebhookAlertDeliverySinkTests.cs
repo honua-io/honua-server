@@ -117,6 +117,34 @@ public sealed class WebhookAlertDeliverySinkTests
     }
 
     [UnitTest]
+    public async Task DeliverAsync_SignsWithTheInjectedClock()
+    {
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        using var handler = new CapturingHeaderHandler();
+        using var httpClient = new HttpClient(handler);
+        httpClientFactory.CreateClient("alerts-webhook").Returns(httpClient);
+        var clock = new AdjustableAlertClock();
+
+        var sink = new WebhookAlertDeliverySink(
+            httpClientFactory,
+            Options.Create(CreateOptions()),
+            time: clock);
+
+        var result = await sink.DeliverAsync(
+            AlertTestFixtures.CreateDispatchItem(
+                AlertChannelType.Webhook,
+                destination: AlertTestFixtures.RoutableWebhookBaseUrl + "/webhook"),
+            AlertTestFixtures.CreateAlertEvent());
+
+        Assert.True(result.Succeeded);
+        var expectedTimestamp = clock.Now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(expectedTimestamp, handler.EventTimestampHeader);
+        Assert.Equal(
+            "sha256=" + WebhookDeliveryHelper.ComputeSignature("signing-secret", expectedTimestamp, "{\"test\":true}"),
+            handler.SignatureHeader);
+    }
+
+    [UnitTest]
     public async Task DeliverAsync_WithoutSigningSecret_ReturnsNonRetryableFailure()
     {
         var httpClientFactory = Substitute.For<IHttpClientFactory>();

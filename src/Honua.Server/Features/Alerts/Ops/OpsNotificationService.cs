@@ -16,19 +16,22 @@ internal sealed partial class OpsNotificationService
     private readonly AlertOptions _options;
     private readonly AlertPipelineMetrics _metrics;
     private readonly ILogger<OpsNotificationService> _logger;
+    private readonly TimeProvider _time;
 
     public OpsNotificationService(
         AlertDispatchWriter dispatchWriter,
         AlertChannelCircuitBreaker circuitBreaker,
         IOptions<AlertOptions> options,
         AlertPipelineMetrics metrics,
-        ILogger<OpsNotificationService> logger)
+        ILogger<OpsNotificationService> logger,
+        TimeProvider? time = null)
     {
         _dispatchWriter = dispatchWriter ?? throw new ArgumentNullException(nameof(dispatchWriter));
         _circuitBreaker = circuitBreaker ?? throw new ArgumentNullException(nameof(circuitBreaker));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     // Preserve evidence even if ordinary event delivery has no available channel.
@@ -123,7 +126,7 @@ internal sealed partial class OpsNotificationService
         return builder.ToImmutable();
     }
 
-    private static AlertEventEnvelope BuildEnvelope(OpsNotification notification, OpsConsoleAddress? console)
+    private AlertEventEnvelope BuildEnvelope(OpsNotification notification, OpsConsoleAddress? console)
     {
         var payload = new OpsAlertPayload
         {
@@ -159,7 +162,7 @@ internal sealed partial class OpsNotificationService
             TriggerType = AlertTriggerType.Threshold,
             Generation = 0,
             Severity = notification.Severity,
-            OccurredAt = DateTimeOffset.UtcNow,
+            OccurredAt = _time.GetUtcNow(),
             PayloadJson = JsonSerializer.Serialize(payload, OpsNotificationJsonContext.Default.OpsAlertPayload),
             IncidentStatus = AlertIncidentStatus.Started,
             IncidentDurationMs = 0,

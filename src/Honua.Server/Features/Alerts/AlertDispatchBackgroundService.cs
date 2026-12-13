@@ -282,17 +282,26 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         var nextAttempt = AlertDispatchRetryPolicy.ComputeNextAttempt(item.Attempts + 1, now, _options.Dispatch);
         var exhausted = item.Attempts + 1 >= item.MaxAttempts || !result.Retryable;
 
-        var failed = await dispatchStore
-            .MarkFailedAsync(item.DispatchId, item.ClaimToken, now, nextAttempt, exhausted, result.Error, cancellationToken)
-            .ConfigureAwait(false);
-        if (!failed)
+        if (exhausted)
+        {
+            var deadLettered = await dispatchStore
+                .DeadLetterAsync(item.DispatchId, item.ClaimToken, now, result.Error, services.CircuitBreaker.DeadLetterTrip(item.ChannelType), cancellationToken)
+                .ConfigureAwait(false);
+            if (!deadLettered.Marked)
+            {
+                return;
+            }
+
+            if (deadLettered.CircuitOpened)
+            {
+                LogChannelCircuitOpened(_logger, item.ChannelType, _options.Dispatch.CircuitBreakerCooldown);
+            }
+        }
+        else if (!await dispatchStore
+            .MarkFailedAsync(item.DispatchId, item.ClaimToken, now, nextAttempt, deadLetter: false, result.Error, cancellationToken)
+            .ConfigureAwait(false))
         {
             return;
-        }
-
-        if (exhausted && await services.CircuitBreaker.RecordDeadLetterAsync(item.ChannelType, cancellationToken).ConfigureAwait(false))
-        {
-            LogChannelCircuitOpened(_logger, item.ChannelType, _options.Dispatch.CircuitBreakerCooldown);
         }
 
         _metrics.RecordDeliveryFailed(item.ChannelType, exhausted, elapsedMs);

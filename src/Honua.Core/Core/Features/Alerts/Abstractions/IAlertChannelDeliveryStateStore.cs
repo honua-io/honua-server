@@ -23,9 +23,6 @@ public interface IAlertChannelDeliveryStateStore
 
     // A success admitted while the circuit was closed ends the streak without reopening a circuit another task tripped.
     Task ResetDeadLetterStreakAsync(AlertChannelType channel, CancellationToken cancellationToken = default);
-
-    // True when this dead-letter completes the streak and opens the circuit.
-    Task<bool> RecordDeadLetterAsync(AlertCircuitTrip trip, CancellationToken cancellationToken = default);
 }
 
 public enum AlertCircuitAdmission
@@ -40,3 +37,6 @@ public sealed record AlertChannelSendWindow(AlertChannelType Channel, int MaxSen
 public sealed record AlertCircuitProbe(AlertChannelType Channel, DateTimeOffset Now, DateTimeOffset ProbeUntil);
 
 public sealed record AlertCircuitTrip(AlertChannelType Channel, int Threshold, DateTimeOffset OpenUntil);
+
+// Marked is false when the claim was lost; CircuitOpened is true when this dead-letter completed the streak.
+public readonly record struct AlertDeadLetterOutcome(bool Marked, bool CircuitOpened);

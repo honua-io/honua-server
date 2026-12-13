@@ -225,6 +225,68 @@ internal sealed class PostgresAlertDispatchStore : IAlertDispatchStore
         return true;
     }
 
+    public async Task<AlertDeadLetterOutcome> DeadLetterAsync(
+        long dispatchId,
+        Guid claimToken,
+        DateTimeOffset attemptedAt,
+        string? errorMessage,
+        AlertCircuitTrip? circuitTrip,
+        CancellationToken cancellationToken = default)
+    {
+        // One statement: the dead-letter and the channel's streak increment commit together or not at all.
+        const string sql = """
+            WITH dead_lettered AS (
+                UPDATE honua.alert_dispatch
+                SET status = @status,
+                    attempts = attempts + 1,
+                    next_attempt_at = @attempted_at,
+                    last_attempt_at = @attempted_at,
+                    last_error = @last_error,
+                    claim_token = NULL,
+                    updated_at = now()
+                WHERE dispatch_id = @dispatch_id AND status = 1 AND claim_token = @claim_token
+                RETURNING channel_type
+            ), streak AS (
+                INSERT INTO honua.alert_channel_state AS s (channel_type, consecutive_dead_letters, circuit_open_until, updated_at)
+                SELECT channel_type,
+                       CASE WHEN @threshold <= 1 THEN 0 ELSE 1 END,
+                       CASE WHEN @threshold <= 1 THEN @open_until END,
+                       now()
+                FROM dead_lettered
+                WHERE @counts_toward_circuit
+                ON CONFLICT (channel_type) DO UPDATE
+                SET consecutive_dead_letters = CASE WHEN s.consecutive_dead_letters + 1 >= @threshold
+                                                    THEN 0 ELSE s.consecutive_dead_letters + 1 END,
+                    circuit_open_until = CASE WHEN s.consecutive_dead_letters + 1 >= @threshold
+                                              THEN @open_until ELSE s.circuit_open_until END,
+                    updated_at = now()
+                RETURNING consecutive_dead_letters = 0 AND circuit_open_until = @open_until AS opened
+            )
+            SELECT EXISTS (SELECT 1 FROM dead_lettered), COALESCE((SELECT opened FROM streak), false)
+            """;
+
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(sql, connection);
+        command.Parameters.AddWithValue("dispatch_id", NpgsqlDbType.Bigint, dispatchId);
+        command.Parameters.AddWithValue("claim_token", NpgsqlDbType.Uuid, claimToken);
+        command.Parameters.AddWithValue("status", NpgsqlDbType.Smallint, AlertDispatchStatus.DeadLetter.ToDbValue());
+        command.Parameters.AddWithValue("attempted_at", NpgsqlDbType.TimestampTz, attemptedAt);
+        command.Parameters.AddWithValue("last_error", NpgsqlDbType.Text, (object?)errorMessage ?? DBNull.Value);
+        command.Parameters.AddWithValue("counts_toward_circuit", NpgsqlDbType.Boolean, circuitTrip is not null);
+        command.Parameters.AddWithValue("threshold", NpgsqlDbType.Integer, circuitTrip?.Threshold ?? 0);
+        command.Parameters.AddWithValue("open_until", NpgsqlDbType.TimestampTz, circuitTrip is null ? DBNull.Value : circuitTrip.OpenUntil);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        _ = await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        var outcome = new AlertDeadLetterOutcome(reader.GetBoolean(0), reader.GetBoolean(1));
+        if (outcome.Marked)
+        {
+            AlertLog.DispatchDeadLettered(_logger, dispatchId);
+        }
+
+        return outcome;
+    }
+
     public async Task<bool> RescheduleAsync(
         long dispatchId,
         Guid claimToken,
