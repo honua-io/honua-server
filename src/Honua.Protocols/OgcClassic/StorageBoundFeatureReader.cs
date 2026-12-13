@@ -29,9 +29,7 @@ internal static class StorageBoundFeatureReader
             return new StorageBoundFeatureRead(fallback, UseInjectedReader: true);
         }
 
-        var binding = snapshot.ResolveStorageBinding(publication);
-        var managed = TargetsManagedFeatureTable(resource, binding);
-        var reader = await router.ResolveReaderAsync(
+        var binding = await router.ResolveBindingAsync(
                 snapshot,
                 service,
                 resource,
@@ -40,31 +38,14 @@ internal static class StorageBoundFeatureReader
                 operation,
                 cancellationToken)
             .ConfigureAwait(false);
+        var mapping = binding.StorageMapping;
+        var managed = !mapping.IsSourceBacked
+            && string.Equals(mapping.TableName, FeatureStorageMapping.ManagedFeaturesTableName, StringComparison.OrdinalIgnoreCase);
+        var reader = binding.Provider is IBindableFeatureDataProvider bindable
+            ? bindable.CreateReaderForBinding(binding)
+            : binding.Provider.Reader;
+
         // A managed-table binding keeps the injected reader. It serves GML, GeoJSON, and raster points, and the mapped reader does not.
         return new StorageBoundFeatureRead(reader, managed);
-    }
-
-    internal static bool TargetsManagedFeatureTable(
-        MetadataV2Object resource,
-        MetadataV2StorageBinding? binding)
-    {
-        if (binding is null)
-        {
-            return false;
-        }
-
-        try
-        {
-            var mapping = FeatureStorageMapping.FromMetadata(resource, binding);
-            return !mapping.IsSourceBacked
-                && string.Equals(
-                    mapping.TableName,
-                    FeatureStorageMapping.ManagedFeaturesTableName,
-                    StringComparison.OrdinalIgnoreCase);
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
     }
 }
