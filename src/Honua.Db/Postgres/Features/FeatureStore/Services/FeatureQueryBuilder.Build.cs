@@ -85,7 +85,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
                 parameters.Add(pointGrid.CellHeight);
 
                 sql.Append(CultureInfo.InvariantCulture,
-                    $"WITH point_source AS (SELECT {DatabaseSchema.ObjectIdColumn}, {pointGeometry} AS point_geom FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+                    $"WITH point_source AS (SELECT {DatabaseSchema.ObjectIdColumn}, {pointGeometry} AS point_geom FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {DatabaseSchema.GeometryColumn} IS NOT NULL AND NOT ST_IsEmpty({DatabaseSchema.GeometryColumn})");
                 AppendWhereClause(sql, query, ref paramIndex, parameters);
                 AppendTemporalFilter(sql, query, ref paramIndex, parameters);
                 AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);
@@ -105,7 +105,7 @@ internal sealed partial class FeatureQueryBuilder : IFeatureQueryBuilder
             else
             {
                 sql.Append(CultureInfo.InvariantCulture,
-                    $"WITH point_source AS (SELECT {DatabaseSchema.ObjectIdColumn}, {pointGeometry} AS point_geom FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1");
+                    $"WITH point_source AS (SELECT {DatabaseSchema.ObjectIdColumn}, {pointGeometry} AS point_geom FROM {_tableName} WHERE {DatabaseSchema.LayerIdColumn} = $1 AND {DatabaseSchema.GeometryColumn} IS NOT NULL AND NOT ST_IsEmpty({DatabaseSchema.GeometryColumn})");
                 AppendWhereClause(sql, query, ref paramIndex, parameters);
                 AppendTemporalFilter(sql, query, ref paramIndex, parameters);
                 AppendSpatialFilter(sql, query, geometryStorageType, ref paramIndex, parameters);

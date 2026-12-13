@@ -593,7 +593,7 @@ internal sealed class PostgresGeometryOperationService(
                         WHEN COALESCE(proj4text, '') ILIKE '%+units=nm%' THEN 1852.0
                         ELSE NULL
                     END,
-                    NULLIF((regexp_match(COALESCE(srtext, ''), 'UNIT\\[[^\\]]*,\\s*([0-9.eE+-]+)\\]\\s*\\]$'))[1], '')::double precision,
+                    NULLIF((regexp_match(COALESCE(srtext, ''), 'UNIT\[[^,\]]+,\s*([0-9.eE+-]+)(?:,\s*AUTHORITY\[[^\]]*\])?\](?:\s*,\s*(?:AXIS|AUTHORITY)\[[^\]]*\])*\s*\]$'))[1], '')::double precision,
                     1.0
                 ) AS meters_per_unit
             FROM spatial_ref_sys

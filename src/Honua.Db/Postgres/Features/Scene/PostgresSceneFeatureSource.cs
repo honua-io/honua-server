@@ -103,18 +103,18 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
             cancellationToken.ThrowIfCancellationRequested();
 
             var batch = await ReadBatchAsync(sql, layer.StorageLayerId, lastKey, attributeFields, cancellationToken).ConfigureAwait(false);
-            if (batch.Count == 0)
+            if (batch.RawRowCount == 0)
             {
                 break;
             }
 
-            foreach (var feature in batch)
+            foreach (var feature in batch.Features)
             {
                 yield return feature;
             }
 
-            lastKey = batch[^1].Id;
-            hasMore = batch.Count == PageSize;
+            lastKey = batch.LastObjectId;
+            hasMore = batch.RawRowCount == PageSize;
         }
     }
 
@@ -143,7 +143,9 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     private static InvalidOperationException SceneFilterFailure(MetadataV2Object resource)
         => new($"Saved permanent filter for resource '{resource.Metadata.Id}' could not be applied to scene publishing.");
 
-    private async Task<List<SceneFeature>> ReadBatchAsync(
+    private readonly record struct SceneBatch(List<SceneFeature> Features, int RawRowCount, long LastObjectId);
+
+    private async Task<SceneBatch> ReadBatchAsync(
         string sql,
         int layerId,
         long lastKey,
@@ -181,10 +183,14 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
         await using (reader)
         {
             var results = new List<SceneFeature>(PageSize);
+            var rawRowCount = 0;
+            var lastObjectId = lastKey;
 
             while (await ReadSceneRowAsync(reader, cancellationToken).ConfigureAwait(false))
             {
                 var pk = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture);
+                rawRowCount++;
+                lastObjectId = pk;
                 byte[]? wkb = reader.IsDBNull(1) ? null : (byte[])reader.GetValue(1);
                 if (wkb is null)
                 {
@@ -224,7 +230,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
                 });
             }
 
-            return results;
+            return new SceneBatch(results, rawRowCount, lastObjectId);
         }
     }
 

@@ -126,8 +126,8 @@ internal sealed class PostgresGeoServicesMigrationEvidenceStore : IGeoServicesMi
 
         if (!string.IsNullOrWhiteSpace(filter.SourceUrl))
         {
-            whereClauses.Add("source_url ILIKE @source_url_filter");
-            sqlParams.Add(new NpgsqlParameter("@source_url_filter", $"%{filter.SourceUrl}%"));
+            whereClauses.Add(@"source_url ILIKE @source_url_filter ESCAPE '\'");
+            sqlParams.Add(new NpgsqlParameter("@source_url_filter", $"%{EscapeLikePattern(filter.SourceUrl)}%"));
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Status))
@@ -172,15 +172,17 @@ internal sealed class PostgresGeoServicesMigrationEvidenceStore : IGeoServicesMi
             total = Convert.ToInt32(await countCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false), System.Globalization.CultureInfo.InvariantCulture);
         }
 
+        var offset = (long)page * pageSize;
         var items = new List<GeoServicesMigrationRunSummary>();
-        await using (var listCommand = new NpgsqlCommand(listSql, connection))
+        if (offset < total)
         {
+            await using var listCommand = new NpgsqlCommand(listSql, connection);
             foreach (var p in sqlParams)
             {
                 listCommand.Parameters.Add(Clone(p));
             }
             listCommand.Parameters.AddWithValue("@limit", pageSize);
-            listCommand.Parameters.AddWithValue("@offset", page * pageSize);
+            listCommand.Parameters.Add(new NpgsqlParameter("@offset", NpgsqlDbType.Bigint) { Value = offset });
 
             await using var reader = await listCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -208,6 +210,12 @@ internal sealed class PostgresGeoServicesMigrationEvidenceStore : IGeoServicesMi
             PageSize = pageSize
         };
     }
+
+    internal static string EscapeLikePattern(string value)
+        => value
+            .Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("%", @"\%", StringComparison.Ordinal)
+            .Replace("_", @"\_", StringComparison.Ordinal);
 
     public async Task<MigrationManifestArtifact?> GetManifestAsync(
         string runId,

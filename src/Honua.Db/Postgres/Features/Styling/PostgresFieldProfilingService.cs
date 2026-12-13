@@ -78,10 +78,11 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         // Filter on jsonb_typeof = 'number' so only native JSONB numbers are
         // included, matching the tile guard's typeof == "number" check.
         var sql = $"""
-            SELECT ({textPath})::numeric AS val
+            SELECT ({textPath})::double precision AS val
             FROM {_featuresTable}
             WHERE {DatabaseSchema.LayerIdColumn} = @layerId
               AND jsonb_typeof({jsonbPath}) = {JsonbNumberType}
+              AND ({textPath})::double precision NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
             LIMIT @limit
             """;
 
@@ -96,8 +97,11 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         {
             if (!reader.IsDBNull(0))
             {
-                var val = reader.GetDecimal(0);
-                values.Add((double)val);
+                var val = reader.GetDouble(0);
+                if (double.IsFinite(val))
+                {
+                    values.Add(val);
+                }
             }
         }
 
@@ -127,13 +131,14 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         // treats values as numeric when they will also be native numbers on tiles
         // (ST_AsMVT preserves JSONB types).  This keeps profiling aligned with
         // the MapLibre typeof == "number" guard in the generated expression.
+        const string finiteNumberGuard = "NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)";
         var numericAggregates = isNumeric
             ? $"""
                ,
-                   MIN(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} THEN (field_text)::numeric END) AS min_val,
-                   MAX(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} THEN (field_text)::numeric END) AS max_val,
-                   AVG(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} THEN (field_text)::numeric END) AS mean_val,
-                   STDDEV_SAMP(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} THEN (field_text)::numeric END) AS stddev_val
+                   MIN(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS min_val,
+                   MAX(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS max_val,
+                   AVG(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS mean_val,
+                   STDDEV_SAMP(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS stddev_val
                """
             : "";
 
@@ -169,10 +174,10 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
 
                 if (isNumeric && reader.FieldCount > 3)
                 {
-                    if (!reader.IsDBNull(3)) minVal = Convert.ToDouble(reader.GetDecimal(3), CultureInfo.InvariantCulture);
-                    if (!reader.IsDBNull(4)) maxVal = Convert.ToDouble(reader.GetDecimal(4), CultureInfo.InvariantCulture);
-                    if (!reader.IsDBNull(5)) meanVal = Convert.ToDouble(reader.GetDecimal(5), CultureInfo.InvariantCulture);
-                    if (!reader.IsDBNull(6)) stddevVal = Convert.ToDouble(reader.GetDecimal(6), CultureInfo.InvariantCulture);
+                    if (!reader.IsDBNull(3) && reader.GetDouble(3) is var min && double.IsFinite(min)) minVal = min;
+                    if (!reader.IsDBNull(4) && reader.GetDouble(4) is var max && double.IsFinite(max)) maxVal = max;
+                    if (!reader.IsDBNull(5) && reader.GetDouble(5) is var mean && double.IsFinite(mean)) meanVal = mean;
+                    if (!reader.IsDBNull(6) && reader.GetDouble(6) is var stddev && double.IsFinite(stddev)) stddevVal = stddev;
                 }
             }
         }

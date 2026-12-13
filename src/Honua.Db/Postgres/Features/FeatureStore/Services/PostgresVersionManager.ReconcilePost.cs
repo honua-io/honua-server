@@ -581,11 +581,6 @@ internal sealed partial class PostgresVersionManager
 
     private async Task ApplyFieldMergeAsync(Guid versionId, FieldMerge merge, CancellationToken cancellationToken)
     {
-        if (merge.DefaultChangedFields.Count == 0 && !merge.MergeDefaultGeometry)
-        {
-            return;
-        }
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         // Build the JSON patch of DEFAULT's changed fields and merge it onto the overlay attributes with
@@ -593,30 +588,44 @@ internal sealed partial class PostgresVersionManager
         // fields are layered in. A field DEFAULT removed is rendered as a JSON null. A DEFAULT-only
         // geometry change is copied from the live row.
         //
-        // Rebase the overlay's captured base image onto the live DEFAULT row in the SAME statement. An
-        // auto-merge accepts DEFAULT's current state (its disjoint field/geometry edits are layered in),
-        // so the merged overlay row's new base MUST be the live DEFAULT — otherwise the post-time drift
-        // guard (f.* IS NOT DISTINCT FROM ve.base_*) still sees the stale common-ancestor base,
-        // treats DEFAULT's now-merged divergence as drift, and blocks the post even though reconcile
-        // reported CanPost. This mirrors the "take version" rebase in ApplyResolutionToOverlayAsync and
-        // keeps reconcile's CanPost consistent with post's drift check.
-        var patchJson = BuildMergePatchJson(merge.DefaultChangedFields, merge.DefaultFields);
+        // Rebase the overlay's captured base image onto the live DEFAULT row in the SAME statement —
+        // even for convergent edits where no attribute/geometry patch needs to be copied (PG-06) —
+        // while verifying that live DEFAULT still matches the reconciled snapshot so concurrent DEFAULT
+        // edits are never silently clobbered (PG-05).
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
+        var hasAttrPatch = merge.DefaultChangedFields.Count > 0;
+        var attrClause = hasAttrPatch
+            ? "attributes = COALESCE(ve.attributes, '{}'::jsonb) || @patch::jsonb, "
+            : string.Empty;
         var geometryClause = merge.MergeDefaultGeometry ? ", geometry = f.geometry" : string.Empty;
 
         await using var command = new NpgsqlCommand(
             "UPDATE honua.version_edits ve " +
-            "SET attributes = COALESCE(ve.attributes, '{}'::jsonb) || @patch::jsonb, " +
+            "SET " + attrClause +
             "base_attributes = f.attributes, base_geometry = f.geometry, modified_at = now()" +
             geometryClause + " " +
             "FROM " + featuresTable + " f " +
             "WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid " +
-            "AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid",
+            "AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
+            "AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb " +
+            "AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom",
             connection);
-        command.Parameters.AddWithValue("patch", patchJson);
+        if (hasAttrPatch)
+        {
+            command.Parameters.AddWithValue("patch", BuildMergePatchJson(merge.DefaultChangedFields, merge.DefaultFields));
+        }
+
         command.Parameters.AddWithValue("version", versionId);
         command.Parameters.AddWithValue("layer", merge.LayerId);
         command.Parameters.AddWithValue("objectid", merge.ObjectId);
+        command.Parameters.Add(new NpgsqlParameter("expected_default_attrs", NpgsqlTypes.NpgsqlDbType.Text)
+        {
+            Value = (object?)merge.DefaultAttributesJson ?? DBNull.Value
+        });
+        command.Parameters.Add(new NpgsqlParameter("expected_default_geom", NpgsqlTypes.NpgsqlDbType.Text)
+        {
+            Value = (object?)merge.DefaultGeometryWkt ?? DBNull.Value
+        });
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -639,7 +648,14 @@ internal sealed partial class PostgresVersionManager
             return false;
         }
 
-        await ApplyResolutionToOverlayAsync(versionId, conflict.LayerId, conflict.ObjectId, side.Value, cancellationToken)
+        await ApplyResolutionToOverlayAsync(
+                versionId,
+                conflict.LayerId,
+                conflict.ObjectId,
+                side.Value,
+                conflict.DefaultAttributesJson,
+                conflict.DefaultGeometryWkt,
+                cancellationToken)
             .ConfigureAwait(false);
         return true;
     }
@@ -677,23 +693,38 @@ internal sealed partial class PostgresVersionManager
         VersionConflictResolution resolution,
         CancellationToken cancellationToken)
     {
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var markCommand = new NpgsqlCommand("""
-            UPDATE honua.version_conflicts
-            SET status = 1, resolution_choice = @choice, resolved_at = now()
-            WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid AND status = 0
-            """, connection);
-        markCommand.Parameters.AddWithValue("choice", (short)resolution.Choice);
-        markCommand.Parameters.AddWithValue("version", versionId);
-        markCommand.Parameters.AddWithValue("layer", resolution.LayerId);
-        markCommand.Parameters.AddWithValue("objectid", resolution.ObjectId);
-        var affected = await markCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        if (affected == 0)
+        string? expectedDefaultAttrs;
+        string? expectedDefaultGeom;
+        await using (var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false))
         {
-            return false;
+            await using var markCommand = new NpgsqlCommand("""
+                UPDATE honua.version_conflicts
+                SET status = 1, resolution_choice = @choice, resolved_at = now()
+                WHERE version_id = @version AND layer_id = @layer AND objectid = @objectid AND status = 0
+                RETURNING default_attributes::text, default_geometry_wkt
+                """, connection);
+            markCommand.Parameters.AddWithValue("choice", (short)resolution.Choice);
+            markCommand.Parameters.AddWithValue("version", versionId);
+            markCommand.Parameters.AddWithValue("layer", resolution.LayerId);
+            markCommand.Parameters.AddWithValue("objectid", resolution.ObjectId);
+            await using var reader = await markCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            expectedDefaultAttrs = reader.IsDBNull(0) ? null : reader.GetString(0);
+            expectedDefaultGeom = reader.IsDBNull(1) ? null : reader.GetString(1);
         }
 
-        await ApplyResolutionToOverlayAsync(versionId, resolution.LayerId, resolution.ObjectId, resolution.Choice, cancellationToken)
+        await ApplyResolutionToOverlayAsync(
+                versionId,
+                resolution.LayerId,
+                resolution.ObjectId,
+                resolution.Choice,
+                expectedDefaultAttrs,
+                expectedDefaultGeom,
+                cancellationToken)
             .ConfigureAwait(false);
         return true;
     }
@@ -703,6 +734,8 @@ internal sealed partial class PostgresVersionManager
         int layerId,
         long objectId,
         VersionConflictResolutionChoice choice,
+        string? expectedDefaultAttributesJson,
+        string? expectedDefaultGeometryWkt,
         CancellationToken cancellationToken)
     {
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
@@ -710,25 +743,31 @@ internal sealed partial class PostgresVersionManager
 
         if (choice == VersionConflictResolutionChoice.TakeVersion)
         {
-            // The branch overlay already carries the version image to write, but its captured base image
-            // still reflects the common ancestor. DEFAULT has since diverged (that is why this is a
-            // conflict), so the post-time drift guard (f.* IS NOT DISTINCT FROM ve.base_*) would block the
-            // replay and DEFAULT would keep its own value. Resolving "take version" means the operator
-            // accepts the current DEFAULT as the new base to overwrite: rebase the overlay's base image onto
-            // the live DEFAULT row so the drift check passes and the version's value lands on DEFAULT. If
-            // DEFAULT deleted the row, leave the base untouched — the drift guard already treats a vanished
-            // update target as a conflict, which is the correct outcome for "take version" over a deletion.
+            // Rebase both Update (2) and DeleteUpdate (3) overlays onto DEFAULT only when live DEFAULT
+            // still matches the reconciled conflict snapshot. If a concurrent DEFAULT edit landed after
+            // reconcile, leave ve.base_* untouched so PostAsync's drift guard detects it instead of
+            // silently overwriting the concurrent DEFAULT edit (PG-04, PG-05).
             await using var rebaseCommand = new NpgsqlCommand($"""
                 UPDATE honua.version_edits ve
                 SET base_geometry = f.geometry, base_attributes = f.attributes, modified_at = now()
                 FROM {featuresTable} f
                 WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
                   AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-                  AND ve.operation = 2
+                  AND ve.operation IN (2, 3)
+                  AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
+                  AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
                 """, connection);
             rebaseCommand.Parameters.AddWithValue("version", versionId);
             rebaseCommand.Parameters.AddWithValue("layer", layerId);
             rebaseCommand.Parameters.AddWithValue("objectid", objectId);
+            rebaseCommand.Parameters.Add(new NpgsqlParameter("expected_default_attrs", NpgsqlTypes.NpgsqlDbType.Text)
+            {
+                Value = (object?)expectedDefaultAttributesJson ?? DBNull.Value
+            });
+            rebaseCommand.Parameters.Add(new NpgsqlParameter("expected_default_geom", NpgsqlTypes.NpgsqlDbType.Text)
+            {
+                Value = (object?)expectedDefaultGeometryWkt ?? DBNull.Value
+            });
             await rebaseCommand.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
             return;
         }
@@ -1070,5 +1109,7 @@ internal sealed partial class PostgresVersionManager
         long ObjectId,
         IReadOnlyCollection<string> DefaultChangedFields,
         ImmutableDictionary<string, JsonElement> DefaultFields,
-        bool MergeDefaultGeometry);
+        bool MergeDefaultGeometry,
+        string? DefaultAttributesJson,
+        string? DefaultGeometryWkt);
 }

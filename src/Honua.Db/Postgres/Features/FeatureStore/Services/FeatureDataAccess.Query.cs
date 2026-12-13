@@ -83,6 +83,11 @@ internal sealed partial class FeatureDataAccess
 
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (reader.IsDBNull(0) || reader.IsDBNull(1))
+                {
+                    continue;
+                }
+
                 points.Add(new ProjectedPoint(reader.GetDouble(0), reader.GetDouble(1)));
             }
 

@@ -26,7 +26,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         const string sql = """
             SELECT generation, objectid, operation, changed_at, actor, source, operation_name, source_id
             FROM honua.feature_changes
-            WHERE layer_id = $1 AND objectid = $2 AND generation > $3 AND generation <= $4
+            WHERE layer_id = $1 AND version_id IS NULL AND objectid = $2 AND generation > $3 AND generation <= $4
             ORDER BY generation ASC
             LIMIT $5
             """;
@@ -56,7 +56,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
             WITH ids AS (
                 SELECT DISTINCT objectid
                 FROM honua.feature_changes
-                WHERE layer_id = $1 AND generation > $2 AND generation <= $3 AND objectid > $4
+                WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3 AND objectid > $4
                 ORDER BY objectid ASC
                 LIMIT $5
             )
@@ -64,7 +64,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
                    fc.actor, fc.source, fc.operation_name, fc.source_id
             FROM honua.feature_changes fc
             JOIN ids ON ids.objectid = fc.objectid
-            WHERE fc.layer_id = $1 AND fc.generation > $2 AND fc.generation <= $3
+            WHERE fc.layer_id = $1 AND fc.version_id IS NULL AND fc.generation > $2 AND fc.generation <= $3
             ORDER BY fc.objectid ASC, fc.generation ASC
             """;
 
@@ -88,7 +88,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         const string sql = """
             SELECT COUNT(DISTINCT objectid)
             FROM honua.feature_changes
-            WHERE layer_id = $1 AND generation > $2 AND generation <= $3
+            WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -128,7 +128,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
                     const string sql = """
                     SELECT MAX(generation)
                     FROM honua.feature_changes
-                    WHERE layer_id = $1 AND changed_at <= $2 AND generation <= $3
+                    WHERE layer_id = $1 AND version_id IS NULL AND changed_at <= $2 AND generation <= $3
                     """;
                     await using var command = new NpgsqlCommand(sql, connection);
                     command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);
@@ -148,7 +148,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
                     const string sql = """
                     SELECT MAX(generation)
                     FROM honua.feature_changes
-                    WHERE layer_id = $1 AND source_id = $2 AND generation <= $3
+                    WHERE layer_id = $1 AND version_id IS NULL AND source_id = $2 AND generation <= $3
                     """;
                     await using var command = new NpgsqlCommand(sql, connection);
                     command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);

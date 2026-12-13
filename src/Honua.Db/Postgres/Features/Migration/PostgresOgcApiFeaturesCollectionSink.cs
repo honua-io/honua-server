@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Core.Features.Import.Abstractions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -47,6 +49,7 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
 
         var schema = SqlIdentifier.QuoteIdentifier(schemaName);
         var table = SqlIdentifier.QuoteIdentifier(target.Table);
+        var geometryIndex = SqlIdentifier.QuoteIdentifier(BuildGeometryIndexName(target.Table));
         var sridLiteral = target.Srid.ToString(CultureInfo.InvariantCulture);
 
         var sql = $$"""
@@ -63,22 +66,7 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
                 scope_signature text NOT NULL,
                 recorded_at timestamptz NOT NULL DEFAULT now()
             );
-            DO $$
-            BEGIN
-                IF NOT EXISTS (
-                    SELECT 1 FROM pg_indexes
-                    WHERE schemaname = '{{schemaName}}'
-                      AND indexname = lower('{{target.Table}}') || '_geometry_gix'
-                ) THEN
-                    EXECUTE format(
-                        'CREATE INDEX %I ON %I.%I USING GIST (geometry)',
-                        lower('{{target.Table}}') || '_geometry_gix',
-                        '{{schemaName}}',
-                        lower('{{target.Table}}')
-                    );
-                END IF;
-            END
-            $$;
+            CREATE INDEX IF NOT EXISTS {{geometryIndex}} ON {{schema}}.{{table}} USING GIST (geometry);
             """;
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -312,6 +300,24 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
             "bool" => "boolean",
             _ => lower
         };
+    }
+
+    internal static string BuildGeometryIndexName(string tableName)
+    {
+        const string suffix = "_geometry_gix";
+        const int maxPostgresIdentifierLength = 63;
+        var baseName = tableName.ToLowerInvariant();
+        if (baseName.Length + suffix.Length <= maxPostgresIdentifierLength)
+        {
+            return baseName + suffix;
+        }
+
+        // Preserve a deterministic 8-hex-char SHA-256 suffix so long table names stay within
+        // PostgreSQL's 63-byte NAMEDATALEN without silently truncating and colliding on re-runs.
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(tableName));
+        var hash = Convert.ToHexStringLower(hashBytes.AsSpan(0, 4));
+        var prefixLength = maxPostgresIdentifierLength - suffix.Length - hash.Length - 1;
+        return string.Concat(baseName.AsSpan(0, prefixLength), "_", hash, suffix);
     }
 
     private string CanonicalTargetSchema(string schema)
