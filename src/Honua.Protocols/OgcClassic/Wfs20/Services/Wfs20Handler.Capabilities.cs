@@ -213,7 +213,8 @@ internal sealed partial class Wfs20Handler
     {
         var snapshot = query.Snapshot;
         var enforceAccess = query.AccessMode == FeatureTypeAccessMode.Enforce;
-        var candidates = new List<(int StorageLayerId, MetadataV2Object Resource, MetadataV2Layer Publication, MetadataV2Service Service)>();
+        WfsTypeNaming? naming = null;
+        var descriptors = ImmutableArray.CreateBuilder<WfsFeatureTypeDescriptor>();
         foreach (var publication in snapshot.Graph.Publications)
         {
             if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service) ||
@@ -241,32 +242,51 @@ internal sealed partial class Wfs20Handler
                 continue;
             }
 
-            candidates.Add((storageLayerId.Value, resource!, publication, service!));
+            naming ??= WfsTypeNaming.For(snapshot);
+            descriptors.Add(CreateFeatureTypeDescriptor((storageLayerId.Value, resource!, publication, service!), snapshot, naming));
         }
 
-        var naming = new WfsTypeNaming(snapshot);
-        var descriptors = ImmutableArray.CreateBuilder<WfsFeatureTypeDescriptor>(candidates.Count);
-        foreach (var candidate in candidates.OrderBy(static candidate => candidate.Publication.Metadata.Id, StringComparer.Ordinal))
-        {
-            descriptors.Add(CreateFeatureTypeDescriptor(candidate, snapshot, naming));
-        }
-
-        return WithLongerFeatureIdPrefixes(OnePublicationPerLayer(descriptors));
+        return descriptors.Count < 2
+            ? descriptors.DrainToImmutable()
+            : WithLongerFeatureIdPrefixes(OnePublicationPerLayer(descriptors));
     }
 
     private static ImmutableArray<WfsFeatureTypeDescriptor> WithLongerFeatureIdPrefixes(
         ImmutableArray<WfsFeatureTypeDescriptor> featureTypes)
     {
-        var prefixes = featureTypes.Select(static featureType => featureType.FeatureIdPrefix)
+        // Each prefix has the form "namespace.localName.". It can extend another
+        // prefix only if one of these two parts itself contains a dot.
+        if (!featureTypes.Any(static type => type.NamespacePrefix.Contains('.') || type.LocalName.Contains('.')))
+        {
+            return featureTypes;
+        }
+
+        // In ordinal order a prefix is followed immediately by all its extensions. Most
+        // types have none and can keep their original request-local descriptor.
+        var prefixes = featureTypes.Select(static type => type.FeatureIdPrefix)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        return featureTypes.Select(featureType => featureType with
+        Array.Sort(prefixes, StringComparer.Ordinal);
+        ImmutableArray<WfsFeatureTypeDescriptor>.Builder? updated = null;
+        for (var i = 0; i < featureTypes.Length; i++)
         {
-            LongerFeatureIdPrefixes = prefixes
-                .Where(prefix => prefix.Length > featureType.FeatureIdPrefix.Length
-                    && prefix.StartsWith(featureType.FeatureIdPrefix, StringComparison.Ordinal))
-                .ToImmutableArray()
-        }).ToImmutableArray();
+            var type = featureTypes[i];
+            var prefix = type.FeatureIdPrefix;
+            var first = Array.BinarySearch(prefixes, prefix, StringComparer.Ordinal) + 1;
+            var end = first;
+            while (end < prefixes.Length && prefixes[end].StartsWith(prefix, StringComparison.Ordinal))
+            {
+                end++;
+            }
+
+            if (first != end)
+            {
+                updated ??= featureTypes.ToBuilder();
+                updated[i] = type with { LongerFeatureIdPrefixes = ImmutableArray.Create(prefixes, first, end - first) };
+            }
+        }
+
+        return updated?.DrainToImmutable() ?? featureTypes;
     }
 
     // A dataset published more than once under one type name (its feature and STAC collection publications,
