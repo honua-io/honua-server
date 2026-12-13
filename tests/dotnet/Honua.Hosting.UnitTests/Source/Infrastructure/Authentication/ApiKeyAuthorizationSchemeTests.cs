@@ -89,6 +89,17 @@ public sealed class ApiKeyAuthorizationSchemeTests
     }
 
     [UnitTest]
+    public async Task BlankXApiKeyHeader_IsNotMaskedByAValidAuthorizationKey()
+    {
+        var context = ContextWithAuthorization("ApiKey " + BootstrapAdminPassword);
+        context.Request.Headers["X-API-Key"] = "   ";
+
+        var result = await AuthenticateAsync(new InMemoryAdminApiKeyStore(), context);
+
+        result.Succeeded.Should().BeFalse();
+    }
+
+    [UnitTest]
     public async Task SameKeyInBothHeaders_Authenticates()
     {
         var context = ContextWithAuthorization("ApiKey " + BootstrapAdminPassword);

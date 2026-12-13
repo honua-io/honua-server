@@ -11,14 +11,21 @@ internal static class ApiKeyAuthenticationFailure
 {
     private const string GrpcContentType = "application/grpc";
     private const string GrpcUnauthenticated = "16";
-    private static readonly object FailureKey = new();
+    private static readonly object ApiKeyHeaderFailureKey = new();
+    private static readonly object RefusedCredentialKey = new();
 
+    // An endpoint that reads X-API-Key as its own credential judges that header itself; a credential refused on any
+    // other transport is refused there too.
     internal static bool HasFailure(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return context.Items.TryGetValue(FailureKey, out var failure) && failure is true
-            && context.GetEndpoint()?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is null;
+        return IsMarked(context, RefusedCredentialKey)
+            || (IsMarked(context, ApiKeyHeaderFailureKey)
+                && context.GetEndpoint()?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is null);
     }
+
+    private static bool IsMarked(HttpContext context, object key)
+        => context.Items.TryGetValue(key, out var failure) && failure is true;
 
     // Runs after the default scheme judged its credential; a presented key is judged even when another credential
     // authenticated, so a refused key is never masked. A key never rescues or replaces that identity, only its rejection is recorded.
@@ -88,10 +95,16 @@ internal static class ApiKeyAuthenticationFailure
         });
     }
 
-    internal static void Mark(HttpContext context) => context.Items[FailureKey] = true;
+    internal static void Mark(HttpContext context) => context.Items[ApiKeyHeaderFailureKey] = true;
+
+    internal static void MarkRefusedCredential(HttpContext context) => context.Items[RefusedCredentialKey] = true;
 
     // GeoServices answers its own token transport with the protocol's invalid-token response.
-    internal static void Clear(HttpContext context) => context.Items.Remove(FailureKey);
+    internal static void Clear(HttpContext context)
+    {
+        context.Items.Remove(ApiKeyHeaderFailureKey);
+        context.Items.Remove(RefusedCredentialKey);
+    }
 }
 
 // An endpoint that reads the X-API-Key header as its own credential answers a value the API-key scheme refused.

@@ -1022,6 +1022,22 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
     [IntegrationTest]
     [Endpoint("POST /mcp")]
     [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
+    public async Task Post_ChunkedBodyOverProbeLimitWithRefusedApiKey_Returns401WithNullId()
+    {
+        var padding = new string('x', 64 * 1024);
+        var body = $$$"""{"jsonrpc":"2.0","id":"oversized-call","method":"tools/list","params":{"padding":"{{{padding}}}"}}""";
+        using var request = BuildRpc(body, sessionId: null, bearer: null, apiKey: "hnua_unknown-key");
+        request.Content = new UnknownLengthContent(Encoding.UTF8.GetBytes(body), JsonMediaType);
+
+        using var response = await _client.SendAsync(request);
+
+        var (_, requestId) = await AssertRejectedApiKeyAsync(response);
+        requestId.Should().BeNull("the probe never reads past its limit");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /mcp")]
+    [InterfaceOperation(TestProtocols.Mcp, "tools/list")]
     public async Task Post_ValidBearerWithRefusedApiKey_Returns401()
     {
         var token = CreateToken("operator-123");

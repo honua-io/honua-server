@@ -96,6 +96,12 @@ internal sealed class ApiKeyAuthenticationHandler(
         }
 
         var headerApiKey = GetApiKeyFromHeader();
+        // codeql[cs/user-controlled-bypass]: this branch only refuses; a blank key is a malformed credential, not an absent one.
+        if (headerApiKey is null && Request.Headers.ContainsKey(ApiKeyHeader))
+        {
+            return (null, EmptyApiKeyFailure);
+        }
+
         var authorizationApiKey = GetApiKeyFromAuthorizationScheme();
         // codeql[cs/user-controlled-bypass]: this branch only refuses; a different key in each header leaves
         // no single credential to judge, and reading one would ignore the other.
@@ -109,12 +115,6 @@ internal sealed class ApiKeyAuthenticationHandler(
         if (!string.IsNullOrEmpty(providedApiKey))
         {
             return (providedApiKey, null);
-        }
-
-        // codeql[cs/user-controlled-bypass]: this branch only refuses; a blank key is a malformed credential, not an absent one.
-        if (Request.Headers.ContainsKey(ApiKeyHeader))
-        {
-            return (null, EmptyApiKeyFailure);
         }
 
         if (TryGetApiKeyFromBasicAuthorizationHeader(out providedApiKey, out var basicFailure))

@@ -303,7 +303,12 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
             [("X-API-Key", validKey), ("Authorization", "ApiKey " + revokedKey)],
             [("X-API-Key", validKey), ("Authorization", "ApiKey " + UnknownManagedKey)],
             [("X-API-Key", revokedKey), ("Authorization", "ApiKey " + validKey)],
+            [("X-API-Key", "   "), ("Authorization", "ApiKey " + validKey)],
             [("X-API-Key", validKey), (PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, "Bearer " + revokedKey)],
+            [
+                (PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, "Bearer " + validKey),
+                (PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, "Bearer " + revokedKey),
+            ],
         };
 
         foreach (var headers in pairs)
@@ -320,6 +325,17 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
                 HttpStatusCode.Unauthorized,
                 string.Join(" + ", headers.Select(static header => header.Header)));
         }
+
+        using var besideQueryToken = new HttpRequestMessage(
+            HttpMethod.Get,
+            $"{OgcConformance}?token={Uri.EscapeDataString(validKey)}");
+        besideQueryToken.Headers.Add("X-API-Key", validKey);
+        besideQueryToken.Headers.TryAddWithoutValidation(
+            PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader,
+            "Bearer " + revokedKey).Should().BeTrue();
+        using var besideQueryTokenResponse = await client.SendAsync(besideQueryToken);
+        besideQueryTokenResponse.StatusCode.Should().Be(
+            HttpStatusCode.Unauthorized, "a valid query token does not stand in for the refused header value");
 
         using var sameKeyTwice = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
         sameKeyTwice.Headers.Add("X-API-Key", validKey);
