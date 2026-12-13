@@ -22,7 +22,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     private static readonly TimeSpan AcquisitionTimeoutWindow = TimeSpan.FromSeconds(60);
 
     private readonly object _sync = new();
-    private readonly Queue<QueuedWaiter> _waiters = new();
+    private readonly LinkedList<QueuedWaiter> _waiters = new();
     private readonly Queue<long> _acquisitionTimeouts = new();
     private readonly long _acquisitionTimeoutWindowTicks;
     private readonly TimeProvider _timeProvider;
@@ -79,7 +79,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 
     public async Task<bool> WaitAsync(CancellationToken cancellationToken)
     {
-        QueuedWaiter waiter;
+        LinkedListNode<QueuedWaiter> waiter;
 
         lock (_sync)
         {
@@ -95,35 +95,33 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
                 return true;
             }
 
-            waiter = new QueuedWaiter(
+            waiter = _waiters.AddLast(new QueuedWaiter(
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
-                _timeProvider.GetTimestamp());
-            _waiters.Enqueue(waiter);
+                _timeProvider.GetTimestamp()));
         }
 
+        var admission = waiter.Value.Completion.Task;
         try
         {
-            return await waiter.Completion.Task.WaitAsync(_acquisitionTimeout, cancellationToken).ConfigureAwait(false);
+            return await admission.WaitAsync(_acquisitionTimeout, cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
-            if (waiter.Completion.TrySetCanceled(CancellationToken.None))
+            if (TryCancelWaiter(waiter, timedOut: true, CancellationToken.None))
             {
-                RecordAcquisitionTimeout();
                 return false;
             }
-
-            return await waiter.Completion.Task.ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            if (!waiter.Completion.TrySetCanceled(cancellationToken))
+            if (TryCancelWaiter(waiter, timedOut: false, cancellationToken))
             {
-                return await waiter.Completion.Task.ConfigureAwait(false);
+                throw new OperationCanceledException(cancellationToken);
             }
-
-            throw new OperationCanceledException(cancellationToken);
         }
+
+        // Admission or disposal already removed this waiter. Preserve that outcome.
+        return await admission.ConfigureAwait(false);
     }
 
     public void Release(int count = 1)
@@ -210,19 +208,26 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         }
     }
 
-    // Records an admission-acquisition timeout at the current timestamp and evicts entries older than the
-    // trailing window so the pressure signal reflects only recent exhaustion.
-    private void RecordAcquisitionTimeout()
+    private bool TryCancelWaiter(LinkedListNode<QueuedWaiter> waiter, bool timedOut, CancellationToken cancellationToken)
     {
         lock (_sync)
         {
-            if (_disposed)
+            // Removing the node under this lock gives one path exclusive ownership of completion.
+            if (waiter.List is null)
             {
-                return;
+                return false;
             }
 
-            _acquisitionTimeouts.Enqueue(_timeProvider.GetTimestamp());
-            _ = CountAcquisitionTimeoutsInWindowLocked();
+            // Adaptive decisions use the queue depth before the next release drains it.
+            _waiters.Remove(waiter);
+            waiter.Value.Completion.SetCanceled(cancellationToken);
+            if (timedOut)
+            {
+                _acquisitionTimeouts.Enqueue(_timeProvider.GetTimestamp());
+                _ = CountAcquisitionTimeoutsInWindowLocked();
+            }
+
+            return true;
         }
     }
 
@@ -398,14 +403,13 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
 
     private void DrainWaitersLocked()
     {
-        while (_inFlight < _targetLimit && _waiters.Count > 0)
+        while (_inFlight < _targetLimit && _waiters.First is { } node)
         {
-            var waiter = _waiters.Dequeue();
-            if (waiter.Completion.TrySetResult(true))
-            {
-                RecordQueueWaitLocked(waiter.EnqueuedAtTimestamp);
-                _inFlight++;
-            }
+            var waiter = node.Value;
+            _waiters.RemoveFirst();
+            RecordQueueWaitLocked(waiter.EnqueuedAtTimestamp);
+            _inFlight++;
+            waiter.Completion.SetResult(true);
         }
     }
 
@@ -443,7 +447,7 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
     }
 }
 
-internal sealed record QueuedWaiter(
+internal readonly record struct QueuedWaiter(
     TaskCompletionSource<bool> Completion,
     long EnqueuedAtTimestamp);
 
