@@ -1125,14 +1125,15 @@ internal sealed partial class Wfs20Handler
     // Type names of differing CRSs in one response leave the member out rather than name one of them.
     private static GeoJsonNamedCrs? GeoJsonCrsMember(IEnumerable<FeatureQuery> queries)
     {
-        var outputSrids = queries
-            .Select(static query => query.OutputSrid ?? query.SpatialReferenceSrid ?? SpatialReference.WGS84.Wkid)
-            .Distinct()
-            .ToArray();
-        return outputSrids is [var srid] && srid != SpatialReference.WGS84.Wkid
-            ? GeoJsonNamedCrs.ForEpsg(srid)
-            : null;
+        var outputSrids = queries.Select(GeoJsonOutputSrid).Distinct().Take(2).ToArray();
+        return outputSrids is [var srid] ? GeoJsonCrsMember(srid) : null;
     }
+
+    private static int GeoJsonOutputSrid(FeatureQuery query)
+        => query.OutputSrid ?? query.SpatialReferenceSrid ?? SpatialReference.WGS84.Wkid;
+
+    private static GeoJsonNamedCrs? GeoJsonCrsMember(int srid)
+        => srid == SpatialReference.WGS84.Wkid ? null : GeoJsonNamedCrs.ForEpsg(srid);
 
     private sealed record PagedGetFeatureInput
     {
@@ -1168,38 +1169,42 @@ internal sealed partial class Wfs20Handler
                 FormatNumberMatched(result.TotalCount));
         }
 
-        var features = new List<GeoJsonFeature>();
-        long? totalCount = null;
+        var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
+            ? MediaTypes.Json
+            : MediaTypes.GeoJson;
+        var idPrefix = descriptor.FeatureIdPrefix;
         var buildOptions = GeoJsonFeatureBaseBuilder.PrepareOptions(descriptor.Resource,
             new GeoJsonFeatureBuildOptions(
                 ProjectedProperties: GetProjectedProperties(query),
                 IncludeObjectIdProperty: ShouldIncludePublicIdentifierProperty(descriptor.Resource),
-                IdFactory: featureId => BuildFeatureId(descriptor, featureId)));
+                IdFactory: featureId => BuildFeatureId(idPrefix, featureId)));
 
+        GeoJsonFeature[] features;
+        long? totalCount;
         if (reader is IPagedGeoJsonFeatureStore pagedGeoJsonFeatureStore)
         {
             var result = await pagedGeoJsonFeatureStore.QueryGeoJsonPageAsync(descriptor.StorageLayerId, query, cancellationToken);
             totalCount = result.TotalCount;
-            foreach (var feature in result.Items)
+            features = new GeoJsonFeature[result.Items.Length];
+            for (var i = 0; i < features.Length; i++)
             {
-                features.Add(CreateGeoJsonFeature(
-                    feature,
-                    descriptor.Resource,
-                    AxisOrder.EastNorth,
-                    buildOptions));
+                features[i] = CreateGeoJsonFeature(result.Items[i], descriptor.Resource, AxisOrder.EastNorth, buildOptions);
             }
         }
         else if (reader is IPagedFeatureReader pagedFeatureReader)
         {
             var result = await pagedFeatureReader.QueryPageAsync(descriptor.StorageLayerId, query, cancellationToken);
             totalCount = result.TotalCount;
-            foreach (var feature in result.Items)
+            if (!totalCount.HasValue)
             {
-                features.Add(CreateGeoJsonFeature(
-                    feature,
-                    descriptor.Resource,
-                    AxisOrder.EastNorth,
-                    buildOptions));
+                var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)));
+                return WriteUnknownCountJsonPage(result.Items, buildOptions, format);
+            }
+
+            features = new GeoJsonFeature[result.Items.Length];
+            for (var i = 0; i < features.Length; i++)
+            {
+                features[i] = CreateGeoJsonFeature(result.Items[i], descriptor.Resource, AxisOrder.EastNorth, buildOptions);
             }
         }
         else
@@ -1207,23 +1212,20 @@ internal sealed partial class Wfs20Handler
             throw new InvalidOperationException("Paged feature queries are not supported by the configured feature store.");
         }
 
-        var contentType = string.Equals(normalizedFormat, Wfs20Utilities.OutputFormats.Json, StringComparison.OrdinalIgnoreCase)
-            ? MediaTypes.Json
-            : MediaTypes.GeoJson;
         var pagingLinks = totalCount.HasValue
             ? BuildResultsPagingLinks(input.PagingRequest with { TotalMatched = totalCount.Value })
             : new PagingLinks(null, null);
-        var payload = OgcGeoJsonFeatureBuilder.CreateCollection(
+        var payload = OgcGeoJsonFeatureBuilder.CreateCollectionWithOwnedFeatures(
             features,
             totalCount,
             BuildGeoJsonPagingLinks(pagingLinks, contentType)) with
         {
-            Crs = GeoJsonCrsMember([query]),
+            Crs = GeoJsonCrsMember(GeoJsonOutputSrid(query)),
         };
 
         return new PagedGetFeatureResult(
             Results.Json(payload, OgcClassicJsonContext.Default.FeatureCollection, contentType: contentType),
-            features.Count,
+            features.Length,
             FormatNumberMatched(totalCount));
     }
 
@@ -1610,7 +1612,10 @@ internal sealed partial class Wfs20Handler
     }
 
     private static string BuildFeatureId(WfsFeatureTypeDescriptor descriptor, long featureId)
-        => descriptor.FeatureIdPrefix + featureId.ToString(CultureInfo.InvariantCulture);
+        => BuildFeatureId(descriptor.FeatureIdPrefix, featureId);
+
+    private static string BuildFeatureId(string prefix, long featureId)
+        => string.Create(CultureInfo.InvariantCulture, $"{prefix}{featureId}");
 
     private GeoJsonFeature CreateGeoJsonFeature(
         EncodedGeoJsonFeature feature,
