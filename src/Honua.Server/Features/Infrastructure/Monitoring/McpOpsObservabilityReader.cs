@@ -10,13 +10,16 @@ using Honua.Ai.Protocols.Mcp.Tools;
 using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Admin.Models;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Infrastructure.Monitoring;
 
@@ -99,6 +102,7 @@ internal sealed class McpOpsObservabilityReader(
     {
         ArgumentNullException.ThrowIfNull(argument);
         await EnsureOpsReadAsync(principal, cancellationToken).ConfigureAwait(false);
+        EnsureAlertAdminIsolation(principal);
 
         var query = _services.GetService<IAlertEventQuery>()
             ?? throw new GeoprocessingPreconditionFailedException(
@@ -139,7 +143,7 @@ internal sealed class McpOpsObservabilityReader(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(argument);
-        await EnsureOpsReadAsync(principal, cancellationToken).ConfigureAwait(false);
+        await EnsureAdminReadAsync(principal, cancellationToken).ConfigureAwait(false);
 
         var filter = new OperateEventFilter
         {
@@ -168,6 +172,30 @@ internal sealed class McpOpsObservabilityReader(
 
     private async Task EnsureOpsReadAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
+        await EnsurePolicyAuthorizedAsync(
+            principal,
+            AuthenticationExtensions.OpsReadPolicy,
+            "Caller is not authorized to read operational observability.",
+            cancellationToken).ConfigureAwait(false);
+        EnsurePlatformAdminAuthority(principal);
+    }
+
+    private async Task EnsureAdminReadAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
+    {
+        await EnsurePolicyAuthorizedAsync(
+            principal,
+            AuthenticationExtensions.AdminPolicy,
+            "Caller is not authorized to read operate events.",
+            cancellationToken).ConfigureAwait(false);
+        EnsurePlatformAdminAuthority(principal);
+    }
+
+    private async Task EnsurePolicyAuthorizedAsync(
+        ClaimsPrincipal principal,
+        string policyName,
+        string denialMessage,
+        CancellationToken cancellationToken)
+    {
         var resource = new DefaultHttpContext
         {
             User = principal,
@@ -176,14 +204,41 @@ internal sealed class McpOpsObservabilityReader(
         resource.Request.Method = HttpMethods.Get;
 
         var result = await _authorization
-            .AuthorizeAsync(principal, resource, AuthenticationExtensions.OpsReadPolicy)
+            .AuthorizeAsync(principal, resource, policyName)
             .ConfigureAwait(false);
 
-        if (!result.Succeeded)
+        if (result is null || !result.Succeeded)
         {
             throw new GeoprocessingAuthorizationException(
                 requiresAuthentication: false,
-                message: "Caller is not authorized to read operational observability.");
+                message: denialMessage);
+        }
+    }
+
+    private void EnsurePlatformAdminAuthority(ClaimsPrincipal principal)
+    {
+        if (!PlatformDeployAuthority.IsAuthorized(principal, _services.GetService<IOptions<TenantContextOptions>>()?.Value))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: PlatformDeployAuthority.DenialMessage,
+                policyCode: PlatformDeployAuthority.DenialCode);
+        }
+    }
+
+    private void EnsureAlertAdminIsolation(ClaimsPrincipal principal)
+    {
+        var tenant = _services.GetService<ITenantContext>();
+        var options = _services.GetService<IOptions<TenantContextOptions>>()?.Value ?? new TenantContextOptions();
+        var httpContext = _services.GetService<IHttpContextAccessor>()?.HttpContext;
+        if (tenant?.Source is TenantContextSource.Claim or TenantContextSource.Header ||
+            httpContext?.Request.Headers.ContainsKey(TenantContextOptions.TenantHeaderName) == true ||
+            options.TenantClaimTypes.Any(type => principal.HasClaim(claim =>
+                string.Equals(claim.Type, type, StringComparison.OrdinalIgnoreCase))))
+        {
+            throw new GeoprocessingAuthorizationException(
+                requiresAuthentication: false,
+                message: "Preview alert administration requires an instance administrator without a tenant scope. Tenant-owned alerts are not implemented.");
         }
     }
 

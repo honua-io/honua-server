@@ -43,10 +43,24 @@ internal sealed class AdminConnectImportOperationExecutor(
     {
         ArgumentNullException.ThrowIfNull(request);
         var descriptor = AdminConnectImportOperationCatalog.Descriptors.Single(item => item.OperationId == OperationId);
+        var routeNames = RouteNames(definition.Path);
+        if (definition.SupportsDryRun && !string.IsNullOrWhiteSpace(definition.DryRunPath))
+        {
+            routeNames.UnionWith(RouteNames(definition.DryRunPath));
+        }
+
         var missing = descriptor.InputSchema.Where(static parameter => parameter.Required)
             .Where(parameter => !request.Parameters.TryGetValue(parameter.Name, out var value) || string.IsNullOrWhiteSpace(value))
             .Select(parameter => $"Required parameter '{parameter.Name}' is missing.").ToArray();
         var messages = missing.ToList();
+        foreach (var routeName in routeNames)
+        {
+            if (request.Parameters.TryGetValue(routeName, out var routeValue) && !string.IsNullOrWhiteSpace(routeValue)
+                && AdminOperationRequestValidator.RouteError(routeName, routeValue) is { } routeError)
+            {
+                messages.Add(routeError);
+            }
+        }
         // Read-only connection tests take the same credential body as create/update. An inline
         // password is rejected there too; callers pass secretReference instead.
         // The check is case-insensitive so "Password" cannot bypass the ordinal dictionary lookup.
@@ -92,6 +106,7 @@ internal sealed class AdminConnectImportOperationExecutor(
         {
             Query = string.Join('&', query)
         }.Uri;
+        AdminOperationRequestValidator.EnsureNormalizedLoopbackPathMatchesTemplate($"/api/v1/admin{template}", uri);
         using var message = new HttpRequestMessage(definition.Method, uri);
         message.Headers.Host = current.Request.Host.Value;
         // The replay reads the caller's isolated test schema; hosts honor the header only with HONUA_TEST_SCHEMA_HEADERS on.
@@ -274,7 +289,17 @@ internal sealed class AdminConnectImportOperationExecutor(
 
     private static string BindPath(OperationRequest request, string path)
     {
-        foreach (var name in RouteNames(path)) path = path.Replace($"{{{name}}}", Uri.EscapeDataString(request.Parameters.GetValueOrDefault(name) ?? throw new ArgumentException($"Required route parameter '{name}' is missing.")), StringComparison.Ordinal);
+        foreach (var name in RouteNames(path))
+        {
+            var value = request.Parameters.GetValueOrDefault(name);
+            if (AdminOperationRequestValidator.RouteError(name, value) is { } routeError)
+            {
+                throw new ArgumentException(routeError);
+            }
+
+            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(value!), StringComparison.Ordinal);
+        }
+
         return path;
     }
 

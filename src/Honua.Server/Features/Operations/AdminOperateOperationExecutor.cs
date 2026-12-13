@@ -56,6 +56,11 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
     {
         ArgumentNullException.ThrowIfNull(request);
         var routeNames = RouteNames(_definition.Path);
+        if (_definition.SupportsDryRun && !string.IsNullOrWhiteSpace(_definition.DryRunPath))
+        {
+            routeNames.UnionWith(RouteNames(_definition.DryRunPath));
+        }
+
         var messages = new List<string>();
         foreach (var parameter in _descriptor.InputSchema)
         {
@@ -68,6 +73,13 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
                         ? $"Required route parameter '{parameter.Name}' is missing."
                         : $"Required parameter '{parameter.Name}' is missing.");
                 }
+                continue;
+            }
+
+            if (routeNames.Contains(parameter.Name)
+                && AdminOperationRequestValidator.RouteError(parameter.Name, value) is { } routeError)
+            {
+                messages.Add(routeError);
                 continue;
             }
 
@@ -212,9 +224,11 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
                 "Secret-bearing operation execution requires an available operation secret channel.");
         }
         var dryRun = request.DryRun && _definition.SupportsDryRun;
-        var path = BindPath(request, dryRun ? _definition.DryRunPath! : _definition.Path);
+        var template = dryRun ? _definition.DryRunPath! : _definition.Path;
+        var path = BindPath(request, template);
         var method = dryRun ? _definition.DryRunMethod ?? _definition.Method : _definition.Method;
         var uri = BuildLocalUri(current, $"/api/v1/admin{path}", BuildQuery(request));
+        AdminOperationRequestValidator.EnsureNormalizedLoopbackPathMatchesTemplate($"/api/v1/admin{template}", uri);
         using var message = new HttpRequestMessage(method, uri);
         OperationLineageHeaders.Apply(message, new OperationLoopbackHop(context, current), _lineageAttestationStore);
         message.Headers.Host = current.Request.Host.Value;
@@ -517,8 +531,16 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
     private static string BindPath(OperationRequest request, string path)
     {
         foreach (var name in RouteNames(path))
-            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(request.Parameters.GetValueOrDefault(name)
-                ?? throw new ArgumentException($"Required route parameter '{name}' is missing.")), StringComparison.Ordinal);
+        {
+            var value = request.Parameters.GetValueOrDefault(name);
+            if (AdminOperationRequestValidator.RouteError(name, value) is { } routeError)
+            {
+                throw new ArgumentException(routeError);
+            }
+
+            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(value!), StringComparison.Ordinal);
+        }
+
         return path;
     }
 

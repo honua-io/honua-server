@@ -31,8 +31,23 @@ internal sealed record FeatureLockMutationRequest
     public LockHolder ToHolder(ClaimsPrincipal? principal) =>
         new(HolderId, DisplayName, SessionId, TenantId, ResolvePrincipalName(principal));
 
-    private static string? ResolvePrincipalName(ClaimsPrincipal? principal)
-        => principal?.Identity?.IsAuthenticated == true ? principal.Identity.Name : null;
+    internal static string? ResolvePrincipalName(ClaimsPrincipal? principal)
+    {
+        if (principal?.Identity?.IsAuthenticated != true)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(principal.Identity.Name))
+        {
+            return principal.Identity.Name;
+        }
+
+        var fallback = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+            ?? principal.FindFirst("sub")?.Value
+            ?? principal.FindFirst("api_key_id")?.Value;
+        return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+    }
 
     public TimeSpan ToLeaseDuration() => TimeSpan.FromSeconds(LeaseSeconds);
 }

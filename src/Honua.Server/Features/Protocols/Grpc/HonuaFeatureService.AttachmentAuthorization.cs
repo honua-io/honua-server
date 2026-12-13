@@ -47,7 +47,7 @@ internal sealed partial class HonuaFeatureService
         return new AttachmentTarget(layer, await ResolveAttachmentFeatureAsync(layer, query, context).ConfigureAwait(false));
     }
 
-    private static void SetAttachmentParentSelector(
+    internal static void SetAttachmentParentSelector(
         Proto.QueryFeaturesRequest request, Proto.AttachmentParent parent, GrpcLayerContext layer)
     {
         if (parent.IdentityCase == Proto.AttachmentParent.IdentityOneofCase.ObjectId && parent.ObjectId > 0)
@@ -60,12 +60,13 @@ internal sealed partial class HonuaFeatureService
         {
             throw AttachmentError(StatusCode.InvalidArgument, "A valid parent identity is required.");
         }
-        var field = layer.Resource.Editing?.GlobalIdField;
-        if (string.IsNullOrWhiteSpace(field) || !layer.AttributeFields.Any(value => value.Name == field))
+        var field = GrpcGlobalIds.ResolveField(layer.Resource);
+        if (string.IsNullOrWhiteSpace(field) ||
+            !layer.AttributeFields.Any(value => string.Equals(value.Name, field, StringComparison.OrdinalIgnoreCase)))
         {
             throw AttachmentError(StatusCode.InvalidArgument, "The parent has no published global identifier.");
         }
-        request.Where = $"\"{field.Replace("\"", "\"\"", StringComparison.Ordinal)}\" = '{globalId:D}'";
+        request.GlobalIds.Add(globalId.ToString("D"));
     }
 
     private async Task<long> ResolveAttachmentFeatureAsync(

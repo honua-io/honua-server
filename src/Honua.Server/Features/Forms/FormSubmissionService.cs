@@ -586,7 +586,7 @@ internal sealed partial class FormSubmissionService
         return CloneRequest(request, attachments: normalized);
     }
 
-    private async Task<(FormValidationIssue[] Issues, AttachmentOutcomeRecord[] Outcomes)> ValidateAttachmentFilesAsync(
+    internal async Task<(FormValidationIssue[] Issues, AttachmentOutcomeRecord[] Outcomes)> ValidateAttachmentFilesAsync(
         FormSubmissionRequest request,
         IFormFileCollection files,
         FormPackageVersion packageVersion,
@@ -646,7 +646,7 @@ internal sealed partial class FormSubmissionService
 
             var validation = await FileUploadSecurity.ValidateFileAsync(
                 GetEffectiveFileName(descriptor, file),
-                file.ContentType,
+                effectiveContentType,
                 file.Length,
                 file.OpenReadStream,
                 maxSize,
@@ -1205,7 +1205,7 @@ internal sealed partial class FormSubmissionService
         string RawRequest,
         IFormFileCollection Files);
 
-    private readonly record struct AttachmentOutcomeRecord(
+    internal readonly record struct AttachmentOutcomeRecord(
         FormSubmissionAttachmentDescriptor Descriptor,
         FormSubmissionAttachmentOutcome Outcome);
 }

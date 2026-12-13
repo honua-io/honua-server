@@ -5,12 +5,17 @@ using System.Text.RegularExpressions;
 using Honua.Core.Features.Assets;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
+using Honua.Core.Queries.Filters;
 
 namespace Honua.Server.Features.Assets;
 
 // Activation inspects customer data without changing its columns or values.
-internal sealed partial class AssetProfileActivationValidator(IFeatureReader features)
+internal sealed partial class AssetProfileActivationValidator(
+    IFeatureReader features,
+    FeatureProviderQueryRouter? providers = null,
+    IFilterExpressionService? filters = null)
 {
     // The feature filter grammar names fields bare, so only plain identifiers can be checked for nulls.
     [GeneratedRegex("^[A-Za-z_][A-Za-z0-9_]*\\z")]
@@ -33,20 +38,60 @@ internal sealed partial class AssetProfileActivationValidator(IFeatureReader fea
             return errors;
         }
 
-        var nullCount = await features.CountAsync(layerId,
-            new FeatureQuery { Where = $"{identity} IS NULL", IncludeNullGeometry = true }, cancellationToken).ConfigureAwait(false);
+        var reader = await ResolveReaderAsync(target, layerId, cancellationToken).ConfigureAwait(false);
+        var nullQuery = BuildNullCheckQuery(target, identity);
+        var nullCount = await reader.CountAsync(layerId, nullQuery, cancellationToken).ConfigureAwait(false);
         if (nullCount > 0)
         {
             errors.Add(new AssetFieldError("fields.assetId", "Every asset must have a non-null stable ID before activation."));
         }
 
-        var duplicates = await features.QueryStatisticsAsync(layerId, DuplicateQuery(identity), cancellationToken).ConfigureAwait(false);
+        var duplicates = await reader.QueryStatisticsAsync(layerId, DuplicateQuery(identity), cancellationToken).ConfigureAwait(false);
         if (!duplicates.IsEmpty)
         {
             errors.Add(new AssetFieldError("fields.assetId", "Asset IDs must be unique before activation."));
         }
 
         return errors;
+    }
+
+    private async Task<IFeatureReader> ResolveReaderAsync(
+        FormTargetMetadataResolution target, int layerId, CancellationToken cancellationToken)
+    {
+        if (providers is null || target is not
+            {
+                Snapshot: { } snapshot, Service: { } service, Publication: { } publication,
+                Resource: { } resource
+            })
+        {
+            return features;
+        }
+
+        var binding = await providers.ResolveBindingAsync(
+            snapshot, service, resource, publication, layerId, FeatureProviderReadOperation.Query, cancellationToken)
+            .ConfigureAwait(false);
+        return binding.Provider is IBindableFeatureDataProvider bindable
+            ? bindable.CreateReaderForBinding(binding)
+            : binding.Provider.Reader;
+    }
+
+    private FeatureQuery BuildNullCheckQuery(FormTargetMetadataResolution target, string identity)
+    {
+        var whereClause = $"{identity} IS NULL";
+        if (filters is not null && target.Resource is { } resource)
+        {
+            var parsed = filters.ParseAndNormalize(FilterLanguage.GeoServicesSql, whereClause, resource);
+            if (parsed.IsSuccess && parsed.Expression is not null)
+            {
+                var translated = filters.Translate(parsed.Expression, resource);
+                if (translated.IsSuccess && translated.SqlFilter is not null)
+                {
+                    return new FeatureQuery { SqlFilter = translated.SqlFilter, IncludeNullGeometry = true };
+                }
+            }
+        }
+
+        return new FeatureQuery { Where = whereClause, IncludeNullGeometry = true };
     }
 
     private static FeatureQuery DuplicateQuery(string identity) => new()

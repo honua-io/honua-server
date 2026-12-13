@@ -705,6 +705,18 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
             && entry.TryAdvanceSubscriptionPollCursor(subscriptionId, generation, cursor);
     }
 
+    public bool TryMarkSubscriptionLiveDelivered(Guid sessionId, string subscriptionId, long generation, long cursor)
+    {
+        return _sessions.TryGetValue(sessionId, out var entry)
+            && entry.TryMarkSubscriptionLiveDelivered(subscriptionId, generation, cursor);
+    }
+
+    public bool IsSubscriptionCursorHandled(Guid sessionId, string subscriptionId, long generation, long cursor)
+    {
+        return _sessions.TryGetValue(sessionId, out var entry)
+            && entry.IsSubscriptionCursorHandled(subscriptionId, generation, cursor);
+    }
+
     // The sequence is allocated immediately before the write so a filtered cursor does not burn a number.
     public long NextSubscriptionSequence(Guid sessionId, string subscriptionId, long generation = 0)
     {
@@ -813,6 +825,8 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
             long LastPolledCursor,
             long NextSequence = 0)
         {
+            public FeatureStreamDeliveredCursorWindow DeliveredWindow { get; } = new(LastPolledCursor);
+
             public TaskCompletionSource Retired { get; } = CreateRetirement(Filter);
 
             private static TaskCompletionSource CreateRetirement(StreamSubscriptionFilter? filter)
@@ -1159,7 +1173,8 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
                         subscriptionId,
                         state.Generation,
                         state.Filter,
-                        state.LastPolledCursor));
+                        state.LastPolledCursor,
+                        state.DeliveredWindow));
                 }
 
                 return snapshot.ToArray();
@@ -1176,6 +1191,7 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
                     return false;
                 }
 
+                current.DeliveredWindow.AdvanceFloor(cursor);
                 if (cursor <= current.LastPolledCursor)
                 {
                     return false;
@@ -1184,6 +1200,41 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
                 _subscriptions[subscriptionId] = current with { LastPolledCursor = cursor };
                 return true;
             }
+        }
+
+        public bool TryMarkSubscriptionLiveDelivered(string subscriptionId, long generation, long cursor)
+        {
+            FeatureStreamDeliveredCursorWindow? window;
+            lock (_subscriptionLock)
+            {
+                if (!_subscriptions.TryGetValue(subscriptionId, out var current) ||
+                    current.Generation != generation)
+                {
+                    return false;
+                }
+
+                window = current.DeliveredWindow;
+            }
+
+            window.MarkDelivered(cursor);
+            return true;
+        }
+
+        public bool IsSubscriptionCursorHandled(string subscriptionId, long generation, long cursor)
+        {
+            FeatureStreamDeliveredCursorWindow? window;
+            lock (_subscriptionLock)
+            {
+                if (!_subscriptions.TryGetValue(subscriptionId, out var current) ||
+                    current.Generation != generation)
+                {
+                    return false;
+                }
+
+                window = current.DeliveredWindow;
+            }
+
+            return window.IsHandled(cursor);
         }
 
         public SubscriptionMatch[] GetMatchingSubscriptions(
@@ -1221,14 +1272,24 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
                     continue;
                 }
 
-                var matched = state.Filter is StreamSubscriptionFilter streamFilter
-                    ? streamFilter.Matches(
-                        envelope,
-                        geometryEnvelope,
-                        propertiesJson,
-                        ref parsedProperties,
-                        ref propertiesParsed)
-                    : state.Filter.Matches(envelope, geometryEnvelope, propertiesJson);
+                bool matched;
+                try
+                {
+                    matched = state.Filter is StreamSubscriptionFilter streamFilter
+                        ? streamFilter.Matches(
+                            envelope,
+                            geometryEnvelope,
+                            propertiesJson,
+                            ref parsedProperties,
+                            ref propertiesParsed)
+                        : state.Filter.Matches(envelope, geometryEnvelope, propertiesJson);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // Isolate filter evaluation failures to this subscription so one malformed
+                    // temporal/attribute payload cannot poison broadcast delivery to other sessions.
+                    matched = false;
+                }
 
                 if (matched)
                 {
@@ -1247,7 +1308,8 @@ internal sealed partial class FeatureStreamSessionManager : IDisposable
         string SubscriptionId,
         long Generation,
         StreamSubscriptionFilter? Filter,
-        long LastPolledCursor);
+        long LastPolledCursor,
+        FeatureStreamDeliveredCursorWindow? DeliveredWindow = null);
 }
 
 internal sealed class FeatureStreamSession : IDisposable

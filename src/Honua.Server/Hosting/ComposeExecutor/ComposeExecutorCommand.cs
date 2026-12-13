@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Collections.Concurrent;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -45,6 +46,9 @@ internal static class ComposeExecutorMode
 
 internal static class ComposeExecutorCommand
 {
+    private const int MaxConcurrentConnections = 8;
+    private static readonly TimeSpan DefaultConnectionIoTimeout = TimeSpan.FromSeconds(5);
+
     internal static async Task<int> RunFromEntryPointAsync(IConfiguration configuration)
     {
         var mode = ComposeExecutorMode.Resolve(configuration);
@@ -79,10 +83,17 @@ internal static class ComposeExecutorCommand
         }
     }
 
-    internal static async Task<int> ServeAsync(ComposeExecutorOptions options, CancellationToken cancellationToken)
+    internal static Task<int> ServeAsync(ComposeExecutorOptions options, CancellationToken cancellationToken)
+        => ServeAsync(options, ioTimeout: null, cancellationToken);
+
+    internal static async Task<int> ServeAsync(
+        ComposeExecutorOptions options,
+        TimeSpan? ioTimeout,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         using var controller = new ComposeProjectController(options, new DockerComposeProcess());
+        var effectiveIoTimeout = ioTimeout ?? DefaultConnectionIoTimeout;
         var socketPath = options.SocketPath;
         var directory = Path.GetDirectoryName(socketPath);
         if (string.IsNullOrWhiteSpace(directory))
@@ -124,6 +135,9 @@ internal static class ComposeExecutorCommand
             return 1;
         }
 
+        using var concurrencyGate = new SemaphoreSlim(MaxConcurrentConnections, MaxConcurrentConnections);
+        var activeConnections = new ConcurrentDictionary<long, Task>();
+        long nextConnectionId = 0;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -131,24 +145,73 @@ internal static class ComposeExecutorCommand
                 Socket accepted;
                 try
                 {
-                    accepted = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
+                    await concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        accepted = await listener.AcceptAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        concurrencyGate.Release();
+                        throw;
+                    }
                 }
                 catch (OperationCanceledException)
                 {
                     break;
                 }
 
-                // One request per connection. A disconnected client must not stop the listener.
-                try
+                // Dispatch each connection concurrently so a stalled or slow client cannot
+                // deadlock the accept loop for healthy callers. Register the tracking entry
+                // before Task.Run so fast disconnects can never race with TryRemove.
+                var connectionId = Interlocked.Increment(ref nextConnectionId);
+                var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                activeConnections[connectionId] = completed.Task;
+                _ = Task.Run(async () =>
                 {
-                    await HandleAsync(controller, accepted, cancellationToken).ConfigureAwait(false);
-                }
-                catch (IOException) { }
-                catch (SocketException) { }
+                    try
+                    {
+                        await HandleAsync(controller, accepted, effectiveIoTimeout, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (IOException)
+                    {
+                        // Disconnected client must not stop the listener.
+                    }
+                    catch (SocketException)
+                    {
+                        // Reset socket must not stop the listener.
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Client timed out or server is shutting down.
+                    }
+                    finally
+                    {
+                        concurrencyGate.Release();
+                        activeConnections.TryRemove(connectionId, out _);
+                        completed.TrySetResult();
+                    }
+                }, CancellationToken.None);
             }
         }
         finally
         {
+            if (!activeConnections.IsEmpty)
+            {
+                try
+                {
+                    await Task.WhenAll(activeConnections.Values).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (TimeoutException)
+                {
+                    // Proceed with socket cleanup on shutdown timeout.
+                }
+                catch (OperationCanceledException)
+                {
+                    // Shutdown already canceled in-flight connections.
+                }
+            }
+
             try
             {
                 if (File.Exists(socketPath))
@@ -168,12 +231,19 @@ internal static class ComposeExecutorCommand
     private static async Task HandleAsync(
         ComposeProjectController controller,
         Socket accepted,
+        TimeSpan ioTimeout,
         CancellationToken cancellationToken)
     {
         using (accepted)
         {
             await using var stream = new NetworkStream(accepted, ownsSocket: false);
-            var line = await ReadLineAsync(stream, cancellationToken).ConfigureAwait(false);
+            string? line;
+            using (var readTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                readTimeoutCts.CancelAfter(ioTimeout);
+                line = await ReadLineAsync(stream, readTimeoutCts.Token).ConfigureAwait(false);
+            }
+
             ComposeExecutorResponse response;
             if (line == null)
             {
@@ -203,7 +273,9 @@ internal static class ComposeExecutorCommand
             }
 
             var payload = Encoding.UTF8.GetBytes(ComposeExecutorProtocol.Serialize(response) + "\n");
-            await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+            using var writeTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            writeTimeoutCts.CancelAfter(ioTimeout);
+            await stream.WriteAsync(payload, writeTimeoutCts.Token).ConfigureAwait(false);
         }
     }
 

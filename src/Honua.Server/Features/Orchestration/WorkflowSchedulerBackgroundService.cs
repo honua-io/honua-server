@@ -295,7 +295,14 @@ internal sealed class WorkflowSchedulerBackgroundService(
 
         if (Notices is not null)
         {
-            await Notices.RaiseAsync(RefusedFiringNotice(definition, fireTime, reason), cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await Notices.RaiseAsync(RefusedFiringNotice(definition, fireTime, reason), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                OrchestrationLog.SchedulerTickFailed(logger, ex);
+            }
         }
 
         return true;

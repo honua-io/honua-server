@@ -46,8 +46,9 @@ internal sealed partial class AgentWorkspaceAuthorization(AgentWorkspaceIdentity
         if (targetId is null)
             throw new LocalProcessWorkspaceException(503, "An explicit workspace environment identity must be configured.");
         var tenantId = context.RequestServices.GetService<ITenantContext>()?.TenantId;
+        var delegated = AgentPrincipal.IsAgent(context);
         return new LocalProcessWorkspaceAccess(actor.ActorId, actor.ActorId, string.Empty, targetId,
-            tenantId, false);
+            tenantId, delegated);
     }
 
     private static string? ResolveEnvironmentId(IConfiguration configuration)

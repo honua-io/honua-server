@@ -30,7 +30,8 @@ internal static partial class NetworkTopologyRebuildAdminEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags(TagAdmin, TagNetworkDatasets)
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         _ = group.MapPost("/", HandleSubmitRebuild)
             .WithName("SubmitNetworkTopologyRebuild")

@@ -78,13 +78,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
                 maxGeneration = change.Generation;
             }
 
-            var serviceId = serviceLookup.TryGetValue(change.LayerId, out var mappedService)
-                ? mappedService
-                : null;
-
-            var lookupKey = new AlertRuleLookupKey(serviceId, change.LayerId);
-            rulesByLookup.TryGetValue(lookupKey, out var rules);
-            rules ??= Array.Empty<AlertRuleDefinition>();
+            var rules = ResolveRulesForChange(change, serviceLookup, rulesByLookup);
             if (rules.Count == 0)
             {
                 continue;
@@ -233,15 +227,61 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         return evaluated;
     }
 
+    private static IReadOnlyList<AlertRuleDefinition> ResolveRulesForChange(
+        AlertChange change,
+        Dictionary<int, IReadOnlyList<string>> serviceLookup,
+        Dictionary<AlertRuleLookupKey, IReadOnlyList<AlertRuleDefinition>> rulesByLookup)
+    {
+        if (!serviceLookup.TryGetValue(change.LayerId, out var services) || services.Count == 0)
+        {
+            return rulesByLookup.TryGetValue(new AlertRuleLookupKey(null, change.LayerId), out var fallbackRules)
+                ? fallbackRules
+                : Array.Empty<AlertRuleDefinition>();
+        }
+
+        if (services.Count == 1)
+        {
+            return rulesByLookup.TryGetValue(new AlertRuleLookupKey(services[0], change.LayerId), out var singleRules)
+                ? singleRules
+                : Array.Empty<AlertRuleDefinition>();
+        }
+
+        var combined = new List<AlertRuleDefinition>();
+        var seenRuleIds = new HashSet<long>();
+        foreach (var serviceId in services)
+        {
+            if (!rulesByLookup.TryGetValue(new AlertRuleLookupKey(serviceId, change.LayerId), out var serviceRules))
+            {
+                continue;
+            }
+
+            foreach (var rule in serviceRules)
+            {
+                if (seenRuleIds.Add(rule.RuleId))
+                {
+                    combined.Add(rule);
+                }
+            }
+        }
+
+        return combined;
+    }
+
     private async Task<Dictionary<AlertRuleLookupKey, IReadOnlyList<AlertRuleDefinition>>> LoadRulesForChangesAsync(
         IReadOnlyList<AlertChange> changes,
-        Dictionary<int, string> serviceLookup,
+        Dictionary<int, IReadOnlyList<string>> serviceLookup,
         CancellationToken cancellationToken)
     {
         var lookupKeys = changes
-            .Select(change => new AlertRuleLookupKey(
-                serviceLookup.TryGetValue(change.LayerId, out var serviceId) ? serviceId : null,
-                change.LayerId))
+            .SelectMany(change =>
+            {
+                if (serviceLookup.TryGetValue(change.LayerId, out var services) && services.Count > 0)
+                {
+                    return services.Select(serviceId => new AlertRuleLookupKey(serviceId, change.LayerId));
+                }
+
+                return [new AlertRuleLookupKey(null, change.LayerId)];
+            })
             .Distinct()
             .ToArray();
 
@@ -256,7 +296,7 @@ internal sealed partial class AlertPipeline : IAlertPipeline
 
     private async Task<Dictionary<AlertStateLookupKey, AlertStateSnapshot>> LoadStatesForChangesAsync(
         IReadOnlyList<AlertChange> changes,
-        Dictionary<int, string> serviceLookup,
+        Dictionary<int, IReadOnlyList<string>> serviceLookup,
         Dictionary<AlertRuleLookupKey, IReadOnlyList<AlertRuleDefinition>> rulesByLookup,
         CancellationToken cancellationToken)
     {
@@ -264,11 +304,8 @@ internal sealed partial class AlertPipeline : IAlertPipeline
 
         foreach (var change in changes)
         {
-            var ruleLookupKey = new AlertRuleLookupKey(
-                serviceLookup.TryGetValue(change.LayerId, out var serviceId) ? serviceId : null,
-                change.LayerId);
-
-            if (!rulesByLookup.TryGetValue(ruleLookupKey, out var rules))
+            var rules = ResolveRulesForChange(change, serviceLookup, rulesByLookup);
+            if (rules.Count == 0)
             {
                 continue;
             }
@@ -291,22 +328,38 @@ internal sealed partial class AlertPipeline : IAlertPipeline
         return states.ToDictionary();
     }
 
-    private async Task<Dictionary<int, string>> BuildLayerServiceLookupAsync(CancellationToken cancellationToken)
+    private async Task<Dictionary<int, IReadOnlyList<string>>> BuildLayerServiceLookupAsync(CancellationToken cancellationToken)
     {
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var lookup = new Dictionary<int, string>();
+        var lookup = new Dictionary<int, List<string>>();
 
         foreach (var service in snapshot.Graph.Services)
         {
             foreach (var publication in snapshot.PublicationsForService(service.Metadata.Id)
-                         .Where(snapshot.IsRoutable)
-                         .Where(static publication => publication.LayerIndex.HasValue))
+                         .Where(snapshot.IsRoutable))
             {
-                _ = lookup.TryAdd(publication.LayerIndex!.Value, service.Metadata.Name);
+                var storageLayerId = snapshot.ResolveStorageLayerId(publication) ?? publication.LayerIndex;
+                if (!storageLayerId.HasValue)
+                {
+                    continue;
+                }
+
+                if (!lookup.TryGetValue(storageLayerId.Value, out var serviceNames))
+                {
+                    serviceNames = [];
+                    lookup[storageLayerId.Value] = serviceNames;
+                }
+
+                if (!serviceNames.Contains(service.Metadata.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    serviceNames.Add(service.Metadata.Name);
+                }
             }
         }
 
-        return lookup;
+        return lookup.ToDictionary(
+            static pair => pair.Key,
+            static pair => (IReadOnlyList<string>)pair.Value);
     }
 
     private async Task<IReadOnlyDictionary<long, AlertZoneDefinition>> LoadZonesAsync(

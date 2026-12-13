@@ -577,6 +577,7 @@ internal static class MapLibreStyleNormalizer
     private static bool IsSupportedPaintProperty(string layerType, string property)
         => layerType.ToLowerInvariant() switch
         {
+            "background" => property is "background-color" or "background-opacity",
             "circle" => property is "circle-color" or "circle-opacity" or "circle-radius" or "circle-stroke-color" or "circle-stroke-opacity" or "circle-stroke-width",
             "fill" => property is "fill-antialias" or "fill-color" or "fill-opacity" or "fill-outline-color",
             "line" => property is "line-color" or "line-dasharray" or "line-opacity" or "line-width",
@@ -600,11 +601,11 @@ internal static class MapLibreStyleNormalizer
         error = null;
         return property switch
         {
-            "circle-color" or "circle-stroke-color" or "fill-color" or "fill-outline-color" or "line-color"
+            "background-color" or "circle-color" or "circle-stroke-color" or "fill-color" or "fill-outline-color" or "line-color"
                 or "icon-color" or "text-color" or "text-halo-color" =>
                 TryValidateColorValue(value, property, layerId, out error),
 
-            "circle-opacity" or "circle-stroke-opacity" or "fill-opacity" or "line-opacity"
+            "background-opacity" or "circle-opacity" or "circle-stroke-opacity" or "fill-opacity" or "line-opacity"
                 or "icon-opacity" or "text-opacity" =>
                 TryValidateOpacityValue(value, property, layerId, out error),
 

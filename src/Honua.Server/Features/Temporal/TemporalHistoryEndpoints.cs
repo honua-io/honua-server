@@ -43,7 +43,7 @@ internal static partial class TemporalHistoryEndpoints
         return endpoints;
     }
 
-    private static async Task<IResult> HandleGetCapabilityAsync(
+    internal static async Task<IResult> HandleGetCapabilityAsync(
         string serviceId,
         int layerId,
         [FromServices] ITemporalHistoryService service,
@@ -51,6 +51,12 @@ internal static partial class TemporalHistoryEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             var capability = await service.GetCapabilityAsync(serviceId, layerId, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(capability), TemporalHistoryApiJsonContext.Default.TemporalCapabilityResponse);
         }
@@ -68,7 +74,7 @@ internal static partial class TemporalHistoryEndpoints
         }
     }
 
-    private static async Task<IResult> HandleReadAsOfAsync(
+    internal static async Task<IResult> HandleReadAsOfAsync(
         string serviceId,
         int layerId,
         [FromQuery] long? generation,
@@ -79,6 +85,12 @@ internal static partial class TemporalHistoryEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             DateTimeOffset? parsedTimestamp = null;
             if (!string.IsNullOrWhiteSpace(timestamp))
             {
