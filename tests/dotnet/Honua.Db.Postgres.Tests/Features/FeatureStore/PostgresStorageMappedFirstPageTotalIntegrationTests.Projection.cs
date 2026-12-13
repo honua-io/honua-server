@@ -90,7 +90,12 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var reader = CreateReader("shapes", Reads.OnePass);
         var query = Viewport(49, 2) with
         {
-            OutputSrid = 3857, ExcludeAttributes = true, IncludeZ = true, IncludeM = true, Limit = null, Offset = 0
+            OutputSrid = 3857,
+            ExcludeAttributes = true,
+            IncludeZ = true,
+            IncludeM = true,
+            Limit = null,
+            Offset = 0
         };
 
         await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
@@ -128,7 +133,11 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var query = viewport with
         {
             SpatialFilter = viewport.SpatialFilter!.Value with { EnvelopeMaxY = north, SpatialRelationship = relationship },
-            OutputSrid = 3857, ExcludeAttributes = true, ObjectIds = [902L], Limit = null, Offset = 0
+            OutputSrid = 3857,
+            ExcludeAttributes = true,
+            ObjectIds = [902L],
+            Limit = null,
+            Offset = 0
         };
 
         await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
@@ -143,10 +152,17 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var reader = CreateReader("points", Reads.OnePass);
         var query = Viewport(49, 2) with
         {
-            OutputSrid = 3857, ExcludeAttributes = true, ObjectIds = [52L], Limit = null, Offset = 0,
+            OutputSrid = 3857,
+            ExcludeAttributes = true,
+            ObjectIds = [52L],
+            Limit = null,
+            Offset = 0,
             OutputDatumTransformation = new DatumTransformationSelection
             {
-                Name = "noop", FromSrid = 4326, ToSrid = 3857, ProjPipeline = "+proj=noop"
+                Name = "noop",
+                FromSrid = 4326,
+                ToSrid = 3857,
+                ProjPipeline = "+proj=noop"
             }
         };
 

@@ -88,6 +88,13 @@ public sealed class RasterNativeBlockBufferTests(PostgresFixture fixture)
     private static RasterBlockCanvas CreateCanvas(DbDataReader reader)
         => RasterBlockCanvas.TryCreate(reader, new NativeBlockWindow
         {
-            West = 0, South = 0, East = 1, North = 1, Columns = 1, Rows = 1, Srid = 4326, Format = RasterFormat.TIFF
+            West = 0,
+            South = 0,
+            East = 1,
+            North = 1,
+            Columns = 1,
+            Rows = 1,
+            Srid = 4326,
+            Format = RasterFormat.TIFF
         })!;
 }
