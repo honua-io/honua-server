@@ -8,6 +8,7 @@ using FluentAssertions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Db.Postgres.Features.Infrastructure;
 using Honua.Db.Postgres.Features.Raster;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -345,12 +346,20 @@ public sealed class PostgresRasterMapRendererTests(PostgresFixture fixture)
         await command.ExecuteNonQueryAsync();
     }
 
-    internal sealed class FixtureConnectionProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider
+    internal sealed class FixtureConnectionProvider(NpgsqlDataSource dataSource, Action? onRelease = null) : IAdoNetDatabaseConnectionProvider
     {
         public string GetConnectionString() => dataSource.ConnectionString;
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
-            => await dataSource.OpenConnectionAsync(cancellationToken);
+        {
+            var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+            if (onRelease is null)
+            {
+                return connection;
+            }
+
+            return new SemaphoreReleasingConnection(connection, onRelease);
+        }
 
         public async Task<(DbConnection Connection, DbTransaction Transaction)> OpenTransactionAsync(
             IsolationLevel isolationLevel = IsolationLevel.RepeatableRead,

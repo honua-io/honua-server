@@ -197,7 +197,7 @@ internal sealed class RasterNativeBlockWindow
             - WebMercatorMath.WebMercatorToLonLat(0, north - window.CellHeight).Lat;
     }
 
-    public async Task<(RasterResult? Image, bool NeedsStatistics)> TryExportAsync(
+    public async Task<(RasterBlockCanvas? Canvas, bool NeedsStatistics)> TryReadCanvasAsync(
         DbConnection connection, NativeBlockExport export, CancellationToken cancellationToken)
     {
         var window = export.Window;
@@ -227,7 +227,7 @@ internal sealed class RasterNativeBlockWindow
             }
         }
 
-        return (canvas?.ToResult(cancellationToken), false);
+        return (canvas, false);
     }
 
     internal static bool TryPlaceBlock(DbDataReader reader, RasterBlockCanvas canvas, ArrayPool<byte> pool)

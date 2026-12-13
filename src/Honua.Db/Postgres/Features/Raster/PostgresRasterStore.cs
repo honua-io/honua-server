@@ -730,20 +730,45 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     public async Task<RasterResult> ExportImageAsync(int layerId, long rasterId, RasterQuery query, CancellationToken cancellationToken = default)
     {
-        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        var export = new SingleRasterExport(layerId, rasterId, query);
-        var native = await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false);
-        if (native.Image is { } copied)
+        cancellationToken.ThrowIfCancellationRequested();
+        NativeBlockExport? request = RasterNativeBlockWindow.Plan(query) is { } window
+            ? new NativeBlockExport(layerId, rasterId, window)
+            : null;
+        RasterBlockCanvas? canvas;
+        await using (var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
         {
-            return copied;
+            var native = request is { } first
+                ? await _nativeBlockWindow.TryReadCanvasAsync(connection, first, cancellationToken).ConfigureAwait(false)
+                : default;
+            canvas = native.Canvas;
+            if (canvas is null)
+            {
+                var fallback = await PreparePostgisExportAsync(
+                    connection, new SingleRasterExport(layerId, rasterId, query), cancellationToken).ConfigureAwait(false);
+                // Retry once after statistics backfill. SQL can reuse the computed range even if persistence failed.
+                if (native.NeedsStatistics && fallback.DisplayStats.Length > 0 && request is { } retry)
+                {
+                    canvas = (await _nativeBlockWindow.TryReadCanvasAsync(connection, retry, cancellationToken).ConfigureAwait(false)).Canvas;
+                }
+
+                if (canvas is null)
+                {
+                    return await ExportPostgisImageAsync(connection, fallback, cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
 
-        var formatName = query.OutputFormat.ToGdalDriverName();
-        if (query.OutputFormat != RasterFormat.Raw && !_allowedOutputFormats.Contains(formatName))
-        {
-            throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
-        }
+        // The canvas owns its samples. Release the database slot before interpolation and encoding.
+        var image = canvas.ToResult(cancellationToken);
+        PostgresRasterLog.ImageExported(_logger, layerId, rasterId, image.Width, image.Height, image.Data.Length);
+        return image;
+    }
+
+    private async Task<RasterResult> ExportPostgisImageAsync(
+        DbConnection connection, PostgisExport fallback, CancellationToken cancellationToken)
+    {
+        var (export, formatName, displayStats) = fallback;
+        var (layerId, rasterId, query) = export;
 
         // Build raster expression with chained transformations
         const string sourcePixels = "export_source.pixels";
@@ -755,25 +780,6 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // are replaced by the frame CTEs below, which warp the pipeline output onto a grid spanning
         // the envelope in the output SRID at the exact requested size.
         var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);
-
-        if (query.Bands?.Any(static band => band <= 0) == true)
-        {
-            throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
-        }
-
-        var displayStats = IsUnrenderedPicture(query)
-            ? await ReadDisplayStatisticsAsync(
-                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
-                cancellationToken).ConfigureAwait(false)
-            : [];
-        // Older imports can acquire their display range during this request. Retry once to
-        // keep the first and later frames on the same sampler. If persistence failed,
-        // the SQL renderer can still use the computed statistics without a second backfill.
-        if (native.NeedsStatistics && displayStats.Length > 0
-            && (await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false)).Image is { } afterBackfill)
-        {
-            return afterBackfill;
-        }
 
         var displayBounds = BuildAutoTileStretchBounds(displayStats);
         // Byte-range pixels need the same explicit alpha mask as stretched pixels.
