@@ -159,6 +159,7 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         {
             DispatchId = dispatchId,
             ClaimToken = claimToken ?? claim,
+            Channel = Channel,
             AttemptedAt = _clock.Now,
             ErrorMessage = "delivery failed",
             CircuitTrip = breaker.DeadLetterTrip(Channel),

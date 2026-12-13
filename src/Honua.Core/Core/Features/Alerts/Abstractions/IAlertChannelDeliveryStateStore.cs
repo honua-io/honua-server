@@ -46,6 +46,8 @@ public sealed record AlertDeadLetter
 
     public required Guid ClaimToken { get; init; }
 
+    public required AlertChannelType Channel { get; init; }
+
     public required DateTimeOffset AttemptedAt { get; init; }
 
     public string? ErrorMessage { get; init; }
