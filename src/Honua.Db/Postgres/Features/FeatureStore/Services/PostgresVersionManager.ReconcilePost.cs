@@ -594,22 +594,9 @@ internal sealed partial class PostgresVersionManager
         // edits are never silently clobbered (PG-05).
         var featuresTable = DatabaseSchema.GetFeaturesTableName(_schemaName);
         var hasAttrPatch = merge.DefaultChangedFields.Count > 0;
-        var attrClause = hasAttrPatch
-            ? "attributes = COALESCE(ve.attributes, '{}'::jsonb) || @patch::jsonb, "
-            : string.Empty;
-        var geometryClause = merge.MergeDefaultGeometry ? ", geometry = f.geometry" : string.Empty;
+        var sql = BuildFieldMergeUpdateSql(featuresTable, hasAttrPatch, merge.MergeDefaultGeometry);
 
-        await using var command = new NpgsqlCommand(
-            "UPDATE honua.version_edits ve " +
-            "SET " + attrClause +
-            "base_attributes = f.attributes, base_geometry = f.geometry, modified_at = now()" +
-            geometryClause + " " +
-            "FROM " + featuresTable + " f " +
-            "WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid " +
-            "AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
-            "AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb " +
-            "AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom",
-            connection);
+        await using var command = new NpgsqlCommand(sql, connection);
         if (hasAttrPatch)
         {
             command.Parameters.AddWithValue("patch", BuildMergePatchJson(merge.DefaultChangedFields, merge.DefaultFields));
@@ -627,6 +614,24 @@ internal sealed partial class PostgresVersionManager
             Value = (object?)merge.DefaultGeometryWkt ?? DBNull.Value
         });
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static string BuildFieldMergeUpdateSql(string featuresTable, bool hasAttrPatch, bool mergeDefaultGeometry)
+    {
+        var attrClause = hasAttrPatch
+            ? "attributes = COALESCE(ve.attributes, '{}'::jsonb) || @patch::jsonb, "
+            : string.Empty;
+        var geometryClause = mergeDefaultGeometry ? ", geometry = f.geometry" : string.Empty;
+
+        return "UPDATE honua.version_edits ve " +
+            "SET " + attrClause +
+            "base_attributes = f.attributes, base_geometry = f.geometry, modified_at = now()" +
+            geometryClause + " " +
+            "FROM " + featuresTable + " f " +
+            "WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid " +
+            "AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid " +
+            "AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb " +
+            "AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom";
     }
 
     private async Task<bool> TryAutoResolveAsync(
@@ -747,16 +752,7 @@ internal sealed partial class PostgresVersionManager
             // still matches the reconciled conflict snapshot. If a concurrent DEFAULT edit landed after
             // reconcile, leave ve.base_* untouched so PostAsync's drift guard detects it instead of
             // silently overwriting the concurrent DEFAULT edit (PG-04, PG-05).
-            await using var rebaseCommand = new NpgsqlCommand($"""
-                UPDATE honua.version_edits ve
-                SET base_geometry = f.geometry, base_attributes = f.attributes, modified_at = now()
-                FROM {featuresTable} f
-                WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
-                  AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
-                  AND ve.operation IN (2, 3)
-                  AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
-                  AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
-                """, connection);
+            await using var rebaseCommand = new NpgsqlCommand(BuildTakeVersionRebaseSql(featuresTable), connection);
             rebaseCommand.Parameters.AddWithValue("version", versionId);
             rebaseCommand.Parameters.AddWithValue("layer", layerId);
             rebaseCommand.Parameters.AddWithValue("objectid", objectId);
@@ -1072,6 +1068,17 @@ internal sealed partial class PostgresVersionManager
             : ImmutableArray.Create(array);
     }
 
+    internal static string BuildTakeVersionRebaseSql(string featuresTable) => $"""
+        UPDATE honua.version_edits ve
+        SET base_geometry = f.geometry, base_attributes = f.attributes, modified_at = now()
+        FROM {featuresTable} f
+        WHERE ve.version_id = @version AND ve.layer_id = @layer AND ve.objectid = @objectid
+          AND f.layer_id = ve.layer_id AND f.objectid = ve.objectid
+          AND ve.operation IN (2, 3)
+          AND f.attributes IS NOT DISTINCT FROM @expected_default_attrs::jsonb
+          AND ST_AsText(f.geometry) IS NOT DISTINCT FROM @expected_default_geom
+        """;
+
     // ---- Internal analysis types ---------------------------------------------------------------
 
     private sealed record OverlapAnalysis(
@@ -1079,7 +1086,7 @@ internal sealed partial class PostgresVersionManager
         IReadOnlyList<FieldMerge> AutoMerges,
         long VisibleGeneration);
 
-    private sealed record OverlapConflict(
+    internal sealed record OverlapConflict(
         int LayerId,
         long ObjectId,
         ReplicaConflictType ConflictType,
@@ -1104,7 +1111,7 @@ internal sealed partial class PostgresVersionManager
             FieldDiffs);
     }
 
-    private sealed record FieldMerge(
+    internal sealed record FieldMerge(
         int LayerId,
         long ObjectId,
         IReadOnlyCollection<string> DefaultChangedFields,

@@ -49,25 +49,8 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
 
         var schema = SqlIdentifier.QuoteIdentifier(schemaName);
         var table = SqlIdentifier.QuoteIdentifier(target.Table);
-        var geometryIndex = SqlIdentifier.QuoteIdentifier(BuildGeometryIndexName(target.Table));
         var sridLiteral = target.Srid.ToString(CultureInfo.InvariantCulture);
-
-        var sql = $$"""
-            CREATE SCHEMA IF NOT EXISTS {{schema}};
-            CREATE TABLE IF NOT EXISTS {{schema}}.{{table}} (
-                source_feature_id text PRIMARY KEY,
-                properties jsonb NOT NULL DEFAULT '{}'::jsonb,
-                geometry geometry,
-                imported_at timestamptz NOT NULL DEFAULT now()
-            );
-            CREATE TABLE IF NOT EXISTS {{schema}}.ogc_api_features_import_scopes (
-                table_name text PRIMARY KEY,
-                collection_id text NOT NULL,
-                scope_signature text NOT NULL,
-                recorded_at timestamptz NOT NULL DEFAULT now()
-            );
-            CREATE INDEX IF NOT EXISTS {{geometryIndex}} ON {{schema}}.{{table}} USING GIST (geometry);
-            """;
+        var sql = BuildEnsureTargetSql(schemaName, target.Table);
 
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -300,6 +283,30 @@ internal sealed partial class PostgresOgcApiFeaturesCollectionSink : IOgcApiFeat
             "bool" => "boolean",
             _ => lower
         };
+    }
+
+    internal static string BuildEnsureTargetSql(string schemaName, string tableName)
+    {
+        var schema = SqlIdentifier.QuoteIdentifier(schemaName);
+        var table = SqlIdentifier.QuoteIdentifier(tableName);
+        var geometryIndex = SqlIdentifier.QuoteIdentifier(BuildGeometryIndexName(tableName));
+
+        return $$"""
+            CREATE SCHEMA IF NOT EXISTS {{schema}};
+            CREATE TABLE IF NOT EXISTS {{schema}}.{{table}} (
+                source_feature_id text PRIMARY KEY,
+                properties jsonb NOT NULL DEFAULT '{}'::jsonb,
+                geometry geometry,
+                imported_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE TABLE IF NOT EXISTS {{schema}}.ogc_api_features_import_scopes (
+                table_name text PRIMARY KEY,
+                collection_id text NOT NULL,
+                scope_signature text NOT NULL,
+                recorded_at timestamptz NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS {{geometryIndex}} ON {{schema}}.{{table}} USING GIST (geometry);
+            """;
     }
 
     internal static string BuildGeometryIndexName(string tableName)

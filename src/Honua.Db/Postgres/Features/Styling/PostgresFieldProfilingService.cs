@@ -68,23 +68,7 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
         if (!FeatureQueryBuilder.IsValidFieldName(fieldName))
             throw new ArgumentException($"Invalid field name: {fieldName}", nameof(fieldName));
 
-        var textPath = DatabaseSchema.BuildJsonPath(fieldName);
-        var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
-
-        // Sample without ORDER BY to get a representative cross-section of the
-        // distribution (storage order is a reasonable proxy for random sampling).
-        // Sorting happens in-process after fetching so classification algorithms
-        // see the full value range, not just the lowest N values.
-        // Filter on jsonb_typeof = 'number' so only native JSONB numbers are
-        // included, matching the tile guard's typeof == "number" check.
-        var sql = $"""
-            SELECT ({textPath})::double precision AS val
-            FROM {_featuresTable}
-            WHERE {DatabaseSchema.LayerIdColumn} = @layerId
-              AND jsonb_typeof({jsonbPath}) = {JsonbNumberType}
-              AND ({textPath})::double precision NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
-            LIMIT @limit
-            """;
+        var sql = BuildNumericValuesSql(_featuresTable, fieldName);
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
@@ -121,41 +105,10 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             return null; // Skip fields with non-standard names
 
         var textPath = DatabaseSchema.BuildJsonPath(field.Name);
-        var jsonbPath = DatabaseSchema.BuildJsonbAccessor(field.Name);
         var isNumeric = field.Type is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger
             or MetadataV2FieldType.Double or MetadataV2FieldType.Float or MetadataV2FieldType.Decimal;
 
-        // Build statistics query — CTE bounds the scan to sampleLimit rows.
-        // Aggregates on the sample are approximate but sufficient for styling decisions.
-        // Use jsonb_typeof to detect native JSONB numbers so that profiling only
-        // treats values as numeric when they will also be native numbers on tiles
-        // (ST_AsMVT preserves JSONB types).  This keeps profiling aligned with
-        // the MapLibre typeof == "number" guard in the generated expression.
-        const string finiteNumberGuard = "NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)";
-        var numericAggregates = isNumeric
-            ? $"""
-               ,
-                   MIN(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS min_val,
-                   MAX(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS max_val,
-                   AVG(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS mean_val,
-                   STDDEV_SAMP(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS stddev_val
-               """
-            : "";
-
-        var statsSql = $"""
-            WITH sampled AS (
-                SELECT {textPath} AS field_text, {jsonbPath} AS field_jsonb
-                FROM {_featuresTable}
-                WHERE {DatabaseSchema.LayerIdColumn} = @layerId
-                LIMIT @sampleLimit
-            )
-            SELECT
-                COUNT(*) AS total_count,
-                COUNT(field_text) AS non_null_count,
-                COUNT(DISTINCT field_text) AS distinct_count
-                {numericAggregates}
-            FROM sampled
-            """;
+        var statsSql = BuildProfileStatsSql(_featuresTable, field.Name, isNumeric);
 
         await using var statsCmd = new NpgsqlCommand(statsSql, connection);
         _ = statsCmd.Parameters.AddWithValue("@layerId", layerId);
@@ -230,6 +183,65 @@ internal sealed partial class PostgresFieldProfilingService : IFieldProfilingSer
             StandardDeviation = stddevVal,
             SampleValues = sampleValues
         };
+    }
+
+    internal static string BuildNumericValuesSql(string featuresTable, string fieldName)
+    {
+        var textPath = DatabaseSchema.BuildJsonPath(fieldName);
+        var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
+
+        // Sample without ORDER BY to get a representative cross-section of the
+        // distribution (storage order is a reasonable proxy for random sampling).
+        // Sorting happens in-process after fetching so classification algorithms
+        // see the full value range, not just the lowest N values.
+        // Filter on jsonb_typeof = 'number' so only native JSONB numbers are
+        // included, matching the tile guard's typeof == "number" check.
+        return $"""
+            SELECT ({textPath})::double precision AS val
+            FROM {featuresTable}
+            WHERE {DatabaseSchema.LayerIdColumn} = @layerId
+              AND jsonb_typeof({jsonbPath}) = {JsonbNumberType}
+              AND ({textPath})::double precision NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)
+            LIMIT @limit
+            """;
+    }
+
+    internal static string BuildProfileStatsSql(string featuresTable, string fieldName, bool isNumeric)
+    {
+        var textPath = DatabaseSchema.BuildJsonPath(fieldName);
+        var jsonbPath = DatabaseSchema.BuildJsonbAccessor(fieldName);
+
+        // Build statistics query — CTE bounds the scan to sampleLimit rows.
+        // Aggregates on the sample are approximate but sufficient for styling decisions.
+        // Use jsonb_typeof to detect native JSONB numbers so that profiling only
+        // treats values as numeric when they will also be native numbers on tiles
+        // (ST_AsMVT preserves JSONB types). This keeps profiling aligned with
+        // the MapLibre typeof == "number" guard in the generated expression.
+        const string finiteNumberGuard = "NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)";
+        var numericAggregates = isNumeric
+            ? $"""
+               ,
+                   MIN(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS min_val,
+                   MAX(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS max_val,
+                   AVG(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS mean_val,
+                   STDDEV_SAMP(CASE WHEN jsonb_typeof(field_jsonb) = {JsonbNumberType} AND (field_text)::double precision {finiteNumberGuard} THEN (field_text)::double precision END) AS stddev_val
+               """
+            : "";
+
+        return $"""
+            WITH sampled AS (
+                SELECT {textPath} AS field_text, {jsonbPath} AS field_jsonb
+                FROM {featuresTable}
+                WHERE {DatabaseSchema.LayerIdColumn} = @layerId
+                LIMIT @sampleLimit
+            )
+            SELECT
+                COUNT(*) AS total_count,
+                COUNT(field_text) AS non_null_count,
+                COUNT(DISTINCT field_text) AS distinct_count
+                {numericAggregates}
+            FROM sampled
+            """;
     }
 
     [LoggerMessage(
