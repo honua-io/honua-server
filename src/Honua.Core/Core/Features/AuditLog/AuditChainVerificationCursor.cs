@@ -55,6 +55,7 @@ internal sealed class AuditChainVerificationCursor
     private long _lastHashedAuditId;
     private long _rowsChecked;
     private long _unhashedRows;
+    private long? _firstUnhashedAuditId;
     private long _attestedGapRows;
     private AuditChainGapAttestation? _openGap;
     private long _openGapRows;
@@ -85,6 +86,7 @@ internal sealed class AuditChainVerificationCursor
                 return ObserveGapRow(link.AuditId);
             }
 
+            _firstUnhashedAuditId ??= link.AuditId;
             _unhashedRows++;
             return null;
         }
@@ -97,11 +99,20 @@ internal sealed class AuditChainVerificationCursor
                 return resumeFailure;
             }
         }
-        else if (_chainStarted && !string.Equals(previousHash, _expectedPreviousHash, StringComparison.Ordinal))
+        else if (_chainStarted)
+        {
+            if (!string.Equals(previousHash, _expectedPreviousHash, StringComparison.Ordinal))
+            {
+                return Failed(
+                    link.AuditId,
+                    $"prev_hash mismatch at audit_id {link.AuditId}: chain link broken (row deleted or reordered).");
+            }
+        }
+        else if (previousHash is not null)
         {
             return Failed(
                 link.AuditId,
-                $"prev_hash mismatch at audit_id {link.AuditId}: chain link broken (row deleted or reordered).");
+                $"prev_hash mismatch at audit_id {link.AuditId}: first hashed row references an unverified predecessor (leading chain prefix stripped or deleted).");
         }
 
         _chainStarted = true;
@@ -173,6 +184,19 @@ internal sealed class AuditChainVerificationCursor
                 UnhashedRows = _unhashedRows,
                 AttestedGapRows = _attestedGapRows,
                 FailureReason = "audit chain has no keyed row.",
+            };
+        }
+
+        if (_rowsChecked > 0 && !_chainStarted && chainKey.Length >= AuditChainKeyMaterial.MinimumLength)
+        {
+            return new AuditIntegrityReport
+            {
+                Verified = false,
+                RowsChecked = _rowsChecked,
+                UnhashedRows = _unhashedRows,
+                AttestedGapRows = _attestedGapRows,
+                FirstBrokenAuditId = _firstUnhashedAuditId,
+                FailureReason = "audit log has no hashed rows while an audit chain key is configured.",
             };
         }
 

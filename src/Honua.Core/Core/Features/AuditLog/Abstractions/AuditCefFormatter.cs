@@ -72,7 +72,9 @@ public static class AuditCefFormatter
 
     private static string EscapeHeader(string value)
         => value.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace("|", "\\|", StringComparison.Ordinal);
+            .Replace("|", "\\|", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal);
 
     private static string EscapeExtension(string value)
         => value.Replace("\\", "\\\\", StringComparison.Ordinal)
