@@ -142,9 +142,14 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         NpgsqlCommand command,
         CancellationToken cancellationToken)
     {
-        var policies = new List<FieldMaskPolicy>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            return [];
+        }
+
+        var policies = new List<FieldMaskPolicy>();
+        do
         {
             policies.Add(new FieldMaskPolicy
             {
@@ -158,6 +163,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
                 UpdatedAt = reader.GetFieldValue<DateTimeOffset>(7),
             });
         }
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
 
         return policies;
     }
