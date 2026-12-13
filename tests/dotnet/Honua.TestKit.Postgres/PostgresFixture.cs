@@ -734,9 +734,9 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
     public Task<string> ProvisionODataDatabaseAsync(string seedPath)
         => ProvisionDatabaseAsync(seedPath);
 
-    public async Task<string> ProvisionDatabaseAsync(string seedPath)
+    public async Task<string> ProvisionDatabaseAsync(params string[] seedPaths)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(seedPath);
+        ArgumentOutOfRangeException.ThrowIfZero(seedPaths.Length);
         // Match the production migration runner and canonical seed. A CI role named
         // honua otherwise resolves "$user",public to the empty honua.features table.
         var connectionString = new NpgsqlConnectionStringBuilder(
@@ -747,7 +747,11 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         try
         {
             await using var dataSource = NpgsqlDataSource.Create(connectionString);
-            await SeedRunner.ApplyAsync(dataSource, seedPath, "honua", profileName: null).ConfigureAwait(false);
+            foreach (var seedPath in seedPaths)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(seedPath);
+                await SeedRunner.ApplyAsync(dataSource, seedPath, "honua", profileName: null).ConfigureAwait(false);
+            }
             return connectionString;
         }
         catch

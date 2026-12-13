@@ -60,6 +60,20 @@ internal static class PostgresTemplateDatabase
 
     internal static async Task CloneAsync(NpgsqlDataSource server, string databaseName, CancellationToken cancellationToken = default)
     {
+        try
+        {
+            await CreateFromTemplateAsync(server, databaseName, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.InvalidCatalogName)
+        {
+            // A checkout on another migration set sharing this server replaced the template.
+            await EnsureBuiltAsync(server, cancellationToken).ConfigureAwait(false);
+            await CreateFromTemplateAsync(server, databaseName, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task CreateFromTemplateAsync(NpgsqlDataSource server, string databaseName, CancellationToken cancellationToken)
+    {
         await using var connection = await server.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await ExecuteAsync(connection, $"CREATE DATABASE \"{databaseName}\" TEMPLATE \"{TemplateName}\";", cancellationToken).ConfigureAwait(false);
     }

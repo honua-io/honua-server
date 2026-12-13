@@ -27,6 +27,7 @@
     <EmbeddedResource Include="../../../src/Honua.Server/MigrationContracts/attachment-schema-preamble.v1.sql.template"
                       Link="MigrationContracts/attachment-schema-preamble.v1.sql.template"
                       LogicalName="Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template" />
+    <Compile Include="../../../src/Honua.Server/Startup/CoreSchemaMigrationManifests.cs" Link="Migrations/CoreSchemaMigrationManifests.cs" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Honua.Protocols.GeoServices.ComponentTests" />
