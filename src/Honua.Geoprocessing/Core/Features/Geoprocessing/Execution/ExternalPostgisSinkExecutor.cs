@@ -546,7 +546,7 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private static string BuildAttributesJson(
+    internal static string BuildAttributesJson(
         Utf8JsonWriter writer,
         ArrayBufferWriter<byte> bufferWriter,
         IFeature feature,
@@ -556,7 +556,6 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
         writer.Reset();
 
         writer.WriteStartObject();
-        writer.WriteString(BatchIdPropertyKey, batchId);
 
         if (feature.Attributes is { } table)
         {
@@ -564,10 +563,18 @@ internal sealed partial class ExternalPostgisSinkExecutor : IProcessExecutor
             var values = table.GetValues();
             for (var i = 0; i < names.Length; i++)
             {
+                if (string.Equals(names[i], BatchIdPropertyKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 SinkFeatureEncoder.WriteAttributeWithNullNonFinite(writer, names[i], values[i]);
             }
         }
 
+        // Write the system batch marker last and skip any user-supplied key with the same
+        // name so untrusted attributes can never forge or erase batch isolation in JSONB.
+        writer.WriteString(BatchIdPropertyKey, batchId);
         writer.WriteEndObject();
         writer.Flush();
 

@@ -54,14 +54,20 @@ internal sealed class DedupTransformExecutor(
         // Not a .Select(...) candidate: each iteration appends two StringBuilder
         // segments (the escaped value and the field separator) rather than mapping to
         // a single projected value, so a LINQ projection wouldn't simplify this.
-        foreach (var raw in (keys).Select(field => attributes is not null && attributes.Exists(field)
-                ? Convert.ToString(attributes.GetOptionalValue(field), CultureInfo.InvariantCulture)
-                : null))
+        foreach (var field in keys)
         {
-            // Use the out-of-band NullMarker so a no-break-space attribute value cannot
-            // collide with the null representation (BH-026). Escape U+001E and U+001F
-            // within non-null values so the inter-field separator is always unambiguous
-            // (BH-025 sister fix).
+            string? raw = null;
+            if (attributes is not null && attributes.Exists(field))
+            {
+                var value = attributes.GetOptionalValue(field);
+                if (value is not null)
+                {
+                    raw = Convert.ToString(value, CultureInfo.InvariantCulture);
+                }
+            }
+
+            // Use the out-of-band NullMarker so a no-break-space or empty-string attribute value
+            // cannot collide with the null representation (Convert.ToString(null) returns "").
             builder.Append(raw is not null ? StatisticsSupport.EscapeKeyComponent(raw) : NullMarker);
             builder.Append(Separator);
         }

@@ -74,11 +74,12 @@ internal sealed class AttributeFilterTransformExecutor(
     private static int? CompareNumeric(object? actual, string? expected)
     {
         if (!TryToDouble(actual, out var a) ||
-            !double.TryParse(expected, NumberStyles.Float, CultureInfo.InvariantCulture, out var b))
+            !double.TryParse(expected, NumberStyles.Float, CultureInfo.InvariantCulture, out var b) ||
+            double.IsNaN(a) ||
+            double.IsNaN(b))
         {
-            // Non-numeric operands never satisfy a numeric comparison: return null so
-            // all call sites (lt/lte/gt/gte) evaluate to false rather than accidentally
-            // passing because int.MinValue < 0 and int.MinValue <= 0 are both true.
+            // Non-numeric or NaN operands never satisfy an ordered numeric comparison: return null so
+            // all call sites (lt/lte/gt/gte) evaluate to false rather than matching via double.NaN.CompareTo.
             return null;
         }
 
