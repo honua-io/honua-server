@@ -501,49 +501,95 @@ internal sealed class GdbGeometryReader
             return _factory.CreatePolygon(rings[0]);
         }
 
-        // GSR convention: clockwise rings are exterior shells, counter-clockwise
-        // are holes. Classify each ring and group holes with their preceding shell.
+        // GSR/FileGDB convention: clockwise rings are exterior shells, counter-clockwise
+        // are holes. Rings may appear in any order, so classify all rings first and then
+        // assign each hole to the smallest-area containing shell.
         // NTS IsCCW uses the signed-area test; GSR CW = !IsCCW = shell.
-        var polygons = new List<Polygon>();
-        LinearRing? currentShell = null;
-        var currentHoles = new List<LinearRing>();
+        var shells = new List<(LinearRing Ring, Polygon Poly, double Area, List<LinearRing> Holes)>();
+        var holes = new List<LinearRing>();
 
         foreach (var ring in rings)
         {
             var isCcw = NetTopologySuite.Algorithm.Orientation.IsCCW(ring.Coordinates);
             if (!isCcw)
             {
-                // New exterior shell — flush the previous polygon if any.
-                if (currentShell != null)
-                {
-                    polygons.Add(_factory.CreatePolygon(currentShell, currentHoles.ToArray()));
-                    currentHoles.Clear();
-                }
-
-                currentShell = ring;
+                var poly = _factory.CreatePolygon(ring);
+                shells.Add((ring, poly, poly.Area, new List<LinearRing>()));
             }
             else
             {
-                // Hole — attach to current shell.
-                if (currentShell != null)
-                {
-                    currentHoles.Add(ring);
-                }
+                holes.Add(ring);
             }
         }
 
-        // Flush the last polygon.
-        if (currentShell != null)
+        if (shells.Count == 0)
         {
-            polygons.Add(_factory.CreatePolygon(currentShell, currentHoles.ToArray()));
+            // Fallback: if no CW exterior shell was detected, preserve all rings as shells
+            // rather than silently erasing the geometry to MULTIPOLYGON EMPTY.
+            var fallbackPolygons = holes.Select(ring => _factory.CreatePolygon(ring)).ToArray();
+            return fallbackPolygons.Length == 1
+                ? fallbackPolygons[0]
+                : _factory.CreateMultiPolygon(fallbackPolygons);
         }
 
-        if (polygons.Count == 1)
+        foreach (var hole in holes)
+        {
+            var holePoly = _factory.CreatePolygon(hole);
+            var holeEnv = hole.EnvelopeInternal;
+            var bestIndex = -1;
+            var bestArea = double.PositiveInfinity;
+
+            for (var i = 0; i < shells.Count; i++)
+            {
+                var candidate = shells[i];
+                if (candidate.Area >= bestArea || !candidate.Poly.EnvelopeInternal.Contains(holeEnv))
+                {
+                    continue;
+                }
+
+                if (candidate.Poly.Covers(holePoly))
+                {
+                    bestIndex = i;
+                    bestArea = candidate.Area;
+                }
+            }
+
+            if (bestIndex < 0)
+            {
+                var holePoint = holePoly.InteriorPoint;
+                for (var i = 0; i < shells.Count; i++)
+                {
+                    var candidate = shells[i];
+                    if (candidate.Area < bestArea && candidate.Poly.Covers(holePoint))
+                    {
+                        bestIndex = i;
+                        bestArea = candidate.Area;
+                    }
+                }
+            }
+
+            if (bestIndex >= 0)
+            {
+                shells[bestIndex].Holes.Add(hole);
+            }
+            else
+            {
+                shells.Add((hole, holePoly, holePoly.Area, new List<LinearRing>()));
+            }
+        }
+
+        var polygons = new Polygon[shells.Count];
+        for (var i = 0; i < shells.Count; i++)
+        {
+            polygons[i] = _factory.CreatePolygon(shells[i].Ring, shells[i].Holes.ToArray());
+        }
+
+        if (polygons.Length == 1)
         {
             return polygons[0];
         }
 
-        return _factory.CreateMultiPolygon(polygons.ToArray());
+        return _factory.CreateMultiPolygon(polygons);
     }
 
     private NtsGeometry BuildPolyline(Coordinate[] allCoords, int[] partPointCounts)

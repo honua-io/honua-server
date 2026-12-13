@@ -50,14 +50,14 @@ internal sealed class CompactThriftReader(byte[] buffer)
         var header = ReadByte();
         var elementType = (CompactThriftType)(header & 0x0F);
         var size = (header >> 4) & 0x0F;
-        var count = size == 15 ? checked((int)ReadVarUInt32()) : size;
+        var count = size == 15 ? ReadLengthInt32() : size;
         return (elementType, count);
     }
 
     public string ReadString(int maxBytes)
     {
-        var length = checked((int)ReadVarUInt32());
-        if (length < 0 || length > maxBytes || _position + length > _buffer.Length)
+        var length = ReadLengthInt32();
+        if (length < 0 || length > maxBytes || length > _buffer.Length - _position)
         {
             throw new InvalidDataException("Parquet Thrift string length is invalid or exceeds the supported budget.");
         }
@@ -73,7 +73,16 @@ internal sealed class CompactThriftReader(byte[] buffer)
         return (int)((encoded >> 1) ^ (uint)-(int)(encoded & 1));
     }
 
-    public short ReadZigZagInt16() => checked((short)ReadZigZagInt32());
+    public short ReadZigZagInt16()
+    {
+        var value = ReadZigZagInt32();
+        if (value is < short.MinValue or > short.MaxValue)
+        {
+            throw new InvalidDataException("Parquet Thrift int16 field exceeds 16-bit signed integer range.");
+        }
+
+        return (short)value;
+    }
 
     public void SkipValue(CompactThriftType type, int depth)
     {
@@ -111,7 +120,7 @@ internal sealed class CompactThriftReader(byte[] buffer)
                 SkipBytes(8);
                 return true;
             case CompactThriftType.Binary:
-                SkipBytes(checked((int)ReadVarUInt32()));
+                SkipBytes(ReadLengthInt32());
                 return true;
             case CompactThriftType.Uuid:
                 SkipBytes(16);
@@ -151,7 +160,7 @@ internal sealed class CompactThriftReader(byte[] buffer)
 
     private void SkipMap(int depth)
     {
-        var count = checked((int)ReadVarUInt32());
+        var count = ReadLengthInt32();
         if (count == 0)
         {
             return;
@@ -199,9 +208,20 @@ internal sealed class CompactThriftReader(byte[] buffer)
         return _buffer[_position++];
     }
 
+    private int ReadLengthInt32()
+    {
+        var value = ReadVarUInt32();
+        if (value > int.MaxValue)
+        {
+            throw new InvalidDataException("Parquet Thrift metadata length exceeds 32-bit signed integer range.");
+        }
+
+        return (int)value;
+    }
+
     private void SkipBytes(int count)
     {
-        if (count < 0 || _position + count > _buffer.Length)
+        if (count < 0 || count > _buffer.Length - _position)
         {
             throw new InvalidDataException("Parquet Thrift metadata byte length exceeds buffer bounds.");
         }
