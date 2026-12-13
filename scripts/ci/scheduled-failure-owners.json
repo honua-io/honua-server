@@ -17,6 +17,9 @@
       "cite-certification.yml": { "ref": "^(nightly-candidate/[0-9a-f]{40}|trunk)$", "title": "^CITE Certification \\[nightly-certification-", "actor": "." }
     }
   },
+  "stopTheLine": {
+    "honua-server": { "ci.yml": "Trunk full run (stop the line)" }
+  },
   "successJobs": {
     "honua-server": { "nightly-container-build.yml": "^Publish .*Manifests" }
   },

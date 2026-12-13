@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Read-only shard scheduling and reviewed collection-group rebalance proposals.
+"""Shard scheduling, reviewed collection-group rebalance proposals and measured timeout budgets.
 
 Timing is a scheduling hint, never selection or validation evidence. Recommendations
 need passing TRX files and an explicit, reviewed collection/fixture grouping map.
-No command in this tool writes routing configuration or starts tests.
+`budgets` sets each sampled shard's `p90_test_minutes`, `test_timeout_minutes` and
+`timeout_minutes` from its passing timing receipts (shard_budget_policy); with `--write`
+it rewrites only those fields. No command changes routing or starts tests.
 """
 from __future__ import annotations
 
@@ -228,13 +230,48 @@ def recommend(config, samples, groups, *, minimum_runs=3):
     return report
 
 
+def nearest_rank_p90(values):
+    ordered = sorted(values)
+    return ordered[max(1, math.ceil(0.9 * len(ordered))) - 1]
+
+
+def budgets(config, samples, *, minimum_runs=3):
+    """Inner cap = max(floor, multiplier x p90 test minutes); outer cap adds the job overhead.
+
+    A shard with fewer than `minimum_runs` passing receipts keeps its committed budget.
+    """
+    policy = config['shard_budget_policy']
+    multiplier = policy['p90_timeout_multiplier']
+    floor = policy['min_test_timeout_minutes']
+    overhead = policy['min_job_overhead_minutes']
+    changes, unsampled = [], []
+    for shard in config['shards']:
+        name = shard['shard_name']
+        minutes = [sample['seconds'] / 60 for sample in samples.get(name, [])]
+        if len(minutes) < minimum_runs:
+            unsampled.append(name)
+            continue
+        p90 = round(nearest_rank_p90(minutes), 1)
+        inner = max(floor, math.ceil(multiplier * p90))
+        before = (shard.get('p90_test_minutes'), shard['test_timeout_minutes'], shard['timeout_minutes'])
+        shard['p90_test_minutes'] = p90
+        shard['test_timeout_minutes'] = inner
+        shard['timeout_minutes'] = inner + overhead
+        if before != (p90, inner, inner + overhead):
+            changes.append({'shard': name, 'runs': len(minutes), 'p90TestMinutes': p90,
+                            'testTimeoutMinutes': [before[1], inner], 'timeoutMinutes': [before[2], inner + overhead]})
+    return {'schema': 'honua.shard-budgets/v1', 'changes': changes, 'unsampled': unsampled,
+            'testTimeoutMinutesTotal': sum(shard['test_timeout_minutes'] for shard in config['shards'])}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['order', 'recommend'])
+    parser.add_argument('operation', choices=['order', 'recommend', 'budgets'])
     parser.add_argument('--config', type=Path, default=ROOT / '.github/ci-shards.json')
     parser.add_argument('--timings-dir', type=Path, required=True)
     parser.add_argument('--groups-file', type=Path)
     parser.add_argument('--minimum-runs', type=int, default=3)
+    parser.add_argument('--write', action='store_true', help='budgets: rewrite the timeout fields in --config')
     args = parser.parse_args(argv)
     if args.minimum_runs < 3:
         parser.error('At least three independent runs are required')
@@ -243,6 +280,11 @@ def main(argv=None):
     if args.operation == 'order':
         names = [line.strip() for line in sys.stdin if line.strip()]
         print('\n'.join(order_names(names, config, samples)))
+    elif args.operation == 'budgets':
+        report = budgets(config, samples, minimum_runs=args.minimum_runs)
+        if args.write:
+            args.config.write_text(json.dumps(config, indent=2) + '\n')
+        print(json.dumps(report, indent=2))
     else:
         groups = json.loads(args.groups_file.read_text()) if args.groups_file else None
         print(json.dumps(recommend(config, samples, groups, minimum_runs=args.minimum_runs), indent=2))

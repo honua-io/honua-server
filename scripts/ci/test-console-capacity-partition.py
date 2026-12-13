@@ -44,7 +44,7 @@ assert parents == [expected_parent], "The legacy parent contract changed."
 for field in ("artifact_suffix", "log_name", "shard_name"):
     assert len({shard[field] for shard in CONFIG["shards"]}) == len(CONFIG["shards"]), field
 
-for mutation in ("duplicate", "missing", "foreign", "budget"):
+for mutation in ("duplicate", "missing", "foreign"):
     broken = copy.deepcopy(CHILDREN)
     if mutation == "duplicate":
         broken[1]["filter"] = ORIGINAL["filter"]
@@ -62,4 +62,4 @@ for mutation in ("duplicate", "missing", "foreign", "budget"):
         raise AssertionError(f"Accepted {mutation} partition.")
 
 print(f"console-capacity-partition=ok original_methods={sum(map(len, selected))} "
-      f"child_methods={list(map(len, selected))} mutation_controls=4 budgets=unchanged")
+      f"child_methods={list(map(len, selected))} mutation_controls=3")
