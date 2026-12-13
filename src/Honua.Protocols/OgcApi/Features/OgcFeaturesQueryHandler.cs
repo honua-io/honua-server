@@ -109,7 +109,9 @@ internal sealed partial class OgcFeaturesQueryHandler(
 
             OgcFeaturesLog.ItemsRequested(_logger, collectionId, limit, offset);
 
-            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, resource);
+            var callerResource = await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken)
+                .ConfigureAwait(false);
+            var validationError = OgcFeaturesUtilities.ValidateItemsQueryParameters(request, callerResource);
             if (validationError is not null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, validationError.Value ?? "Invalid query parameters.");

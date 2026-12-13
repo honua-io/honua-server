@@ -61,7 +61,8 @@ internal sealed partial class StaQueryPlan
     private static (List<StaExpansion> Expansions, StaQueryPlanResult? Failure) ParseAndMergeExpansions(
         StaEntitySchema schema,
         (string? RawExpand, int ExpansionDepth) input,
-        StaFilterTranslator filterTranslator)
+        StaFilterTranslator filterTranslator,
+        ExpansionBudget expansionBudget)
     {
         var expansions = new List<StaExpansion>();
         if (input.RawExpand is null)
@@ -71,7 +72,7 @@ internal sealed partial class StaQueryPlan
 
         foreach (var item in SplitTopLevel(input.RawExpand, ','))
         {
-            var expansion = ParseExpansion(schema, item, filterTranslator, input.ExpansionDepth, out var failure);
+            var expansion = ParseExpansion(schema, item, filterTranslator, input.ExpansionDepth, expansionBudget, out var failure);
             if (expansion is null)
             {
                 return (expansions, failure!.Value);
@@ -84,10 +85,7 @@ internal sealed partial class StaQueryPlan
                 continue;
             }
 
-            var (merged, mergeFailure) = MergeDuplicateExpansion(
-                schema,
-                (expansions[duplicate], expansion, input.ExpansionDepth),
-                filterTranslator);
+            var (merged, mergeFailure) = MergeDuplicateExpansion(expansions[duplicate], expansion);
             if (mergeFailure is not null)
             {
                 return (expansions, mergeFailure);
@@ -100,37 +98,52 @@ internal sealed partial class StaQueryPlan
     }
 
     private static (StaExpansion? Merged, StaQueryPlanResult? Failure) MergeDuplicateExpansion(
-        StaEntitySchema schema,
-        (StaExpansion Existing, StaExpansion Incoming, int ExpansionDepth) merge,
-        StaFilterTranslator filterTranslator)
+        StaExpansion existing,
+        StaExpansion incoming)
     {
-        var (existing, expansion, expansionDepth) = merge;
-        if (existing.Skip != expansion.Skip || existing.Top != expansion.Top || existing.Filter != expansion.Filter ||
-            existing.OrderBy != expansion.OrderBy || existing.Select != expansion.Select || existing.Count != expansion.Count)
+        if (existing.Skip != incoming.Skip || existing.Top != incoming.Top || existing.Filter != incoming.Filter ||
+            existing.OrderBy != incoming.OrderBy || existing.Select != incoming.Select || existing.Count != incoming.Count)
         {
-            return (null, StaQueryPlanResult.BadRequest($"Conflicting options for expanded navigation '{expansion.Navigation}'."));
+            return (null, StaQueryPlanResult.BadRequest($"Conflicting options for expanded navigation '{incoming.Navigation}'."));
         }
 
-        var mergedExpand = string.Join(',', new[] { existing.Expand, expansion.Expand }.Where(value => !string.IsNullOrWhiteSpace(value)));
-        var relationship = SensorThingsRelationships.For(schema.EntitySet)[existing.Navigation];
-        var mergedPlanResult = CreateFromOptionsAtDepth(
-            new StaQueryOptions
+        var existingChildren = existing.NestedPlan?.Expansions ?? [];
+        var incomingChildren = incoming.NestedPlan?.Expansions ?? [];
+        var (mergedChildren, childFailure) = MergeExpansionLists(existingChildren, incomingChildren);
+        if (childFailure is not null)
+        {
+            return (null, childFailure);
+        }
+
+        var mergedExpand = string.Join(',', new[] { existing.Expand, incoming.Expand }.Where(static value => !string.IsNullOrWhiteSpace(value)));
+        var mergedPlan = existing.NestedPlan?.WithExpansions(mergedChildren)
+            ?? incoming.NestedPlan?.WithExpansions(mergedChildren);
+        return (existing with { Expand = string.IsNullOrWhiteSpace(mergedExpand) ? null : mergedExpand, NestedPlan = mergedPlan }, null);
+    }
+
+    private static (List<StaExpansion> Merged, StaQueryPlanResult? Failure) MergeExpansionLists(
+        IReadOnlyList<StaExpansion> existingList,
+        IReadOnlyList<StaExpansion> incomingList)
+    {
+        var merged = new List<StaExpansion>(existingList);
+        foreach (var incoming in incomingList)
+        {
+            var duplicate = merged.FindIndex(existing => existing.Navigation == incoming.Navigation);
+            if (duplicate < 0)
             {
-                Top = existing.Top,
-                Skip = existing.Skip,
-                Filter = existing.Filter,
-                OrderBy = existing.OrderBy,
-                Select = existing.Select,
-                Expand = string.IsNullOrWhiteSpace(mergedExpand) ? null : mergedExpand,
-                Count = existing.Count
-            },
-            (StaEntitySchema.For(relationship.Target), expansionDepth + 1),
-            filterTranslator);
-        if (!mergedPlanResult.IsSuccess)
-        {
-            return (null, mergedPlanResult);
+                merged.Add(incoming);
+                continue;
+            }
+
+            var (combined, failure) = MergeDuplicateExpansion(merged[duplicate], incoming);
+            if (failure is not null)
+            {
+                return (merged, failure);
+            }
+
+            merged[duplicate] = combined!;
         }
 
-        return (existing with { Expand = mergedExpand, NestedPlan = mergedPlanResult.Plan }, null);
+        return (merged, null);
     }
 }

@@ -10,6 +10,23 @@ namespace Honua.Protocols.SensorThings.Services;
 internal sealed partial class StaQueryPlan
 {
     internal const int MaxExpansionDepth = 4;
+    internal const int MaxExpansionNodes = 64;
+
+    private sealed class ExpansionBudget
+    {
+        public int Remaining { get; set; } = MaxExpansionNodes;
+
+        public bool TryConsume()
+        {
+            if (Remaining <= 0)
+            {
+                return false;
+            }
+
+            Remaining--;
+            return true;
+        }
+    }
     private StaQueryPlan(
         StaEntitySchema schema,
         StaQueryOptions options,
@@ -72,12 +89,16 @@ internal sealed partial class StaQueryPlan
         StaQueryOptions options,
         StaEntitySchema schema,
         StaFilterTranslator filterTranslator)
-        => CreateFromOptionsAtDepth(options, (schema, 0), filterTranslator);
+        => CreateFromOptionsAtDepth(options, (schema, 0), filterTranslator, new ExpansionBudget());
+
+    private StaQueryPlan WithExpansions(IReadOnlyList<StaExpansion> expansions)
+        => new(Schema, Options, WhereSql, WhereParameters, OrderBySql, Select, SelectNavigations, expansions);
 
     private static StaQueryPlanResult CreateFromOptionsAtDepth(
         StaQueryOptions options,
         (StaEntitySchema Schema, int ExpansionDepth) target,
-        StaFilterTranslator filterTranslator)
+        StaFilterTranslator filterTranslator,
+        ExpansionBudget expansionBudget)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(target.Schema);
@@ -97,7 +118,7 @@ internal sealed partial class StaQueryPlan
         if (selectFailure is { } failedSelect)
             return failedSelect;
 
-        var (expansions, expandFailure) = ParseAndMergeExpansions(target.Schema, (options.Expand, target.ExpansionDepth), filterTranslator);
+        var (expansions, expandFailure) = ParseAndMergeExpansions(target.Schema, (options.Expand, target.ExpansionDepth), filterTranslator, expansionBudget);
         if (expandFailure is { } failedExpand)
             return failedExpand;
 
@@ -117,9 +138,15 @@ internal sealed partial class StaQueryPlan
         string item,
         StaFilterTranslator filterTranslator,
         int expansionDepth,
+        ExpansionBudget expansionBudget,
         out StaQueryPlanResult? failure)
     {
         failure = null;
+        if (!expansionBudget.TryConsume())
+        {
+            failure = StaQueryPlanResult.BadRequest($"$expand exceeds the maximum of {MaxExpansionNodes} expansions.");
+            return null;
+        }
         var name = item;
         string? nested = null;
 
@@ -248,7 +275,7 @@ internal sealed partial class StaQueryPlan
             Expand = nestedExpand,
             Count = nestedCount
         };
-        var nestedPlanResult = CreateFromOptionsAtDepth(nestedOptions, (expandedSchema, expansionDepth + 1), filterTranslator);
+        var nestedPlanResult = CreateFromOptionsAtDepth(nestedOptions, (expandedSchema, expansionDepth + 1), filterTranslator, expansionBudget);
         if (!nestedPlanResult.IsSuccess)
         {
             failure = nestedPlanResult;

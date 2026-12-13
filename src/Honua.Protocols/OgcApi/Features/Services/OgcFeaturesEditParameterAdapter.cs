@@ -87,7 +87,7 @@ internal sealed class OgcFeaturesEditParameterAdapter(
                 OgcFeaturesEditOperation.Replace => UnifiedEditRequest.WithUpdates(
                     ImmutableArray.Create(ToUpdateEditFeature(protocolRequest.ObjectId, protocolRequest.Feature))),
                 OgcFeaturesEditOperation.Patch => UnifiedEditRequest.WithUpdates(
-                    ImmutableArray.Create(ToUpdateEditFeature(protocolRequest.ObjectId, protocolRequest.Feature, preserveOmittedMaskedAttributes: !protocolRequest.ClearAllProperties))),
+                    ImmutableArray.Create(ToUpdateEditFeature(protocolRequest.ObjectId, protocolRequest.Feature, preserveOmittedMaskedAttributes: true))),
                 OgcFeaturesEditOperation.Delete => UnifiedEditRequest.WithDeletes(
                     ImmutableArray.Create(protocolRequest.ObjectId ?? throw new InvalidOperationException("Object ID is required for delete operations."))),
                 OgcFeaturesEditOperation.Batch => CreateBatchEditRequest(protocolRequest.BatchOperations),

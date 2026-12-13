@@ -471,42 +471,45 @@ internal static partial class FeatureServerEndpoints
                 continue;
             }
 
+            var visibleResource = await HideMaskedFieldsAsync(context, layer.Resource, cancellationToken).ConfigureAwait(false);
+            var visibleLayer = layer with { Resource = visibleResource };
+
             long[] insertIds;
             long[] updateIds;
             long[] deleteIds;
             GeoServicesFeature[]? snapshotFeatures = null;
-            if (filteredByLayer.TryGetValue(layer.PublicLayerId, out var filteredChanges))
+            if (filteredByLayer.TryGetValue(visibleLayer.PublicLayerId, out var filteredChanges))
             {
                 (insertIds, updateIds, deleteIds) = filteredChanges;
             }
             else if (sinceGeneration == 0 &&
-                     (await changeTracker.GetChangesSinceAsync(0, [layer.StorageLayerId], cancellationToken).ConfigureAwait(false)).Count == 0)
+                     (await changeTracker.GetChangesSinceAsync(0, [visibleLayer.StorageLayerId], cancellationToken).ConfigureAwait(false)).Count == 0)
             {
                 // First sync of a layer the change log does not cover (no-op change trackers, or a log
                 // that never observed the layer): deliver the scoped current rows as adds. Without
                 // generations there is nothing to window on, so an oversized snapshot stays a 400 that
                 // names the recovery (narrow the scope or raise the limit).
                 var snapshot = await featureReader.QueryAsync(
-                    layer.StorageLayerId,
-                    CreateReplicaFeatureQuery(layer, layerScope) with { Limit = maxChangesPerLayer },
+                    visibleLayer.StorageLayerId,
+                    CreateReplicaFeatureQuery(visibleLayer, layerScope) with { Limit = maxChangesPerLayer },
                     cancellationToken).ConfigureAwait(false);
                 if (snapshot.HasMoreResults || snapshot.Items.Length > maxChangesPerLayer)
                 {
                     return (null, StandardErrorHelpers.CreateBadRequest(
                         context,
-                        $"Layer {layer.PublicLayerId} has no change-tracking history and more than {maxChangesPerLayer} features in the replica scope.",
+                        $"Layer {visibleLayer.PublicLayerId} has no change-tracking history and more than {maxChangesPerLayer} features in the replica scope.",
                         ["Narrow the replica with geometry or layerQueries, or raise Limits:Replica:MaxChangesPerLayer."]));
                 }
 
                 insertIds = [.. snapshot.Items.Select(static feature => feature.Id)];
                 updateIds = [];
                 deleteIds = [];
-                var snapshotSrid = ResolveReplicaDeliverySrid(layer, layerScope);
-                snapshotFeatures = [.. snapshot.Items.Select(feature => ConvertFeatureToGeoServices(feature, layer.Resource, snapshotSrid))];
+                var snapshotSrid = ResolveReplicaDeliverySrid(visibleLayer, layerScope);
+                snapshotFeatures = [.. snapshot.Items.Select(feature => ConvertFeatureToGeoServices(feature, visibleLayer.Resource, snapshotSrid))];
             }
             else
             {
-                deliveries.Add(EmptyReplicaLayerDelivery(layer, layerScope));
+                deliveries.Add(EmptyReplicaLayerDelivery(visibleLayer, layerScope));
                 continue;
             }
 
@@ -521,24 +524,24 @@ internal static partial class FeatureServerEndpoints
                 if (insertIds.Length > 0)
                 {
                     addFeatures = snapshotFeatures ?? await ReadReplicaFeaturesAsync(
-                        featureReader, layer, layerScope, insertIds, pageSize, cancellationToken).ConfigureAwait(false);
+                        featureReader, visibleLayer, layerScope, insertIds, pageSize, cancellationToken).ConfigureAwait(false);
                 }
 
                 if (updateIds.Length > 0)
                 {
                     updateFeatures = await ReadReplicaFeaturesAsync(
-                        featureReader, layer, layerScope, updateIds, pageSize, cancellationToken).ConfigureAwait(false);
+                        featureReader, visibleLayer, layerScope, updateIds, pageSize, cancellationToken).ConfigureAwait(false);
                 }
             }
 
             // Rows are read by storage id; every id array a client receives carries the protocol-facing id.
-            var layerChangeLog = changesByLayer.GetValueOrDefault(layer.StorageLayerId);
+            var layerChangeLog = changesByLayer.GetValueOrDefault(visibleLayer.StorageLayerId);
             var publicDeleteIds = ToPublicObjectIds(layerChangeLog, deleteIds);
             deliveries.Add(new ReplicaLayerDelivery(
                 new LayerChanges
                 {
-                    Id = layer.PublicLayerId,
-                    SpatialReference = GeoServicesGeometryConverter.CreateSpatialReference(ResolveReplicaDeliverySrid(layer, layerScope)),
+                    Id = visibleLayer.PublicLayerId,
+                    SpatialReference = GeoServicesGeometryConverter.CreateSpatialReference(ResolveReplicaDeliverySrid(visibleLayer, layerScope)),
                     Adds = insertIds.Length,
                     Updates = updateIds.Length,
                     Deletes = deleteIds.Length,

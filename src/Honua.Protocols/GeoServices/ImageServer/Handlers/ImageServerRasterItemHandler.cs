@@ -6,6 +6,7 @@ using Honua.Core.Features.Raster.Abstractions;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.ImageServer.Models;
+using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -80,10 +81,13 @@ internal sealed class ImageServerRasterItemHandler
                     context, "Image support data is not available for this raster item."), 0);
             }
 
+            var maskedFields = await ImageServerCatalogSecurity
+                .TryResolveMasksAsync(context, layerId, cancellationToken)
+                .ConfigureAwait(false);
             var response = new RasterItemImageSupportDataResponse
             {
                 RasterId = raster.Id,
-                Name = raster.Name,
+                Name = ImageServerCatalogSecurity.IsMasked(maskedFields, "Name") ? null : raster.Name,
                 SensorName = metadata.SensorName,
                 CameraModel = metadata.CameraModel,
                 HasInteriorOrientation = !string.IsNullOrWhiteSpace(metadata.InteriorOrientationJson),
