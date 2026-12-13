@@ -34,9 +34,7 @@ public static class FeatureEditLockEnforcement
     public static int ResolveLayerId(MetadataV2Layer? publication, int fallbackLayerId)
         => publication?.LayerIndex ?? fallbackLayerId;
 
-    /// <summary>
-    /// Resolves a stable authenticated principal identifier for feature lock ownership.
-    /// </summary>
+    // Resolves a stable authenticated principal identifier for feature lock ownership.
     public static string? ResolvePrincipalName(ClaimsPrincipal? principal)
     {
         if (principal?.Identity?.IsAuthenticated != true)
