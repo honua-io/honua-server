@@ -45,7 +45,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         }
 
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
-        sb.Append(" WHERE 1=1");
+        sb.Append(query.Limit is <= 0 ? " WHERE 1=0" : " WHERE 1=1");
 
         AppendWhereClause(new() { Sql = sb, Mapping = mapping, AttributeColumns = attributeColumns, Query = query, Parameters = parameters });
         AppendObjectIdsFilter(sb, mapping, query, parameters);
@@ -134,7 +134,7 @@ internal static partial class SqlServerFeatureQueryBuilder
 
         sb.Append("SELECT ").Append(mapping.QuotedPrimaryKeyColumn).Append(" AS [__objectid]");
         sb.Append(" FROM ").Append(mapping.QuotedTableReference);
-        sb.Append(" WHERE 1=1");
+        sb.Append(query.Limit is <= 0 ? " WHERE 1=0" : " WHERE 1=1");
 
         AppendWhereClause(new() { Sql = sb, Mapping = mapping, AttributeColumns = declaredAttributes, Query = query, Parameters = parameters });
         AppendObjectIdsFilter(sb, mapping, query, parameters);
@@ -569,7 +569,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         List<object> parameters,
         bool suppressPrimaryKeyTiebreaker = false)
     {
-        if (!IsPaging(query))
+        if (!IsPaging(query) || query.Limit is <= 0)
         {
             return;
         }
