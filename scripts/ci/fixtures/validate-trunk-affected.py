@@ -43,7 +43,8 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         self.assertEqual(triggers["push"], {"branches": ["trunk"]})
 
     def test_rapid_merges_queue_instead_of_cancelling(self):
-        concurrency = self.definition["concurrency"]
+        self.assertNotIn("concurrency", self.definition)
+        concurrency = self.job["concurrency"]
         self.assertEqual(concurrency["group"], "trunk-affected")
         self.assertEqual(concurrency["cancel-in-progress"], "false")
 
@@ -67,7 +68,7 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("certified_selector", CERTIFIED_SELECTOR)
         selector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(selector)
-        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}")
+        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}")
         from trailing_selection import AFFECTED_RUN_TITLE_PREFIX
         self.assertEqual(AFFECTED_RUN_TITLE_PREFIX, "CI affected ")
         scripts = step_scripts(self.job)
@@ -78,9 +79,11 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         self.assertEqual([t for t in titles if t.startswith('run_title="affected ')], [selective_title])
 
     def test_every_push_dispatches_the_shards_pr_gate_deferred(self):
-        step = next(step for step in self.job["steps"] if step.get("name") == "Run the shards PR Gate deferred to trunk")
-        self.assertEqual(step["if"], "${{ !cancelled() && github.event_name == 'push' }}")
-        self.assertNotIn("superseded", step["if"])
+        job = self.definition["jobs"]["deferred"]
+        self.assertNotIn("concurrency", job)
+        self.assertEqual(job["if"], "github.repository == 'honua-io/honua-server' && github.event_name == 'push'")
+        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
+        step = next(step for step in job["steps"] if step.get("name") == "Run the shards PR Gate deferred to trunk")
         self.assertIn('scripts/ci/pr_gate_deferrals.py "${BEFORE}" "${PUSHED_HEAD}"', step["run"])
         self.assertIn('inputs[deferred_shards]=${shards}', step["run"])
         self.assertIn("actions/workflows/ci.yml/dispatches", step["run"])
@@ -173,7 +176,7 @@ class CompletedBaseExecutionTests(unittest.TestCase):
     def test_green_deferral_run_never_becomes_the_completed_base(self):
         affected_green = self.run_record(0, "success", "2026-11-10T12:00:00Z")
         deferral_green = self.run_record(2, "success", "2026-11-10T14:00:00Z")
-        deferral_green["display_title"] = f"CI affected deferred {self.heads[2][:12]}"
+        deferral_green["display_title"] = f"CI deferred {self.heads[2][:12]}"
         outputs = self.resolve([deferral_green, affected_green], [])
         self.assertEqual(outputs["completed_base"], self.heads[0])
 
@@ -417,9 +420,11 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
                 trunk_run(2, FULL_HEAD, "CI affected aaaa..cccc"),
                 {**trunk_run(3, PRIOR_HEAD, "CI affected aaaa..bbbb"), "status": "pending"},
                 trunk_run(4, NEWER_HEAD, "CI affected cccc..dddd"),
-                trunk_run(5, PRIOR_HEAD, "CI ")]
+                trunk_run(5, PRIOR_HEAD, "CI "),
+                trunk_run(6, PRIOR_HEAD, "CI deferred bbbb"),
+                trunk_run(7, NEWER_HEAD, "CI deferred dddd")]
         message, cancellations = self.decide(self.module.supersede_from_full_run, runs, 1, FULL_HEAD)
-        self.assertEqual(cancellations, [2, 3])
+        self.assertEqual(cancellations, [2, 3, 6])
         self.assertIn("(2)", message)
 
     def test_full_run_without_covered_selective_runs_cancels_nothing(self):
@@ -538,9 +543,11 @@ class PrGateDeferralTests(unittest.TestCase):
         self.assertEqual(self.deferrals.pushed_merges(self.deferrals.NULL_SHA, "head"), ["head"])
 
     def test_router_failure_fails_the_step_instead_of_owing_nothing(self):
-        with patch.object(self.deferrals.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "router")):
+        with patch.object(self.deferrals, "git"), \
+                patch.object(self.deferrals, "pr_gate_cap", return_value=6), \
+                patch.object(self.deferrals.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "router")):
             with self.assertRaises(subprocess.CalledProcessError):
-                self.deferrals.router_deferrals(6)("head")
+                self.deferrals.router_deferrals("head")
 
 
 if __name__ == "__main__":

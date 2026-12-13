@@ -14,8 +14,8 @@ import sys
 # run-name of every trunk-affected.yml dispatch; full CI runs never carry it.
 AFFECTED_RUN_TITLE_PREFIX = "CI affected "
 # run-name of a trunk-affected.yml run of the shards PR Gate deferred to trunk. It verifies those
-# shards only, so it never stands for a completed trunk base.
-DEFERRED_RUN_TITLE_PREFIX = "CI affected deferred "
+# shards only, so it never stands for a completed or green trunk base, and no image is built from it.
+DEFERRED_RUN_TITLE_PREFIX = "CI deferred "
 AFFECTED_WIDTH = 2
 # Repository metadata that no build, test or package reads. The ci.yml change
 # filter declares the same pattern; validate-affected-ci-lanes.py keeps the two equal.

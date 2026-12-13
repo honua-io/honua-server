@@ -11,14 +11,14 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: trunk-affected
-  cancel-in-progress: false
-
 jobs:
   dispatch:
     name: Dispatch selective CI
     if: github.repository == 'honua-io/honua-server'
+    # One pending run at a time: a newer push's run covers the merges of the one it replaces.
+    concurrency:
+      group: trunk-affected
+      cancel-in-progress: false
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -60,7 +60,7 @@ jobs:
           completed_base="$(python3 scripts/ci/completed_ci_base.py "${trunk_tip}")"
           green_heads="$(gh api \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&status=success&per_page=100" \
-            --jq '[.workflow_runs[] | select((.display_title // "") | startswith("CI affected ") | not)] | sort_by(.updated_at) | reverse | .[].head_sha' </dev/null)"
+            --jq '[.workflow_runs[] | select((.display_title // "") | (startswith("CI affected ") or startswith("CI deferred ")) | not)] | sort_by(.updated_at) | reverse | .[].head_sha' </dev/null)"
 
           echo "head=${trunk_tip}" >> "$GITHUB_OUTPUT"
           echo "completed_base=${completed_base}" >> "$GITHUB_OUTPUT"
@@ -121,11 +121,24 @@ jobs:
             echo "Dispatched \`CI ${run_title}\`: ${run_url:-see the CI workflow runs on trunk}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # PR Gate names every affected shard its cap or time budget left out under
-      # deferred_to_trunk. Each push's merges owe exactly those shards, so this
-      # runs for every push, superseded or not, in a run of its own.
+  # PR Gate names every affected shard its cap or time budget left out under
+  # deferred_to_trunk. Each push owes exactly those shards for its own merges,
+  # so this job has no concurrency group: no later push can replace it.
+  deferred:
+    name: Dispatch shards PR Gate deferred
+    if: github.repository == 'honua-io/honua-server' && github.event_name == 'push'
+    runs-on: ${{ vars.HONUA_LIGHT_RUNNER && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
       - name: Run the shards PR Gate deferred to trunk
-        if: ${{ !cancelled() && github.event_name == 'push' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
@@ -150,5 +163,5 @@ jobs:
             echo
             echo "Shards PR Gate deferred to trunk for the merges up to ${PUSHED_HEAD}:"
             jq -r '.[] | "- \(.)"' <<<"${shards}"
-            echo "Dispatched \`CI affected deferred ${PUSHED_HEAD:0:12}\`: ${run_url:-see the CI workflow runs on trunk}"
+            echo "Dispatched \`CI deferred ${PUSHED_HEAD:0:12}\`: ${run_url:-see the CI workflow runs on trunk}"
           } | tee -a "$GITHUB_STEP_SUMMARY"

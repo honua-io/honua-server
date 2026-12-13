@@ -3,8 +3,8 @@
 
 PR Gate runs at most its cap of affected shards within its time budget and names every other
 affected shard under `deferred_to_trunk`. That selection is a pure function of the merge's diff and
-the shard map, so trunk repeats it for each first-parent commit the push adds, with PR Gate's own
-router, cap and time budget, and trunk-affected.yml runs the union right after the merge.
+the tree it lands, so trunk repeats it for each first-parent commit the push adds, with the router,
+shard map and cap of that commit's own tree, and trunk-affected.yml runs the union right after the merge.
 """
 
 from __future__ import annotations
@@ -19,15 +19,16 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 ROOT = Path(__file__).resolve().parents[2]
-PR_GATE = ROOT / ".github/workflows/pr-gate.yml"
-ROUTER = ROOT / "scripts/ci/compute-affected-shards.py"
+PR_GATE = Path(".github/workflows/pr-gate.yml")
+ROUTER = Path("scripts/ci/compute-affected-shards.py")
 NULL_SHA = "0" * 40
 CAP_PATTERN = re.compile(r"^\s*AFFECTED_SHARDS_CAP:\s*'?(\d+)'?\s*$", re.MULTILINE)
 
 Selector = Callable[[str], list[str]]
 
 
-def pr_gate_cap(workflow: Path = PR_GATE) -> int:
+def pr_gate_cap(tree: Path = ROOT) -> int:
+    workflow = tree / PR_GATE
     match = CAP_PATTERN.search(workflow.read_text(encoding="utf-8"))
     if match is None:
         raise ValueError(f"{workflow} declares no AFFECTED_SHARDS_CAP")
@@ -51,18 +52,21 @@ def pushed_merges(before: str, after: str) -> list[str]:
     return [after]
 
 
-def router_deferrals(cap: int) -> Selector:
-    def deferred(commit: str) -> list[str]:
-        with tempfile.TemporaryDirectory() as scratch:
+def router_deferrals(commit: str) -> list[str]:
+    """The commit's own router, shard map and cap select against the tree PR Gate saw land."""
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch) / "tree"
+        git("worktree", "add", "--detach", "--quiet", str(tree), commit)
+        try:
             receipt = Path(scratch) / "selection.json"
             subprocess.run(
-                [sys.executable, str(ROUTER), "--cap", str(cap), "--time-budget",
+                [sys.executable, str(tree / ROUTER), "--cap", str(pr_gate_cap(tree)), "--time-budget",
                  "--base", f"{commit}^1", "--head", commit, "--json", str(receipt)],
-                cwd=ROOT, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                cwd=tree, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             result = json.loads(receipt.read_text(encoding="utf-8"))
-        return [entry["name"] for entry in result["deferred_to_trunk"]]
-
-    return deferred
+        finally:
+            git("worktree", "remove", "--force", str(tree))
+    return [entry["name"] for entry in result["deferred_to_trunk"]]
 
 
 def union_of_deferrals(merges: Sequence[str], deferred: Selector) -> list[str]:
@@ -77,7 +81,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("before", help="the push's previous trunk head (all zeros for none)")
     parser.add_argument("after", help="the pushed trunk head")
     args = parser.parse_args(argv)
-    shards = union_of_deferrals(pushed_merges(args.before, args.after), router_deferrals(pr_gate_cap()))
+    shards = union_of_deferrals(pushed_merges(args.before, args.after), router_deferrals)
     print(json.dumps(shards, separators=(",", ":")))
     return 0
 

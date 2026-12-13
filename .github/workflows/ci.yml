@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
+run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
 
 on:
   schedule:
@@ -684,12 +684,16 @@ jobs:
           fi
 
           if [ -n "${DEFERRED_SHARDS:-}" ]; then
-            # A deferral run takes exactly the shards PR Gate named; a name the shard map
-            # no longer has (renamed or split since) is reported, not guessed at.
-            descriptor=$(jq -nc --argjson requested "${DEFERRED_SHARDS}" --argjson known "${all_shards_json}" \
-              '{run_all: false, shards: [$requested[] | select(. as $name | $known | index($name))], reason: "pr_gate_deferred_to_trunk"}')
-            jq -nr --argjson requested "${DEFERRED_SHARDS}" --argjson known "${all_shards_json}" \
-              '$requested[] | select(. as $name | $known | index($name) | not) | "::warning::Deferred shard \(.) is not in the shard map."'
+            # A deferral run takes exactly the shards PR Gate named. A name the shard map no
+            # longer has (renamed or split since) fails the run instead of passing a smaller matrix.
+            unknown=$(jq -nc --argjson requested "${DEFERRED_SHARDS}" --argjson known "${all_shards_json}" \
+              '[$requested[] | select(. as $name | $known | index($name) | not)]')
+            if [ "${unknown}" != "[]" ]; then
+              echo "::error::Deferred shards not in the shard map: ${unknown}"
+              exit 1
+            fi
+            descriptor=$(jq -nc --argjson shards "${DEFERRED_SHARDS}" \
+              '{run_all: false, shards: $shards, reason: "pr_gate_deferred_to_trunk"}')
           elif [ -n "${selective_base}" ]; then
             # Full base history (not --depth=1) so the targeted-tests diff has a
             # merge-base. A raw-SHA base needs no ref fetch (fetch-depth: 0

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cancel trunk CI runs whose coverage a running full CI run already contains.
 
-A full run covers every merge up to its head, so a selective ("CI affected")
-run at that head or an earlier one only duplicates its jobs on the shared
+A full run covers every merge up to its head, so a selective ("CI affected" or
+"CI deferred") run at that head or an earlier one only duplicates its jobs on the shared
 runner pool. A starting full run cancels such selective runs; a starting
 selective run cancels itself when a scheduled full run covering its head is in progress.
 """
@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 
-from trailing_selection import AFFECTED_RUN_TITLE_PREFIX
+from trailing_selection import AFFECTED_RUN_TITLE_PREFIX, DEFERRED_RUN_TITLE_PREFIX
 
 ACTIVE_STATUSES = ("in_progress", "queued", "pending", "waiting", "requested")
 # Runs held by a concurrency group report "pending"; started runs report either
@@ -39,7 +39,7 @@ def active_trunk_runs():
 
 
 def is_selective(run):
-    return (run.get("display_title") or "").startswith(AFFECTED_RUN_TITLE_PREFIX)
+    return (run.get("display_title") or "").startswith((AFFECTED_RUN_TITLE_PREFIX, DEFERRED_RUN_TITLE_PREFIX))
 
 
 def is_scheduled_full_run(run):
