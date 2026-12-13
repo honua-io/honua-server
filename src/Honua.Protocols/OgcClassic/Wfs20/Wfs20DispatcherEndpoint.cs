@@ -1176,7 +1176,7 @@ internal static class Wfs20DispatcherEndpoint
             return new WfsRequestParameters(query);
         }
 
-        // POST body parameters override the query string, including explicitly blank values.
+        // Merge POST parameters for dispatch, preserving explicitly blank values.
         var values = new Dictionary<string, string>(query.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var pair in query)
         {
