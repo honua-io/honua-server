@@ -1,0 +1,23 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.FeatureStore.Domain;
+
+namespace Honua.Core.Features.FeatureStore.Abstractions;
+
+// Each yielded count includes every source row, even those with no drawable point.
+// The consumer can draw and reset its buffer before requesting the next batch.
+public interface IRasterPointBatchReader : IRasterGeometryReader
+{
+    IAsyncEnumerable<int> StreamRasterPointBatchesAsync(
+        FeatureQuery query,
+        RasterPointBatch batch,
+        CancellationToken cancellationToken = default);
+}
+
+// Both callbacks receive coordinates in the requested output CRS. Only the WKB
+// form can contain non-point geometry, and the span is valid for this call only.
+public readonly record struct RasterPointBatch(
+    int Capacity,
+    Action<ReadOnlySpan<byte>> AddGeometry,
+    Action<double, double> AddPoint);

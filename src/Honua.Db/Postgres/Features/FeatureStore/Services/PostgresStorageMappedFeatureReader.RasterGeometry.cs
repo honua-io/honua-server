@@ -7,39 +7,100 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Npgsql;
+using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
-internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeometryReader
+internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointBatchReader
 {
+    private readonly record struct RasterRows(
+        int Capacity, FeatureSelectProjection Projection, Action<long, NpgsqlDataReader> Add);
+
     public async IAsyncEnumerable<ImmutableArray<Feature>> StreamRasterGeometryBatchesAsync(
         FeatureQuery query,
         int batchSize,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batchSize);
+        using var features = new PooledFeatureBuffer();
+        var batch = new RasterRows(batchSize, FeatureSelectProjection.RasterGeometry,
+            (id, reader) => features.Add(Feature.Create(id, reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1))));
+        await foreach (var count in StreamRasterRowsAsync(query, batch, cancellationToken).ConfigureAwait(false))
+        {
+            var page = features.ToImmutable(count);
+            features.Clear();
+            yield return page;
+        }
+    }
+
+    public async IAsyncEnumerable<int> StreamRasterPointBatchesAsync(
+        FeatureQuery query,
+        RasterPointBatch batch,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        // The largest EWKB point includes an SRID and four ordinates. One extra byte
+        // distinguishes larger geometries without allocating a buffer for each row.
+        var buffer = new byte[1 + 4 + 4 + (4 * sizeof(double)) + 1];
+        var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, AddPoint);
+        await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
+        {
+            yield return count;
+        }
+
+        void AddPoint(long _, NpgsqlDataReader reader)
+        {
+            if (!reader.IsDBNull(1))
+            {
+                var length = (int)reader.GetBytes(1, 0, buffer, 0, buffer.Length);
+                if (length < buffer.Length)
+                {
+                    batch.AddGeometry(buffer.AsSpan(0, length));
+                }
+            }
+            else if (!reader.IsDBNull(2))
+            {
+                AddWebMercatorPoint(reader.GetFieldValue<NpgsqlPoint>(2), batch);
+            }
+        }
+    }
+
+    private static void AddWebMercatorPoint(NpgsqlPoint point, RasterPointBatch batch)
+    {
+        // SQL supplies only ordinary WGS84 points within Mercator's latitude limits.
+        // Use the spherical PROJ formula so zero latitude stays exactly on the equator.
+        const double RadiansPerDegree = Math.PI / 180;
+        var x = point.X * RadiansPerDegree * SpatialConstants.EarthRadius;
+        var y = Math.Asinh(Math.Tan(point.Y * RadiansPerDegree)) * SpatialConstants.EarthRadius;
+        batch.AddPoint(x, y);
+    }
+
+    private async IAsyncEnumerable<int> StreamRasterRowsAsync(
+        FeatureQuery query,
+        RasterRows batch,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batch.Capacity);
         if (!query.ExcludeAttributes || query.Distinct || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true })
         {
             throw new NotSupportedException("Raster geometry batches require a geometry-only feature query.");
         }
 
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
-        ImmutableArray<Feature> batch;
+        int count;
         await using (var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false))
         {
             var options = new FeatureReadOpenOptions(FeatureReadPagingMode.Exact, FeatureReadPlanMode.Default, budget?.Lease)
             {
-                Projection = FeatureSelectProjection.RasterGeometry
+                Projection = batch.Projection
             };
             await using var session = await OpenFeatureReadSessionAsync(query, options, cancellationToken).ConfigureAwait(false);
             while (true)
             {
-                batch = await ReadRasterGeometryBatchAsync(session.Reader!, batchSize, cancellationToken).ConfigureAwait(false);
-                if (batch.Length < batchSize)
+                count = await ReadRasterRowsAsync(session.Reader!, batch, cancellationToken).ConfigureAwait(false);
+                if (count < batch.Capacity)
                 {
                     break;
                 }
-                yield return batch;
+                yield return count;
             }
 
             await session.DisposeQueryAsync().ConfigureAwait(false);
@@ -50,10 +111,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeomet
         }
 
         // A short page has exhausted the reader. Release its connection slot before drawing it.
-        if (!batch.IsEmpty)
+        if (count > 0)
         {
-            yield return batch;
+            yield return count;
         }
+    }
+
+    private async ValueTask<int> ReadRasterRowsAsync(
+        NpgsqlDataReader reader, RasterRows batch, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var count = 0;
+        while (count < batch.Capacity && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            batch.Add(ReadKey(reader), reader);
+            count++;
+        }
+
+        return count;
     }
 
     private string BuildSelectedGeometryExpression(FeatureQuery query, FeatureSelectProjection projection)
@@ -103,19 +178,4 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeomet
         } filter &&
         filter.EnvelopeMinX < filter.EnvelopeMaxX && filter.EnvelopeMinY < filter.EnvelopeMaxY &&
         IsNativePointEnvelope(query, filter);
-
-    private async Task<ImmutableArray<Feature>> ReadRasterGeometryBatchAsync(
-        NpgsqlDataReader reader, int batchSize, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        using var rows = new PooledFeatureBuffer();
-        while (rows.Count < batchSize && await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-        {
-            var id = ReadKey(reader);
-            var geometry = reader.IsDBNull(1) ? null : reader.GetFieldValue<byte[]>(1);
-            rows.Add(Feature.Create(id, geometry));
-        }
-
-        return rows.ToImmutable(rows.Count);
-    }
 }
