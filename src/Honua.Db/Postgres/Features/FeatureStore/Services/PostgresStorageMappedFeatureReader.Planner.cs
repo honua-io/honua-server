@@ -152,7 +152,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             throw new InvalidOperationException("The scoped planner query must begin with SELECT.");
         }
 
-        var queryCommand = new NpgsqlBatchCommand(plan.SelectPrefix + commandText["SELECT".Length..]);
+        var queryCommand = new NpgsqlBatchCommand(
+            string.Concat(plan.SelectPrefix.AsSpan(), commandText.AsSpan("SELECT".Length)));
         sql.BindTo(queryCommand.Parameters);
 
         // One Sync/implicit transaction keeps SET LOCAL scoped to this batch,
