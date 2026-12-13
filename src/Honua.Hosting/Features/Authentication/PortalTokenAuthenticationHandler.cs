@@ -30,14 +30,9 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        // Beside a credential that already authenticated, only the GeoServices header is judged, so its refusal is not
-        // masked; it never replaces that identity or its live-stream credential.
         var besideAnotherCredential = Context.User.Identity?.IsAuthenticated == true;
-        var (token, hasConflictingValues, transport) = besideAnotherCredential
-            ? ReadGeoServicesHeader()
-            : await ExtractTokenAsync().ConfigureAwait(false);
+        var (token, hasConflictingValues, transport) = await ReadTokenAsync(besideAnotherCredential).ConfigureAwait(false);
         var fromQuery = transport == PortalTokenTransport.Query;
-        hasConflictingValues |= transport != PortalTokenTransport.GeoServicesHeader && DiffersFromGeoServicesHeader(token);
         if (hasConflictingValues)
         {
             // Two different values leave no single credential to judge; one of them may be a refused key.
@@ -57,16 +52,11 @@ internal sealed class PortalTokenAuthenticationHandler(
         var validation = await _tokenIssuer.ValidateAsync(token, binding, Context.RequestAborted).ConfigureAwait(false);
         if (validation is not null)
         {
-            if (besideAnotherCredential)
+            if (!besideAnotherCredential)
             {
-                return AuthenticateResult.Success(new AuthenticationTicket(validation.Principal, Scheme.Name));
+                AdmitIssuedToken(token, validation, fromQuery);
             }
 
-            MarkQueryCredential(fromQuery);
-            Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
-            {
-                BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
-            });
             return AuthenticateResult.Success(new AuthenticationTicket(validation.Principal, Scheme.Name));
         }
 
@@ -101,6 +91,30 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         MarkRejectedCredential(token, transport);
         return AuthenticateResult.Fail(InvalidTokenMessage);
+    }
+
+    // Beside a credential that already authenticated, only the GeoServices header is judged, so its refusal is not
+    // masked; it never replaces that identity or its live-stream credential.
+    private async ValueTask<(string? Token, bool HasConflictingValues, PortalTokenTransport Transport)> ReadTokenAsync(
+        bool besideAnotherCredential)
+    {
+        if (besideAnotherCredential)
+        {
+            return ReadGeoServicesHeader();
+        }
+
+        var (token, hasConflictingValues, transport) = await ExtractTokenAsync().ConfigureAwait(false);
+        hasConflictingValues |= transport != PortalTokenTransport.GeoServicesHeader && DiffersFromGeoServicesHeader(token);
+        return (token, hasConflictingValues, transport);
+    }
+
+    private void AdmitIssuedToken(string token, PortalTokenValidation validation, bool fromQuery)
+    {
+        MarkQueryCredential(fromQuery);
+        Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
+        {
+            BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
+        });
     }
 
     // A rejected value shaped like a managed API key, or any value in the dedicated GeoServices credential header,

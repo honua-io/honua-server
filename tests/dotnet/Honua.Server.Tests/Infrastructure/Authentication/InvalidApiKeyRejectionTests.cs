@@ -325,6 +325,15 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
                 HttpStatusCode.Unauthorized,
                 string.Join(" + ", headers.Select(static header => header.Header)));
         }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task ValidQueryTokenBesideRefusedGeoServicesHeader_IsRefused()
+    {
+        var revokedKey = await IssueRevokedKeyAsync();
+        var validKey = await IssueKeyAsync(restrictions: null);
+        using var client = _fixture.CreateClient();
 
         using var besideQueryToken = new HttpRequestMessage(
             HttpMethod.Get,
@@ -350,6 +359,14 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
         using var queryTokenWithRefusedHeaderResponse = await client.SendAsync(queryTokenWithRefusedHeader);
         queryTokenWithRefusedHeaderResponse.StatusCode.Should().Be(
             HttpStatusCode.Unauthorized, "a valid query token does not stand in for a different header value");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task SameKeyInBothApiKeyHeaders_IsOneCredential()
+    {
+        var validKey = await IssueKeyAsync(restrictions: null);
+        using var client = _fixture.CreateClient();
 
         using var sameKeyTwice = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
         sameKeyTwice.Headers.Add("X-API-Key", validKey);
