@@ -121,6 +121,22 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         (await ConsecutiveDeadLettersAsync()).Should().Be(1, "the streak counts the dead-letter written with it and nothing else");
     }
 
+    [IntegrationTheory]
+    [InlineData(1, true, 0)]
+    [InlineData(0, false, 0)]
+    public async Task DeadLetter_AtThresholdOneOrWithCircuitBreakingOff(int threshold, bool opens, int streak)
+    {
+        await ResetAsync();
+        var breaker = Breaker(Configure(maxPerMinute: 0, circuitThreshold: threshold));
+
+        var outcome = await DeadLetterClaimedDispatchAsync(breaker);
+
+        outcome.Should().Be(new AlertDeadLetterOutcome(Marked: true, CircuitOpened: opens));
+        (await CountDispatchesAsync("status = 4")).Should().Be(1);
+        (await ConsecutiveDeadLettersAsync()).Should().Be(streak);
+        (await breaker.IsOpenAsync(Channel, CancellationToken.None)).Should().Be(opens);
+    }
+
     private async Task<AlertDeadLetterOutcome> DeadLetterClaimedDispatchAsync(AlertChannelCircuitBreaker breaker, Guid? claimToken = null)
     {
         var claim = Guid.NewGuid();
@@ -149,13 +165,13 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         return (int)(await command.ExecuteScalarAsync())!;
     }
 
-    private IOptions<AlertOptions> Configure(int maxPerMinute) => Options.Create(new AlertOptions
+    private IOptions<AlertOptions> Configure(int maxPerMinute, int circuitThreshold = 3) => Options.Create(new AlertOptions
     {
         Enabled = true,
         Dispatch = new AlertDispatchOptions
         {
             MaxNotificationsPerMinutePerChannel = maxPerMinute,
-            CircuitBreakerThreshold = 3,
+            CircuitBreakerThreshold = circuitThreshold,
             CircuitBreakerCooldown = Cooldown,
             ClaimBatchSize = 2,
             IdleDelay = TimeSpan.FromMilliseconds(20),

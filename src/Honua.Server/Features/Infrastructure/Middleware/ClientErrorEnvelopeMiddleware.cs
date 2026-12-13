@@ -6,7 +6,7 @@ using Honua.Infrastructure.Models;
 namespace Honua.Infrastructure.Middleware;
 
 // Routing answers an unmatched path with a bare 404, a wrong method with a bare 405 and a value it cannot
-// bind with a bare 400. On WFS, WMS, WMTS, the /api, /ogc and the non-GeoServices /rest paths this writes
+// bind with a bare 400. On WFS, WMS, WMTS, the /api, /ogc and the /rest paths outside GeoServices REST this writes
 // the surface's error document instead (an OGC exception report for the OGC services, problem details
 // elsewhere), keeping the status and the Allow header routing set.
 internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
@@ -26,10 +26,10 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
 
         var status = context.Response.StatusCode;
         var detail = Detail(context, status);
-        if (status == StatusCodes.Status405MethodNotAllowed && ProtocolRequestClassifier.IsWmsAlias(context.Request.Path))
+        if (ProtocolRequestClassifier.IsWmsAlias(context.Request.Path))
         {
-            // The WMS alias formatter answers HTTP 200 as WMS 1.3.0 asks for service exceptions; a wrong
-            // method keeps its 405.
+            // The WMS alias formatter answers HTTP 200 as WMS 1.3.0 asks for service exceptions; routing's
+            // unmatched path and wrong method keep their status.
             await WmsServiceExceptionReport.CreateXmlResult(context, OperationNotSupported, detail, status)
                 .ExecuteAsync(context)
                 .ConfigureAwait(false);
@@ -70,7 +70,9 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
         => ProtocolRequestClassifier.IsWfs(path)
             || path.StartsWithSegments("/api")
             || path.StartsWithSegments("/ogc")
-            || (path.StartsWithSegments("/rest") && !ProtocolRequestClassifier.IsGeoServices(path));
+            || (path.StartsWithSegments("/rest")
+                && !ProtocolRequestClassifier.IsGeoServices(path)
+                && !path.StartsWithSegments("/rest/admin"));
 }
 
 internal static class ClientErrorEnvelopeMiddlewareExtensions

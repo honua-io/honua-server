@@ -89,18 +89,32 @@ public sealed class ProtocolWriteParityTests(ProtocolParityFixture fixture)
 
     [IntegrationTheory]
     [MemberData(nameof(SurfaceNames))]
-    [Operation(Operations.Create)]
+    [Operation(Operations.Create, Operations.Update)]
     [Endpoint("POST /ogc/features/collections/{collectionId}/items")]
+    [Endpoint("PUT /ogc/features/collections/{collectionId}/items/{featureId}")]
     [Endpoint("POST /odata/Layers({layerId})/Features")]
+    [Endpoint("PATCH /odata/Features({layerId},{objectId})")]
     [Endpoint("POST /wfs")]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
     [InterfaceOperation(TestProtocols.Grpc, "geospatial.v1.FeatureService/ApplyEdits")]
     public async Task Write_GeometryWithoutZOnEveryProtocol_IsRefusedNamingZ(string surface)
     {
-        var result = await Surfaces.Single(candidate => candidate.Name == surface)
-            .CreateAsync(fixture, fixture.EditableElevated, Flat);
+        var writer = Surfaces.Single(candidate => candidate.Name == surface);
+        var layer = fixture.EditableElevated;
+        var created = await writer.CreateAsync(fixture, layer, Created);
+        AssertAccepted(surface, created);
 
+        var flatCreate = await writer.CreateAsync(fixture, layer, Flat);
+        var flatMove = await writer.MoveAsync(fixture, layer, created.ObjectId!.Value, Flat);
+
+        AssertRefusedNamingZ(surface, flatCreate);
+        AssertRefusedNamingZ(surface, flatMove);
+        (await ReadStoredAsync(layer, created.ObjectId.Value)).Should().Be(Created, "{0} refused update leaves the stored geometry", surface);
+    }
+
+    private static void AssertRefusedNamingZ(string surface, ParityWriteResult result)
+    {
         using (new AssertionScope($"{surface} {result.Request} answered: {result.Body}"))
         {
             result.Accepted.Should().BeFalse("a 2D geometry would erase the layer's heights");

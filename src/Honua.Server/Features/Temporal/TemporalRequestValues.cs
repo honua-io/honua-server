@@ -19,7 +19,7 @@ internal static class TemporalRequestValues
     {
         value = null;
         problem = null;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (string.IsNullOrEmpty(raw))
         {
             return true;
         }
@@ -39,7 +39,7 @@ internal static class TemporalRequestValues
     {
         value = null;
         problem = null;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (string.IsNullOrEmpty(raw))
         {
             return true;
         }

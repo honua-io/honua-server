@@ -76,6 +76,7 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
         { "GET", "/mcp/nope", ParityError.UnknownResource },
         { "GET", "/ogc/nope", ParityError.UnknownResource },
         { "GET", "/rest/nope", ParityError.UnknownResource },
+        { "GET", "/ogc/services/{service}/wms/nope", ParityError.UnknownResource },
         { "DELETE", "/ogc/services/{service}/wms?service=WMS&request=GetCapabilities", ParityError.MethodNotAllowed },
         { "PUT", "/ogc/services/{service}/wmts?service=WMTS&request=GetCapabilities", ParityError.MethodNotAllowed },
         { "PUT", "/api/v1/temporal/services/{service}/layers/{index}/as-of", ParityError.MethodNotAllowed },

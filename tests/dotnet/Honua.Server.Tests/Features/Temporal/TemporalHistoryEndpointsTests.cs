@@ -306,6 +306,7 @@ public sealed class TemporalHistoryEndpointsTests : IAsyncLifetime
     [IntegrationTheory]
     [InlineData("as-of?generation=abc", "generation")]
     [InlineData("as-of?limit=abc", "limit")]
+    [InlineData("as-of?limit=%20", "limit")]
     [InlineData("diff?from=1&limit=abc", "limit")]
     [InlineData("features/abc/timeline", "featureId")]
     [InlineData("features/100/timeline?limit=abc", "limit")]
