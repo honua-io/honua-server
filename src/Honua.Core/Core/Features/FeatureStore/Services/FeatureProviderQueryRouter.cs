@@ -248,6 +248,13 @@ public sealed class FeatureProviderQueryRouter
         IFeatureDataProvider provider,
         FeatureProviderReadOperation operation)
     {
+        if (operation == FeatureProviderReadOperation.ExtentAndCount)
+        {
+            EnsureOperationSupported(provider, FeatureProviderReadOperation.Extent);
+            EnsureOperationSupported(provider, FeatureProviderReadOperation.Count);
+            return;
+        }
+
         var capabilities = provider.Capabilities;
         var supported = operation switch
         {

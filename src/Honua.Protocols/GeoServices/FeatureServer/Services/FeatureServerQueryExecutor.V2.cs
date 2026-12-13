@@ -34,22 +34,32 @@ internal sealed partial class FeatureServerQueryExecutor
         return await reader.CountAsync(storageLayerId, query, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<FeatureExtent?> GetExtentAsync(
-        MetadataV2Service service,
-        MetadataV2Object resource,
-        MetadataV2Layer publication,
-        int storageLayerId,
-        FeatureQuery query,
-        CancellationToken cancellationToken)
+    public async Task<(FeatureExtent? Extent, long Count)> GetExtentAndCountAsync(
+        ExtentRequest request, CancellationToken cancellationToken)
     {
+        var (target, query, fallback) = request;
         var reader = await ResolveReaderV2Async(
-            service,
-            resource,
-            publication,
-            storageLayerId,
-            FeatureProviderReadOperation.Extent,
-            cancellationToken).ConfigureAwait(false);
-        return await reader.GetExtentAsync(storageLayerId, query, cancellationToken).ConfigureAwait(false);
+            target.Service, target.Resource, target.Publication, target.StorageLayerId,
+            FeatureProviderReadOperation.ExtentAndCount, cancellationToken).ConfigureAwait(false);
+        if (reader is IFeatureExtentCountReader combined &&
+            await combined.TryGetExtentAndCountAsync(target.StorageLayerId, query, cancellationToken).ConfigureAwait(false) is { } result)
+        {
+            return result;
+        }
+
+        // Keep independent bindings and the original scheduling for providers without a combined read.
+        var extentTask = reader.GetExtentAsync(target.StorageLayerId, query, cancellationToken);
+        if (fallback == ExtentFallback.Sequential)
+        {
+            return (await extentTask.ConfigureAwait(false), await ReadCountAsync().ConfigureAwait(false));
+        }
+
+        var countTask = ReadCountAsync();
+        await Task.WhenAll(extentTask, countTask).ConfigureAwait(false);
+        return (await extentTask.ConfigureAwait(false), await countTask.ConfigureAwait(false));
+
+        Task<long> ReadCountAsync() => CountAsync(
+            target.Service, target.Resource, target.Publication, target.StorageLayerId, query, cancellationToken);
     }
 
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -708,4 +718,12 @@ internal sealed partial class FeatureServerQueryExecutor
         return await ResolveRoutedReaderV2Async(
             service, resource, publication, storageLayerId, operation, cancellationToken).ConfigureAwait(false) ?? _featureReader;
     }
+}
+
+internal readonly record struct ExtentRequest(V2LayerQueryTarget Target, FeatureQuery Query, ExtentFallback Fallback);
+
+internal enum ExtentFallback
+{
+    Sequential,
+    Concurrent
 }

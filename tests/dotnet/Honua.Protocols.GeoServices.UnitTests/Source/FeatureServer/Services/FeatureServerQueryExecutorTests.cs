@@ -1213,11 +1213,12 @@ public sealed partial class FeatureServerQueryExecutorTests
             computedFieldPipeline);
     }
 
-    private static FeatureProviderQueryRouter CreateProviderRouter(IFeatureReader reader)
+    private static FeatureProviderQueryRouter CreateProviderRouter(
+        IFeatureReader reader, FeatureProviderCapabilities? capabilities = null)
     {
         var provider = Substitute.For<IFeatureDataProvider>();
         provider.ProviderName.Returns(DataProviderNames.Postgis);
-        provider.Capabilities.Returns(FeatureProviderCapabilities.ReadOnlyAnalytical);
+        provider.Capabilities.Returns(capabilities ?? FeatureProviderCapabilities.ReadOnlyAnalytical);
         provider.Reader.Returns(reader);
         var providerRegistry = new FeatureDataProviderRegistry([provider]);
         var connectionRegistry = Substitute.For<ISecureConnectionRegistry>();

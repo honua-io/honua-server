@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Npgsql;
 
@@ -8,6 +9,46 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFeatureReaderVersionIntegrationTests
 {
+    [Fact]
+    public async Task TryGetExtentAndCountAsync_SecuredBranch_ProjectsFilteredRowsAndCountsNullGeometryInOneRead()
+    {
+        await fixture.ExecuteAsync($$"""
+            INSERT INTO {{_schema}}.features VALUES
+                (1,5,NULL,'{"count":5,"tenant":"a"}'),
+                (1,6,ST_SetSRID(ST_MakePoint(6,6),4326),'{"count":6,"tenant":"a"}');
+            """);
+        var provider = new FixtureConnectionProvider(fixture.ConnectionString);
+        var reader = CreateReader(secured: true, connectionProvider: provider);
+        var query = Branch with { ObjectIds = [1, 2, 3, 4, 5], OutputSrid = 3857 };
+        var expectedExtent = await reader.GetExtentAsync(1, query);
+        (expectedExtent?.SpatialReference).Should().Be(3857);
+        var before = provider.OpenCount;
+
+        var combined = reader.Should().BeAssignableTo<IFeatureExtentCountReader>().Which;
+        var result = await combined.TryGetExtentAndCountAsync(1, query);
+
+        provider.OpenCount.Should().Be(before + 1);
+        result.Should().Be((expectedExtent, 2L));
+
+        var allNull = await combined.TryGetExtentAndCountAsync(1, query with { ObjectIds = [5] });
+        allNull.Should().Be(((FeatureExtent?)null, 1L));
+        var empty = await combined.TryGetExtentAndCountAsync(1, query with { ObjectIds = [3] });
+        empty.Should().Be(((FeatureExtent?)null, 0L));
+    }
+
+    [Fact]
+    public async Task TryGetExtentAndCountAsync_DistinctQuery_DeclinesRowCountWithoutOpeningConnection()
+    {
+        var provider = new FixtureConnectionProvider(fixture.ConnectionString);
+        var reader = CreateReader(connectionProvider: provider);
+        var combined = reader.Should().BeAssignableTo<IFeatureExtentCountReader>().Which;
+
+        var result = await combined.TryGetExtentAndCountAsync(1, new FeatureQuery { Distinct = true });
+
+        result.Should().BeNull();
+        provider.OpenCount.Should().Be(0);
+    }
+
     [Fact]
     public async Task GetExtentAsync_MixedGeometries_ChecksPerimeterOncePerNonPoint()
     {

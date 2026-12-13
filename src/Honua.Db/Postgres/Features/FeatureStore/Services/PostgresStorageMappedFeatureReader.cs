@@ -29,7 +29,7 @@ using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
-internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReader, IDistinctFeatureReader, IPagedFeatureReader, IStreamingFeatureStore, IObjectIdStreamingReader
+internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReader, IDistinctFeatureReader, IPagedFeatureReader, IStreamingFeatureStore, IObjectIdStreamingReader, IFeatureExtentCountReader
 {
     private const string UnsupportedWhereClauseMessage =
         "WHERE clause format not supported for source-backed PostGIS layers.";
@@ -464,9 +464,25 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return start is null && end is null ? null : TemporalExtentResult.Create(start, end);
     }
 
-    public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
+    public Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
+        => ReadExtentAndCountAsync(new FeatureQuery(), cancellationToken);
+
+    public async Task<(FeatureExtent? Extent, long Count)?> TryGetExtentAndCountAsync(
+        int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
-        var query = await ApplyReadSecurityAsync(new FeatureQuery(), cancellationToken).ConfigureAwait(false);
+        // DISTINCT counts projected attribute sets. COUNT(*) counts rows.
+        if (query.Distinct)
+        {
+            return null;
+        }
+
+        var result = await ReadExtentAndCountAsync(query, cancellationToken).ConfigureAwait(false);
+        return (result.Extent, result.EstimatedCount);
+    }
+
+    private async Task<EstimateResult> ReadExtentAndCountAsync(FeatureQuery query, CancellationToken cancellationToken)
+    {
+        query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         if (_geometryColumn == null)
         {
             return new EstimateResult
