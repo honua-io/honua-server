@@ -24,6 +24,8 @@ namespace Honua.Server.Tests.Features.Security;
 public sealed partial class ReadPolicyLookupTests
 {
     [Collection("Database.AdminAuthorization")]
+    [Protocol(TestProtocols.Infrastructure)]
+    [Operation(Operations.SecurityTesting)]
     public sealed class FieldMaskLookupPostgresTests(DatabaseFixtureAdapter fixture) : IAsyncLifetime
     {
         private string _schema = null!;
