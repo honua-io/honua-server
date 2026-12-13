@@ -43,7 +43,8 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         self.assertEqual(triggers["push"], {"branches": ["trunk"]})
 
     def test_rapid_merges_queue_instead_of_cancelling(self):
-        concurrency = self.definition["concurrency"]
+        self.assertNotIn("concurrency", self.definition)
+        concurrency = self.job["concurrency"]
         self.assertEqual(concurrency["group"], "trunk-affected")
         self.assertEqual(concurrency["cancel-in-progress"], "false")
 
@@ -67,7 +68,7 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("certified_selector", CERTIFIED_SELECTOR)
         selector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(selector)
-        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}")
+        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}")
         from trailing_selection import AFFECTED_RUN_TITLE_PREFIX
         self.assertEqual(AFFECTED_RUN_TITLE_PREFIX, "CI affected ")
         scripts = step_scripts(self.job)
@@ -76,6 +77,30 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         self.assertEqual(selector.AFFECTED_RUN_TITLE_PREFIX, "CI affected ")
         titles = [line.strip() for line in scripts.splitlines() if line.strip().startswith("run_title=")]
         self.assertEqual([t for t in titles if t.startswith('run_title="affected ')], [selective_title])
+
+    def test_every_push_dispatches_the_shards_pr_gate_deferred(self):
+        job = self.definition["jobs"]["deferred"]
+        self.assertNotIn("concurrency", job)
+        self.assertEqual(job["if"], "github.repository == 'honua-io/honua-server' && github.event_name == 'push'")
+        self.assertEqual(job["permissions"], {"actions": "write", "contents": "read"})
+        step = next(step for step in job["steps"] if step.get("name") == "Run the shards PR Gate deferred to trunk")
+        self.assertIn('scripts/ci/pr_gate_deferrals.py "${BEFORE}" "${PUSHED_HEAD}"', step["run"])
+        self.assertIn('inputs[deferred_shards]=${shards}', step["run"])
+        self.assertIn("actions/workflows/ci.yml/dispatches", step["run"])
+
+    def test_deferral_runs_run_only_their_shards_in_a_group_of_their_own(self):
+        ci = workflow("ci.yml")
+        self.assertIn("deferred_shards", ci["on"]["workflow_dispatch"]["inputs"])
+        self.assertIn("inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce)", ci["concurrency"]["group"])
+        filter_step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "filter")
+        self.assertIn('echo "integration_reason=pr_gate_deferred_to_trunk"', filter_step["run"])
+        self.assertIn('echo "full_ci=false"', filter_step["run"])
+        lanes_step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "specialized")
+        self.assertIn("affected-ci-lanes.py --none", lanes_step["run"])
+        compute = next(step for step in ci["jobs"]["targeted-shards"]["steps"] if step.get("id") == "compute")
+        self.assertIn('reason: "pr_gate_deferred_to_trunk"', compute["run"])
+        for side_lane in ("dotnet-foundation-family-tests", "dotnet-foundation-tests", "worker-gdal-tests", "js-typecheck"):
+            self.assertIn("integration_reason != 'pr_gate_deferred_to_trunk'", ci["jobs"][side_lane]["if"], side_lane)
 
     def test_selective_ci_runs_never_replace_a_pending_full_run(self):
         ci = workflow("ci.yml")
@@ -112,7 +137,8 @@ class CompletedBaseExecutionTests(unittest.TestCase):
         self.env["PATH"] = f"{self.clone}:{os.environ['PATH']}"
         helper = self.clone / "scripts/ci/completed_ci_base.py"
         helper.parent.mkdir(parents=True)
-        helper.write_bytes((ROOT / "scripts/ci/completed_ci_base.py").read_bytes())
+        for name in ("completed_ci_base.py", "trailing_selection.py"):
+            (helper.parent / name).write_bytes((ROOT / "scripts/ci" / name).read_bytes())
         self.env["PUSHED_HEAD"] = self.heads[-1]
         self.script = workflow("trunk-affected.yml")["jobs"]["dispatch"]["steps"][1]["run"]
 
@@ -146,6 +172,13 @@ class CompletedBaseExecutionTests(unittest.TestCase):
         outputs = self.resolve([selective_green], [selective_green, full_green])
         self.assertEqual(outputs["completed_base"], self.heads[1])
         self.assertEqual(outputs["last_green"], self.heads[0])
+
+    def test_green_deferral_run_never_becomes_the_completed_base(self):
+        affected_green = self.run_record(0, "success", "2026-11-10T12:00:00Z")
+        deferral_green = self.run_record(2, "success", "2026-11-10T14:00:00Z")
+        deferral_green["display_title"] = f"CI affected deferred {self.heads[2][:12]}"
+        outputs = self.resolve([deferral_green, affected_green], [])
+        self.assertEqual(outputs["completed_base"], self.heads[0])
 
     def test_newest_completion_time_wins_over_api_creation_order(self):
         outputs = self.resolve([self.run_record(0, "success", "2026-11-10T12:00:00Z"),
@@ -387,9 +420,11 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
                 trunk_run(2, FULL_HEAD, "CI affected aaaa..cccc"),
                 {**trunk_run(3, PRIOR_HEAD, "CI affected aaaa..bbbb"), "status": "pending"},
                 trunk_run(4, NEWER_HEAD, "CI affected cccc..dddd"),
-                trunk_run(5, PRIOR_HEAD, "CI ")]
+                trunk_run(5, PRIOR_HEAD, "CI "),
+                trunk_run(6, PRIOR_HEAD, "CI affected deferred bbbb"),
+                trunk_run(7, NEWER_HEAD, "CI affected deferred dddd")]
         message, cancellations = self.decide(self.module.supersede_from_full_run, runs, 1, FULL_HEAD)
-        self.assertEqual(cancellations, [2, 3])
+        self.assertEqual(cancellations, [2, 3, 6])
         self.assertIn("(2)", message)
 
     def test_full_run_without_covered_selective_runs_cancels_nothing(self):
@@ -483,8 +518,36 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
         self.assertNotIn("pull_request", job["if"])
         step = next(step for step in job["steps"] if step.get("name") == "Cancel runs a full run covers")
         self.assertEqual(step["env"]["RUN_SCOPE"],
-                         "${{ (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}")
+                         "${{ ((inputs.selective_base || inputs.deferred_shards) && !inputs.full_ci) && 'selective' || 'full' }}")
         self.assertIn('supersede_trailing_runs.py "${RUN_SCOPE}"', step["run"])
+
+
+
+class PrGateDeferralTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("pr_gate_deferrals", ROOT / "scripts/ci/pr_gate_deferrals.py")
+        cls.deferrals = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.deferrals)
+
+    def test_reads_the_cap_pr_gate_runs_with(self):
+        cap = workflow("pr-gate.yml")["env"]["AFFECTED_SHARDS_CAP"]
+        self.assertEqual(self.deferrals.pr_gate_cap(), int(cap))
+
+    def test_union_keeps_each_merges_deferrals_once_in_order(self):
+        owed = {"a": ["Shard 2", "Shard 1"], "b": [], "c": ["Shard 1", "Shard 3"]}
+        self.assertEqual(self.deferrals.union_of_deferrals(["a", "b", "c"], owed.__getitem__),
+                         ["Shard 2", "Shard 1", "Shard 3"])
+
+    def test_a_push_without_a_known_previous_head_covers_its_head_only(self):
+        self.assertEqual(self.deferrals.pushed_merges(self.deferrals.NULL_SHA, "head"), ["head"])
+
+    def test_router_failure_fails_the_step_instead_of_owing_nothing(self):
+        with patch.object(self.deferrals, "git"), \
+                patch.object(self.deferrals, "pr_gate_cap", return_value=6), \
+                patch.object(self.deferrals.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "router")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.deferrals.router_deferrals("head")
 
 
 if __name__ == "__main__":

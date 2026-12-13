@@ -217,11 +217,17 @@ def pr_gate_main(diff_range):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--range', required=True)
+    parser.add_argument('--range')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--selective', choices=['true', 'false'])
     mode.add_argument('--pr-gate', action='store_true', help='select the path-gated PR Gate lanes')
+    mode.add_argument('--none', action='store_true', help='select no lane (a run of deferred server-test shards)')
     args = parser.parse_args()
+    if args.none:
+        print('lanes=' + json.dumps(dict.fromkeys(LANES, False), separators=(',', ':')))
+        return
+    if not args.range:
+        parser.error('--range is required with --selective and --pr-gate')
     if args.pr_gate:
         pr_gate_main(args.range)
         return

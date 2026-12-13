@@ -41,6 +41,23 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
         _ => throw new ArgumentOutOfRangeException(nameof(query), query, null),
     };
 
+    public bool Raises(ParityError error) => true;
+
+    public async Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        var featureLayer = $"/rest/services/{layer.ServiceName}/FeatureServer/{layer.ServiceLayerIndex}";
+        var request = error switch
+        {
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{featureLayer}/query?f={format}&{Parameters(layer, ParityQuery.InvalidLimit)}"),
+            ParityError.UnknownResource => new(HttpMethod.Get, $"/rest/services/{layer.ServiceName}/FeatureServer/{ParityErrors.UnknownServiceLayerIndex}/query?f={format}&where=1%3D1"),
+            ParityError.MethodNotAllowed => new(HttpMethod.Delete, $"{featureLayer}/query?f={format}"),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{featureLayer}/query?f={format}"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        var answer = await ParityErrors.SendAsync(fixture.Client, error, request);
+        return answer.Status < 400 && TryReadEnvelopeCode(answer.Body) is { } code ? answer with { Status = code } : answer;
+    }
+
     private static string Envelope(ParityBbox bbox)
         => $"geometry={bbox.ToCsv()}&geometryType=esriGeometryEnvelope&inSR={ParityNormalizer.Wgs84}&spatialRel=esriSpatialRelIntersects";
 
@@ -113,5 +130,21 @@ public sealed class LayerExportCsvSurface : IParitySurface
         var response = await ParityHttp.GetAsync(
             fixture.Client, $"/api/v1/admin/services/{layer.ServiceName}/layers/{layer.ServiceLayerIndex}/export?format=csv");
         return ParityTextOutcome.Csv(response, layer.Layer, layer.Layer.StorageSrid);
+    }
+
+    public bool Raises(ParityError error) => true;
+
+    public Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        var layers = $"/api/v1/admin/services/{layer.ServiceName}/layers";
+        var request = error switch
+        {
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{layers}/{layer.ServiceLayerIndex}/export?format={ParityErrors.UnknownSegment}"),
+            ParityError.UnknownResource => new(HttpMethod.Get, $"{layers}/{ParityErrors.UnknownServiceLayerIndex}/export?format=csv"),
+            ParityError.MethodNotAllowed => new(HttpMethod.Delete, $"{layers}/{layer.ServiceLayerIndex}/export?format=csv"),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{layers}/{layer.ServiceLayerIndex}/export?format=csv"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        return ParityErrors.SendAsync(fixture.Client, error, request);
     }
 }
