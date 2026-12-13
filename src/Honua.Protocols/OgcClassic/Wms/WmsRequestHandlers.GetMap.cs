@@ -223,6 +223,30 @@ internal static partial class WmsRequestHandlers
             return Results.Bytes(outsideBytes, contentType);
         }
 
+        if (renderLayers.Length == 1 && effectiveTransparent && imageFormat == "png"
+            && !requestedDpi.HasValue && OgcClassicRasterSupport.IsRasterResource(renderLayers[0].Resource))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight));
+            var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
+                context, input, cancellationToken).ConfigureAwait(false);
+            if (result.ErrorResult is not null)
+            {
+                return result.ErrorResult;
+            }
+
+            var png = RenderSingleRasterPng(result.ImageBytes, imageWidth, imageHeight);
+            if (png is null)
+            {
+                return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
+            }
+
+            stopwatch.Stop();
+            HonuaTelemetry.SetSuccess(activity, result.ImageBytes is { Length: > 0 } ? 1 : 0);
+            HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
+            return Results.Bytes(png, contentType);
+        }
+
         // Resolve the source SRID per requested layer: the V2 graph carries spatial
         // metadata on the service and on each resource, and they can diverge for
         // services that aggregate resources from heterogeneous CRSes. Walk the

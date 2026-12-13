@@ -16,6 +16,8 @@ using Honua.TestKit.Constants;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.IO;
 using NSubstitute;
 using SkiaSharp;
 
@@ -144,7 +146,23 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
             response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
             response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
 
-            using var bitmap = SKBitmap.Decode(await response.Content.ReadAsByteArrayAsync());
+            var bytes = await response.Content.ReadAsByteArrayAsync();
+            var store = _fixture.GetService<IRasterStore>();
+            var rasters = await store.QueryRastersAsync(RasterStorageLayerId, new RasterSelectionQuery());
+            var envelope = new GeometryFactory().ToGeometry(new Envelope(-122.5, -122.3, 37.7, 37.9));
+            var exported = await store.ExportImageAsync(RasterStorageLayerId, rasters.Single().Id, new RasterQuery
+            {
+                ClipRegion = new RasterClipRegion { Geometry = new WKBWriter().Write(envelope), Srid = 4326 },
+                CoverClipExtent = true,
+                OutputSrid = 4326,
+                OutputWidth = 64,
+                OutputHeight = 64,
+                OutputFormat = RasterFormat.PNG,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
+            });
+            bytes.Should().Equal(exported.Data, "an exact-size transparent PNG needs no compositing");
+
+            using var bitmap = SKBitmap.Decode(bytes);
             bitmap.Should().NotBeNull();
             bitmap!.Width.Should().Be(64);
             bitmap.Height.Should().Be(64);
