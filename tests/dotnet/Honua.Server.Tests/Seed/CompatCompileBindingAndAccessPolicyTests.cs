@@ -98,7 +98,7 @@ public sealed class CompatCompileBindingAndAccessPolicyTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _postgres.InitializeAsync();
-        _connectionString = await _postgres.CreateIsolatedDatabaseAsync(nameof(CompatCompileBindingAndAccessPolicyTests));
+        _connectionString = await _postgres.CreateMigratedDatabaseAsync(nameof(CompatCompileBindingAndAccessPolicyTests));
         _databaseName = new NpgsqlConnectionStringBuilder(_connectionString).Database!;
     }
 

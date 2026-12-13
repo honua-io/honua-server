@@ -2094,10 +2094,14 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
         ];
         foreach (var script in providerScripts)
         {
-            await using var stream = typeof(PostgresRasterStore).Assembly.GetManifestResourceStream(script)
-                ?? throw new InvalidOperationException($"Missing embedded migration {script}.");
-            using var reader = new StreamReader(stream);
-            await ExecuteAsync(connectionString, (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", "honua", StringComparison.Ordinal));
+            string source;
+            await using (var stream = typeof(PostgresRasterStore).Assembly.GetManifestResourceStream(script)!)
+            using (var reader = new StreamReader(stream))
+            {
+                source = await reader.ReadToEndAsync();
+            }
+
+            await ExecuteAsync(connectionString, source.Replace("$HonuaSchema$", "honua", StringComparison.Ordinal));
         }
     }
 
