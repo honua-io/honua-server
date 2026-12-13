@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Infrastructure.Crs;
+using Honua.Core.Features.Shared.Models;
 using Honua.TestKit.Attributes;
 using NetTopologySuite.IO;
 
@@ -71,5 +73,87 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         }
 
         await AssertSessionRestoredAsync();
+    }
+
+    [IntegrationTest]
+    public async Task StreamRasterGeometryBatchesAsync_InBoundsViewport_ProjectsOnlyOrdinaryPointsDirectly()
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.shapes VALUES
+                (1, 'point', ST_GeomFromText('POINT (1 1)', 4326)),
+                (2, 'measured', ST_GeomFromText('POINT ZM (1 1 33 44)', 4326)),
+                (3, 'invalid', ST_SetSRID(ST_MakePoint(1, 1, 'Infinity'::float8), 4326)),
+                (4, 'polar', ST_GeomFromText('MULTIPOINT ((1 1), (1 90))', 4326)),
+                (5, 'clipped', ST_GeomFromText('LINESTRING (1 1, 1 90)', 4326));
+            """);
+        var reader = CreateReader("shapes", Reads.OnePass);
+        var query = Viewport(49, 2) with
+        {
+            OutputSrid = 3857, ExcludeAttributes = true, IncludeZ = true, IncludeM = true, Limit = null, Offset = 0
+        };
+
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        var page = stream.Current;
+        page.Select(item => item.Id).Should().Equal(1L, 2L, 3L, 4L, 5L);
+        var wkb = new WKBReader();
+        var point = wkb.Read(page[0].Geometry!);
+        point.SRID.Should().Be(3857);
+        point.Coordinate.X.Should().BeApproximately(111319.491, 0.001);
+        point.Coordinate.Y.Should().BeApproximately(111325.143, 0.001);
+        var measured = wkb.Read(page[1].Geometry!).Coordinate;
+        measured.Z.Should().Be(33);
+        measured.M.Should().Be(44);
+        page[2].Geometry.Should().BeNull();
+        wkb.Read(page[3].Geometry!).EnvelopeInternal.MaxY.Should().BeApproximately(20037508.343, 0.001);
+        wkb.Read(page[4].Geometry!).EnvelopeInternal.MaxY.Should().BeApproximately(20037508.343, 0.001);
+
+        (await PreparedStatementsAsync()).Should().Contain(sql =>
+            sql.Contains("THEN ST_Transform(\"geom\"::geometry, 3857)", StringComparison.Ordinal));
+    }
+
+    [IntegrationTheory]
+    [InlineData(SpatialRelationship.Intersects, 90, 90)]
+    [InlineData(SpatialRelationship.EnvelopeIntersects, SpatialConstants.WebMercatorMaxLatitude, 85.051129)]
+    public async Task StreamRasterGeometryBatchesAsync_PolarOrCoarseViewport_ClampsPointLatitude(
+        SpatialRelationship relationship, double north, double latitude)
+    {
+        // The float bounding box used by && can include points just beyond the exact northern edge.
+        await fixture.ExecuteAsync(FormattableString.Invariant($$"""
+            INSERT INTO {{_schema}}.points VALUES (902, 'polar', ST_SetSRID(ST_MakePoint(1, {{latitude}}), 4326));
+            """));
+        var reader = CreateReader("points", Reads.OnePass);
+        var viewport = Viewport(49, 90);
+        var query = viewport with
+        {
+            SpatialFilter = viewport.SpatialFilter!.Value with { EnvelopeMaxY = north, SpatialRelationship = relationship },
+            OutputSrid = 3857, ExcludeAttributes = true, ObjectIds = [902L], Limit = null, Offset = 0
+        };
+
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        var point = new WKBReader().Read(stream.Current.Single().Geometry!);
+        point.Coordinate.Y.Should().BeApproximately(20037508.343, 0.001);
+    }
+
+    [IntegrationTest]
+    public async Task StreamRasterGeometryBatchesAsync_ExplicitNoop_PreservesPointOrdinates()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var query = Viewport(49, 2) with
+        {
+            OutputSrid = 3857, ExcludeAttributes = true, ObjectIds = [52L], Limit = null, Offset = 0,
+            OutputDatumTransformation = new DatumTransformationSelection
+            {
+                Name = "noop", FromSrid = 4326, ToSrid = 3857, ProjPipeline = "+proj=noop"
+            }
+        };
+
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        var point = new WKBReader().Read(stream.Current.Single().Geometry!);
+        point.Coordinate.X.Should().Be(1);
+        point.Coordinate.Y.Should().Be(1);
     }
 }

@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -54,6 +55,36 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeomet
             yield return batch;
         }
     }
+
+    private string BuildSelectedGeometryExpression(FeatureQuery query, FeatureSelectProjection projection)
+    {
+        var fallback = BuildGeometryExpression(query);
+        var outputSrid = query.OutputSrid ?? _advertisedSrid;
+        if (projection != FeatureSelectProjection.RasterGeometry || !CanProjectRasterPointsDirectly(query, outputSrid))
+        {
+            return fallback;
+        }
+
+        // Exact intersection with this envelope proves a 2D point is finite and needs no clamp.
+        // Mixed sources can still contain shapes extending outside it or invalid Z/M ordinates.
+        var column = $"{_geometryColumn}::geometry";
+        return $"CASE WHEN ST_GeometryType({column}) = 'ST_Point' AND ST_Zmflag({column}) = 0 " +
+               $"AND ST_SRID({column}) = {_storageSrid} THEN ST_Transform({column}, {outputSrid}) ELSE {fallback} END";
+    }
+
+    private bool CanProjectRasterPointsDirectly(FeatureQuery query, int outputSrid) =>
+        query.OutputDatumTransformation is null &&
+        SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid) &&
+        GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
+        query.SpatialFilter is
+        {
+            EnvelopeMinX: >= -180,
+            EnvelopeMaxX: <= 180,
+            EnvelopeMinY: >= -SpatialConstants.WebMercatorMaxLatitude,
+            EnvelopeMaxY: <= SpatialConstants.WebMercatorMaxLatitude
+        } filter &&
+        filter.EnvelopeMinX < filter.EnvelopeMaxX && filter.EnvelopeMinY < filter.EnvelopeMaxY &&
+        IsNativePointEnvelope(query, filter);
 
     private async Task<ImmutableArray<Feature>> ReadRasterGeometryBatchAsync(
         NpgsqlDataReader reader, int batchSize, CancellationToken cancellationToken)
