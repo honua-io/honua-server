@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
+run-name: "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}"
 
 on:
   schedule:
@@ -38,6 +38,11 @@ on:
         required: false
         type: string
         default: ''
+      deferred_shards:
+        description: 'Shards PR Gate deferred to trunk (trunk-affected.yml): a JSON array of shard names. The run builds and runs exactly these server-test shards and no other lane. Empty = not a deferral run.'
+        required: false
+        type: string
+        default: ''
       inherit_verdict_from:
         description: 'Routed full run (full-ci-dispatch.yml): id of the finished full run at selective_base whose verdict the lanes this run skips inherit. selective_base is not refreshed. Empty = not routed.'
         required: false
@@ -54,8 +59,9 @@ concurrency:
   # Selective runs (selective_base set, from trunk-affected.yml or the lander)
   # queue in their own group, so a burst of merges can only replace a pending
   # selective run, never a pending scheduled full run. Routed full runs queue in a third group, so
-  # they neither wait behind a running full matrix nor replace a pending affected run.
-  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.inherit_verdict_from && '-routed' || inputs.selective_base && '-affected' || '' }}
+  # they neither wait behind a running full matrix nor replace a pending affected run. Each deferral
+  # run has a group of its own, so no later push replaces the shards an earlier merge still owes.
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/trunk' }}
 
 env:
@@ -327,11 +333,11 @@ jobs:
       - name: Cancel runs a full run covers
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_SCOPE: ${{ (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}
+          RUN_SCOPE: ${{ ((inputs.selective_base || inputs.deferred_shards) && !inputs.full_ci) && 'selective' || 'full' }}
         run: python3 scripts/ci/supersede_trailing_runs.py "${RUN_SCOPE}"
 
       - name: Name the commit range this full run covers
-        if: ${{ !inputs.selective_base || inputs.full_ci }}
+        if: ${{ (!inputs.selective_base && !inputs.deferred_shards) || inputs.full_ci }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -433,12 +439,29 @@ jobs:
         env:
           PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
           TRAILING_SELECTIVE_BASE: ${{ inputs.selective_base }}
+          DEFERRED_SHARDS: ${{ github.event_name == 'workflow_dispatch' && !inputs.full_ci && inputs.deferred_shards || '' }}
         run: |
           set -euo pipefail
           # PRs and selective batches run the complete compatibility suite without
           # coverage instrumentation; scheduled/manual full CI remains authoritative.
           POSTGRES_BASELINE='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16","collect_coverage":false}]'
           POSTGRES_FULL='[{"pg_image":"postgis/postgis:16-3.4","pg_service_image":"mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5","pg_suffix":"16","collect_coverage":true},{"pg_image":"postgis/postgis:17-3.5","pg_service_image":"mirror.gcr.io/postgis/postgis:17-3.5@sha256:8dfee83d8bd4c2873dc4a233c13ba2799a44f2edb16a0552d58715917fac32ba","pg_suffix":"17","collect_coverage":false},{"pg_image":"postgis/postgis:18-3.6","pg_service_image":"mirror.gcr.io/postgis/postgis:18-3.6@sha256:7e00e8c3539fdd43f513b98806c8204714dcd09dea683c259e333d7690317119","pg_suffix":"18","collect_coverage":false}]'
+
+          # A deferral run builds and runs the server-test shards PR Gate left to trunk, and no
+          # other lane: the merge's affected run and the scheduled full run own the rest.
+          if [ -n "${DEFERRED_SHARDS:-}" ]; then
+            {
+              echo "build_changes=true"
+              echo "non_test_changes=true"
+              echo "integration_changes=true"
+              echo "integration_reason=pr_gate_deferred_to_trunk"
+              echo "full_ci=false"
+              echo "core_package=false"
+              echo "postgres_matrix=${POSTGRES_BASELINE}"
+            } >> "$GITHUB_OUTPUT"
+            echo "Deferral run for shards: ${DEFERRED_SHARDS}"
+            exit 0
+          fi
 
           # Fail safe: if the diff range cannot be computed (e.g. no merge-base after a
           # full base fetch), run the full build/integration lane rather than silently
@@ -601,7 +624,13 @@ jobs:
         env:
           DIFF_RANGE: ${{ steps.diff.outputs.range }}
           SELECTIVE: ${{ steps.diff.outputs.trailing_selective == 'true' && steps.filter.outputs.full_ci != 'true' && 'true' || 'false' }}
-        run: python3 scripts/ci/affected-ci-lanes.py --range "$DIFF_RANGE" --selective "$SELECTIVE" >> "$GITHUB_OUTPUT"
+          DEFERRAL_RUN: ${{ steps.filter.outputs.integration_reason == 'pr_gate_deferred_to_trunk' }}
+        run: |
+          if [ "${DEFERRAL_RUN}" = "true" ]; then
+            python3 scripts/ci/affected-ci-lanes.py --none >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/ci/affected-ci-lanes.py --range "$DIFF_RANGE" --selective "$SELECTIVE" >> "$GITHUB_OUTPUT"
+          fi
 
   # Compute the server-tests shard subset for this PR. Scheduled/manual full
   # integration runs execute every shard. See ADR-0037.
@@ -636,6 +665,7 @@ jobs:
         id: compute
         env:
           TRAILING_SELECTIVE_BASE: ${{ needs.changes.outputs.selective_base || inputs.selective_base }}
+          DEFERRED_SHARDS: ${{ needs.changes.outputs.integration_reason == 'pr_gate_deferred_to_trunk' && inputs.deferred_shards || '' }}
         run: |
           set -euo pipefail
           all_shards_json=$(jq -c '[.shards[].name]' .github/ci-shards.json)
@@ -653,7 +683,18 @@ jobs:
             selective_base="${TRAILING_SELECTIVE_BASE}"
           fi
 
-          if [ -n "${selective_base}" ]; then
+          if [ -n "${DEFERRED_SHARDS:-}" ]; then
+            # A deferral run takes exactly the shards PR Gate named. A name the shard map no
+            # longer has (renamed or split since) fails the run instead of passing a smaller matrix.
+            unknown=$(jq -nc --argjson requested "${DEFERRED_SHARDS}" --argjson known "${all_shards_json}" \
+              '[$requested[] | select(. as $name | $known | index($name) | not)]')
+            if [ "${unknown}" != "[]" ]; then
+              echo "::error::Deferred shards not in the shard map: ${unknown}"
+              exit 1
+            fi
+            descriptor=$(jq -nc --argjson shards "${DEFERRED_SHARDS}" \
+              '{run_all: false, shards: $shards, reason: "pr_gate_deferred_to_trunk"}')
+          elif [ -n "${selective_base}" ]; then
             # Full base history (not --depth=1) so the targeted-tests diff has a
             # merge-base. A raw-SHA base needs no ref fetch (fetch-depth: 0
             # checkout already has trunk history).
@@ -990,7 +1031,7 @@ jobs:
   # `test-all` needs the single matrix job id.
   dotnet-foundation-family-tests:
     name: .NET Foundation Tests (${{ matrix.family_name }})
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.changes.outputs.integration_reason != 'pr_gate_deferred_to_trunk' }}
     # Consume the verified producer; misses build only this family closure.
     needs: [changes, build]
     runs-on: ${{ vars.HONUA_CI_HEAVY_RUNNER || 'ubuntu-latest' }}
@@ -1186,7 +1227,7 @@ jobs:
   # aggregation cannot silently un-gate a family.
   dotnet-foundation-tests:
     name: .NET Foundation Tests
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.changes.outputs.integration_reason != 'pr_gate_deferred_to_trunk' }}
     needs: [changes, dotnet-foundation-family-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -1921,7 +1962,7 @@ jobs:
     # a narrower gate would trade a fixed skip for a new coverage hole. Scheduled
     # / manual full CI and merge-train batches set integration_changes=true, so
     # the job is part of the run_all lane too.
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.changes.outputs.integration_reason != 'pr_gate_deferred_to_trunk' }}
     runs-on: ubuntu-24.04
     needs: changes
     # Native PDAL compilation (30m), managed build (15m), and real execution
@@ -2214,7 +2255,7 @@ jobs:
 
   js-typecheck:
     name: JavaScript Type Check
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.user.login != 'dependabot[bot]') && needs.changes.outputs.integration_changes == 'true' && needs.changes.outputs.integration_reason != 'pr_gate_deferred_to_trunk' }}
     runs-on: ubuntu-latest
     needs: changes
     timeout-minutes: 10
@@ -2311,6 +2352,7 @@ jobs:
       - name: Check required test job results
         env:
           REQUIRE_TEST_LANES: ${{ needs.changes.outputs.integration_changes == 'true' }}
+          DEFERRAL_RUN: ${{ needs.changes.outputs.integration_reason == 'pr_gate_deferred_to_trunk' }}
           SCHEDULE_SHARDS: ${{ needs.targeted-shards.outputs.schedule_shards }}
           FOUNDATION_MATRIX_RESULT: ${{ needs.dotnet-foundation-family-tests.result }}
           FOUNDATION_RESULT: ${{ needs.dotnet-foundation-tests.result }}
@@ -2325,7 +2367,7 @@ jobs:
             exit 1
           fi
           if [[ "${REQUIRE_TEST_LANES}" == true ]]; then
-            if [[ "${FOUNDATION_MATRIX_RESULT}" != success || "${FOUNDATION_RESULT}" != success ]]; then
+            if [[ "${DEFERRAL_RUN:-false}" != true && ( "${FOUNDATION_MATRIX_RESULT}" != success || "${FOUNDATION_RESULT}" != success ) ]]; then
               echo "::error::Selected foundation lanes must succeed: foundation-matrix=${FOUNDATION_MATRIX_RESULT}, foundation=${FOUNDATION_RESULT}"
               exit 1
             fi

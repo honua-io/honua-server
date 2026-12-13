@@ -74,7 +74,8 @@ class WorkflowTests(unittest.TestCase):
         for clause in ("github.event.workflow_run.conclusion == 'success'",
                        "github.event.workflow_run.head_branch == 'trunk'",
                        "github.event.workflow_run.head_repository.full_name == github.repository",
-                       "startsWith(github.event.workflow_run.display_title, 'CI affected ')"):
+                       "startsWith(github.event.workflow_run.display_title, 'CI affected ')",
+                       "!startsWith(github.event.workflow_run.display_title, 'CI affected deferred ')"):
             self.assertIn(clause, condition)
 
     def test_a_newer_green_merge_supersedes_a_running_or_pending_build(self):
@@ -111,6 +112,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(resolve["outputs"]["sha"], "${{ steps.sha.outputs.sha }}")
         find = next(step for step in resolve["steps"] if step.get("id") == "sha")
         self.assertIn('startswith("CI affected ")', find["run"])
+        self.assertIn('startswith("CI affected deferred ") | not', find["run"])
         self.assertIn("status=success", find["run"])
 
     def test_green_affected_trunk_runs_hand_their_sha_over_by_dispatch(self):

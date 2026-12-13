@@ -268,21 +268,41 @@ internal static class McpBearerAuthenticationEndpointExtensions
     {
         var request = context.Request;
         if (!HttpMethods.IsPost(request.Method) ||
-            request.ContentLength is null or 0 or > MaxRequestIdProbeBytes)
+            request.ContentLength is 0 or > MaxRequestIdProbeBytes)
         {
             return McpEndpointExtensions.JsonNullId;
         }
 
         try
         {
-            using var document = await JsonDocument.ParseAsync(request.Body, cancellationToken: context.RequestAborted)
-                .ConfigureAwait(false);
+            var body = await ReadBoundedBodyAsync(request.Body, context.RequestAborted).ConfigureAwait(false);
+            if (body is null)
+            {
+                return McpEndpointExtensions.JsonNullId;
+            }
+
+            using var document = JsonDocument.Parse(body);
             return McpEndpointExtensions.ResponseIdForEarlyError(document.RootElement).Clone();
         }
         catch (Exception ex) when (ex is JsonException or IOException or BadHttpRequestException)
         {
             return McpEndpointExtensions.JsonNullId;
         }
+    }
+
+    // A chunked body declares no length, so the probe stops itself at the limit.
+    private static async ValueTask<byte[]?> ReadBoundedBodyAsync(Stream body, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[MaxRequestIdProbeBytes + 1];
+        var length = 0;
+        int read;
+        while (length < buffer.Length &&
+               (read = await body.ReadAsync(buffer.AsMemory(length), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            length += read;
+        }
+
+        return length > MaxRequestIdProbeBytes ? null : buffer[..length];
     }
 
     private static IResult BuildUnauthorizedResult(McpJsonRpcError error) =>

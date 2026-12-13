@@ -18,7 +18,7 @@ namespace Honua.Server.Tests.Infrastructure.Authentication;
 [SecurityTest]
 [Protocol(TestProtocols.Infrastructure)]
 [Operation(Operations.Security)]
-public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host host)
+public sealed partial class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host host)
     : IClassFixture<InvalidApiKeyRejectionTests.Host>
 {
     private const string OgcConformance = "/ogc/features/conformance";
