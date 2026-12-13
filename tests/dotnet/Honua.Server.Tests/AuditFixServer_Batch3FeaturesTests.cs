@@ -270,7 +270,7 @@ public sealed class AuditFixServer_Batch3FeaturesTests
         var pipeline = new AlertPipeline(
             changeReader, ruleRepository, stateStore, featureReader, graphProvider, evaluator, editionPolicy, dispatchWriter, NullLogger<AlertPipeline>.Instance);
 
-        await pipeline.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        await pipeline.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         capturedKeys.Should().NotBeNull();
         capturedKeys.Should().Contain(new AlertRuleLookupKey("svc-alpha", 42));

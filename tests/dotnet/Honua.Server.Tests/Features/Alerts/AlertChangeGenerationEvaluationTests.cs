@@ -357,7 +357,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
                 cursor = (await checkpoints.GetAsync(worker)).LastGeneration;
             }
 
-            var next = await active.ProcessChangesAsync(cursor, batchSize);
+            var next = await active.ProcessChangesAsync(cursor, batchSize, DateTimeOffset.UtcNow);
             if (next == cursor)
             {
                 break;

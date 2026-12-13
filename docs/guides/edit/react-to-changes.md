@@ -39,7 +39,7 @@ printf '%s.%s' "$TIMESTAMP" "$RAW_BODY" | openssl dgst -sha256 -hmac "$WEBHOOK_H
 
 > Use `createHonuaServerRealtimeSubscription` from `@honua/sdk-js/realtime` and subscribe with `layerId: 0`; the SDK handles the SSE endpoint and event decoding.
 
-SSE subscriptions are fixed by query parameters (`serviceId`, `layers`, `bbox`, `filter` CQL2, `datetime`) at connect time; each `feature-change` event's SSE `id:` is a cursor of the form `features:<generation>`, so `EventSource` reconnects resume automatically (or pass `cursor=` explicitly). A cursor without the `features:` prefix comes from an earlier server version: the stream sends a `reset` event with reason `cursor-epoch` and continues live, so resynchronize from a snapshot. Any other malformed cursor is rejected with `400`.
+SSE subscriptions are fixed by query parameters (`serviceId`, `layers`, `bbox`, `filter` CQL2, `datetime`) at connect time; each `feature-change` event's SSE `id:` is a cursor of the form `features:<generation>`, so `EventSource` reconnects resume automatically (or pass `cursor=` explicitly). A cursor without the `features:` prefix comes from an earlier server version: the stream sends a `reset` event with reason `cursor-epoch` and continues live, so resynchronize from a snapshot. Any other malformed cursor is rejected with `400`. A well-formed cursor older than the retained history gets a `reset` with reason `retention`, and one ahead of the current head gets reason `cursor-invalid`; both are followed by a replacement snapshot.
 
 ### 4. Stream over WebSocket with dynamic subscriptions
 

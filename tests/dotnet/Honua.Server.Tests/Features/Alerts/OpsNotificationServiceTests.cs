@@ -174,7 +174,7 @@ public sealed partial class OpsNotificationServiceTests
 
         // Threshold 1 so a single dead-letter trips the breaker for the webhook channel.
         var sut = Create(outbox, out var breaker, enabled: true, channels: ["webhook"], circuitThreshold: 1);
-        breaker.RecordDeadLetter(AlertChannelType.Webhook, DateTimeOffset.UtcNow);
+        await breaker.RecordDeadLetterAsync(AlertChannelType.Webhook, CancellationToken.None);
 
         await sut.NotifyAsync(Notification(AlertSeverity.Critical), CancellationToken.None);
 
@@ -193,7 +193,7 @@ public sealed partial class OpsNotificationServiceTests
     {
         var outbox = Substitute.For<IAlertOutboxWriter>();
         var sut = Create(outbox, out var breaker, enabled: true, channels: ["webhook"], circuitThreshold: 1);
-        breaker.RecordDeadLetter(AlertChannelType.Webhook, DateTimeOffset.UtcNow);
+        await breaker.RecordDeadLetterAsync(AlertChannelType.Webhook, CancellationToken.None);
 
         (await sut.TryNotifyAsync(Notification(AlertSeverity.Critical), CancellationToken.None)).Should().BeFalse();
 
@@ -286,7 +286,7 @@ public sealed partial class OpsNotificationServiceTests
             },
         });
 
-        breaker = new AlertChannelCircuitBreaker(options);
+        breaker = AlertChannelGateTestServices.CreateBreaker(options);
         return new OpsNotificationService(writer, breaker, options, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<OpsNotificationService>.Instance);
     }
 }

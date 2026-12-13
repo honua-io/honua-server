@@ -14,8 +14,6 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly Dictionary<AlertChannelType, IAlertDeliverySink> _sinks;
     private readonly AlertOptions _options;
-    private readonly AlertNotificationRateLimiter _rateLimiter;
-    private readonly AlertChannelCircuitBreaker _circuitBreaker;
     private readonly AlertPipelineMetrics _metrics;
     private readonly TimeProvider _time;
     private readonly ILogger<AlertDispatchBackgroundService> _logger;
@@ -28,8 +26,6 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
     public AlertDispatchBackgroundService(
         IServiceScopeFactory scopeFactory,
         IEnumerable<IAlertDeliverySink> sinks,
-        AlertNotificationRateLimiter rateLimiter,
-        AlertChannelCircuitBreaker circuitBreaker,
         IOptions<AlertOptions> options,
         AlertPipelineMetrics metrics,
         ILogger<AlertDispatchBackgroundService> logger,
@@ -37,8 +33,6 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _sinks = (sinks ?? throw new ArgumentNullException(nameof(sinks))).ToDictionary(static sink => sink.ChannelType);
-        _rateLimiter = rateLimiter ?? throw new ArgumentNullException(nameof(rateLimiter));
-        _circuitBreaker = circuitBreaker ?? throw new ArgumentNullException(nameof(circuitBreaker));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
@@ -94,9 +88,8 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
                 {
                     var now = _time.GetUtcNow();
                     await using var scope = _scopeFactory.CreateAsyncScope();
-                    var dispatchStore = scope.ServiceProvider.GetRequiredService<IAlertDispatchStore>();
-                    var eventStore = scope.ServiceProvider.GetRequiredService<IAlertEventStore>();
-                    var lifecycleStore = scope.ServiceProvider.GetRequiredService<IAlertLifecycleStore>();
+                    var services = new DispatchServices(scope.ServiceProvider);
+                    var dispatchStore = services.DispatchStore;
 
                     // Readiness measures whether the dispatcher loop is alive, not whether an
                     // arbitrary remote webhook is responsive. Stamp before claiming/dispatching
@@ -104,21 +97,13 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
                     // dead while the loop is still making progress.
                     Interlocked.Exchange(ref _lastPollAtTicks, now.UtcTicks);
 
-                    // Resolved per batch so the entitlement is read LIVE: a dispatch queued while
-                    // its channel was entitled can sit in the outbox across a license expiry —
-                    // suppressed, retrying, or dead-lettered and revived — and the admission-time
-                    // check in AlertPipeline.GetDeliverableChannels cannot see that.
-                    var editionPolicy = scope.ServiceProvider.GetService<IAlertEditionPolicy>();
-
                     var batch = await dispatchStore
                         .ClaimPendingAsync(_options.Dispatch.ClaimBatchSize, now, stoppingToken)
                         .ConfigureAwait(false);
 
                     foreach (var item in batch)
                     {
-                        await ProcessItemAsync(
-                            dispatchStore, eventStore, lifecycleStore, editionPolicy, item, stoppingToken)
-                            .ConfigureAwait(false);
+                        await ProcessItemAsync(services, item, stoppingToken).ConfigureAwait(false);
                     }
 
                     // The backlog count is a full outbox aggregate; recompute it after a
@@ -201,14 +186,12 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
     }
 
     private async Task ProcessItemAsync(
-        IAlertDispatchStore dispatchStore,
-        IAlertEventStore eventStore,
-        IAlertLifecycleStore lifecycleStore,
-        IAlertEditionPolicy? editionPolicy,
+        DispatchServices services,
         AlertDispatchItem item,
         CancellationToken cancellationToken)
     {
         var now = _time.GetUtcNow();
+        var dispatchStore = services.DispatchStore;
 
         if (!_sinks.TryGetValue(item.ChannelType, out var sink))
         {
@@ -224,7 +207,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             return;
         }
 
-        var alertEvent = await eventStore.GetAsync(item.EventId, cancellationToken).ConfigureAwait(false);
+        var alertEvent = await services.EventStore.GetAsync(item.EventId, cancellationToken).ConfigureAwait(false);
         if (alertEvent is null)
         {
             var deadLettered = await dispatchStore
@@ -239,7 +222,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             return;
         }
 
-        if (IsUndeliverableCustomerAlert(editionPolicy, item, alertEvent))
+        if (IsUndeliverableCustomerAlert(services.EditionPolicy, item, alertEvent))
         {
             var entitlementRetryAt = now.Add(UnentitledChannelRetryDelay);
             var rescheduled = await dispatchStore
@@ -258,7 +241,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         // deferred to the suppression expiry — never dead-lettered — so a still-active incident can
         // still notify once the window ends. Without this check the suppress action had no effect on
         // delivery at all.
-        var lifecycle = await lifecycleStore.GetAsync(item.EventId, cancellationToken).ConfigureAwait(false);
+        var lifecycle = await services.LifecycleStore.GetAsync(item.EventId, cancellationToken).ConfigureAwait(false);
         if (lifecycle?.SuppressedUntil is { } suppressedUntil && suppressedUntil > now)
         {
             var rescheduled = await dispatchStore.RescheduleAsync(item.DispatchId, item.ClaimToken, suppressedUntil, cancellationToken).ConfigureAwait(false);
@@ -272,38 +255,9 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             return;
         }
 
-        // Per-channel delivery circuit breaker: when a channel is persistently failing, defer
-        // (reschedule, retry budget untouched) instead of driving the row through the full
-        // retry→dead-letter cycle, so a dead channel produces bounded dead-letter volume. A single
-        // half-open probe is admitted after the cooldown so recovery is detected.
-        if (!_circuitBreaker.ShouldAttemptDelivery(item.ChannelType, now))
+        var admission = await AdmitForChannelAsync(services, item, cancellationToken).ConfigureAwait(false);
+        if (admission == AlertCircuitAdmission.Denied)
         {
-            var deferUntil = _circuitBreaker.NextProbeAt(item.ChannelType, now);
-            var rescheduled = await dispatchStore.RescheduleAsync(item.DispatchId, item.ClaimToken, deferUntil, cancellationToken).ConfigureAwait(false);
-            if (!rescheduled)
-            {
-                return;
-            }
-
-            _metrics.RecordDeliveryCircuitDeferred(item.ChannelType);
-            LogCircuitDeferred(_logger, item.DispatchId, item.ChannelType, deferUntil);
-            return;
-        }
-
-        // Per-channel notification rate cap: enforced BEFORE the sink call. A capped
-        // dispatch is rescheduled (retry budget untouched, never dead-lettered) so a
-        // burst is smoothed rather than dropped.
-        if (!_rateLimiter.TryAcquire(item.ChannelType, _options.Dispatch.MaxNotificationsPerMinutePerChannel, now))
-        {
-            var deferUntil = AlertDispatchRetryPolicy.ComputeNextAttempt(1, now, _options.Dispatch);
-            var rescheduled = await dispatchStore.RescheduleAsync(item.DispatchId, item.ClaimToken, deferUntil, cancellationToken).ConfigureAwait(false);
-            if (!rescheduled)
-            {
-                return;
-            }
-
-            _metrics.RecordDeliveryRateCapped(item.ChannelType);
-            LogRateCapped(_logger, item.DispatchId, item.ChannelType, _options.Dispatch.MaxNotificationsPerMinutePerChannel);
             return;
         }
 
@@ -319,7 +273,7 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
                 return;
             }
 
-            _circuitBreaker.RecordSuccess(item.ChannelType);
+            await services.CircuitBreaker.RecordSuccessAsync(item.ChannelType, admission, cancellationToken).ConfigureAwait(false);
             _metrics.RecordDeliverySucceeded(item.ChannelType, elapsedMs);
             LogDelivered(_logger, item.DispatchId, item.ChannelType);
             return;
@@ -336,13 +290,88 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
             return;
         }
 
-        if (exhausted && _circuitBreaker.RecordDeadLetter(item.ChannelType, now))
+        if (exhausted && await services.CircuitBreaker.RecordDeadLetterAsync(item.ChannelType, cancellationToken).ConfigureAwait(false))
         {
             LogChannelCircuitOpened(_logger, item.ChannelType, _options.Dispatch.CircuitBreakerCooldown);
         }
 
         _metrics.RecordDeliveryFailed(item.ChannelType, exhausted, elapsedMs);
         LogFailed(_logger, item.DispatchId, item.ChannelType, exhausted, result.Error ?? "Delivery failed.");
+    }
+
+    // Per-channel delivery circuit breaker: when a channel is persistently failing, defer
+    // (reschedule, retry budget untouched) instead of driving the row through the full
+    // retry→dead-letter cycle, so a dead channel produces bounded dead-letter volume. A single
+    // half-open probe is admitted after the cooldown so recovery is detected.
+    //
+    // Per-channel notification rate cap: enforced BEFORE the sink call. A capped
+    // dispatch is rescheduled (retry budget untouched, never dead-lettered) so a
+    // burst is smoothed rather than dropped. The cap is checked before the probe is
+    // claimed, so a capped dispatch cannot spend the half-open probe.
+    private async Task<AlertCircuitAdmission> AdmitForChannelAsync(
+        DispatchServices services,
+        AlertDispatchItem item,
+        CancellationToken cancellationToken)
+    {
+        var breaker = services.CircuitBreaker;
+        if (await breaker.IsOpenAsync(item.ChannelType, cancellationToken).ConfigureAwait(false))
+        {
+            await DeferForOpenCircuitAsync(services, item, cancellationToken).ConfigureAwait(false);
+            return AlertCircuitAdmission.Denied;
+        }
+
+        if (!await services.RateLimiter.TryAcquireAsync(item.ChannelType, cancellationToken).ConfigureAwait(false))
+        {
+            await DeferForRateCapAsync(services, item, cancellationToken).ConfigureAwait(false);
+            return AlertCircuitAdmission.Denied;
+        }
+
+        var admission = await breaker.AdmitDeliveryAsync(item.ChannelType, cancellationToken).ConfigureAwait(false);
+        if (admission == AlertCircuitAdmission.Denied)
+        {
+            await DeferForOpenCircuitAsync(services, item, cancellationToken).ConfigureAwait(false);
+        }
+
+        return admission;
+    }
+
+    private async Task DeferForOpenCircuitAsync(DispatchServices services, AlertDispatchItem item, CancellationToken cancellationToken)
+    {
+        var probeAt = await services.CircuitBreaker.NextProbeAtAsync(item.ChannelType, cancellationToken).ConfigureAwait(false);
+        if (await services.DispatchStore.RescheduleAsync(item.DispatchId, item.ClaimToken, probeAt, cancellationToken).ConfigureAwait(false))
+        {
+            _metrics.RecordDeliveryCircuitDeferred(item.ChannelType);
+            LogCircuitDeferred(_logger, item.DispatchId, item.ChannelType, probeAt);
+        }
+    }
+
+    private async Task DeferForRateCapAsync(DispatchServices services, AlertDispatchItem item, CancellationToken cancellationToken)
+    {
+        var retryAt = AlertDispatchRetryPolicy.ComputeNextAttempt(1, _time.GetUtcNow(), _options.Dispatch);
+        if (await services.DispatchStore.RescheduleAsync(item.DispatchId, item.ClaimToken, retryAt, cancellationToken).ConfigureAwait(false))
+        {
+            _metrics.RecordDeliveryRateCapped(item.ChannelType);
+            LogRateCapped(_logger, item.DispatchId, item.ChannelType, _options.Dispatch.MaxNotificationsPerMinutePerChannel);
+        }
+    }
+
+    // Resolved per batch so the entitlement is read LIVE: a dispatch queued while
+    // its channel was entitled can sit in the outbox across a license expiry —
+    // suppressed, retrying, or dead-lettered and revived — and the admission-time
+    // check in AlertPipeline.GetDeliverableChannels cannot see that.
+    private sealed class DispatchServices(IServiceProvider provider)
+    {
+        public IAlertDispatchStore DispatchStore { get; } = provider.GetRequiredService<IAlertDispatchStore>();
+
+        public IAlertEventStore EventStore { get; } = provider.GetRequiredService<IAlertEventStore>();
+
+        public IAlertLifecycleStore LifecycleStore { get; } = provider.GetRequiredService<IAlertLifecycleStore>();
+
+        public IAlertEditionPolicy? EditionPolicy { get; } = provider.GetService<IAlertEditionPolicy>();
+
+        public AlertChannelCircuitBreaker CircuitBreaker { get; } = provider.GetRequiredService<AlertChannelCircuitBreaker>();
+
+        public AlertNotificationRateLimiter RateLimiter { get; } = provider.GetRequiredService<AlertNotificationRateLimiter>();
     }
 
     // Re-check the channel entitlement immediately before the sink call. Admission gated it

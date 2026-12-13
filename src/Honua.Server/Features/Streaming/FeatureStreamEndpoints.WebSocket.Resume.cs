@@ -84,13 +84,14 @@ internal static partial class FeatureStreamEndpoints
     // False when the expired cursor cannot take a snapshot and the socket must close.
     private static async Task<bool> AdmitExpiredWebSocketCursorAsync(
         WebSocketRetentionGate gate,
+        string resetReason,
         CancellationToken cancellationToken)
     {
         var head = await gate.EventStore.GetCurrentCursorAsync(cancellationToken).ConfigureAwait(false);
         await SendWebSocketResetAsync(
-            new(gate.Socket, gate.Session.WriteLock, RealtimeResetReasons.Retention, head),
+            new(gate.Socket, gate.Session.WriteLock, resetReason, head),
             cancellationToken).ConfigureAwait(false);
-        gate.Session.Lifecycle?.RecordReset(RealtimeResetReasons.Retention);
+        gate.Session.Lifecycle?.RecordReset(resetReason);
         var snapshotScopeError = ValidateSnapshotScope(FeatureStreamSubscriptionMode.Snapshot, gate.Filter);
         if (snapshotScopeError is null)
         {

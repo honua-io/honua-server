@@ -208,9 +208,10 @@ internal static partial class FeatureStreamEndpoints
                 if (cursor.HasValue)
                 {
                     var head = await eventStore.GetCurrentCursorAsync(linkedCts.Token).ConfigureAwait(false);
-                    await WriteSseResetAsync(context.Response, new FeatureStreamResetFrame { Reason = RealtimeResetReasons.Retention, Head = FeatureStreamCursor.Format(head) }, linkedCts.Token)
+                    var resetReason = ResetReasonFor(snapshotReason);
+                    await WriteSseResetAsync(context.Response, new FeatureStreamResetFrame { Reason = resetReason, Head = FeatureStreamCursor.Format(head) }, linkedCts.Token)
                         .ConfigureAwait(false);
-                    session.Lifecycle?.RecordReset(RealtimeResetReasons.Retention);
+                    session.Lifecycle?.RecordReset(resetReason);
                     var snapshotScopeError = ValidateSnapshotScope(FeatureStreamSubscriptionMode.Snapshot, subscriptionFilter);
                     if (snapshotScopeError is not null)
                     {

@@ -147,6 +147,7 @@ public static class RealtimeResetReasons
 {
     public const string Retention = "retention";
     public const string CursorEpoch = "cursor-epoch";
+    public const string CursorInvalid = "cursor-invalid";
     public const string TooFarBehind = "too-far-behind";
     public const string SlowConsumer = "slow-consumer";
 }

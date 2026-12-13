@@ -664,7 +664,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
         public async Task<long> ProcessChangesAsync(
             long lastProcessedGeneration,
             int batchSize,
-            DateTimeOffset? evaluatedAt = null,
+            DateTimeOffset evaluatedAt,
             CancellationToken cancellationToken = default)
         {
             await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);

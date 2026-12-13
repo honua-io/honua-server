@@ -8,7 +8,7 @@ public interface IAlertPipeline
     Task<long> ProcessChangesAsync(
         long lastProcessedGeneration,
         int batchSize,
-        DateTimeOffset? evaluatedAt = null,
+        DateTimeOffset evaluatedAt,
         CancellationToken cancellationToken = default);
 
     Task<int> SweepDwellAsync(
