@@ -114,6 +114,24 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         // (or the caller's explicit limit is satisfied) so SupportsQuery=true does
         // not silently truncate large result sets.
         var baseOffset = query.Offset is int o && o > 0 ? o : 0;
+        if (query.Limit is <= 0)
+        {
+            var emptyCountUrl = GeoServicesRestQueryParameters.BuildCountUrl(
+                context.ServiceLocation.ServiceUrl,
+                context.GeoServicesLayerId,
+                query);
+            var emptyCountResponse = await _client.QueryCountAsync(emptyCountUrl, authHeader, cancellationToken).ConfigureAwait(false);
+            EnsureNoUpstreamError(emptyCountResponse.Error);
+            var matched = Math.Max(0L, emptyCountResponse.Count);
+            var moreAvailable = matched > baseOffset;
+
+            activity?.SetTag("honua.arcgisrest.page_count", 0);
+            activity?.SetTag("honua.arcgisrest.feature_count", 0);
+            GeoServicesRestFeatureStoreLog.QueryPagesFetched(_logger, context.GeoServicesLayerId, 0, 0);
+
+            return QueryResult<Feature>.Create(matched, ImmutableArray<Feature>.Empty, moreAvailable);
+        }
+
         var requestedLimit = query.Limit is int l && l > 0 ? l : (int?)null;
 
         string? objectIdFieldName = null;
@@ -219,6 +237,11 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
     public async Task<ImmutableArray<long>> QueryObjectIdsAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         var context = await ResolveBindingAsync(layerId, cancellationToken).ConfigureAwait(false);
+        if (query.Limit is <= 0)
+        {
+            return ImmutableArray<long>.Empty;
+        }
+
         var authHeader = GeoServicesRestQueryParameters.BuildAuthorizationHeader(context.ServiceLocation.Token);
 
         // Determine the total matching count first so paging does not depend on comparing
@@ -234,17 +257,26 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         var baseOffset = query.Offset is int o && o > 0 ? o : 0;
         var requestedLimit = query.Limit is int l && l > 0 ? l : (int?)null;
 
-        // Cap accumulation at the lesser of total known count and the caller's limit.
+        // Cap accumulation at the lesser of total known count, caller limit, and the
+        // provider's paging budget. Do NOT pre-allocate the builder from the untrusted
+        // upstream count (e.g. {"count": 2147483647} would attempt a ~16 GB allocation).
+        const int maxAccumulatedIds = MaxPageIterations * DefaultPageSize;
+        var availableCount = totalCount - baseOffset;
+        if (availableCount <= 0)
+        {
+            return ImmutableArray<long>.Empty;
+        }
+
         var targetCount = requestedLimit.HasValue
-            ? (int)Math.Min(requestedLimit.Value, totalCount - baseOffset)
-            : (int)Math.Min(totalCount - baseOffset, int.MaxValue);
+            ? (int)Math.Min(Math.Min(requestedLimit.Value, availableCount), maxAccumulatedIds)
+            : (int)Math.Min(availableCount, maxAccumulatedIds);
 
         if (targetCount <= 0)
         {
             return ImmutableArray<long>.Empty;
         }
 
-        var ids = ImmutableArray.CreateBuilder<long>(targetCount);
+        var ids = ImmutableArray.CreateBuilder<long>(Math.Min(targetCount, DefaultPageSize));
         var pageOffset = baseOffset;
 
         for (var iteration = 0; iteration < MaxPageIterations && ids.Count < targetCount; iteration++)
@@ -269,10 +301,13 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             pageOffset += pageLength;
         }
 
-        if (requestedLimit is int cap && ids.Count > cap)
+        var effectiveCap = requestedLimit is int cap
+            ? Math.Min(cap, maxAccumulatedIds)
+            : maxAccumulatedIds;
+        if (ids.Count > effectiveCap)
         {
-            // Trim any overrun from the final full page down to the caller's limit.
-            return ids.ToImmutable()[..cap];
+            // Trim any overrun from the final full page down to the effective cap.
+            return ids.ToImmutable()[..effectiveCap];
         }
 
         return ids.Count == 0 ? ImmutableArray<long>.Empty : ids.ToImmutable();

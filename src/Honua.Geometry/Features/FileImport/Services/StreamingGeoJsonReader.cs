@@ -644,7 +644,15 @@ internal sealed partial class StreamingGeoJsonReader
         {
             foreach (var prop in propertiesElement.EnumerateObject())
             {
-                attributes.Add(prop.Name, GetPropertyValue(prop.Value));
+                var value = GetPropertyValue(prop.Value);
+                if (attributes.Exists(prop.Name))
+                {
+                    attributes[prop.Name] = value;
+                }
+                else
+                {
+                    attributes.Add(prop.Name, value);
+                }
             }
         }
 

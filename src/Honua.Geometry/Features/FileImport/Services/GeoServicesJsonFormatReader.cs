@@ -16,6 +16,7 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal static class GeoServicesJsonFormatReader
 {
+    private const int CopyBufferSize = 64 * 1024;
     private readonly record struct GeometryParseContext(GeometryFactory Factory, int MaxVertices, int MaxRings);
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
@@ -29,9 +30,9 @@ internal static class GeoServicesJsonFormatReader
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var resolved = ResolveLimits(limits);
-        EnsurePayloadWithinLimit(stream, resolved.MaxMemoryBytes);
+        using var buffer = await CopyBoundedAsync(stream, resolved.MaxMemoryBytes, cancellationToken).ConfigureAwait(false);
 
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("features", out var features) ||
@@ -65,13 +66,39 @@ internal static class GeoServicesJsonFormatReader
             effective.MaxRings > 0 ? effective.MaxRings : ImportLimits.Default.MaxRings);
     }
 
-    private static void EnsurePayloadWithinLimit(Stream stream, long maxMemoryBytes)
+    private static async Task<MemoryStream> CopyBoundedAsync(
+        Stream stream,
+        long maxMemoryBytes,
+        CancellationToken cancellationToken)
     {
         if (stream.CanSeek && stream.Length - stream.Position > maxMemoryBytes)
         {
             throw new InvalidDataException(
                 $"GeoServices JSON payload exceeds maximum size of {maxMemoryBytes:N0} bytes.");
         }
+
+        var buffer = new MemoryStream();
+        var chunk = new byte[CopyBufferSize];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            if (read > maxMemoryBytes - buffer.Length)
+            {
+                buffer.Dispose();
+                throw new InvalidDataException(
+                    $"GeoServices JSON payload exceeds maximum size of {maxMemoryBytes:N0} bytes.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        buffer.Position = 0;
+        return buffer;
     }
 
     private static Feature ParseFeature(JsonElement element, GeometryParseContext context)
@@ -99,11 +126,21 @@ internal static class GeoServicesJsonFormatReader
     internal static async Task<int?> TryDetectSridAsync(Stream stream, CancellationToken cancellationToken)
         => (await InspectCoordinateSystemAsync(stream, cancellationToken)).DetectedSrid;
 
-    internal static async Task<ImportCoordinateSystem> InspectCoordinateSystemAsync(Stream stream, CancellationToken cancellationToken)
+    internal static Task<ImportCoordinateSystem> InspectCoordinateSystemAsync(
+        Stream stream,
+        CancellationToken cancellationToken)
+        => InspectCoordinateSystemAsync(stream, ImportLimits.Default, cancellationToken);
+
+    internal static async Task<ImportCoordinateSystem> InspectCoordinateSystemAsync(
+        Stream stream,
+        ImportLimits? limits,
+        CancellationToken cancellationToken)
     {
+        var resolved = ResolveLimits(limits);
+        using var buffer = await CopyBoundedAsync(stream, resolved.MaxMemoryBytes, cancellationToken).ConfigureAwait(false);
         try
         {
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
             var root = document.RootElement;
             var declared = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("spatialReference", out _);
             return ImportCoordinateSystem.FromDetection(

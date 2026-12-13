@@ -42,6 +42,7 @@ public static class FilterPlanCompiler
 
         try
         {
+            EnsureClauseStructure(plan.Clauses);
             var expression = CompileClauses(plan.Combinator, plan.Clauses, resource);
             FilterParserGuard.EnsureExpressionTree(expression);
             return FilterPlanCompileResult.Success(expression);
@@ -75,7 +76,6 @@ public static class FilterPlanCompiler
         FilterPlanClause[] clauses,
         MetadataV2Object resource)
     {
-        EnsureClauseStructure(clauses);
         if (clauses.Length == 0)
         {
             throw new FilterPlanCompilationException("Empty clause list.");
@@ -95,11 +95,18 @@ public static class FilterPlanCompiler
 
     private static void EnsureClauseStructure(FilterPlanClause[]? clauses)
     {
+        var totalClauses = 0;
+        EnsureClauseStructure(clauses, depth: 1, ref totalClauses);
+    }
+
+    private static void EnsureClauseStructure(FilterPlanClause[]? clauses, int depth, ref int totalClauses)
+    {
         if (clauses is null)
         {
             throw new FilterPlanCompilationException("Filter clause list is required.");
         }
 
+        FilterParserGuard.EnsureExpressionDepth(depth);
         FilterParserGuard.EnsureLogicalOperandCount(clauses.Length);
         foreach (var clause in clauses)
         {
@@ -108,9 +115,16 @@ public static class FilterPlanCompiler
                 throw new FilterPlanCompilationException("Filter clause type is required.");
             }
 
+            totalClauses++;
+            if (totalClauses > FilterParserGuard.MaxExpressionNodes)
+            {
+                throw new FilterPlanCompilationException(
+                    $"Filter plan exceeds the maximum of {FilterParserGuard.MaxExpressionNodes} clauses.");
+            }
+
             if (string.Equals(clause.Type, "nested", StringComparison.OrdinalIgnoreCase))
             {
-                EnsureClauseStructure(clause.Nested?.Clauses ?? []);
+                EnsureClauseStructure(clause.Nested?.Clauses ?? [], depth + 1, ref totalClauses);
             }
         }
     }
@@ -180,8 +194,17 @@ public static class FilterPlanCompiler
         {
             var distance = clause.Distance
                 ?? throw new FilterPlanCompilationException("Distance is required for dwithin operator.");
+            if (!double.IsFinite(distance) || distance < 0)
+            {
+                throw new FilterPlanCompilationException("Distance for dwithin operator must be a finite non-negative number.");
+            }
 
             var distanceMeters = ConvertDistanceToMeters(distance, clause.DistanceUnit);
+            if (!double.IsFinite(distanceMeters) || distanceMeters < 0)
+            {
+                throw new FilterPlanCompilationException("Converted dwithin distance overflows to a non-finite value.");
+            }
+
             var distanceLiteral = new Literal(distanceMeters, LiteralType.Number);
 
             return new SpatialDistancePredicate(spatialOp, propertyRef, geometryLiteral, distanceLiteral)
@@ -350,27 +373,63 @@ public static class FilterPlanCompiler
 
         if (value is JsonElement element)
         {
-            return element.ValueKind switch
+            switch (element.ValueKind)
             {
-                JsonValueKind.String => new Literal(element.GetString(), LiteralType.Text),
-                JsonValueKind.Number => new Literal(element.GetDouble(), LiteralType.Number),
-                JsonValueKind.True => new Literal(true, LiteralType.Boolean),
-                JsonValueKind.False => new Literal(false, LiteralType.Boolean),
-                JsonValueKind.Null => new Literal(null, LiteralType.Null),
-                _ => throw new FilterPlanCompilationException($"Unsupported JSON value kind: {element.ValueKind}.")
-            };
+                case JsonValueKind.String:
+                    {
+                        var text = element.GetString();
+                        if (text is not null)
+                        {
+                            FilterParserGuard.EnsureStringLiteralLength(text.Length, "FilterPlan");
+                        }
+
+                        return new Literal(text, LiteralType.Text);
+                    }
+                case JsonValueKind.Number:
+                    {
+                        var num = element.GetDouble();
+                        FilterParserGuard.EnsureFiniteNumber(num, "FilterPlan");
+                        return new Literal(num, LiteralType.Number);
+                    }
+                case JsonValueKind.True:
+                    return new Literal(true, LiteralType.Boolean);
+                case JsonValueKind.False:
+                    return new Literal(false, LiteralType.Boolean);
+                case JsonValueKind.Null:
+                    return new Literal(null, LiteralType.Null);
+                default:
+                    throw new FilterPlanCompilationException($"Unsupported JSON value kind: {element.ValueKind}.");
+            }
         }
 
-        return value switch
+        switch (value)
         {
-            string s => new Literal(s, LiteralType.Text),
-            bool b => new Literal(b, LiteralType.Boolean),
-            int i => new Literal((double)i, LiteralType.Number),
-            long l => new Literal((double)l, LiteralType.Number),
-            float f => new Literal((double)f, LiteralType.Number),
-            double d => new Literal(d, LiteralType.Number),
-            _ => new Literal(value.ToString(), LiteralType.Text)
-        };
+            case string s:
+                FilterParserGuard.EnsureStringLiteralLength(s.Length, "FilterPlan");
+                return new Literal(s, LiteralType.Text);
+            case bool b:
+                return new Literal(b, LiteralType.Boolean);
+            case int i:
+                return new Literal((double)i, LiteralType.Number);
+            case long l:
+                return new Literal((double)l, LiteralType.Number);
+            case float f:
+                FilterParserGuard.EnsureFiniteNumber(f, "FilterPlan");
+                return new Literal((double)f, LiteralType.Number);
+            case double d:
+                FilterParserGuard.EnsureFiniteNumber(d, "FilterPlan");
+                return new Literal(d, LiteralType.Number);
+            default:
+                {
+                    var text = value.ToString();
+                    if (text is not null)
+                    {
+                        FilterParserGuard.EnsureStringLiteralLength(text.Length, "FilterPlan");
+                    }
+
+                    return new Literal(text, LiteralType.Text);
+                }
+        }
     }
 
     private static ValueList ParseInValues(object? value)

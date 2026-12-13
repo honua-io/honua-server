@@ -109,6 +109,11 @@ internal static partial class KmlFormatReader
     {
         var reader = context.Reader;
         var attributes = new AttributesTable();
+        if (reader.IsEmptyElement)
+        {
+            return new Feature(null, attributes);
+        }
+
         NtsGeometry? geometry = null;
 
         // Reading an element's text consumes its end tag and leaves the reader on the following node,
@@ -176,6 +181,11 @@ internal static partial class KmlFormatReader
         AttributesTable attributes,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return;
+        }
+
         // Same hazard as ParsePlacemarkAsync: a SimpleData read leaves the reader on the next node,
         // so consecutive <SimpleData> siblings would drop every other one.
         var reuseCurrentNode = false;
@@ -452,11 +462,18 @@ internal static partial class KmlFormatReader
         var components = part.Split(',');
         if (components.Length >= 2 &&
             double.TryParse(components[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var lon) &&
-            double.TryParse(components[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat))
+            double.TryParse(components[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lat) &&
+            double.IsFinite(lon) &&
+            double.IsFinite(lat))
         {
-            if (components.Length >= 3 &&
-                double.TryParse(components[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var altitude))
+            if (components.Length >= 3)
             {
+                if (!double.TryParse(components[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var altitude) ||
+                    !double.IsFinite(altitude))
+                {
+                    return null;
+                }
+
                 return new CoordinateZ(lon, lat, altitude);
             }
 

@@ -23,6 +23,11 @@ internal static class GdbVarInt
         while (true)
         {
             var b = reader.ReadByte();
+            if (shift == 63 && (b & 0x7F) > 1)
+            {
+                throw new InvalidDataException("VarUInt exceeds 64-bit range.");
+            }
+
             result |= (ulong)(b & 0x7F) << shift;
             if ((b & 0x80) == 0)
             {
@@ -47,6 +52,11 @@ internal static class GdbVarInt
         while (offset < data.Length)
         {
             var b = data[offset++];
+            if (shift == 63 && (b & 0x7F) > 1)
+            {
+                throw new InvalidDataException("VarUInt exceeds 64-bit range.");
+            }
+
             result |= (ulong)(b & 0x7F) << shift;
             if ((b & 0x80) == 0)
             {
@@ -74,12 +84,24 @@ internal static class GdbVarInt
 
         var first = data[offset++];
         var negative = (first & 0x40) != 0;
-        var magnitude = (long)(first & 0x3F);
+        ulong magnitude = (ulong)(first & 0x3F);
         if ((first & 0x80) != 0)
         {
-            magnitude |= (long)ReadVarUInt(data, ref offset) << 6;
+            var high = ReadVarUInt(data, ref offset);
+            const ulong maxHigh = (ulong)long.MaxValue >> 6;
+            if (high > maxHigh)
+            {
+                if (negative && high == (1UL << 57) && magnitude == 0)
+                {
+                    return long.MinValue;
+                }
+
+                throw new InvalidDataException("VarInt exceeds 64-bit signed range.");
+            }
+
+            magnitude |= high << 6;
         }
 
-        return negative ? -magnitude : magnitude;
+        return negative ? -(long)magnitude : (long)magnitude;
     }
 }

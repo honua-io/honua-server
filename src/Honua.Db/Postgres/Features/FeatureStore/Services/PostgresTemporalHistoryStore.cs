@@ -12,6 +12,48 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 
 internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
 {
+    internal const string GetFeatureRevisionsSql = """
+        SELECT generation, objectid, operation, changed_at, actor, source, operation_name, source_id
+        FROM honua.feature_changes
+        WHERE layer_id = $1 AND version_id IS NULL AND objectid = $2 AND generation > $3 AND generation <= $4
+        ORDER BY generation ASC
+        LIMIT $5
+        """;
+
+    internal const string GetChangesInWindowSql = """
+        WITH ids AS (
+            SELECT DISTINCT objectid
+            FROM honua.feature_changes
+            WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3 AND objectid > $4
+            ORDER BY objectid ASC
+            LIMIT $5
+        )
+        SELECT fc.generation, fc.objectid, fc.operation, fc.changed_at,
+               fc.actor, fc.source, fc.operation_name, fc.source_id
+        FROM honua.feature_changes fc
+        JOIN ids ON ids.objectid = fc.objectid
+        WHERE fc.layer_id = $1 AND fc.version_id IS NULL AND fc.generation > $2 AND fc.generation <= $3
+        ORDER BY fc.objectid ASC, fc.generation ASC
+        """;
+
+    internal const string CountChangedFeaturesSql = """
+        SELECT COUNT(DISTINCT objectid)
+        FROM honua.feature_changes
+        WHERE layer_id = $1 AND version_id IS NULL AND generation > $2 AND generation <= $3
+        """;
+
+    internal const string ResolveTimestampCheckpointSql = """
+        SELECT MAX(generation)
+        FROM honua.feature_changes
+        WHERE layer_id = $1 AND version_id IS NULL AND changed_at <= $2 AND generation <= $3
+        """;
+
+    internal const string ResolveAttributionCheckpointSql = """
+        SELECT MAX(generation)
+        FROM honua.feature_changes
+        WHERE layer_id = $1 AND version_id IS NULL AND source_id = $2 AND generation <= $3
+        """;
+
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
 
     public PostgresTemporalHistoryStore(IAdoNetDatabaseConnectionProvider connectionProvider)
@@ -23,16 +65,8 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         TemporalFeatureRevisionQuery query,
         CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            SELECT generation, objectid, operation, changed_at, actor, source, operation_name, source_id
-            FROM honua.feature_changes
-            WHERE layer_id = $1 AND objectid = $2 AND generation > $3 AND generation <= $4
-            ORDER BY generation ASC
-            LIMIT $5
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(GetFeatureRevisionsSql, connection);
         command.Parameters.AddWithValue(NpgsqlDbType.Integer, query.StorageLayerId);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, query.ObjectId);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, query.AfterGeneration);
@@ -52,24 +86,8 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
     {
         // Page by distinct object id: select rows for the first <limit> object ids greater than the cursor
         // within the window, preserving every revision per feature so the caller can collapse them.
-        const string sql = """
-            WITH ids AS (
-                SELECT DISTINCT objectid
-                FROM honua.feature_changes
-                WHERE layer_id = $1 AND generation > $2 AND generation <= $3 AND objectid > $4
-                ORDER BY objectid ASC
-                LIMIT $5
-            )
-            SELECT fc.generation, fc.objectid, fc.operation, fc.changed_at,
-                   fc.actor, fc.source, fc.operation_name, fc.source_id
-            FROM honua.feature_changes fc
-            JOIN ids ON ids.objectid = fc.objectid
-            WHERE fc.layer_id = $1 AND fc.generation > $2 AND fc.generation <= $3
-            ORDER BY fc.objectid ASC, fc.generation ASC
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(GetChangesInWindowSql, connection);
         command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, fromGeneration);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, toGeneration);
@@ -85,14 +103,8 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         long toGeneration,
         CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            SELECT COUNT(DISTINCT objectid)
-            FROM honua.feature_changes
-            WHERE layer_id = $1 AND generation > $2 AND generation <= $3
-            """;
-
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(CountChangedFeaturesSql, connection);
         command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, fromGeneration);
         command.Parameters.AddWithValue(NpgsqlDbType.Bigint, toGeneration);
@@ -125,12 +137,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
                         return null;
                     }
 
-                    const string sql = """
-                    SELECT MAX(generation)
-                    FROM honua.feature_changes
-                    WHERE layer_id = $1 AND changed_at <= $2 AND generation <= $3
-                    """;
-                    await using var command = new NpgsqlCommand(sql, connection);
+                    await using var command = new NpgsqlCommand(ResolveTimestampCheckpointSql, connection);
                     command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);
                     command.Parameters.AddWithValue(NpgsqlDbType.TimestampTz, timestamp.ToUniversalTime());
                     command.Parameters.AddWithValue(NpgsqlDbType.Bigint, upperBoundGeneration);
@@ -145,12 +152,7 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
             case TemporalCheckpointKind.Transaction:
                 {
                     // These all resolve through the attribution source_id recorded alongside the change.
-                    const string sql = """
-                    SELECT MAX(generation)
-                    FROM honua.feature_changes
-                    WHERE layer_id = $1 AND source_id = $2 AND generation <= $3
-                    """;
-                    await using var command = new NpgsqlCommand(sql, connection);
+                    await using var command = new NpgsqlCommand(ResolveAttributionCheckpointSql, connection);
                     command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);
                     command.Parameters.AddWithValue(NpgsqlDbType.Text, value);
                     command.Parameters.AddWithValue(NpgsqlDbType.Bigint, upperBoundGeneration);

@@ -3,6 +3,7 @@
 
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Features.Infrastructure.Validation;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
@@ -73,6 +74,12 @@ internal static class WkbFormatReader
         NtsGeometry geometry;
         try
         {
+            if (buffer.TryGetBuffer(out var segment))
+            {
+                var remaining = segment.AsSpan((int)positionBefore);
+                BoundedGeometryNestingGuard.EnsureWkbNestingDepth(remaining, "WKB geometry");
+            }
+
             geometry = reader.Read(buffer);
         }
         catch (Exception ex) when (ex is ParseException or FormatException or ArgumentException or EndOfStreamException or System.IO.IOException)

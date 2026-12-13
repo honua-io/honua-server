@@ -110,12 +110,16 @@ internal sealed partial class FeatureQueryBuilder
 
     internal static IEnumerable<MetadataV2Field> GetEncodedBinaryAttributeFields(MetadataV2Object resource, FeatureQuery query)
     {
+        if (query.ExcludeAttributes)
+        {
+            return [];
+        }
+
         // Field-level security: drop masked columns from the binary-format
         // projection regardless of the requested outFields (fail-secure).
         var maskedFields = ResolveMaskedFields(query);
 
-        var includeAllFields = !query.OutFields.HasValue || query.OutFields.Value.IsDefaultOrEmpty;
-        if (includeAllFields)
+        if (!query.OutFields.HasValue || query.OutFields.Value.IsDefault)
         {
             return resource.SchemaFields
                 .Where(static field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
@@ -123,9 +127,8 @@ internal sealed partial class FeatureQueryBuilder
                 .Where(field => !maskedFields.Contains(field.Name));
         }
 
-        var requestedOutFields = query.OutFields.GetValueOrDefault();
-        var requestedFields = new HashSet<string>(requestedOutFields, StringComparer.OrdinalIgnoreCase);
-        if (requestedFields.Count == 0)
+        var requestedOutFields = query.OutFields.Value;
+        if (requestedOutFields.IsEmpty)
         {
             return [];
         }
@@ -137,10 +140,12 @@ internal sealed partial class FeatureQueryBuilder
             .ToDictionary(field => field.Name, StringComparer.OrdinalIgnoreCase);
 
         var orderedFields = new List<MetadataV2Field>(requestedOutFields.Length);
+        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fieldIndex = 0;
         while (fieldIndex < requestedOutFields.Length)
         {
-            if (availableFields.TryGetValue(requestedOutFields[fieldIndex], out var field))
+            if (availableFields.TryGetValue(requestedOutFields[fieldIndex], out var field) &&
+                emitted.Add(field.Name))
             {
                 orderedFields.Add(field);
             }

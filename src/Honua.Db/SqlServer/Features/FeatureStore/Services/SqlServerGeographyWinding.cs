@@ -29,11 +29,9 @@ internal static class SqlServerGeographyWinding
             return wkb;
         }
 
-        var oriented = RingOrientationNormalizer.Reorient(geometry, wantExteriorCcw: true);
-        if (oriented is null)
-        {
-            return wkb;
-        }
+        // Always re-serialize through WKBWriter so EWKB Z/M high-bit type words (e.g. 0xC0000001)
+        // are normalized to ISO WKB (e.g. 3001) even for non-polygonal or already-CCW geometries.
+        var oriented = RingOrientationNormalizer.Reorient(geometry, wantExteriorCcw: true) ?? geometry;
 
         var coordinates = oriented.Coordinates;
         var hasZ = coordinates.Any(coordinate => !double.IsNaN(coordinate.Z));
