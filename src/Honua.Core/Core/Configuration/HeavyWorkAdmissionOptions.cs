@@ -14,13 +14,17 @@ public sealed class HeavyWorkAdmissionOptions
     public const int DefaultRetryAfterSeconds = 2;
     public const int DefaultMemoryPressureRetryAfterSeconds = 5;
 
+    private const int MaximumOperationLimit = 256;
     private const int MaximumAcquireTimeoutMs = 30_000;
     private int? _acquireTimeoutMs;
 
     public bool Enabled { get; set; } = true;
 
-    [Range(0, 256)]
+    [Range(0, MaximumOperationLimit)]
     public int MaxConcurrentOperations { get; set; }
+
+    [Range(0, MaximumOperationLimit)]
+    public int MaxQueuedOperations { get; set; }
 
     [Range(0.5, 0.99)]
     public double MemoryHighWaterMarkRatio { get; set; } = DefaultMemoryHighWaterMarkRatio;
@@ -49,9 +53,14 @@ public sealed class HeavyWorkAdmissionOptions
     {
         ArgumentNullException.ThrowIfNull(failures);
 
-        if (MaxConcurrentOperations is < 0 or > 256)
+        if (MaxConcurrentOperations is < 0 or > MaximumOperationLimit)
         {
-            failures.Add("HeavyWork.MaxConcurrentOperations must be between 0 and 256.");
+            failures.Add($"HeavyWork.MaxConcurrentOperations must be between 0 and {MaximumOperationLimit}.");
+        }
+
+        if (MaxQueuedOperations is < 0 or > MaximumOperationLimit)
+        {
+            failures.Add($"HeavyWork.MaxQueuedOperations must be between 0 and {MaximumOperationLimit}.");
         }
 
         if (double.IsNaN(MemoryHighWaterMarkRatio)

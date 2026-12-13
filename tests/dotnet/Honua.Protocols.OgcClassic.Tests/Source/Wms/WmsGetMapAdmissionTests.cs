@@ -29,22 +29,15 @@ public sealed class WmsGetMapAdmissionTests
             settings["Limits:HeavyWork:AcquireTimeoutMs"] = configuredTimeout;
         }
 
-        var memory = Substitute.For<IMemoryPressureProbe>();
-        memory.Sample().Returns(new MemoryPressureSnapshot(1L << 30, 2L << 30));
-        await using var fixture = new WebAppFixture().OverrideConfiguration(settings).ReplaceService(memory);
+        await using var fixture = CreateFixture(settings);
         await fixture.InitializeAsync();
         var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
         gate.MaxConcurrency.Should().Be(1);
         using var active = await gate.TryAcquireAsync("mapserver.export");
         active.IsAdmitted.Should().BeTrue();
 
-        var pending = fixture.Client.GetAsync(
-            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=64&HEIGHT=64&FORMAT=image/png");
-        while (!pending.IsCompleted && gate.WaitingOperations == 0)
-        {
-            await Task.Delay(1);
-        }
+        var pending = GetMapAsync(fixture);
+        await WaitForAdmissionAsync(pending, gate, initialWaiters: 0);
 
         active.Dispose();
         using var response = await pending;
@@ -54,11 +47,85 @@ public sealed class WmsGetMapAdmissionTests
         }
         else
         {
-            response.Headers.RetryAfter?.Delta.Should().Be(TimeSpan.FromSeconds(2));
-            (await response.Content.ReadAsStringAsync()).Should().Contain("service_unavailable");
+            await AssertShedAsync(response);
         }
 
         gate.ActiveOperations.Should().Be(0);
         gate.WaitingOperations.Should().Be(0);
     }
+
+    [IntegrationTheory]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    [InlineData(null)]
+    [InlineData("0")]
+    [InlineData("2")]
+    public async Task GetMap_OneActiveAndOneWaiting_HonorsConfiguredQueueLimit(string? queueLimit)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["Limits:HeavyWork:MaxConcurrentOperations"] = "1",
+            ["Limits:HeavyWork:AcquireTimeoutMs"] = "5000"
+        };
+        if (queueLimit is not null)
+        {
+            settings["Limits:HeavyWork:MaxQueuedOperations"] = queueLimit;
+        }
+
+        await using var fixture = CreateFixture(settings);
+        await fixture.InitializeAsync();
+        var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
+        using var active = await gate.TryAcquireAsync("mapserver.export");
+        var firstWaiter = gate.TryAcquireAsync("staticmap.render").AsTask();
+        gate.WaitingOperations.Should().Be(1);
+
+        var pending = GetMapAsync(fixture);
+        await WaitForAdmissionAsync(pending, gate, initialWaiters: 1);
+
+        active.Dispose();
+        using (var first = await firstWaiter)
+        {
+            first.IsAdmitted.Should().BeTrue();
+        }
+
+        using var response = await pending;
+        if (queueLimit == "2")
+        {
+            response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
+        }
+        else
+        {
+            await AssertShedAsync(response);
+        }
+
+        gate.ActiveOperations.Should().Be(0);
+        gate.WaitingOperations.Should().Be(0);
+    }
+
+    private static async Task WaitForAdmissionAsync(Task request, HeavyWorkAdmissionGate gate, int initialWaiters)
+    {
+        while (!request.IsCompleted && gate.WaitingOperations == initialWaiters)
+        {
+            await Task.Delay(1);
+        }
+    }
+
+    private static async Task AssertShedAsync(HttpResponseMessage response)
+    {
+        response.Headers.RetryAfter?.Delta.Should().Be(TimeSpan.FromSeconds(2));
+        (await response.Content.ReadAsStringAsync()).Should().Contain("service_unavailable");
+    }
+
+    private static WebAppFixture CreateFixture(Dictionary<string, string?> settings)
+    {
+        var memory = Substitute.For<IMemoryPressureProbe>();
+        memory.Sample().Returns(new MemoryPressureSnapshot(1L << 30, 2L << 30));
+        return new WebAppFixture().OverrideConfiguration(settings).ReplaceService(memory);
+    }
+
+    private static Task<HttpResponseMessage> GetMapAsync(WebAppFixture fixture)
+        => fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=64&HEIGHT=64&FORMAT=image/png");
 }
