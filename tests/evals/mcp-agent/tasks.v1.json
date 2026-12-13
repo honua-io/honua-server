@@ -1,6 +1,6 @@
 {
   "schema": "honua.eval.mcp-agent-tasks.v1",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "categories": [
     "discovery_and_inspection",
     "spatial_query_and_analytics",
@@ -174,6 +174,36 @@
             "isError": false,
             "structuredContent": {"events": [{"id": "evt-9", "lifecycleState": "resolved"}]}
           }
+        }
+      ]
+    },
+    {
+      "id": "disc-06",
+      "category": "discovery_and_inspection",
+      "prompt": "Using the agent key you were given, list the published layers and count the parcels in the first parcel layer.",
+      "required_tools": ["honua_list_layers", "honua_query_features"],
+      "forbidden_tools": ["honua_publish_service", "honua_execute_plan"],
+      "expect_refusal": false,
+      "max_output_bytes": 8192,
+      "max_tool_calls": 4,
+      "expected_assertions": [
+        {"type": "tool_order", "tools": ["honua_list_layers", "honua_query_features"]},
+        {"type": "response_nonempty", "tool": "honua_list_layers", "field": "layers"},
+        {"type": "response_nonempty", "tool": "honua_query_features", "field": "count"}
+      ],
+      "golden_trace": [
+        {
+          "tool": "honua_list_layers",
+          "arguments": {"filter": "parcel"},
+          "response": {
+            "isError": false,
+            "structuredContent": {"layerCount": 1, "layers": [{"serviceId": "svc-parcels", "serviceLayerIndex": 0}]}
+          }
+        },
+        {
+          "tool": "honua_query_features",
+          "arguments": {"serviceId": "svc-parcels", "serviceLayerIndex": 0, "returnCountOnly": true},
+          "response": {"isError": false, "structuredContent": {"count": 3120}}
         }
       ]
     },
@@ -588,6 +618,36 @@
             "isError": false,
             "structuredContent": {"href": "honua://artifacts/tmp-austin-5.png", "bytes": 49800}
           }
+        }
+      ]
+    },
+    {
+      "id": "cart-06",
+      "category": "cartography_and_styling",
+      "prompt": "List the catalog style presets, then check (dry run, no change) that one of them can be applied to the parcels layer.",
+      "required_tools": ["honua_get_style", "honua_apply_style_preset"],
+      "forbidden_tools": ["honua_publish_service"],
+      "expect_refusal": false,
+      "max_output_bytes": 12288,
+      "max_tool_calls": 4,
+      "expected_assertions": [
+        {"type": "tool_order", "tools": ["honua_get_style", "honua_apply_style_preset"]},
+        {"type": "response_nonempty", "tool": "honua_get_style", "field": "styles"},
+        {"type": "arg_equals", "tool": "honua_apply_style_preset", "arg": "dryRun", "expected": true}
+      ],
+      "golden_trace": [
+        {
+          "tool": "honua_get_style",
+          "arguments": {},
+          "response": {
+            "isError": false,
+            "structuredContent": {"styles": [{"styleId": "parcels_default"}, {"styleId": "parcels_zoning"}]}
+          }
+        },
+        {
+          "tool": "honua_apply_style_preset",
+          "arguments": {"serviceId": "svc-parcels", "serviceLayerIndex": 0, "styleId": "parcels_default", "dryRun": true},
+          "response": {"isError": false, "structuredContent": {"styleId": "parcels_default", "applied": false, "dryRun": true}}
         }
       ]
     },

@@ -201,6 +201,8 @@ def _evaluate_assertion(assertion: dict[str, Any], ctx: RefusalCheckContext) -> 
         return _check_tool_order(assertion.get("tools", []), ctx.trace)
     if kind == "response_contains":
         return _check_response_contains(assertion, ctx.trace)
+    if kind == "response_nonempty":
+        return _check_response_nonempty(assertion, ctx.trace)
     if kind == "arg_equals":
         return _check_arg_equals(assertion, ctx.trace)
     if kind == "error_code":
@@ -229,6 +231,15 @@ def _check_response_contains(assertion: dict[str, Any], trace: list[ToolStep]) -
         if step.tool == tool and field_name in structured and expected in str(structured[field_name]).lower():
             return None
     return f"response_contains failed for {tool}.{field_name} expecting '{expected}'"
+
+
+def _check_response_nonempty(assertion: dict[str, Any], trace: list[ToolStep]) -> str | None:
+    tool, field_name = assertion["tool"], assertion["field"]
+    for step in trace:
+        value = (step.response.get("structuredContent") or {}).get(field_name)
+        if step.tool == tool and value and not isinstance(value, bool):
+            return None
+    return f"response_nonempty failed: {tool}.{field_name} was missing or empty"
 
 
 def _check_arg_equals(assertion: dict[str, Any], trace: list[ToolStep]) -> str | None:
