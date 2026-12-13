@@ -1499,6 +1499,11 @@ internal static partial class ImportEndpoints
             return;
         }
 
+        if (!await AuthorizeImportMutationAsync(context, context.RequestAborted).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var uploadId = context.GetRouteValue("uploadId")?.ToString();
         if (string.IsNullOrEmpty(uploadId))
         {

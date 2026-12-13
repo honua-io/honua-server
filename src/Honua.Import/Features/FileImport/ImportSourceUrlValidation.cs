@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Net;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Migration.Abstractions;
@@ -26,7 +27,7 @@ internal readonly record struct ImportSourceUrlValidationResult(bool IsValid, st
         => new(false, message);
 }
 
-internal static class ImportSourceUrlValidation
+internal static partial class ImportSourceUrlValidation
 {
     internal const string InvalidSourceUrlMessage = "SourceUrl must be a valid HTTPS URL.";
     internal const string EmbeddedCredentialsMessage = "SourceUrl must not include embedded credentials.";
@@ -34,6 +35,12 @@ internal static class ImportSourceUrlValidation
         "SourceUrl resolves to a private, loopback, or unresolvable network address, which is not allowed.";
     internal const string UnsupportedHostMessage =
         "SourceUrl must point to a supported public S3, Azure Blob, or Azure File host.";
+
+    [GeneratedRegex(@"^[a-z0-9]{3,24}\.(?:blob|file)\.core\.windows\.net\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AzureStorageHostRegex();
+
+    [GeneratedRegex(@"^(?:s3|[a-z0-9](?:[a-z0-9.-]{0,61}[a-z0-9])?\.s3)(?:[.-](?:dualstack|fips))?(?:[.-][a-z]{2}(?:-[a-z]+)+-\d+)?\.amazonaws\.com\z", RegexOptions.CultureInvariant)]
+    private static partial Regex AwsS3HostRegex();
 
     public static Task<ImportSourceUrlValidationResult> ValidateAsync(
         string sourceUrl,
@@ -46,7 +53,8 @@ internal static class ImportSourceUrlValidation
         CancellationToken cancellationToken = default)
     {
         if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var uri) ||
-            uri.Scheme != Uri.UriSchemeHttps)
+            uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.IsDefaultPort)
         {
             return ImportSourceUrlValidationResult.Failure(InvalidSourceUrlMessage);
         }
@@ -81,17 +89,17 @@ internal static class ImportSourceUrlValidation
 
         host = host.ToLowerInvariant();
 
-        if (host.EndsWith(".blob.core.windows.net", StringComparison.Ordinal) ||
-            host.EndsWith(".file.core.windows.net", StringComparison.Ordinal))
+        if (host.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (AzureStorageHostRegex().IsMatch(host))
         {
             return true;
         }
 
-        if (host == "s3.amazonaws.com" ||
-            host.EndsWith(".s3.amazonaws.com", StringComparison.Ordinal) ||
-            host.StartsWith("s3.", StringComparison.Ordinal) && host.EndsWith(".amazonaws.com", StringComparison.Ordinal) ||
-            host.StartsWith("s3-", StringComparison.Ordinal) && host.EndsWith(".amazonaws.com", StringComparison.Ordinal) ||
-            host.Contains(".s3.", StringComparison.Ordinal) && host.EndsWith(".amazonaws.com", StringComparison.Ordinal))
+        if (AwsS3HostRegex().IsMatch(host))
         {
             return true;
         }

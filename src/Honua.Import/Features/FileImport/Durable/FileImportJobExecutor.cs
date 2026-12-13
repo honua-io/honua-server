@@ -10,6 +10,7 @@ using Honua.Core.Features.Import.Domain;
 using Honua.Core.Features.Import.ObjectStore;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.ObjectStorage;
+using Honua.Infrastructure.Security;
 
 namespace Honua.Import.FileImport.Durable;
 
@@ -110,11 +111,15 @@ internal sealed partial class FileImportJobExecutor(
                 if (active.UsesObjectStore)
                 {
                     var cloud = scope.ServiceProvider.GetService<ICloudFileStorage>();
+                    var validatingReader = new ValidatingObjectStoreReader(
+                        scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
+                        active.FileName,
+                        fileSize);
                     var materialized = await ImportObjectStoreMaterializer.MaterializeAsync(
                         new ImportObjectStoreMaterializer.Source
                         {
                             Request = active,
-                            Reader = scope.ServiceProvider.GetRequiredService<IImportObjectStoreReader>(),
+                            Reader = validatingReader,
                             Connections = scope.ServiceProvider.GetRequiredService<IObjectStorageConnectionResolver>(),
                             CloudStorage = cloud,
                             ContentLength = fileSize > 0 ? fileSize : null,
@@ -137,6 +142,24 @@ internal sealed partial class FileImportJobExecutor(
                         stagedCloudFileId = active.CloudFileId;
                         stagedCopyIsReproducible = true;
                     }
+
+                    if (validatingReader.NeedsFullTextScan)
+                    {
+                        (active, materializedStream, materializedTemp, var contentError) = await ValidateMaterializedTextContentAsync(
+                            active,
+                            materializedStream,
+                            materializedTemp,
+                            fileSize,
+                            cancellationToken).ConfigureAwait(false);
+                        if (contentError is not null)
+                        {
+                            result = ImportResult.CreateFailure(
+                                request.TableName,
+                                SupportedFileFormat.GeoJson,
+                                contentError);
+                            goto AfterImport;
+                        }
+                    }
                 }
                 else if (IsStagedUpload(active))
                 {
@@ -147,6 +170,7 @@ internal sealed partial class FileImportJobExecutor(
                 var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
                 result = await importService.ImportFileAsync(active, progress, cancellationToken).ConfigureAwait(false);
 
+                AfterImport:
                 if (result.Success)
                 {
                     // None, not the job token: a committed import still refreshes its snapshot when
@@ -298,6 +322,241 @@ internal sealed partial class FileImportJobExecutor(
             InstanceId = fallback.InstanceId,
         };
         await progressStore.SetProgressAsync(jobId, terminal, ProgressRetention, CancellationToken.None).ConfigureAwait(false);
+    }
+
+    private sealed class ValidatingObjectStoreReader(
+        IImportObjectStoreReader inner,
+        string fileName,
+        long declaredFileSize) : IImportObjectStoreReader
+    {
+        private const int SignaturePrefixBytes = 8192;
+
+        public bool NeedsFullTextScan { get; private set; }
+
+        public Task<ImportObjectHead> HeadAsync(ImportObjectLocation location, CancellationToken cancellationToken)
+            => inner.HeadAsync(location, cancellationToken);
+
+        public async Task<Stream> OpenReadAsync(ImportObjectLocation location, string expectedETag, CancellationToken cancellationToken)
+        {
+            var stream = await inner.OpenReadAsync(location, expectedETag, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                // Buffer the first 8 KiB so FileUploadSecurity signature checks run before any
+                // archive staging upload or format reader touches the bytes.
+                var prefix = new byte[SignaturePrefixBytes];
+                var readTotal = 0;
+                while (readTotal < prefix.Length)
+                {
+                    var n = await stream.ReadAsync(prefix.AsMemory(readTotal, prefix.Length - readTotal), cancellationToken).ConfigureAwait(false);
+                    if (n == 0)
+                    {
+                        break;
+                    }
+
+                    readTotal += n;
+                }
+
+                var extension = Path.GetExtension(fileName).ToLowerInvariant();
+                var isText = extension is ".json" or ".geojson" or ".csv" or ".kml" or ".gml" or ".wkt" or ".txt" or ".xml";
+                if (isText)
+                {
+                    // Full text files need a complete stream scan for script patterns after materialization;
+                    // still run the binary-signature check on the prefix up front to block disguised executables immediately.
+                    NeedsFullTextScan = true;
+                    var prefixCheck = await FileUploadSecurity.ValidateFileContentAsync(
+                        fileName,
+                        "application/octet-stream",
+                        Math.Max(readTotal, declaredFileSize),
+                        () => new MemoryStream(prefix, 0, readTotal, writable: false),
+                        maxScanSizeBytes: readTotal,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!prefixCheck.IsValid)
+                    {
+                        throw new InvalidDataException(prefixCheck.ErrorMessage ?? "File content validation failed.");
+                    }
+                }
+                else
+                {
+                    var validation = await FileUploadSecurity.ValidateFileContentAsync(
+                        fileName,
+                        "application/octet-stream",
+                        declaredFileSize > 0 ? declaredFileSize : readTotal,
+                        () => new MemoryStream(prefix, 0, readTotal, writable: false),
+                        maxScanSizeBytes: null,
+                        cancellationToken).ConfigureAwait(false);
+                    if (!validation.IsValid)
+                    {
+                        throw new InvalidDataException(validation.ErrorMessage ?? "File content validation failed.");
+                    }
+                }
+
+                return new PrefixedReadStream(prefix, readTotal, stream);
+            }
+            catch
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+    }
+
+    private sealed class PrefixedReadStream(byte[] prefix, int prefixLength, Stream tail) : Stream
+    {
+        private int _prefixOffset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => tail.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_prefixOffset < prefixLength)
+            {
+                var toCopy = Math.Min(count, prefixLength - _prefixOffset);
+                Buffer.BlockCopy(prefix, _prefixOffset, buffer, offset, toCopy);
+                _prefixOffset += toCopy;
+                return toCopy;
+            }
+
+            return tail.Read(buffer, offset, count);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_prefixOffset < prefixLength)
+            {
+                var toCopy = Math.Min(buffer.Length, prefixLength - _prefixOffset);
+                prefix.AsMemory(_prefixOffset, toCopy).CopyTo(buffer);
+                _prefixOffset += toCopy;
+                return ValueTask.FromResult(toCopy);
+            }
+
+            return tail.ReadAsync(buffer, cancellationToken);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            if (_prefixOffset < prefixLength)
+            {
+                var toCopy = Math.Min(count, prefixLength - _prefixOffset);
+                Buffer.BlockCopy(prefix, _prefixOffset, buffer, offset, toCopy);
+                _prefixOffset += toCopy;
+                return Task.FromResult(toCopy);
+            }
+
+            return tail.ReadAsync(buffer, offset, count, cancellationToken);
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                tail.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await tail.DisposeAsync().ConfigureAwait(false);
+            await base.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<(ImportRequest Active, Stream? MaterializedStream, string? MaterializedTemp, string? Error)> ValidateMaterializedTextContentAsync(
+        ImportRequest active,
+        Stream? materializedStream,
+        string? materializedTemp,
+        long declaredFileSize,
+        CancellationToken cancellationToken)
+    {
+        const string octetStream = "application/octet-stream";
+
+        if (!string.IsNullOrWhiteSpace(active.LocalFilePath) && File.Exists(active.LocalFilePath))
+        {
+            var size = declaredFileSize > 0 ? declaredFileSize : new FileInfo(active.LocalFilePath).Length;
+            var validation = await FileUploadSecurity.ValidateFileContentAsync(
+                active.FileName,
+                octetStream,
+                size,
+                () => File.OpenRead(active.LocalFilePath),
+                maxScanSizeBytes: null,
+                cancellationToken).ConfigureAwait(false);
+            return (active, materializedStream, materializedTemp, validation.IsValid ? null : (validation.ErrorMessage ?? "File content validation failed."));
+        }
+
+        if (active.FileStream is { } stream)
+        {
+            if (stream.CanSeek)
+            {
+                var origin = stream.Position;
+                var size = declaredFileSize > 0 ? declaredFileSize : Math.Max(0, stream.Length - origin);
+                var validation = await FileUploadSecurity.ValidateFileContentAsync(
+                    active.FileName,
+                    octetStream,
+                    size,
+                    () =>
+                    {
+                        stream.Position = origin;
+                        return new NonClosingStream(stream);
+                    },
+                    maxScanSizeBytes: null,
+                    cancellationToken).ConfigureAwait(false);
+                stream.Position = origin;
+                return (active, materializedStream, materializedTemp, validation.IsValid ? null : (validation.ErrorMessage ?? "File content validation failed."));
+            }
+
+            var spoolTemp = Path.Join(Path.GetTempPath(), $"honua-import-spool-{Guid.NewGuid():N}");
+            await using (var dest = new FileStream(spoolTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            {
+                await stream.CopyToAsync(dest, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (materializedStream is not null)
+            {
+                await materializedStream.DisposeAsync().ConfigureAwait(false);
+                materializedStream = null;
+            }
+
+            materializedTemp = spoolTemp;
+            active = active with { FileStream = null, LocalFilePath = spoolTemp };
+            var spooledSize = declaredFileSize > 0 ? declaredFileSize : new FileInfo(spoolTemp).Length;
+            var spooledValidation = await FileUploadSecurity.ValidateFileContentAsync(
+                active.FileName,
+                octetStream,
+                spooledSize,
+                () => File.OpenRead(spoolTemp),
+                maxScanSizeBytes: null,
+                cancellationToken).ConfigureAwait(false);
+            return (active, materializedStream, materializedTemp, spooledValidation.IsValid ? null : (spooledValidation.ErrorMessage ?? "File content validation failed."));
+        }
+
+        return (active, materializedStream, materializedTemp, null);
+    }
+
+    private sealed class NonClosingStream(Stream inner) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => inner.Length;
+        public override long Position { get => inner.Position; set => inner.Position = value; }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => inner.ReadAsync(buffer, cancellationToken);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => inner.ReadAsync(buffer, offset, count, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) => base.Dispose(disposing);
     }
 
     private static ImportProgress CreateInitialProgress(string jobId, ImportRequest request, long fileSize)

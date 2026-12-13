@@ -95,11 +95,58 @@ internal static class GdalVsiPath
             throw new InvalidOperationException("Local object key must resolve to a path under the bucket root.");
         }
 
-        VerifyNoEscapingSymlink(combined, rootPrefix, comparison);
+        VerifyNoEscapingSymlink(safeRootTrimmed, rootTrimmed, safeRootPrefix, comparison);
+        VerifyNoEscapingSymlink(rootTrimmed, combined, rootPrefix, comparison);
         return combined;
     }
 
-    private static void VerifyNoEscapingSymlink(string path, string rootPrefix, StringComparison comparison)
+    private static void VerifyNoEscapingSymlink(
+        string baseDirectory,
+        string targetPath,
+        string containmentPrefix,
+        StringComparison comparison)
+    {
+        var baseTrimmed = baseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var targetTrimmed = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        // Always verify baseDirectory itself if it is a symlink.
+        CheckSinglePathForEscapingSymlink(baseTrimmed, baseTrimmed, containmentPrefix, comparison);
+
+        if (string.Equals(baseTrimmed, targetTrimmed, comparison))
+        {
+            return;
+        }
+
+        var relative = Path.GetRelativePath(baseTrimmed, targetTrimmed);
+        if (string.IsNullOrEmpty(relative) || relative == ".")
+        {
+            return;
+        }
+
+        var current = baseTrimmed;
+        var segments = relative.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (var segment in segments)
+        {
+            current = Path.Join(current, segment);
+            if (!File.Exists(current) && !Directory.Exists(current))
+            {
+                // Stop walking once we reach a non-existent child segment; all existing
+                // ancestor directories have already been verified against containment.
+                break;
+            }
+
+            CheckSinglePathForEscapingSymlink(current, baseTrimmed, containmentPrefix, comparison);
+        }
+    }
+
+    private static void CheckSinglePathForEscapingSymlink(
+        string path,
+        string baseTrimmed,
+        string containmentPrefix,
+        StringComparison comparison)
     {
         if (!File.Exists(path) && !Directory.Exists(path))
         {
@@ -109,8 +156,10 @@ internal static class GdalVsiPath
         FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
         if (info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
         {
-            var resolved = Path.GetFullPath(target.FullName);
-            if (!resolved.StartsWith(rootPrefix, comparison))
+            var resolved = Path.GetFullPath(target.FullName)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!string.Equals(resolved, baseTrimmed, comparison)
+                && !resolved.StartsWith(containmentPrefix, comparison))
             {
                 throw new InvalidOperationException("Local object key symlink target escapes the permitted bucket root.");
             }

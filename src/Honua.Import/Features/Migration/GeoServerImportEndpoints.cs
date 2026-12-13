@@ -33,7 +33,8 @@ internal static partial class GeoServerImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("GeoServerImport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         // Discover GeoServer service configuration
         _ = group.MapPost("/discover", HandleDiscoverService)
