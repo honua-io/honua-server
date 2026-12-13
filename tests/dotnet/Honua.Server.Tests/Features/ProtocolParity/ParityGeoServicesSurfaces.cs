@@ -129,7 +129,7 @@ public sealed class LayerExportCsvSurface : IParitySurface
     {
         var response = await ParityHttp.GetAsync(
             fixture.Client, $"/api/v1/admin/services/{layer.ServiceName}/layers/{layer.ServiceLayerIndex}/export?format=csv");
-        return ParityTextOutcome.Csv(response, layer.Layer, layer.Layer.StorageSrid);
+        return ParityTextOutcome.Csv(response, layer, layer.Layer.StorageSrid);
     }
 
     public bool Raises(ParityError error) => true;
