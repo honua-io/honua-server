@@ -29,7 +29,8 @@ internal static partial class NetworkTopologyPromotionAdminEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags(TagAdmin, TagNetworkDatasets)
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         _ = group.MapPost("/promote", HandlePromote)
             .WithName("PromoteNetworkTopologyGeneration")

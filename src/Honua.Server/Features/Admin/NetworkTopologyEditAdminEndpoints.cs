@@ -36,7 +36,8 @@ internal static partial class NetworkTopologyEditAdminEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags(TagAdmin, TagNetworkDatasets)
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         _ = group.MapGet("/", HandleListGenerations)
             .WithName("ListNetworkTopologyGenerations")

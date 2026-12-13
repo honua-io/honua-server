@@ -15,9 +15,7 @@ internal sealed class PostgresOAuthClientStore(JobStoreDatabase database, TimePr
 {
     private const string SelectColumns = "record, last_used_at";
 
-    // Minting a client (identifier, secret, display prefix) stays in one place until the in-memory
-    // store becomes a test double and the minting moves out of it.
-    private readonly InMemoryOAuthClientStore _minting = new(timeProvider);
+    private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly string _clients = database.Table("oauth_clients");
 
     public async Task<IReadOnlyList<OAuthClientRecord>> ListAsync(CancellationToken cancellationToken)
@@ -31,7 +29,10 @@ internal sealed class PostgresOAuthClientStore(JobStoreDatabase database, TimePr
         OAuthClientRegistration registration,
         CancellationToken cancellationToken)
     {
-        var minted = await _minting.CreateAsync(registration, cancellationToken).ConfigureAwait(false);
+        // Mint in a throwaway store instance so PostgresOAuthClientStore never retains client records
+        // or secret hashes in process-wide memory after CreateAsync returns or fails.
+        var minting = new InMemoryOAuthClientStore(_timeProvider);
+        var minted = await minting.CreateAsync(registration, cancellationToken).ConfigureAwait(false);
         var record = minted.Record;
         await database.ExecuteAsync(
             async (connection, token) =>
