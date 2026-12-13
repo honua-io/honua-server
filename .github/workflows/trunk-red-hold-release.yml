@@ -51,8 +51,16 @@ jobs:
                   && run.path === '.github/workflows/ci.yml'
                   && ['schedule', 'workflow_dispatch'].includes(run.event)
                   && (run.display_title.startsWith('CI full') || run.display_title.startsWith('CI routed '));
-                core.info(`${run.html_url} concluded ${run.conclusion}; ${fullTrunkRun ? 'releasing holds' : 'holds stay'}.`);
-                core.setOutput('release', String(fullTrunkRun));
+                // A newer full or routed run that went red keeps the holds this older green run would lift.
+                const { data: recent } = await github.rest.actions.listWorkflowRuns({
+                  ...context.repo, workflow_id: 'ci.yml', branch: 'trunk', status: 'completed', per_page: 50 });
+                const newest = recent.workflow_runs.find(candidate =>
+                  (candidate.display_title.startsWith('CI full') || candidate.display_title.startsWith('CI routed '))
+                  && ['success', 'failure', 'timed_out'].includes(candidate.conclusion));
+                const newestIsGreen = !newest || newest.id === run.id || newest.conclusion === 'success';
+                const release = fullTrunkRun && newestIsGreen;
+                core.info(`${run.html_url} concluded ${run.conclusion}; ${release ? 'releasing holds' : 'holds stay'}.`);
+                core.setOutput('release', String(release));
                 core.setOutput('run_url', run.html_url);
                 return;
               }
