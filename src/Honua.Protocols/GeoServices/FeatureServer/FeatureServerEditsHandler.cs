@@ -290,13 +290,14 @@ internal sealed partial class FeatureServerEditsHandler(
                 }
 
                 var requestFingerprint = idempotencyOverride?.RequestFingerprint ?? ApplyEditsRequestFingerprint.Of(request);
-                idempotencyScope = new ApplyEditsIdempotencyScope(serviceId, layerId, caller, idempotencyKey, requestFingerprint);
+                idempotencyScope = new ApplyEditsIdempotencyScope(
+                    serviceId, layerId, caller, new ApplyEditsRequestIdentity(idempotencyKey, requestFingerprint));
             }
 
             if (idempotencyScope is { } replayScope)
             {
                 var replay = await _idempotencyStore.TryGetAsync(replayScope, cancellationToken).ConfigureAwait(false);
-                if (replay is { MatchesRequest: false })
+                if (replay is not null && !replay.IsFor(replayScope))
                 {
                     FeatureServerLog.ApplyEditsIdempotencyKeyReused(_logger, serviceId, layerId);
                     return StandardErrorHelpers.CreateConflict(httpContext,

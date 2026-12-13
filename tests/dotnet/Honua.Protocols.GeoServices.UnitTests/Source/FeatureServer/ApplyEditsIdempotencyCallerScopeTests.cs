@@ -74,7 +74,7 @@ public sealed class ApplyEditsIdempotencyCallerScopeTests
         (await store.SetAsync(ScopeFor(caller), "unreserved", response)).Should().BeTrue();
     }
 
-    private static ApplyEditsIdempotencyScope ScopeFor(IdempotencyCaller caller) => new("svc", 0, caller, "client-key", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest()));
+    private static ApplyEditsIdempotencyScope ScopeFor(IdempotencyCaller caller) => new("svc", 0, caller, new ApplyEditsRequestIdentity("client-key", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
     private static IdempotencyCaller Caller(ClaimsPrincipal user)
         => IdempotencyCaller.Resolve(new DefaultHttpContext { User = user })

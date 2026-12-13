@@ -21,7 +21,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
         string service = "svc",
         int layer = 0,
         string principal = "alice")
-        => new(service, layer, new IdempotencyCaller("none", principal), key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest()));
+        => new(service, layer, new IdempotencyCaller("none", principal), new ApplyEditsRequestIdentity(key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
     // ─── TryReserveAsync concurrency ───────────────────────────────────────────
 

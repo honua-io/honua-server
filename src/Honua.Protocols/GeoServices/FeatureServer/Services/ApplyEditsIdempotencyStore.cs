@@ -11,7 +11,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 // Concurrent applyEdits calls with the same key race on a set-if-absent reservation, and the loser returns 409 instead of committing a second copy.
 internal interface IApplyEditsIdempotencyStore
 {
-    Task<ApplyEditsReplay?> TryGetAsync(
+    Task<ApplyEditsReceipt?> TryGetAsync(
         ApplyEditsIdempotencyScope scope,
         CancellationToken cancellationToken = default);
 
@@ -37,10 +37,20 @@ internal readonly record struct ApplyEditsIdempotencyScope(
     string ServiceId,
     int LayerId,
     IdempotencyCaller Caller,
-    string IdempotencyKey,
-    string RequestFingerprint);
+    ApplyEditsRequestIdentity Request)
+{
+    public string IdempotencyKey => Request.IdempotencyKey;
 
-internal sealed record ApplyEditsReplay(ApplyEditsResponse Response, bool MatchesRequest);
+    public string RequestFingerprint => Request.Fingerprint;
+}
+
+internal readonly record struct ApplyEditsRequestIdentity(string IdempotencyKey, string Fingerprint);
+
+internal sealed record ApplyEditsReceipt(ApplyEditsResponse Response, string RequestFingerprint)
+{
+    public bool IsFor(ApplyEditsIdempotencyScope scope)
+        => string.Equals(RequestFingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
+}
 
 internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempotencyStore
 {
@@ -75,19 +85,13 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
     }
 
 
-    public async Task<ApplyEditsReplay?> TryGetAsync(
+    public async Task<ApplyEditsReceipt?> TryGetAsync(
         ApplyEditsIdempotencyScope scope,
         CancellationToken cancellationToken = default)
     {
         var payload = await _payloads.TryGetAsync(BuildKey(scope), ex => LogUnavailable(scope, ex), cancellationToken)
             .ConfigureAwait(false);
-        if (payload is null || Decode(payload) is not { } receipt)
-        {
-            return null;
-        }
-
-        var matchesRequest = string.Equals(receipt.Fingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
-        return new ApplyEditsReplay(receipt.Response, matchesRequest);
+        return payload is null ? null : Decode(payload);
     }
 
     // The reservation window is the timeout plus the grace margin and is never shorter than the default, because an expired reservation during the edit would let a retry run concurrently.
@@ -137,7 +141,7 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
         => [ReceiptFormat, .. Convert.FromHexString(requestFingerprint), .. JsonSerializer.SerializeToUtf8Bytes(response, FeatureServerJsonContext.Default.ApplyEditsResponse)];
 
     // A payload in any other format is unreadable; the key stays occupied, so the request is refused rather than applied twice.
-    private static (string Fingerprint, ApplyEditsResponse Response)? Decode(byte[] payload)
+    private static ApplyEditsReceipt? Decode(byte[] payload)
     {
         if (payload.Length <= FingerprintLength + 1 || payload[0] != ReceiptFormat)
         {
@@ -149,7 +153,7 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
             var response = JsonSerializer.Deserialize(payload.AsSpan(FingerprintLength + 1), FeatureServerJsonContext.Default.ApplyEditsResponse);
             return response is null
                 ? null
-                : (Convert.ToHexStringLower(payload.AsSpan(1, FingerprintLength)), response);
+                : new ApplyEditsReceipt(response, Convert.ToHexStringLower(payload.AsSpan(1, FingerprintLength)));
         }
         catch (JsonException)
         {

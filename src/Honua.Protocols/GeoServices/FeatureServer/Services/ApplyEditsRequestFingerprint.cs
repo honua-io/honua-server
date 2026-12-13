@@ -200,25 +200,11 @@ internal static class ApplyEditsRequestFingerprint
             case bool flag:
                 writer.WriteBooleanValue(flag);
                 break;
-            // Key order is kept: when an attribute name repeats in another case, the first one is the one applied.
             case IDictionary dictionary:
-                writer.WriteStartObject();
-                foreach (var key in dictionary.Keys)
-                {
-                    writer.WritePropertyName(Convert.ToString(key, CultureInfo.InvariantCulture) ?? string.Empty);
-                    WriteValue(writer, dictionary[key]);
-                }
-
-                writer.WriteEndObject();
+                WriteDictionary(writer, dictionary);
                 break;
             case IEnumerable items:
-                writer.WriteStartArray();
-                foreach (var item in items)
-                {
-                    WriteValue(writer, item);
-                }
-
-                writer.WriteEndArray();
+                WriteArray(writer, items);
                 break;
             default:
                 writer.WriteStringValue(string.Concat(
@@ -227,5 +213,29 @@ internal static class ApplyEditsRequestFingerprint
                     Convert.ToString(value, CultureInfo.InvariantCulture)));
                 break;
         }
+    }
+
+    // Key order is kept: when an attribute name repeats in another case, the first one is the one applied.
+    private static void WriteDictionary(Utf8JsonWriter writer, IDictionary dictionary)
+    {
+        writer.WriteStartObject();
+        foreach (var key in dictionary.Keys)
+        {
+            writer.WritePropertyName(Convert.ToString(key, CultureInfo.InvariantCulture) ?? string.Empty);
+            WriteValue(writer, dictionary[key]);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteArray(Utf8JsonWriter writer, IEnumerable items)
+    {
+        writer.WriteStartArray();
+        foreach (var item in items)
+        {
+            WriteValue(writer, item);
+        }
+
+        writer.WriteEndArray();
     }
 }

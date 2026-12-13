@@ -30,7 +30,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
         string service = "svc",
         int layer = 0,
         string principal = "alice")
-        => new(service, layer, new IdempotencyCaller("none", principal), key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest()));
+        => new(service, layer, new IdempotencyCaller("none", principal), new ApplyEditsRequestIdentity(key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
     [UnitTest]
     [Operation(Operations.ApplyEdits)]
@@ -87,13 +87,15 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var store = new DistributedApplyEditsIdempotencyStore(
             new InMemoryIdempotencyReservationStore(),
             NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
-        var recorded = Scope() with { RequestFingerprint = ApplyEditsRequestFingerprint.Of(AddRequest("a")) };
-        var reused = recorded with { RequestFingerprint = ApplyEditsRequestFingerprint.Of(AddRequest("b")) };
+        var recorded = Scope() with { Request = new ApplyEditsRequestIdentity("key-1", ApplyEditsRequestFingerprint.Of(AddRequest("a"))) };
+        var reused = Scope() with { Request = new ApplyEditsRequestIdentity("key-1", ApplyEditsRequestFingerprint.Of(AddRequest("b"))) };
 
         (await store.SetAsync(recorded, "unreserved", SampleResponse())).Should().BeTrue();
 
-        (await store.TryGetAsync(recorded))!.MatchesRequest.Should().BeTrue();
-        (await store.TryGetAsync(reused))!.MatchesRequest.Should().BeFalse();
+        var receipt = await store.TryGetAsync(reused);
+        receipt.Should().NotBeNull();
+        receipt!.IsFor(recorded).Should().BeTrue();
+        receipt.IsFor(reused).Should().BeFalse();
     }
 
     [UnitTest]
