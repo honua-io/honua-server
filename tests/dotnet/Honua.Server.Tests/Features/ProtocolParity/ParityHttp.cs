@@ -31,11 +31,12 @@ public static class ParityHttp
     public const string CorrelationHeader = "X-Correlation-ID";
 
     public static Task<ParityHttpResponse> GetAsync(HttpClient client, string request)
-        => SendAsync(client, HttpMethod.Get, request);
+        => SendAsync(client, new ParityRequest(HttpMethod.Get, request));
 
-    public static async Task<ParityHttpResponse> SendAsync(HttpClient client, HttpMethod method, string request, HttpContent? content = null)
+    public static async Task<ParityHttpResponse> SendAsync(HttpClient client, ParityRequest parityRequest)
     {
-        using var message = new HttpRequestMessage(method, request) { Content = content };
+        var request = parityRequest.Path;
+        using var message = new HttpRequestMessage(parityRequest.Method, request) { Content = parityRequest.Content };
         using var response = await client.SendAsync(message);
         var body = await response.Content.ReadAsStringAsync();
         var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? values.FirstOrDefault() : null;

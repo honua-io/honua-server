@@ -127,6 +127,18 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         }
 
         var summary = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(payload, _jsonOptions)!.Data!;
+        var serviceLayerIndex = DistinctServiceLayerIndex(layer, summary, payload);
+        return new(layer, summary.StorageLayerId)
+        {
+            ServiceName = serviceName,
+            ServiceLayerIndex = serviceLayerIndex,
+            WfsTypeName = await FindWfsTypeNameAsync(summary.StorageLayerId),
+            StacCollectionId = await FindStacCollectionIdAsync(request.LayerName),
+        };
+    }
+
+    private static int DistinctServiceLayerIndex(ParityLayer layer, PublishedLayerSummary summary, string payload)
+    {
         var serviceLayerIndex = summary.ServiceLayerIndex
             ?? throw new InvalidOperationException($"Parity layer {layer.Key} has no service layer index: {payload}");
         if (serviceLayerIndex == summary.StorageLayerId || (layer.SharesServiceWith is not null && serviceLayerIndex == 0))
@@ -135,13 +147,7 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
                 $"Parity layer {layer.Key} has service layer index {serviceLayerIndex} and catalog id {summary.StorageLayerId}; a protocol that confuses them would still pass.");
         }
 
-        return new(layer, summary.StorageLayerId)
-        {
-            ServiceName = serviceName,
-            ServiceLayerIndex = serviceLayerIndex,
-            WfsTypeName = await FindWfsTypeNameAsync(summary.StorageLayerId),
-            StacCollectionId = await FindStacCollectionIdAsync(request.LayerName),
-        };
+        return serviceLayerIndex;
     }
 
     private async Task<string> FindWfsTypeNameAsync(int storageLayerId)

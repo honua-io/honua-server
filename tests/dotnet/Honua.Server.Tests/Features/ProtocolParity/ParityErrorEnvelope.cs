@@ -17,14 +17,25 @@ public enum ParityError
     PayloadTooLarge = 413,
 }
 
-public sealed record ParityErrorRequest(HttpMethod Method, string Path);
-
-public sealed record ParityErrorAnswer(string Request, int Status, string MediaType, string Body)
+public sealed record ParityRequest(HttpMethod Method, string Path)
 {
+    public HttpContent? Content { get; init; }
+}
+
+public sealed record ParityErrorAnswer(string Request, int Status)
+{
+    public required string MediaType { get; init; }
+
+    public required string Body { get; init; }
+
     public required bool IsErrorDocument { get; init; }
 
-    public static ParityErrorAnswer From(ParityHttpResponse response)
-        => new(response.Request, response.Status, response.MediaType, response.Body) { IsErrorDocument = ParityErrors.IsErrorDocument(response.Body) };
+    public static ParityErrorAnswer From(ParityHttpResponse response) => new(response.Request, response.Status)
+    {
+        MediaType = response.MediaType,
+        Body = response.Body,
+        IsErrorDocument = ParityErrors.IsErrorDocument(response.Body),
+    };
 }
 
 public static class ParityErrors
@@ -76,11 +87,11 @@ public static class ParityErrors
         }
     }
 
-    public static async Task<ParityErrorAnswer> SendAsync(HttpClient client, ParityError error, ParityErrorRequest request)
+    public static async Task<ParityErrorAnswer> SendAsync(HttpClient client, ParityError error, ParityRequest request)
     {
         using var content = error == ParityError.PayloadTooLarge ? OversizedBody() : null;
         var description = $"{request.Method} {request.Path}";
-        var response = await ParityHttp.SendAsync(client, request.Method, request.Path, content);
+        var response = await ParityHttp.SendAsync(client, request with { Content = content });
         return ParityErrorAnswer.From(response with { Request = description });
     }
 

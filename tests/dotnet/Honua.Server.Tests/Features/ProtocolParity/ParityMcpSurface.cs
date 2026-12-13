@@ -69,12 +69,12 @@ public sealed class McpQuerySurface : IParitySurface
             // Clients of the current protocol version get an HTTP 400 for a body that is not JSON.
             using var malformed = new StringContent("{\"jsonrpc\":\"2.0\",", System.Text.Encoding.UTF8, "application/json");
             malformed.Headers.Add(McpModernProtocol.VersionHeader, McpModernProtocol.Version);
-            return ParityErrorAnswer.From(await ParityHttp.SendAsync(fixture.Client, HttpMethod.Post, "/mcp", malformed));
+            return ParityErrorAnswer.From(await ParityHttp.SendAsync(fixture.Client, new ParityRequest(HttpMethod.Post, "/mcp") { Content = malformed }));
         }
 
         var request = error switch
         {
-            ParityError.MethodNotAllowed => new ParityErrorRequest(HttpMethod.Put, "/mcp"),
+            ParityError.MethodNotAllowed => new ParityRequest(HttpMethod.Put, "/mcp"),
             ParityError.PayloadTooLarge => new(HttpMethod.Post, "/mcp"),
             _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
         };

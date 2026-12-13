@@ -48,7 +48,7 @@ public sealed class GeoServicesQuerySurface(string format) : IParitySurface
         var featureLayer = $"/rest/services/{layer.ServiceName}/FeatureServer/{layer.ServiceLayerIndex}";
         var request = error switch
         {
-            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{featureLayer}/query?f={format}&{Parameters(layer, ParityQuery.InvalidLimit)}"),
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{featureLayer}/query?f={format}&{Parameters(layer, ParityQuery.InvalidLimit)}"),
             ParityError.UnknownResource => new(HttpMethod.Get, $"/rest/services/{layer.ServiceName}/FeatureServer/{ParityErrors.UnknownServiceLayerIndex}/query?f={format}&where=1%3D1"),
             ParityError.MethodNotAllowed => new(HttpMethod.Delete, $"{featureLayer}/query?f={format}"),
             ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{featureLayer}/query?f={format}"),
@@ -139,7 +139,7 @@ public sealed class LayerExportCsvSurface : IParitySurface
         var layers = $"/api/v1/admin/services/{layer.ServiceName}/layers";
         var request = error switch
         {
-            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{layers}/{layer.ServiceLayerIndex}/export?format={ParityErrors.UnknownSegment}"),
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{layers}/{layer.ServiceLayerIndex}/export?format={ParityErrors.UnknownSegment}"),
             ParityError.UnknownResource => new(HttpMethod.Get, $"{layers}/{ParityErrors.UnknownServiceLayerIndex}/export?format=csv"),
             ParityError.MethodNotAllowed => new(HttpMethod.Delete, $"{layers}/{layer.ServiceLayerIndex}/export?format=csv"),
             ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{layers}/{layer.ServiceLayerIndex}/export?format=csv"),

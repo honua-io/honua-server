@@ -45,7 +45,7 @@ public sealed class OgcFeaturesSurface(string format) : IParitySurface
         var collection = $"/ogc/features/collections/{layer.StorageLayerId}";
         var request = error switch
         {
-            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{collection}/items?f={format}&limit={ParityQueries.MalformedLimit}"),
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{collection}/items?f={format}&limit={ParityQueries.MalformedLimit}"),
             ParityError.UnknownResource => new(HttpMethod.Get, $"{collection}/{ParityErrors.UnknownSegment}?f={format}"),
             ParityError.MethodNotAllowed => new(HttpMethod.Patch, $"{collection}/items?f={format}"),
             ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{collection}/items?f={format}"),
@@ -98,7 +98,7 @@ public sealed class WfsSurface(string outputFormat) : IParitySurface
         const string getFeature = "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0";
         var request = error switch
         {
-            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get,
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get,
                 $"{getFeature}&OUTPUTFORMAT={ParityHttp.Escape(outputFormat)}&TYPENAMES={ParityHttp.Escape(layer.WfsTypeName)}&COUNT={ParityQueries.MalformedLimit}"),
             // A RESOURCEID filter that matches nothing is an empty collection; the GetFeatureById stored query,
             // which answers in GML only, is the 404.
@@ -170,7 +170,7 @@ public sealed class ODataSurface : IParitySurface
         var entity = $"/odata/Layers({layer.StorageLayerId})";
         var request = error switch
         {
-            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{entity}/Features?$top={ParityQueries.MalformedLimit}"),
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{entity}/Features?$top={ParityQueries.MalformedLimit}"),
             ParityError.UnknownResource => new(HttpMethod.Get, $"{entity}/{ParityErrors.UnknownSegment}"),
             ParityError.MethodNotAllowed => new(HttpMethod.Delete, entity),
             ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{entity}/Features"),
@@ -241,7 +241,7 @@ public sealed class StacSurface : IParitySurface
         var collection = $"/stac/collections/{ParityHttp.Escape(collectionId)}";
         var request = error switch
         {
-            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{collection}/items?limit={ParityQueries.MalformedLimit}"),
+            ParityError.MalformedParameter => new ParityRequest(HttpMethod.Get, $"{collection}/items?limit={ParityQueries.MalformedLimit}"),
             ParityError.UnknownResource => new(HttpMethod.Get, $"{collection}/{ParityErrors.UnknownSegment}"),
             ParityError.MethodNotAllowed => new(HttpMethod.Delete, $"{collection}/items"),
             ParityError.PayloadTooLarge => new(HttpMethod.Post, "/stac/search"),

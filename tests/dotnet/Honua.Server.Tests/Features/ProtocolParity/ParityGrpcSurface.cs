@@ -67,8 +67,8 @@ public sealed class GrpcQuerySurface : IParitySurface
         };
         var outcome = await QueryAsync(fixture, layer, request);
         return outcome.Refusal is { } refusal
-            ? new(outcome.Request, refusal.Status, GrpcMediaType, refusal.Body) { IsErrorDocument = refusal.IsStructured }
-            : new(outcome.Request, (int)System.Net.HttpStatusCode.OK, GrpcMediaType, outcome.Excerpt) { IsErrorDocument = false };
+            ? new(outcome.Request, refusal.Status) { MediaType = GrpcMediaType, Body = refusal.Body, IsErrorDocument = refusal.IsStructured }
+            : new(outcome.Request, (int)System.Net.HttpStatusCode.OK) { MediaType = GrpcMediaType, Body = outcome.Excerpt, IsErrorDocument = false };
     }
 
     private static Metadata Headers(WebAppFixture host)
