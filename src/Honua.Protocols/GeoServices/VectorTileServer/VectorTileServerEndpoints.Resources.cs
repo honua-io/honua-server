@@ -439,6 +439,7 @@ internal static partial class VectorTileServerEndpoints
             serviceId,
             MetadataV2ServiceProtocols.VectorTileServer,
             context,
+            requireServiceAccess: true,
             cancellationToken: cancellationToken);
 
         return serviceResult.IsValid ? null : serviceResult.ErrorResult;

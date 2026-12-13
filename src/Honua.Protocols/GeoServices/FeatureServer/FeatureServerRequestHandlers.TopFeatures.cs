@@ -303,13 +303,20 @@ internal static partial class FeatureServerEndpoints
             Limit = featurePage && pageLimit < int.MaxValue ? pageLimit + 1 : pageLimit
         };
 
+        var schemaResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        var hiddenFields = schemaResource.HiddenSchemaFieldNames();
+
         var outFieldsStr = GetValueString(values, "outFields");
         if (!string.IsNullOrWhiteSpace(outFieldsStr) && outFieldsStr != "*")
         {
-            query = query with
+            var requestedFields = outFieldsStr
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(field => !hiddenFields.Contains(field))
+                .ToImmutableArray();
+            if (requestedFields.Length > 0)
             {
-                OutFields = [.. outFieldsStr.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]
-            };
+                query = query with { OutFields = requestedFields };
+            }
         }
 
         var (filteredQuery, filterError) = await ApplyAnalyticsFiltersAsync(
@@ -336,8 +343,6 @@ internal static partial class FeatureServerEndpoints
                 context,
                 "queryTopFeatures is not supported by the configured feature provider for this layer.");
         }
-
-        var schemaResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
 
         // returnIdsOnly: return the objectId-set payload, mirroring the normal query
         // operation. pbf returns the ObjectIdsResult arm; JSON returns
@@ -455,14 +460,16 @@ internal static partial class FeatureServerEndpoints
         var hasGeometry = returnGeometry && geometryType is not MetadataV2GeometryType.None;
         var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         var objectIdField = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
+        var hiddenFields = resource.HiddenSchemaFieldNames();
         HashSet<string>? requestedFieldSet = outFields is { Count: > 0 } && !outFields.Any(static f => f == "*")
-            ? new HashSet<string>(outFields, StringComparer.OrdinalIgnoreCase)
+            ? new HashSet<string>(outFields.Where(field => !hiddenFields.Contains(field)), StringComparer.OrdinalIgnoreCase)
             : null;
         var temporalFieldTypes = GeoServicesFieldConventions.ResolveTemporalFieldTypes(resource);
         var responseFeatures = result.Items.Select(feature =>
         {
             var attributes = feature.Attributes
                 .Where(kvp => !FeatureAttributeVisibility.IsInternalAttribute(kvp.Key)
+                    && !hiddenFields.Contains(kvp.Key)
                     && (requestedFieldSet is null || requestedFieldSet.Contains(kvp.Key)))
                 .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
             GeoServicesFieldConventions.CoerceTemporalAttributes(attributes, temporalFieldTypes);
