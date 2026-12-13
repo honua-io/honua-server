@@ -93,6 +93,10 @@ public sealed class WmsFormatAndDpiTests
         using var reference = SKBitmap.Decode(SkiaMapRenderer.EncodeSurface(surface, "png"), decodedInfo);
         using var actual = SKBitmap.Decode(SkiaMapRenderer.EncodeInteractiveSurface(surface, "png"), decodedInfo);
         actual.Bytes.Should().Equal(reference.Bytes);
+
+        var unfiltered = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png", SKPngEncoderFilterFlags.None);
+        using var points = SKBitmap.Decode(unfiltered, decodedInfo);
+        points.Bytes.Should().Equal(reference.Bytes);
     }
 
     [UnitTest]

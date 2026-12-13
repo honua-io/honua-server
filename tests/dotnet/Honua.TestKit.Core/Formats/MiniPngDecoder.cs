@@ -13,6 +13,8 @@ public static class MiniPngDecoder
 {
     public sealed record DecodedImage(int Width, int Height, byte[] Rgba)
     {
+        public byte[] RowFilters { get; init; } = [];
+
         public (byte R, byte G, byte B, byte A) Pixel(int x, int y)
         {
             var offset = ((y * Width) + x) * 4;
@@ -91,9 +93,11 @@ public static class MiniPngDecoder
         }
 
         var rgba = new byte[stride * height];
+        var filters = new byte[height];
         for (var row = 0; row < height; row++)
         {
             var filter = raw[row * (stride + 1)];
+            filters[row] = filter;
             var source = raw.AsSpan((row * (stride + 1)) + 1, stride);
             var target = rgba.AsSpan(row * stride, stride);
             var previous = row == 0 ? ReadOnlySpan<byte>.Empty : rgba.AsSpan((row - 1) * stride, stride);
@@ -118,7 +122,7 @@ public static class MiniPngDecoder
             }
         }
 
-        return new DecodedImage(width, height, rgba);
+        return new DecodedImage(width, height, rgba) { RowFilters = filters };
     }
 
     private static int Paeth(int left, int up, int upLeft)

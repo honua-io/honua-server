@@ -88,6 +88,8 @@ public class SparsePngEncoderTests
     private static void AssertSparsePng(SKSurface surface, SKImageInfo info)
     {
         var png = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png");
+        var points = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png", SKPngEncoderFilterFlags.None);
+        points.Should().Equal(png, "sparse encoding takes precedence over the fallback filter");
         png[25].Should().Be(6, "sparse maps should still use RGBA");
         var idat = png.AsSpan().IndexOf("IDAT"u8);
         idat.Should().BePositive();

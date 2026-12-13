@@ -226,8 +226,9 @@ internal static partial class WmsRequestHandlers
             return Results.Bytes(outsideBytes, contentType);
         }
 
-        if (renderLayers.Length == 1 && effectiveTransparent && imageFormat == "png"
-            && !requestedDpi.HasValue && OgcClassicRasterSupport.IsRasterResource(renderLayers[0].Resource))
+        var singleTransparentPng = renderLayers.Length == 1 && effectiveTransparent
+            && imageFormat == "png" && !requestedDpi.HasValue;
+        if (singleTransparentPng && OgcClassicRasterSupport.IsRasterResource(renderLayers[0].Resource))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight));
@@ -267,6 +268,7 @@ internal static partial class WmsRequestHandlers
             context.RequestServices.GetService<IGeoServicesStyleConverter>());
         var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
         var totalFeatureCount = 0;
+        var pngFilter = SKPngEncoderFilterFlags.Sub;
 
         var canvas = surface.Canvas;
         canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
@@ -378,9 +380,16 @@ internal static partial class WmsRequestHandlers
                     DrawsInDevicePixels = !requestedDpi.HasValue
                 },
                 cancellationToken).ConfigureAwait(false);
+
+            if (singleTransparentPng && totalFeatureCount > 0 && geometryType == MetadataV2GeometryType.Point
+                && stylePlan.SimpleCircleStyle is { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue })
+            {
+                // Repeated circles on transparency compress better without horizontal prediction.
+                pngFilter = SKPngEncoderFilterFlags.None;
+            }
         }
 
-        var imageBytes = SkiaMapRenderer.EncodeInteractiveSurface(surface, imageFormat);
+        var imageBytes = SkiaMapRenderer.EncodeInteractiveSurface(surface, imageFormat, pngFilter);
 
         stopwatch.Stop();
         HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
