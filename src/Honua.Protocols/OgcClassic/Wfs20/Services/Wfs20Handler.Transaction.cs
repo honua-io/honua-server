@@ -1686,7 +1686,14 @@ internal sealed partial class Wfs20Handler
             geometry = transformed;
         }
 
-        return GeometryWkbWriter.Write(geometry);
+        return WriteTransactionWkb(geometry);
+    }
+
+    // Written without an SRID; a geometry's height and measure ordinates are kept.
+    internal static byte[] WriteTransactionWkb(Geometry geometry)
+    {
+        var (hasZ, hasM) = OgcFeaturesGeometryServices.GetHasZandM(geometry);
+        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM).Write(geometry);
     }
 
     private sealed class TransactionCoordinateRewriteFilter(double[] xs, double[] ys) : ICoordinateSequenceFilter
@@ -2238,11 +2245,12 @@ internal sealed partial class Wfs20Handler
 
     private static Coordinate ParseTransactionCoordinate(XElement positionElement, AxisOrder axisOrder)
     {
-        var dimension = ResolveTransactionSrsDimension(positionElement);
         var ordinates = positionElement.Value
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ParseTransactionOrdinate)
             .ToArray();
+        // A lone position without a declared srsDimension states its dimension by its ordinate count.
+        var dimension = ResolveDeclaredTransactionSrsDimension(positionElement) ?? (ordinates.Length == 3 ? 3 : 2);
         if (ordinates.Length < dimension)
         {
             throw new ArgumentException("GML position must contain at least srsDimension ordinates.");
@@ -2253,6 +2261,9 @@ internal sealed partial class Wfs20Handler
     }
 
     private static int ResolveTransactionSrsDimension(XElement element)
+        => ResolveDeclaredTransactionSrsDimension(element) ?? 2;
+
+    private static int? ResolveDeclaredTransactionSrsDimension(XElement element)
     {
         foreach (var ancestor in element.AncestorsAndSelf())
         {
@@ -2273,7 +2284,7 @@ internal sealed partial class Wfs20Handler
             return dimension;
         }
 
-        return 2;
+        return null;
     }
 
 
@@ -2708,7 +2719,7 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var createdFeature = operation.MutationFeature.Value with { Id = result.ObjectId.Value };
-                        // WFS GeometryWkbWriter does not embed SRID, so thread the resource
+                        // WFS transaction WKB does not embed SRID, so thread the resource
                         // SRID through as the enrichment fallback.
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
                         var mutationEvents = operation.Descriptor.EditStore is not null
