@@ -337,6 +337,24 @@ public sealed class HeavyWorkAdmissionGateTests
         }
     }
 
+    [UnitTheory]
+    [InlineData(null, 250)]
+    [InlineData(0, 0)]
+    [InlineData(10, 10)]
+    [InlineData(5_000, 5_000)]
+    public void ResolveAcquireTimeoutMs_OperationDefault_AppliesOnlyWhenSettingIsAbsent(
+        int? configuredTimeoutMs, int expectedTimeoutMs)
+    {
+        var options = new HeavyWorkAdmissionOptions();
+        if (configuredTimeoutMs.HasValue)
+        {
+            options.AcquireTimeoutMs = configuredTimeoutMs.Value;
+        }
+
+        options.AcquireTimeoutMs.Should().Be(configuredTimeoutMs ?? 0);
+        options.ResolveAcquireTimeoutMs(250).Should().Be(expectedTimeoutMs);
+    }
+
     [UnitTest]
     public void OptionsValidate_OutOfRangeValues_ReportsFailures()
     {

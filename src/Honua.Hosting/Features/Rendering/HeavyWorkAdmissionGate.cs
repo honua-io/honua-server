@@ -16,6 +16,10 @@ internal enum HeavyWorkShedReason
     ConcurrencyLimit
 }
 
+internal readonly record struct HeavyWorkOperation(
+    string Name,
+    int DefaultAcquireTimeoutMs = HeavyWorkAdmissionOptions.DefaultAcquireTimeoutMs);
+
 internal readonly struct HeavyWorkAdmissionDecision : IDisposable, IAsyncDisposable
 {
     private HeavyWorkAdmissionDecision(
@@ -108,6 +112,8 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
 
     internal int ActiveOperations => Volatile.Read(ref _activeOperations);
 
+    internal int WaitingOperations => Volatile.Read(ref _waitingOperations);
+
     internal HeavyWorkAdmissionOptions CurrentOptions => _optionsMonitor?.CurrentValue ?? _staticOptions;
 
     internal static int ResolveEffectiveConcurrency(
@@ -136,7 +142,13 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
     public ValueTask<HeavyWorkAdmissionDecision> TryAcquireAsync(
         string operation,
         CancellationToken cancellationToken = default)
+        => TryAcquireAsync(new HeavyWorkOperation(operation), cancellationToken);
+
+    internal ValueTask<HeavyWorkAdmissionDecision> TryAcquireAsync(
+        HeavyWorkOperation work,
+        CancellationToken cancellationToken = default)
     {
+        var operation = work.Name;
         ArgumentException.ThrowIfNullOrWhiteSpace(operation);
 
         var options = CurrentOptions;
@@ -151,7 +163,8 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ValueTask.FromResult(ShedMemoryPressure(operation, memory, options));
         }
 
-        if (options.AcquireTimeoutMs > 0 && cancellationToken.IsCancellationRequested)
+        var timeoutMs = options.ResolveAcquireTimeoutMs(work.DefaultAcquireTimeoutMs);
+        if (timeoutMs > 0 && cancellationToken.IsCancellationRequested)
         {
             return ValueTask.FromCanceled<HeavyWorkAdmissionDecision>(cancellationToken);
         }
@@ -161,9 +174,9 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ValueTask.FromResult(AdmitAcquiredSlot(operation, memory));
         }
 
-        return options.AcquireTimeoutMs == 0
+        return timeoutMs == 0
             ? ValueTask.FromResult(ShedConcurrency(operation, options))
-            : TryAcquireWithWaitAsync(operation, options, cancellationToken);
+            : TryAcquireWithWaitAsync((operation, timeoutMs), options, cancellationToken);
     }
 
     public void Dispose()
@@ -179,17 +192,18 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         => memory.HasMemoryLimit && memory.LoadRatio >= options.MemoryHighWaterMarkRatio;
 
     private async ValueTask<HeavyWorkAdmissionDecision> TryAcquireWithWaitAsync(
-        string operation,
+        (string Operation, int TimeoutMs) work,
         HeavyWorkAdmissionOptions options,
         CancellationToken cancellationToken)
     {
+        var (operation, timeoutMs) = work;
         // Bound retained request state to one waiter per active slot, even with long timeouts.
         bool acquired;
         var waiting = Interlocked.Increment(ref _waitingOperations);
         try
         {
             acquired = waiting <= _maxConcurrency &&
-                await _concurrencyGate.WaitAsync(options.AcquireTimeoutMs, cancellationToken).ConfigureAwait(false);
+                await _concurrencyGate.WaitAsync(timeoutMs, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
