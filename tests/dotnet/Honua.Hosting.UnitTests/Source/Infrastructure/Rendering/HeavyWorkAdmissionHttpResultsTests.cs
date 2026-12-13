@@ -89,6 +89,38 @@ public sealed class HeavyWorkAdmissionHttpResultsTests
     }
 
     [UnitTest]
+    public async Task TryAcquireAsync_WmsBurstFillsQueue_WritesRetryAfterAndAdmitsWaitingRequestOnDrain()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = new HeavyWorkAdmissionGate(
+            new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 5_000, RetryAfterSeconds = 3 },
+            probe);
+        var context = CreateHttpContext("/rest/services/default/MapServer/WMS", gate);
+        context.Request.QueryString = new QueryString("?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0");
+
+        using var active = await gate.TryAcquireAsync("mapserver.export");
+        var queued = gate.TryAcquireAsync("wms.getmap").AsTask();
+        var overflow = HeavyWorkAdmissionHttpResults.TryAcquireAsync(context, "wms.getmap").AsTask();
+
+        queued.IsCompleted.Should().BeFalse();
+        var shedImmediately = overflow.IsCompletedSuccessfully;
+        active.Dispose();
+        using var admitted = await queued;
+        admitted.IsAdmitted.Should().BeTrue();
+        admitted.Dispose();
+
+        var (lease, error) = await overflow;
+        lease?.Dispose();
+        shedImmediately.Should().BeTrue();
+        lease.Should().BeNull();
+        error.Should().NotBeNull();
+        await error!.ExecuteAsync(context);
+        context.Response.Headers["Retry-After"].ToString().Should().Be("3");
+        (await ReadBodyAsync(context)).Should().Contain("service_unavailable");
+        gate.ActiveOperations.Should().Be(0);
+    }
+
+    [UnitTest]
     public async Task TryAcquireAsync_WcsGetCoverageUnderMemoryPressure_Writes503OwsExceptionWithRetryAfter()
     {
         using var gate = CreatePressuredGate(retryAfterSeconds: 5);

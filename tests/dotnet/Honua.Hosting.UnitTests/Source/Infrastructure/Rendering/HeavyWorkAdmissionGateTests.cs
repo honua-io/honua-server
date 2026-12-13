@@ -155,6 +155,91 @@ public sealed class HeavyWorkAdmissionGateTests
     }
 
     [UnitTest]
+    public async Task TryAcquireAsync_WhenWaitIsCancelled_FreesQueuePositionForNextRequest()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+        using var cancellation = new CancellationTokenSource();
+        using var active = await gate.TryAcquireAsync("wms.getmap");
+        var waiting = gate.TryAcquireAsync("wms.getmap", cancellation.Token).AsTask();
+
+        await cancellation.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+
+        var replacement = gate.TryAcquireAsync("wms.getmap").AsTask();
+        replacement.IsCompleted.Should().BeFalse();
+        active.Dispose();
+        using var admitted = await replacement;
+        admitted.IsAdmitted.Should().BeTrue();
+        gate.ActiveOperations.Should().Be(1);
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WithWaitEnabledAndCancelledToken_NeverConsumesFreeSlot()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            gate.TryAcquireAsync("wms.getmap", new CancellationToken(canceled: true)).AsTask());
+
+        gate.ActiveOperations.Should().Be(0);
+        using var recovered = await gate.TryAcquireAsync("wms.getmap");
+        recovered.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WhenWaitExpires_AllowsSubsequentRequestToWait()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 10 };
+        using var gate = new HeavyWorkAdmissionGate(options, probe);
+        using var active = await gate.TryAcquireAsync("wms.getmap");
+
+        using var expired = await gate.TryAcquireAsync("wms.getmap");
+        expired.ShedReason.Should().Be(HeavyWorkShedReason.ConcurrencyLimit);
+
+        options.AcquireTimeoutMs = 5_000;
+        var waiting = gate.TryAcquireAsync("wms.getmap").AsTask();
+        waiting.IsCompleted.Should().BeFalse();
+        active.Dispose();
+        using var admitted = await waiting;
+        admitted.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WhenMemoryPressureRisesDuringWait_ShedsAndReturnsSlot()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+        using var active = await gate.TryAcquireAsync("wms.getmap");
+        var waiting = gate.TryAcquireAsync("wms.getmap").AsTask();
+
+        probe.SetLoadRatio(0.95);
+        active.Dispose();
+        using var shed = await waiting;
+
+        shed.ShedReason.Should().Be(HeavyWorkShedReason.MemoryPressure);
+        gate.ActiveOperations.Should().Be(0);
+        probe.SetLoadRatio(0.5);
+        using var recovered = await gate.TryAcquireAsync("wms.getmap");
+        recovered.IsAdmitted.Should().BeTrue();
+    }
+
+    [UnitTest]
+    public async Task TryAcquireAsync_WithWaitEnabledAndFreeSlot_SamplesMemoryOnce()
+    {
+        var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
+        using var gate = CreateWaitingGate(probe);
+        var before = probe.SampleCount;
+
+        using var lease = await gate.TryAcquireAsync("wms.getmap");
+
+        lease.IsAdmitted.Should().BeTrue();
+        probe.SampleCount.Should().Be(before + 1);
+    }
+
+    [UnitTest]
     public async Task TryAcquireAsync_WhenDisabled_BypassesMemoryAndConcurrencyGates()
     {
         var probe = new FakeMemoryPressureProbe(
@@ -269,4 +354,7 @@ public sealed class HeavyWorkAdmissionGateTests
 
         failures.Should().HaveCount(5);
     }
+
+    private static HeavyWorkAdmissionGate CreateWaitingGate(FakeMemoryPressureProbe probe)
+        => new(new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 1, AcquireTimeoutMs = 5_000 }, probe);
 }

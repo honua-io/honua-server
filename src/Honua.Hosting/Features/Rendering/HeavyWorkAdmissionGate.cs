@@ -65,6 +65,7 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
     private readonly SemaphoreSlim _concurrencyGate;
     private readonly int _maxConcurrency;
     private int _activeOperations;
+    private int _waitingOperations;
 
     [ActivatorUtilitiesConstructor]
     public HeavyWorkAdmissionGate(
@@ -150,12 +151,19 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
             return ValueTask.FromResult(ShedMemoryPressure(operation, memory, options));
         }
 
-        if (options.AcquireTimeoutMs == 0)
+        if (options.AcquireTimeoutMs > 0 && cancellationToken.IsCancellationRequested)
         {
-            return ValueTask.FromResult(TryAcquireImmediate(operation, memory, options));
+            return ValueTask.FromCanceled<HeavyWorkAdmissionDecision>(cancellationToken);
         }
 
-        return TryAcquireWithWaitAsync(operation, options, cancellationToken);
+        if (_concurrencyGate.Wait(0, CancellationToken.None))
+        {
+            return ValueTask.FromResult(AdmitAcquiredSlot(operation, memory));
+        }
+
+        return options.AcquireTimeoutMs == 0
+            ? ValueTask.FromResult(ShedConcurrency(operation, options))
+            : TryAcquireWithWaitAsync(operation, options, cancellationToken);
     }
 
     public void Dispose()
@@ -170,26 +178,25 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
     private static bool IsMemoryPressured(MemoryPressureSnapshot memory, HeavyWorkAdmissionOptions options)
         => memory.HasMemoryLimit && memory.LoadRatio >= options.MemoryHighWaterMarkRatio;
 
-    private HeavyWorkAdmissionDecision TryAcquireImmediate(
-        string operation,
-        MemoryPressureSnapshot memory,
-        HeavyWorkAdmissionOptions options)
-    {
-        if (!_concurrencyGate.Wait(0))
-        {
-            return ShedConcurrency(operation, options);
-        }
-
-        return AdmitAcquiredSlot(operation, memory);
-    }
-
     private async ValueTask<HeavyWorkAdmissionDecision> TryAcquireWithWaitAsync(
         string operation,
         HeavyWorkAdmissionOptions options,
         CancellationToken cancellationToken)
     {
-        var timeout = TimeSpan.FromMilliseconds(options.AcquireTimeoutMs);
-        if (!await _concurrencyGate.WaitAsync(timeout, cancellationToken).ConfigureAwait(false))
+        // Bound retained request state to one waiter per active slot, even with long timeouts.
+        bool acquired;
+        var waiting = Interlocked.Increment(ref _waitingOperations);
+        try
+        {
+            acquired = waiting <= _maxConcurrency &&
+                await _concurrencyGate.WaitAsync(options.AcquireTimeoutMs, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _waitingOperations);
+        }
+
+        if (!acquired)
         {
             return ShedConcurrency(operation, options);
         }

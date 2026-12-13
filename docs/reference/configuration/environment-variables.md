@@ -394,6 +394,19 @@ The three PostgreSQL session timeouts are written as `hh:mm:ss` and must be betw
 
 Session settings (`StatementTimeout`, `LockTimeout`, `IdleInTransactionTimeout`, default `search_path`) are applied with `SET` statements after each physical connection opens, so Honua works behind AWS RDS Proxy and PgBouncer (session mode); see the [PostGIS pooler notes](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer).
 
+Each replica shares the following limits across rendering and raster decoding operations, including WMS GetMap.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
+| `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
+| `Limits__HeavyWork__AcquireTimeoutMs` | `0` | Maximum wait for an active slot, 0–30,000 ms. Zero rejects immediately at capacity. A positive value allows up to one waiting request per active slot. |
+| `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
+| `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
+| `Limits__HeavyWork__MemoryPressureRetryAfterSeconds` | `5` | Suggested retry delay under memory pressure. |
+
+For example, with eight active slots and `Limits__HeavyWork__AcquireTimeoutMs=1000`, eight more requests can wait up to one second. Further requests receive an immediate retry response. The separate render limit still applies after admission, so the total wait can exceed one second. For WMS, check the returned image and content type. A service exception can arrive with HTTP 200 and a `Retry-After` header.
+
 Geoprocessing job admission and executor guardrails:
 
 | Variable | Default | Purpose |
