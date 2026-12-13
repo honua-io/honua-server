@@ -1198,7 +1198,8 @@ internal sealed partial class Wfs20Handler
             if (!totalCount.HasValue)
             {
                 var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)));
-                return WriteUnknownCountJsonPage(result.Items, buildOptions, format);
+                var body = WriteUnknownCountJsonPage(result.Items, buildOptions, format);
+                return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null));
             }
 
             features = new GeoJsonFeature[result.Items.Length];

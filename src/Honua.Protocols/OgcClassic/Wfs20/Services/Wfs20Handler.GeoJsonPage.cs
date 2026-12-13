@@ -17,7 +17,7 @@ internal sealed partial class Wfs20Handler
     private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs);
 
     // Unknown totals carry neither numberMatched nor paging links.
-    private PagedGetFeatureResult WriteUnknownCountJsonPage(
+    private PooledUtf8ContentResult WriteUnknownCountJsonPage(
         ImmutableArray<Feature> features,
         GeoJsonFeatureBuildOptions options,
         GeoJsonPageFormat format)
@@ -33,22 +33,23 @@ internal sealed partial class Wfs20Handler
         var buffer = new PooledByteBuffer();
         try
         {
-            using var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer);
-            writer.WriteStartObject();
-            writer.WriteString("type", "FeatureCollection");
-            writer.WriteStartArray("features");
-            foreach (var feature in features)
+            using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
             {
                 writer.WriteStartObject();
-                writer.WriteString("type", "Feature");
-                writer.WriteString("id", BuildFeatureId(format.IdPrefix, feature.Id));
-                members.Write(writer, feature, properties);
-                writer.WriteEndObject();
+                writer.WriteString("type", "FeatureCollection");
+                writer.WriteStartArray("features");
+                foreach (var feature in features)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("type", "Feature");
+                    writer.WriteString("id", BuildFeatureId(format.IdPrefix, feature.Id));
+                    members.Write(writer, feature, properties);
+                    writer.WriteEndObject();
+                }
+                WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
             }
-            WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
-            writer.Flush();
-            return new PagedGetFeatureResult(
-                new PooledUtf8ContentResult(buffer, format.ContentType), features.Length, FormatNumberMatched(null));
+
+            return new PooledUtf8ContentResult(buffer, format.ContentType);
         }
         catch
         {
