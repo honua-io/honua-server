@@ -110,6 +110,7 @@ internal static partial class FeatureStreamEndpoints
             {
                 if (cursor.HasValue && !await AdmitExpiredWebSocketCursorAsync(
                     new(webSocket, session, eventStore, subscriptionFilter, FeatureStreamSessionManager.DefaultSubscriptionId),
+                    ResetReasonFor(snapshotReason),
                     linkedCts.Token).ConfigureAwait(false))
                 {
                     return;
@@ -908,10 +909,11 @@ internal static partial class FeatureStreamEndpoints
                 if (replayCursor.HasValue)
                 {
                     var head = await deps.EventStore.GetCurrentCursorAsync(cancellationToken).ConfigureAwait(false);
+                    var resetReason = ResetReasonFor(snapshotReason!);
                     await SendWebSocketResetAsync(
-                        new(webSocket, session.WriteLock, RealtimeResetReasons.Retention, head),
+                        new(webSocket, session.WriteLock, resetReason, head),
                         cancellationToken).ConfigureAwait(false);
-                    session.Lifecycle?.RecordReset(RealtimeResetReasons.Retention);
+                    session.Lifecycle?.RecordReset(resetReason);
                 }
 
                 var snapshotResult = await EmitSnapshotAsync(
