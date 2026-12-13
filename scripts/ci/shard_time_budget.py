@@ -7,7 +7,7 @@ cap, are named under `deferred_to_trunk` for the trunk runs after merge.
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Sequence
 
 TIME_BUDGET_KEY = "pr_time_budget"
 DEFERRED_SKIP_REASON = "affected_shards_deferred_to_trunk"
@@ -138,7 +138,7 @@ LIGHT_PLACEMENT_KEY = "full_run_light_placement"
 LIGHT_COUNT_FIELDS = ("hosted_parallel", "max_runners", "reserve_idle")
 
 
-def load_light_placement(config: dict[str, Any]) -> dict[str, float]:
+def load_light_placement(config: dict[str, Any]) -> dict[str, Any]:
     policy = config.get(LIGHT_PLACEMENT_KEY)
     if not isinstance(policy, dict):
         raise TimeBudgetError(f"the shard map declares no {LIGHT_PLACEMENT_KEY}")
@@ -157,10 +157,11 @@ def load_light_placement(config: dict[str, Any]) -> dict[str, float]:
     if isinstance(target, bool) or not isinstance(target, (int, float)) or not 0 < target <= 1:
         raise TimeBudgetError("shard_budget_policy.target_utilization must be a number in (0, 1]")
     placement["target_utilization"] = float(target)
+    placement["test_minutes"] = measured_test_minutes(config)
     return placement
 
 
-def light_runners(placement: dict[str, float], idle: int) -> int:
+def light_runners(placement: dict[str, Any], idle: int) -> int:
     """Idle light runners a full run may hold: the reserve stays free, at most max_runners."""
     return max(0, min(int(placement["max_runners"]), idle - int(placement["reserve_idle"])))
 
@@ -183,10 +184,7 @@ def measured_test_minutes(catalog: dict[str, Any]) -> dict[str, float]:
 
 
 def place_light(
-    matrix: Sequence[dict[str, Any]],
-    placement: dict[str, float],
-    runners: int,
-    test_minutes: Mapping[str, float] | None = None,
+    matrix: Sequence[dict[str, Any]], placement: dict[str, Any], runners: int
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Split a full-run matrix into (hosted, light) so both pools drain at about the same time.
 
@@ -195,9 +193,10 @@ def place_light(
     hosted_parallel, never below the longest shard).
     The longest shard stays hosted, and so does a shard whose slowed test run would pass its test
     budget's target utilization. The test budget caps the test run alone, so the check uses the
-    shard's measured p90 test minutes, or its whole-job rank when it has no measurement.
+    shard's measured p90 test minutes (placement["test_minutes"]), or its whole-job rank when it has
+    no measurement.
     """
-    test_minutes = test_minutes or {}
+    test_minutes = placement.get("test_minutes", {})
     ranks = [entry.get("dispatch_rank") or 0.0 for entry in matrix]
     if runners < 1 or len(matrix) <= 1:
         return list(matrix), []

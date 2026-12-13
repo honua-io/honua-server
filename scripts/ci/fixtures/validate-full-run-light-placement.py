@@ -83,7 +83,7 @@ class LightPlacementTests(unittest.TestCase):
 
     def test_the_budget_check_uses_the_measured_test_run_when_there_is_one(self):
         matrix = [shard("long", 9), shard("measured", 4, budget=8), shard("unmeasured", 4, budget=8)]
-        _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4, {"measured": 1.5})
+        _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1, "test_minutes": {"measured": 1.5}}, 4)
         self.assertEqual([entry["shard_name"] for entry in light], ["measured"])
 
     def test_measured_test_minutes_reads_the_catalog_p90(self):
@@ -93,7 +93,7 @@ class LightPlacementTests(unittest.TestCase):
 
     def test_almost_every_catalog_shard_fits_its_test_budget_on_a_light_runner(self):
         placement = load_light_placement(CATALOG)
-        measured = measured_test_minutes(CATALOG)
+        measured = placement["test_minutes"]
         ranked = [entry for entry in CATALOG["shards"] if entry.get("dispatch_rank")]
         fitting = [entry for entry in ranked
                    if measured.get(entry["shard_name"], entry["dispatch_rank"]) * placement["slowdown"]
@@ -117,7 +117,7 @@ class LightPlacementTests(unittest.TestCase):
                   for entry in CATALOG["shards"]]
         placement = load_light_placement(CATALOG)
         runners = light_runners(placement, 12)
-        hosted, light = place_light(matrix, placement, runners, measured_test_minutes(CATALOG))
+        hosted, light = place_light(matrix, placement, runners)
         light_minutes = sum(entry["dispatch_rank"] for entry in light)
         total = sum(entry["dispatch_rank"] for entry in matrix)
         self.assertGreater(light_minutes, 0)
