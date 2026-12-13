@@ -754,6 +754,22 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // the envelope in the output SRID at the exact requested size.
         var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);
 
+        if (query.Bands?.Any(static band => band <= 0) == true)
+        {
+            throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
+        }
+
+        var displayBounds = IsUnrenderedPicture(query)
+            ? await ReadDisplayBoundsAsync(
+                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
+                cancellationToken).ConfigureAwait(false)
+            : null;
+        var framedGray = frameClipExtent && CanFrameGrayPng(query, displayBounds);
+        if (framedGray)
+        {
+            rasterExpr = PreserveValidZero(sourcePixels);
+        }
+
         // 1. Clip to region if specified
         if (query.ClipRegion is { } clip)
         {
@@ -769,15 +785,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         if (query.Bands is { Length: > 0 } bands)
         {
-            if (bands.Any(static band => band <= 0))
-            {
-                throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
-            }
-
             rasterExpr = $"ST_Band({rasterExpr}, @bands)";
             extraParams.Add(("@bands", bands));
         }
-        else if (ShouldCapDisplayBands(query))
+        else if (!framedGray && ShouldCapDisplayBands(query))
         {
             rasterExpr = BuildDisplayBandCapExpression(rasterExpr);
         }
@@ -813,12 +824,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             }
         }
 
-        if (IsUnrenderedPicture(query))
+        if (!framedGray && displayBounds is { Count: > 0 })
         {
-            rasterExpr = await ApplyDefaultDisplayStretchAsync(
-                rasterExpr,
-                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
-                cancellationToken).ConfigureAwait(false);
+            rasterExpr = BuildStretchedRasterExpression(rasterExpr, displayBounds);
         }
 
         // 1c. Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -850,6 +858,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         }
 
+        var outputPixels = framedGray ? BuildFramedGrayPng(displayBounds![0]) : "rast";
         await using var command = connection.CreateCommand();
         // Keep the source window and final raster in their own executor projections.
         // Pulling either up repeats the raster work for every downstream metadata expression.
@@ -869,7 +878,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                    ST_YMin(ST_Envelope(rast)) AS ymin,
                    ST_XMax(ST_Envelope(rast)) AS xmax,
                    ST_YMax(ST_Envelope(rast)) AS ymax
-            FROM (SELECT rast FROM transformed OFFSET 0) AS export_result
+            FROM (SELECT {outputPixels} AS rast FROM transformed OFFSET 0) AS export_result
             WHERE rast IS NOT NULL
             """;
         AddParameter(command, "@layerId", layerId);
@@ -1363,8 +1372,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     0.0, 0.0, fb.srid) AS rast
                 FROM frame_bounds fb
             ),
-            frame_data AS (
-                SELECT ST_Transform(s.rast, g.rast, '{validated}') AS rast
+            frame_data AS MATERIALIZED (
+                SELECT CASE WHEN ST_SRID(s.rast) = ST_SRID(g.rast)
+                                 AND ST_ScaleX(s.rast) > 0 AND ST_ScaleY(s.rast) < 0
+                                 AND ST_SkewX(s.rast) = 0 AND ST_SkewY(s.rast) = 0
+                                 AND ST_SameAlignment(s.rast, g.rast)
+                            THEN s.rast
+                            ELSE ST_Transform(s.rast, g.rast, '{validated}') END AS rast
                 FROM {sourceCte} s, frame_grid g
                 WHERE s.rast IS NOT NULL
             ),

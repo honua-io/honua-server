@@ -28,14 +28,20 @@ internal sealed partial class PostgresRasterStore
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {
+        var bounds = await ReadDisplayBoundsAsync(source, cancellationToken).ConfigureAwait(false);
+        return bounds is { Count: > 0 } ? BuildStretchedRasterExpression(rasterExpr, bounds) : rasterExpr;
+    }
+
+    private async Task<IReadOnlyList<StretchBounds>?> ReadDisplayBoundsAsync(
+        SourceRangeRequest source, CancellationToken cancellationToken)
+    {
         var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
         if (source.Bands is null && stats.Length > 4)
         {
             stats = stats[..3];
         }
 
-        var bounds = BuildAutoTileStretchBounds(stats);
-        return bounds is { Count: > 0 } ? BuildStretchedRasterExpression(rasterExpr, bounds) : rasterExpr;
+        return BuildAutoTileStretchBounds(stats);
     }
 
     private static bool IsUnrenderedPicture(RasterQuery query)

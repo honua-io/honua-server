@@ -167,6 +167,93 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         }
     }
 
+    [IntegrationTheory]
+    [InlineData("16BUI", "0", "ARRAY[ARRAY[1, 1024], ARRAY[2047, 0]]")]
+    [InlineData("16BUI", "65535", "ARRAY[ARRAY[0, 1023], ARRAY[2046, 65535]]")]
+    [InlineData("16BSI", "-32768", "ARRAY[ARRAY[-1000, 0], ARRAY[1000, -32768]]")]
+    [InlineData("32BF", "-9999", "ARRAY[ARRAY[-10.5, 500], ARRAY[1010.5, -9999]]")]
+    [InlineData("16BUI", "NULL", "ARRAY[ARRAY[0, 1023], ARRAY[2046, 0]]")]
+    public async Task ExportImageAsync_FramedPng_PreservesValidBlackAndTransparentPadding(
+        string pixelType, string noData, string valuesSql)
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var id = await InsertGridRasterAsync(schemaName, "framed",
+                ($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
+            var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
+            {
+                OutputFormat = RasterFormat.PNG,
+                ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((-1, 0, 2, 2)), Srid = 4326 },
+                CoverClipExtent = true,
+                OutputWidth = 3,
+                OutputHeight = 2,
+                ResamplingAlgorithm = ResamplingAlgorithm.NearestNeighbor
+            });
+
+            var (gray, alpha) = await ReadFramedPixelsAsync(schemaName, exported.Data);
+            gray[1].Should().Be(0);
+            gray[2].Should().BeInRange(127, 128);
+            gray[4].Should().Be(255);
+            alpha.Should().Equal(0, 255, 255, 0, 255, noData == "NULL" ? 255 : 0);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task ExportImageAsync_BilinearFramedPngWithoutNoData_ResamplesZeroesButNotPadding()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var id = await InsertGridRasterAsync(schemaName, "bilinear",
+                ("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0, 500], ARRAY[1000, 0]]::double precision[][]"));
+            var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
+            {
+                OutputFormat = RasterFormat.PNG,
+                ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((-1, 0, 2, 2)), Srid = 4326 },
+                CoverClipExtent = true,
+                OutputWidth = 6,
+                OutputHeight = 4,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
+            });
+
+            var (gray, alpha) = await ReadFramedPixelsAsync(schemaName, exported.Data);
+            gray[2].Should().Be(0);
+            gray[3].Should().BeInRange(31, 32);
+            gray[4].Should().BeInRange(95, 96);
+            gray[20].Should().Be(255);
+            gray[23].Should().Be(0);
+            for (var row = 0; row < 4; row++)
+            {
+                alpha.Skip(row * 6).Take(6).Should().Equal(0, 0, 255, 255, 255, 255);
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task<(int[] Gray, int[] Alpha)> ReadFramedPixelsAsync(string schemaName, byte[] data)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH image AS MATERIALIZED (SELECT ST_FromGDALRaster(@data) AS rast)
+            SELECT array_agg(ST_Value(rast, 1, x, y, false)::int ORDER BY y, x),
+                   array_agg(ST_Value(rast, ST_NumBands(rast), x, y, false)::int ORDER BY y, x)
+            FROM image, generate_series(1, ST_Width(rast)) x, generate_series(1, ST_Height(rast)) y
+            """;
+        command.Parameters.AddWithValue("data", data);
+        await using var reader = await command.ExecuteReaderAsync();
+        (await reader.ReadAsync()).Should().BeTrue();
+        return (reader.GetFieldValue<int[]>(0), reader.GetFieldValue<int[]>(1));
+    }
+
     private PostgresRasterStore CreateStore(string schemaName)
         => new(
             new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
