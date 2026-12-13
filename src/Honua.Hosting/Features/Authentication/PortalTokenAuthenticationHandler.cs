@@ -30,8 +30,12 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        // Beside a credential that already authenticated, only the GeoServices header is judged, so its refusal is not
+        // masked; it never replaces that identity or its live-stream credential.
         var besideAnotherCredential = Context.User.Identity?.IsAuthenticated == true;
-        var (token, hasConflictingValues, transport) = await ReadTokenAsync(besideAnotherCredential).ConfigureAwait(false);
+        var (token, hasConflictingValues, transport) = besideAnotherCredential
+            ? ReadGeoServicesHeader()
+            : await ReadSoleCredentialTokenAsync().ConfigureAwait(false);
         var fromQuery = transport == PortalTokenTransport.Query;
         if (hasConflictingValues)
         {
@@ -54,7 +58,8 @@ internal sealed class PortalTokenAuthenticationHandler(
         {
             if (!besideAnotherCredential)
             {
-                AdmitIssuedToken(token, validation, fromQuery);
+                MarkQueryCredential(fromQuery);
+                AdmitIssuedTokenToLiveStreams(token, validation);
             }
 
             return AuthenticateResult.Success(new AuthenticationTicket(validation.Principal, Scheme.Name));
@@ -93,24 +98,16 @@ internal sealed class PortalTokenAuthenticationHandler(
         return AuthenticateResult.Fail(InvalidTokenMessage);
     }
 
-    // Beside a credential that already authenticated, only the GeoServices header is judged, so its refusal is not
-    // masked; it never replaces that identity or its live-stream credential.
-    private async ValueTask<(string? Token, bool HasConflictingValues, PortalTokenTransport Transport)> ReadTokenAsync(
-        bool besideAnotherCredential)
+    // A token from any transport must match a GeoServices header value sent with it.
+    private async ValueTask<(string? Token, bool HasConflictingValues, PortalTokenTransport Transport)> ReadSoleCredentialTokenAsync()
     {
-        if (besideAnotherCredential)
-        {
-            return ReadGeoServicesHeader();
-        }
-
         var (token, hasConflictingValues, transport) = await ExtractTokenAsync().ConfigureAwait(false);
         hasConflictingValues |= transport != PortalTokenTransport.GeoServicesHeader && DiffersFromGeoServicesHeader(token);
         return (token, hasConflictingValues, transport);
     }
 
-    private void AdmitIssuedToken(string token, PortalTokenValidation validation, bool fromQuery)
+    private void AdmitIssuedTokenToLiveStreams(string token, PortalTokenValidation validation)
     {
-        MarkQueryCredential(fromQuery);
         Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
         {
             BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
