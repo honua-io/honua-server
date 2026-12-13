@@ -11,6 +11,9 @@ internal static partial class WmsRequestHandlers
     // A transparent raster exported onto the request grid is already the final map.
     // Inspect the encoded image before skipping the canvas. Empty or differently
     // sized results still need the ordinary transparent frame and scaling.
+    // SkiaSharp native factories can return null for malformed input or an allocation failure.
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Maintainability", "CA1508:Avoid dead conditional code",
+        Justification = "The native codec and surface factories can return null despite their managed annotations.")]
     private static byte[]? RenderSingleRasterPng(byte[]? bytes, int width, int height)
     {
         ReadOnlySpan<byte> pngEnd = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
