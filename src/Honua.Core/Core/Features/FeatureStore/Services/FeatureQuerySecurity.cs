@@ -3,7 +3,6 @@
 
 using System.Collections.Immutable;
 using System.Text;
-using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.SpatialAnalytics.Domain;
@@ -311,13 +310,9 @@ public static class FeatureQuerySecurity
 
     private static void ThrowIfFilterReferencesMaskedField(HashSet<string> masked, string expression, string surface)
     {
-        foreach (var field in masked.Where(field =>
-                     FieldComparisonRegex(field).IsMatch(expression) ||
-                     QuotedIdentifierRegex(field).IsMatch(expression) ||
-                     FieldSortRegex(field).IsMatch(expression) ||
-                     AttributeAccessorRegex(field).IsMatch(expression)))
+        foreach (var reference in EnumerateFieldTokens(expression))
         {
-            throw new MaskedFieldReferenceException(UnknownFilterFieldException.ForProperty(field).Message) { Surface = surface };
+            ThrowIfMasked(masked, reference, surface);
         }
     }
 
@@ -392,25 +387,35 @@ public static class FeatureQuerySecurity
         }
     }
 
-    // Lexical field references in WHERE text: bare identifiers, "quoted", `quoted` and
-    // [bracketed] identifiers, and the key of a ->> / -> accessor. Other string literals and
-    // numbers are values, not references.
+    // Lexical field references in SQL/WHERE text: bare identifiers, "quoted", `quoted` and
+    // [bracketed] identifiers, the key of a ->> / -> accessor, and path elements of a #> / #>>
+    // JSONB path operator. Parameter placeholders (@p0) and ordinary string literals are values,
+    // not field references.
     private static IEnumerable<string> EnumerateFieldTokens(string text)
     {
         var index = 0;
         var afterAccessor = false;
+        var afterJsonPath = false;
         while (index < text.Length)
         {
             var current = text[index];
             if (current == '\'')
             {
                 var literal = ReadDelimited(text, ref index, '\'');
-                if (afterAccessor)
+                if (afterJsonPath)
+                {
+                    foreach (var segment in ParsePostgresJsonPathElements(literal))
+                    {
+                        yield return segment;
+                    }
+                }
+                else if (afterAccessor)
                 {
                     yield return literal;
                 }
 
                 afterAccessor = false;
+                afterJsonPath = false;
                 continue;
             }
 
@@ -418,6 +423,22 @@ public static class FeatureQuerySecurity
             {
                 yield return ReadDelimited(text, ref index, current == '[' ? ']' : current);
                 afterAccessor = false;
+                afterJsonPath = false;
+                continue;
+            }
+
+            // Skip SQL parameter placeholders such as @p0 so parameter names are never mistaken
+            // for column identifiers.
+            if (current == '@' && index + 1 < text.Length && (char.IsLetter(text[index + 1]) || text[index + 1] == '_'))
+            {
+                index++;
+                while (index < text.Length && (char.IsLetterOrDigit(text[index]) || text[index] == '_'))
+                {
+                    index++;
+                }
+
+                afterAccessor = false;
+                afterJsonPath = false;
                 continue;
             }
 
@@ -431,6 +452,7 @@ public static class FeatureQuerySecurity
 
                 yield return text[start..index];
                 afterAccessor = false;
+                afterJsonPath = false;
                 continue;
             }
 
@@ -442,6 +464,7 @@ public static class FeatureQuerySecurity
                 }
 
                 afterAccessor = false;
+                afterJsonPath = false;
                 continue;
             }
 
@@ -449,15 +472,80 @@ public static class FeatureQuerySecurity
             {
                 index += index + 2 < text.Length && text[index + 2] == '>' ? 3 : 2;
                 afterAccessor = true;
+                afterJsonPath = false;
+                continue;
+            }
+
+            if (current == '#' && index + 1 < text.Length && text[index + 1] == '>')
+            {
+                index += index + 2 < text.Length && text[index + 2] == '>' ? 3 : 2;
+                afterAccessor = false;
+                afterJsonPath = true;
                 continue;
             }
 
             if (!char.IsWhiteSpace(current))
             {
                 afterAccessor = false;
+                afterJsonPath = false;
             }
 
             index++;
+        }
+    }
+
+    private static IEnumerable<string> ParsePostgresJsonPathElements(string literal)
+    {
+        var trimmed = literal.Trim();
+        if (trimmed.Length >= 2 && trimmed[0] == '{' && trimmed[^1] == '}')
+        {
+            trimmed = trimmed[1..^1];
+        }
+
+        var current = new StringBuilder();
+        var inQuotes = false;
+        for (var i = 0; i < trimmed.Length; i++)
+        {
+            var c = trimmed[i];
+            if (inQuotes)
+            {
+                if (c == '\\' && i + 1 < trimmed.Length)
+                {
+                    current.Append(trimmed[++i]);
+                }
+                else if (c == '"')
+                {
+                    inQuotes = false;
+                }
+                else
+                {
+                    current.Append(c);
+                }
+            }
+            else if (c == '"')
+            {
+                inQuotes = true;
+            }
+            else if (c == ',')
+            {
+                var segment = current.ToString().Trim();
+                if (segment.Length > 0)
+                {
+                    yield return segment;
+                }
+
+                current.Clear();
+            }
+            else
+            {
+                current.Append(c);
+            }
+        }
+
+        var last = current.ToString().Trim();
+        if (last.Length > 0)
+        {
+            yield return last;
         }
     }
 
@@ -490,29 +578,4 @@ public static class FeatureQuerySecurity
 
         return value.ToString();
     }
-
-    private static Regex AttributeAccessorRegex(string field)
-    {
-        var escapedField = field.Replace("'", "''", StringComparison.Ordinal);
-        return new(
-            $@"(?:->>|->)\s*'{Regex.Escape(escapedField)}'",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    }
-
-    private static Regex FieldComparisonRegex(string field)
-        => new(
-            $@"(?<![A-Za-z0-9_]){Regex.Escape(field)}(?![A-Za-z0-9_])\s*(?:=|<>|!=|<=|>=|<|>|LIKE\b|ILIKE\b|IS\b|IN\b|NOT\b|BETWEEN\b)",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    // Translated SQL quotes column identifiers, so a quoted masked column is a reference
-    // whichever operator follows it.
-    private static Regex QuotedIdentifierRegex(string field)
-        => new(
-            "\"" + Regex.Escape(field.Replace("\"", "\"\"", StringComparison.Ordinal)) + "\"",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static Regex FieldSortRegex(string field)
-        => new(
-            $@"(?:^|,)\s*{Regex.Escape(field)}\s+(?:ASC|DESC)\b",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

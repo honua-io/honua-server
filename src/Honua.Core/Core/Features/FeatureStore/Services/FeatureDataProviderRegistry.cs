@@ -17,14 +17,39 @@ public sealed class FeatureDataProviderRegistry : IFeatureDataProviderRegistry
         _providers = new Dictionary<string, IFeatureDataProvider>(StringComparer.OrdinalIgnoreCase);
         foreach (var provider in providers)
         {
+            if (provider is null || string.IsNullOrWhiteSpace(provider.ProviderName))
+            {
+                continue;
+            }
+
             var providerName = DataProviderNames.Normalize(provider.ProviderName);
-            _providers[providerName] = provider;
+            RegisterProvider(providerName, provider);
 
             if (providerName.Equals(DataProviderNames.Postgis, StringComparison.OrdinalIgnoreCase))
             {
-                _providers[DataProviderNames.PostgreSql] = provider;
+                RegisterProvider(DataProviderNames.PostgreSql, provider);
+            }
+            else if (providerName.Equals(DataProviderNames.PostgreSql, StringComparison.OrdinalIgnoreCase))
+            {
+                RegisterProvider(DataProviderNames.Postgis, provider);
             }
         }
+    }
+
+    private void RegisterProvider(string providerName, IFeatureDataProvider provider)
+    {
+        if (_providers.TryGetValue(providerName, out var existing))
+        {
+            if (ReferenceEquals(existing, provider))
+            {
+                return;
+            }
+
+            throw new InvalidOperationException(
+                $"Feature data provider '{providerName}' is already registered and cannot be shadowed by '{provider.GetType().Name}'.");
+        }
+
+        _providers[providerName] = provider;
     }
 
     public IReadOnlyCollection<IFeatureDataProvider> Providers => _providers.Values;

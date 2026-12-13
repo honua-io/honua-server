@@ -151,14 +151,14 @@ public sealed class LayerReadSecurityResolver
         bool rejectPermanentFilter,
         CancellationToken cancellationToken)
     {
-        if (!rejectPermanentFilter && _rlsFilterSource is null && _fieldMaskSource is null)
-        {
-            return;
-        }
-
         var resource = boundResource ?? await FindResourceAsync(layerId, cancellationToken).ConfigureAwait(false);
         if (resource is null)
         {
+            if (_v2Provider is not null && _rlsFilterSource?.IsCallerRead == true)
+            {
+                throw new ResourceAccessDeniedException();
+            }
+
             return;
         }
 
@@ -180,6 +180,14 @@ public sealed class LayerReadSecurityResolver
                     "row-level security predicates are only applied by the Postgres provider. " +
                     "Configure row-level security policies only on Postgres layers, or remove the policy that targets this layer.");
             }
+        }
+
+        if (resource.HiddenSchemaFieldNames().Count > 0)
+        {
+            throw new NotSupportedException(
+                $"Layer {layerId} has hidden schema fields configured, but the {providerDisplayName} provider cannot enforce them: " +
+                "hidden schema field masks are only applied by the Postgres provider. " +
+                "Expose all schema fields on this provider, or move the layer to Postgres.");
         }
 
         var maskedFields = await ResolvePolicyMaskedFieldsAsync(resource, cancellationToken).ConfigureAwait(false);
