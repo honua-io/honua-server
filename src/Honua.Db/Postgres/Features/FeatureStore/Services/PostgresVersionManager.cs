@@ -87,16 +87,21 @@ internal sealed partial class PostgresVersionManager : IVersionManager
         }
     }
 
-    public async Task<bool> DeleteAsync(Guid versionId, CancellationToken cancellationToken = default)
-    {
-        // ON DELETE CASCADE on honua.version_edits removes the overlay rows with the registry row.
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(
-            "DELETE FROM honua.gdb_versions WHERE version_id = @id", connection);
-        command.Parameters.AddWithValue("id", versionId);
-        var affected = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
-        return affected > 0;
-    }
+    public Task<bool> DeleteAsync(Guid versionId, CancellationToken cancellationToken = default)
+        => RunUnderVersionLockAsync(
+            versionId,
+            async token =>
+            {
+                // ON DELETE CASCADE on honua.version_edits removes the overlay rows with the registry row.
+                // Guard state NOT IN (1, 2) (Reconciling, Posting) in SQL as defense in depth.
+                await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(token).ConfigureAwait(false);
+                await using var command = new NpgsqlCommand(
+                    "DELETE FROM honua.gdb_versions WHERE version_id = @id AND state NOT IN (1, 2)", connection);
+                command.Parameters.AddWithValue("id", versionId);
+                var affected = await command.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+                return affected > 0;
+            },
+            cancellationToken);
 
     public async Task<GdbVersion?> AlterAsync(AlterVersionRequest request, CancellationToken cancellationToken = default)
     {

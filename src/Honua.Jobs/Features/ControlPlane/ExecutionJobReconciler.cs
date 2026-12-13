@@ -492,6 +492,9 @@ internal sealed partial class ExecutionJobReconciler(
         return job with
         {
             Status = ExecutionJobStatus.Queued,
+            ClaimedBy = null,
+            ClaimedAt = null,
+            LastHeartbeatAt = null,
             UpdatedAt = now,
             CompletedAt = null,
             ProviderOperationId = null,

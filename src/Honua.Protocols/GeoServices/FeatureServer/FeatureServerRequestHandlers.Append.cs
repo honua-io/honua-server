@@ -86,7 +86,7 @@ internal static partial class FeatureServerEndpoints
     }
 
     internal static bool IsAppendMatchField(MetadataV2Object resource, string fieldName)
-        => resource.SchemaFields.Any(field => field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
+        => resource.SchemaFields.Any(field => !field.Hidden && field.Name.Equals(fieldName, StringComparison.OrdinalIgnoreCase));
 
     internal static Task<(Dictionary<string, long>? Matches, string? Error)> LoadAppendUpsertMatchesAsync(
         IFeatureReader featureReader,
@@ -118,7 +118,7 @@ internal static partial class FeatureServerEndpoints
         CancellationToken cancellationToken)
     {
         var field = resource.SchemaFields.FirstOrDefault(candidate =>
-            candidate.Name.Equals(matchingField, StringComparison.OrdinalIgnoreCase));
+            !candidate.Hidden && candidate.Name.Equals(matchingField, StringComparison.OrdinalIgnoreCase));
         if (field is null)
         {
             return (null, $"Field '{matchingField}' does not exist on the layer.");
@@ -160,7 +160,7 @@ internal static partial class FeatureServerEndpoints
                     new PropertyReference(field.Name),
                     BinaryOperator.In,
                     new ValueList(literals)),
-                resource);
+                resource.WithoutHiddenSchemaFields());
             if (!translation.IsSuccess || translation.SqlFilter is null)
             {
                 return (null, translation.ErrorMessage ?? "upsertMatchingField could not be queried.");
@@ -174,10 +174,18 @@ internal static partial class FeatureServerEndpoints
             var pageOffset = 0;
             while (true)
             {
-                var page = await featureReader.QueryAsync(
-                    storageLayerId,
-                    pageOffset == 0 ? query : query with { Offset = pageOffset },
-                    cancellationToken).ConfigureAwait(false);
+                QueryResult<Feature> page;
+                try
+                {
+                    page = await featureReader.QueryAsync(
+                        storageLayerId,
+                        pageOffset == 0 ? query : query with { Offset = pageOffset },
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (Honua.Core.Exceptions.MaskedFieldReferenceException)
+                {
+                    return (null, $"Field '{matchingField}' does not exist on the layer.");
+                }
                 if (page.Items.IsDefaultOrEmpty)
                 {
                     break;

@@ -15,7 +15,8 @@ public static partial class FeatureAttributeValidator
             MetadataV2FieldType.Integer => ValidateInteger(field, value),
             MetadataV2FieldType.BigInteger => ReadInt64(value).HasValue
                 ? null : $"Field '{field.Name}' must be a 64-bit integer.",
-            MetadataV2FieldType.Double or MetadataV2FieldType.Float => ValidateFiniteNumber(field, value),
+            MetadataV2FieldType.Double => ValidateFiniteNumber(field, value),
+            MetadataV2FieldType.Float => ValidateFiniteFloat(field, value),
             MetadataV2FieldType.Decimal or MetadataV2FieldType.TimestampOffset => ValidateExact(field, value),
             MetadataV2FieldType.Boolean => value is bool ||
                 (profile == AttributeValidationProfile.GeoServices && ReadNumericBoolean(value).HasValue)
@@ -46,6 +47,15 @@ public static partial class FeatureAttributeValidator
         {
             null => $"Field '{field.Name}' must be a number.",
             var number when !double.IsFinite(number.Value) => $"Field '{field.Name}' must be a finite number.",
+            _ => null
+        };
+
+    private static string? ValidateFiniteFloat(MetadataV2Field field, object value)
+        => ReadDouble(value) switch
+        {
+            null => $"Field '{field.Name}' must be a number.",
+            var number when !double.IsFinite(number.Value) => $"Field '{field.Name}' must be a finite number.",
+            var number when Math.Abs(number.Value) > float.MaxValue => $"Field '{field.Name}' must be within 32-bit floating-point range.",
             _ => null
         };
 

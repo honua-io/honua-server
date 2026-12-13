@@ -29,6 +29,8 @@ internal sealed class PostgresShareTrafficStore : IShareTrafficStore
         => TranslateStoreFailuresAsync(async () =>
         {
             ArgumentNullException.ThrowIfNull(query);
+            var periodStart = TruncateToPostgresMicrosecondUtc(query.PeriodStart);
+            var periodEnd = TruncateToPostgresMicrosecondUtc(query.PeriodEnd);
 
             var sql = $"""
                 SELECT COALESCE(SUM(public_count), 0)::bigint,
@@ -49,7 +51,7 @@ internal sealed class PostgresShareTrafficStore : IShareTrafficStore
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection.Connection);
-            AddTrafficParameters(command, query);
+            AddTrafficParameters(command, query, periodStart, periodEnd);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             var counts = await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
@@ -72,6 +74,8 @@ internal sealed class PostgresShareTrafficStore : IShareTrafficStore
         => TranslateStoreFailuresAsync(async () =>
         {
             ArgumentNullException.ThrowIfNull(query);
+            var periodStart = TruncateToPostgresMicrosecondUtc(query.PeriodStart);
+            var periodEnd = TruncateToPostgresMicrosecondUtc(query.PeriodEnd);
 
             var sql = $"""
                 SELECT date_bin(@bucket_duration, bucket_start, @period_start) AS bucket_start,
@@ -95,18 +99,19 @@ internal sealed class PostgresShareTrafficStore : IShareTrafficStore
             await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken)
                 .ConfigureAwait(false);
             await using var command = new NpgsqlCommand(sql, connection.Connection);
-            AddTrafficParameters(command, query);
+            AddTrafficParameters(command, query, periodStart, periodEnd);
             command.Parameters.Add(new NpgsqlParameter("@bucket_duration", NpgsqlDbType.Interval) { Value = query.BucketDuration });
 
             var countsByBucket = new Dictionary<DateTimeOffset, ShareTrafficCounts>();
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                countsByBucket[reader.GetFieldValue<DateTimeOffset>(0)] = ReadCounts(reader, 1);
+                var bucketStart = TruncateToPostgresMicrosecondUtc(reader.GetFieldValue<DateTimeOffset>(0));
+                countsByBucket[bucketStart] = ReadCounts(reader, 1);
             }
 
             var buckets = new List<ShareTrafficBucket>();
-            for (var cursor = query.PeriodStart; cursor < query.PeriodEnd; cursor = cursor.Add(query.BucketDuration))
+            for (var cursor = periodStart; cursor < periodEnd; cursor = cursor.Add(query.BucketDuration))
             {
                 var counts = countsByBucket.GetValueOrDefault(cursor) ?? new ShareTrafficCounts();
                 buckets.Add(new ShareTrafficBucket
@@ -120,19 +125,30 @@ internal sealed class PostgresShareTrafficStore : IShareTrafficStore
             return new ShareTrafficSeries
             {
                 ItemRef = query.ItemRef,
-                PeriodStart = query.PeriodStart,
-                PeriodEnd = query.PeriodEnd,
+                PeriodStart = periodStart,
+                PeriodEnd = periodEnd,
                 BucketDuration = query.BucketDuration,
                 Buckets = buckets
             };
         });
 
-    private static void AddTrafficParameters(NpgsqlCommand command, ShareTrafficQuery query)
+    internal static DateTimeOffset TruncateToPostgresMicrosecondUtc(DateTimeOffset value)
     {
-        command.Parameters.AddWithValue("@period_start", query.PeriodStart);
-        command.Parameters.AddWithValue("@period_end", query.PeriodEnd);
+        var utc = value.ToUniversalTime();
+        var truncatedTicks = utc.Ticks - (utc.Ticks % TimeSpan.TicksPerMicrosecond);
+        return new DateTimeOffset(truncatedTicks, TimeSpan.Zero);
+    }
+
+    private static void AddTrafficParameters(
+        NpgsqlCommand command,
+        ShareTrafficQuery query,
+        DateTimeOffset periodStart,
+        DateTimeOffset periodEnd)
+    {
+        command.Parameters.AddWithValue("@period_start", periodStart);
+        command.Parameters.AddWithValue("@period_end", periodEnd);
         command.Parameters.AddWithValue("@service_name", (object?)query.ItemRef?.ServiceName ?? DBNull.Value);
-        command.Parameters.AddWithValue("@layer_id", (object?)query.ItemRef?.LayerId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@layer_id", query.ItemRef is { } itemRef ? (object)itemRef.LayerId : DBNull.Value);
         command.Parameters.AddWithValue("@resource_id", (object?)query.ItemRef?.ResourceId ?? DBNull.Value);
     }
 

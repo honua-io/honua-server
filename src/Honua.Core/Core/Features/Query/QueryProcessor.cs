@@ -250,8 +250,214 @@ public sealed class QueryProcessor : IQueryProcessor
         builder.Append("]|GroupBy:");
         AppendImmutableArray(builder, nameof(value.GroupByFields), value.GroupByFields);
         builder.Append("Having:");
-        builder.Append(value.HavingFilter?.GetFilterExpression()?.ToString() ?? value.HavingFilter?.GetSqlFragment()?.Sql ?? "<null>");
+        AppendUnifiedFilter(builder, value.HavingFilter);
         builder.Append(';');
+    }
+
+    private static void AppendUnifiedFilter(StringBuilder builder, QueryFilter? filter)
+    {
+        if (!filter.HasValue)
+        {
+            builder.Append("<null>");
+            return;
+        }
+
+        var value = filter.Value;
+        var wrote = false;
+        if (value.GetFilterExpression() is { } expression)
+        {
+            builder.Append("Expr:");
+            AppendFilterExpression(builder, expression);
+            wrote = true;
+        }
+
+        if (value.GetSqlFragment() is { } fragment)
+        {
+            if (wrote)
+            {
+                builder.Append('|');
+            }
+
+            builder.Append("Sql:");
+            builder.Append(fragment.Sql);
+            builder.Append('|');
+            AppendSequence(builder, "Params", fragment.Parameters);
+            wrote = true;
+        }
+
+        if (!wrote)
+        {
+            builder.Append("<empty>");
+        }
+    }
+
+    private static void AppendFilterExpression(StringBuilder builder, FilterExpression? expression)
+    {
+        switch (expression)
+        {
+            case null:
+                builder.Append("Null");
+                break;
+
+            case BinaryExpression binary:
+                builder.Append("Bin(").Append(binary.Operator).Append(',');
+                AppendFilterExpression(builder, binary.Left);
+                builder.Append(',');
+                AppendFilterExpression(builder, binary.Right);
+                builder.Append(')');
+                break;
+
+            case UnaryExpression unary:
+                builder.Append("Un(").Append(unary.Operator).Append(',');
+                AppendFilterExpression(builder, unary.Operand);
+                builder.Append(')');
+                break;
+
+            case PropertyReference property:
+                builder.Append("Prop(").Append(property.PropertyName.Length).Append(':').Append(property.PropertyName).Append(')');
+                break;
+
+            case Literal literal:
+                builder.Append("Lit(").Append(literal.Type).Append(':');
+                AppendLiteralValue(builder, literal.Value);
+                builder.Append(')');
+                break;
+
+            case SpatialPredicate spatial:
+                builder.Append("Spatial(").Append(spatial.Operator).Append(",G:").Append(spatial.Geodesic).Append(',');
+                AppendFilterExpression(builder, spatial.Left);
+                builder.Append(',');
+                AppendFilterExpression(builder, spatial.Right);
+                builder.Append(')');
+                break;
+
+            case SpatialDistancePredicate distance:
+                builder.Append("SpatialDist(").Append(distance.Operator)
+                    .Append(",M:").Append(distance.DistanceInMeters)
+                    .Append(",G:").Append(distance.Geodesic).Append(',');
+                AppendFilterExpression(builder, distance.Left);
+                builder.Append(',');
+                AppendFilterExpression(builder, distance.Right);
+                builder.Append(',');
+                AppendFilterExpression(builder, distance.Distance);
+                builder.Append(')');
+                break;
+
+            case TemporalPredicate temporal:
+                builder.Append("Temporal(").Append(temporal.Operator).Append(',');
+                AppendFilterExpression(builder, temporal.Left);
+                builder.Append(',');
+                AppendFilterExpression(builder, temporal.Right);
+                builder.Append(')');
+                break;
+
+            case ArrayPredicate array:
+                builder.Append("ArrayOp(").Append(array.Operator).Append(',');
+                AppendFilterExpression(builder, array.Left);
+                builder.Append(',');
+                AppendFilterExpression(builder, array.Right);
+                builder.Append(')');
+                break;
+
+            case GeometryLiteral geometry:
+                builder.Append("Geom(").Append(geometry.Srid).Append(',')
+                    .Append(geometry.OriginalFormat).Append(',');
+                if (geometry.Wkb is { Length: > 0 })
+                {
+                    builder.Append(Convert.ToHexString(geometry.Wkb));
+                }
+
+                builder.Append(')');
+                break;
+
+            case IntervalLiteral interval:
+                builder.Append("Interval(");
+                AppendFilterExpression(builder, interval.Start);
+                builder.Append(',');
+                AppendFilterExpression(builder, interval.End);
+                builder.Append(')');
+                break;
+
+            case FunctionCall function:
+                builder.Append("Fn(").Append(function.FunctionName).Append('[');
+                for (var i = 0; i < function.Arguments.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        builder.Append(',');
+                    }
+
+                    AppendFilterExpression(builder, function.Arguments[i]);
+                }
+
+                builder.Append("])");
+                break;
+
+            case ArrayLiteral arrayLiteral:
+                builder.Append("Arr([");
+                for (var i = 0; i < arrayLiteral.Elements.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        builder.Append(',');
+                    }
+
+                    AppendFilterExpression(builder, arrayLiteral.Elements[i]);
+                }
+
+                builder.Append("])");
+                break;
+
+            case ValueList valueList:
+                builder.Append("List([");
+                for (var i = 0; i < valueList.Values.Count; i++)
+                {
+                    if (i > 0)
+                    {
+                        builder.Append(',');
+                    }
+
+                    AppendFilterExpression(builder, valueList.Values[i]);
+                }
+
+                builder.Append("])");
+                break;
+
+            default:
+                builder.Append(expression.GetType().Name).Append(':').Append(expression);
+                break;
+        }
+    }
+
+    private static void AppendLiteralValue(StringBuilder builder, object? value)
+    {
+        switch (value)
+        {
+            case null:
+                builder.Append("<null>");
+                break;
+            case byte[] bytes:
+                builder.Append("bytes:").Append(Convert.ToHexString(bytes));
+                break;
+            case DateTimeOffset dto:
+                builder.Append("dto:").Append(dto.ToString("O", CultureInfo.InvariantCulture));
+                break;
+            case DateTime dt:
+                builder.Append("dt:").Append(dt.ToString("O", CultureInfo.InvariantCulture));
+                break;
+            case DateOnly d:
+                builder.Append("d:").Append(d.ToString("O", CultureInfo.InvariantCulture));
+                break;
+            case TimeOnly t:
+                builder.Append("t:").Append(t.ToString("O", CultureInfo.InvariantCulture));
+                break;
+            case IFormattable formattable:
+                builder.Append(value.GetType().Name).Append(':').Append(formattable.ToString(null, CultureInfo.InvariantCulture));
+                break;
+            default:
+                builder.Append(value.GetType().Name).Append(':').Append(value);
+                break;
+        }
     }
 
     private static void AppendHints(StringBuilder builder, QueryHints? hints)
@@ -607,8 +813,9 @@ public sealed class QueryProcessor : IQueryProcessor
         var keyBuilder = new StringBuilder();
         AppendKeyPart(keyBuilder, nameof(protocol), protocol);
         AppendKeyPart(keyBuilder, "ResourceId", resource.Metadata.Id);
-        AppendKeyPart(keyBuilder, "Filter", query.Filter?.GetFilterExpression()?.ToString() ?? query.Filter?.GetSqlFragment()?.Sql);
-        AppendSequence(keyBuilder, "FilterParams", query.Filter?.GetSqlFragment()?.Parameters);
+        keyBuilder.Append("Filter=");
+        AppendUnifiedFilter(keyBuilder, query.Filter);
+        keyBuilder.Append(';');
         AppendSpatialFilter(keyBuilder, query.SpatialFilter);
         AppendTemporalFilter(keyBuilder, query.TemporalFilter);
         AppendImmutableArray(keyBuilder, nameof(query.ObjectIds), query.ObjectIds);

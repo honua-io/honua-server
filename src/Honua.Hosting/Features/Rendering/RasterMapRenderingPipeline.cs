@@ -914,11 +914,6 @@ internal static partial class RasterMapRenderingPipeline
 
         if (points.Length >= SkiaFeatureDrawing.PointGeneralizationThreshold)
         {
-            using var circlePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
-                circleStyle.FillColor,
-                Math.Max(1f, circleStyle.Radius * 2f));
-            SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, circlePaint);
-
             if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
             {
                 using var strokePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
@@ -926,6 +921,11 @@ internal static partial class RasterMapRenderingPipeline
                     Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
                 SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, strokePaint);
             }
+
+            using var circlePaint = SkiaFeatureDrawing.CreateBatchedCirclePaint(
+                circleStyle.FillColor,
+                Math.Max(1f, circleStyle.Radius * 2f));
+            SkiaFeatureDrawing.DrawPointBatch(canvas, projectedPoints, points.Length, circlePaint);
 
             return;
         }

@@ -414,7 +414,22 @@ internal static class SldToMapLibreConverter
         if (placement.Offset is { Length: 2 } offset)
         {
             var emScale = ResolveFontSizePx(text.Font?.Size);
-            layout["text-offset"] = ToExpressionArray([offset[0] / emScale, offset[1] / emScale]);
+            var dx = offset[0] / emScale;
+            var dy = offset[1] / emScale;
+            if (double.IsFinite(dx) && double.IsFinite(dy))
+            {
+                layout["text-offset"] = ToExpressionArray([dx, dy]);
+            }
+            else
+            {
+                context.Diagnostics.Add(new SldConversionDiagnostic
+                {
+                    Severity = SldDiagnosticSeverity.Warning,
+                    Construct = "Displacement",
+                    Message = "Computed text-offset is not finite and was omitted.",
+                    RuleName = context.RuleName,
+                });
+            }
         }
 
         AddIfPresent(layout, "text-rotate", SldExpressionConverter.ConvertValue(placement.Rotation, SldValueTargetKind.Number, context));
@@ -424,6 +439,7 @@ internal static class SldToMapLibreConverter
     {
         return size is SldLiteralValue lit
             && double.TryParse(lit.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && double.IsFinite(parsed)
             && parsed > 0d
             ? parsed
             : SldSharedConstants.DefaultFontSizePx;

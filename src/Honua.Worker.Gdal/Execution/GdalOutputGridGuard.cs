@@ -102,16 +102,18 @@ internal static class GdalOutputGridGuard
             return false;
         }
 
-        // A zero/degenerate finite extent (single point or empty envelope) has no span to bound.
-        if (extentX <= 0d || extentY <= 0d)
+        // A zero/degenerate finite extent in both axes (single point or empty envelope) has no span to bound.
+        // When only one axis is zero (e.g., a horizontal/vertical 1D line), the non-zero axis still spans
+        // multiple output pixels and must be checked with the zero axis clamped to 1 pixel.
+        if (extentX <= 0d && extentY <= 0d)
         {
             return true;
         }
 
         // One output pixel per target cell across the extent, rounded up — the grid
         // gdalwarp / gdal_rasterize materialize for -tr.
-        double width = Math.Ceiling(extentX / cellSizeX);
-        double height = Math.Ceiling(extentY / cellSizeY);
+        double width = extentX <= 0d ? 1d : Math.Ceiling(extentX / cellSizeX);
+        double height = extentY <= 0d ? 1d : Math.Ceiling(extentY / cellSizeY);
 
         if (!double.IsFinite(width) || width > options.MaxRasterWidth)
         {
@@ -149,6 +151,118 @@ internal static class GdalOutputGridGuard
         }
 
         return true;
+    }
+
+    internal static bool TryAdmitCutlineExtent(
+        GdalRasterInput sourceInput,
+        double extentX,
+        double extentY,
+        GdalWorkerOptions options,
+        out string error,
+        string? gdalInfoJson = null)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        error = "";
+
+        double scaleX = 0d;
+        double scaleY = 0d;
+        long bytesPerPixel = 8;
+
+        if (sourceInput.InlineBytes is { } inlineBytes)
+        {
+            if (GdalRasterDimensionGuard.TryReadRasterDimensions(inlineBytes, out var dims))
+            {
+                bytesPerPixel = EstimateBytesPerPixelWithAlpha(dims.Bands, dims.BitsPerSample);
+                var bounds = GdalGeoTiffBoundsReader.ReadBounds(inlineBytes, dims);
+                if (bounds is not null)
+                {
+                    scaleX = bounds.ScaleX;
+                    scaleY = bounds.ScaleY;
+                }
+                else
+                {
+                    GdalRasterDimensionGuard.ReadGeoTiffPixelScale(inlineBytes, out scaleX, out scaleY);
+                }
+            }
+        }
+        else if (sourceInput.DeclaredDimensions is { } declared)
+        {
+            bytesPerPixel = EstimateBytesPerPixelWithAlpha(declared.BandCount, declared.BitsPerSample);
+            if (sourceInput.DeclaredPixelScale is { } declaredScale)
+            {
+                scaleX = declaredScale.X;
+                scaleY = declaredScale.Y;
+            }
+        }
+
+        if ((!IsPositiveFinite(scaleX) || !IsPositiveFinite(scaleY))
+            && !string.IsNullOrWhiteSpace(gdalInfoJson)
+            && TryParseGdalInfoPixelScale(gdalInfoJson, out var infoScaleX, out var infoScaleY))
+        {
+            scaleX = infoScaleX;
+            scaleY = infoScaleY;
+        }
+
+        if (!IsPositiveFinite(scaleX) || !IsPositiveFinite(scaleY))
+        {
+            return true;
+        }
+
+        return TryAdmitResolutionWithFootprint(
+            extentX,
+            extentY,
+            scaleX,
+            scaleY,
+            bytesPerPixel,
+            options,
+            out error);
+    }
+
+    internal static bool TryParseGdalInfoPixelScale(string gdalInfoJson, out double scaleX, out double scaleY)
+    {
+        scaleX = 0d;
+        scaleY = 0d;
+        if (string.IsNullOrWhiteSpace(gdalInfoJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(gdalInfoJson);
+            if (!document.RootElement.TryGetProperty("geoTransform", out var gt)
+                || gt.ValueKind != System.Text.Json.JsonValueKind.Array
+                || gt.GetArrayLength() < 6)
+            {
+                return false;
+            }
+
+            var gx = gt[1].GetDouble();
+            var rx = gt[2].GetDouble();
+            var ry = gt[4].GetDouble();
+            var gy = gt[5].GetDouble();
+            var sx = Math.Sqrt(gx * gx + ry * ry);
+            var sy = Math.Sqrt(rx * rx + gy * gy);
+            if (!IsPositiveFinite(sx) || !IsPositiveFinite(sy))
+            {
+                return false;
+            }
+
+            scaleX = sx;
+            scaleY = sy;
+            return true;
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static long EstimateBytesPerPixelWithAlpha(int bandCount, int bitsPerSample)
+    {
+        var bytesPerSample = Math.Max(1L, (bitsPerSample + 7L) / 8L);
+        var bands = Math.Max(1L, bandCount) + 1L; // +1 for -dstalpha
+        return bands * bytesPerSample;
     }
 
     private const double EarthRadiusMeters = 6_378_137.0;

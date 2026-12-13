@@ -29,14 +29,22 @@ public sealed class EditProcessor : IEditProcessor
 
     private static bool HasGlobalIds(UnifiedEditRequest request)
     {
-        if (request.Creates?.IsDefaultOrEmpty == false)
+        if (request.Creates?.IsDefaultOrEmpty == false &&
+            request.Creates.Value.Any(f => !string.IsNullOrEmpty(f.GlobalId)))
         {
-            return request.Creates.Value.Any(f => !string.IsNullOrEmpty(f.GlobalId));
+            return true;
         }
 
-        if (request.Updates?.IsDefaultOrEmpty == false)
+        if (request.Updates?.IsDefaultOrEmpty == false &&
+            request.Updates.Value.Any(f => !string.IsNullOrEmpty(f.GlobalId)))
         {
-            return request.Updates.Value.Any(f => !string.IsNullOrEmpty(f.GlobalId));
+            return true;
+        }
+
+        if (request.Operations?.IsDefaultOrEmpty == false &&
+            request.Operations.Value.Any(op => op.Feature.HasValue && !string.IsNullOrEmpty(op.Feature.Value.GlobalId)))
+        {
+            return true;
         }
 
         return false;
@@ -499,11 +507,22 @@ public sealed class EditProcessor : IEditProcessor
                     {
                         return EditValidationResult.Failure("Feature required for create operation");
                     }
+
+                    var createRejection = DescribeCreateAttributeRejection(resource, operation.Feature.Value.Attributes);
+                    if (createRejection is not null)
+                    {
+                        return EditValidationResult.Failure(createRejection);
+                    }
                     break;
                 case EditOperationType.Update:
                     if (operation.Feature == null || !operation.Feature.Value.ObjectId.HasValue)
                     {
                         return EditValidationResult.Failure("Feature with Object ID required for update operation");
+                    }
+
+                    if (operation.Feature.Value.ObjectId.Value <= 0)
+                    {
+                        return EditValidationResult.Failure("Invalid Object ID for update operation");
                     }
                     break;
                 case EditOperationType.Delete:
@@ -764,10 +783,10 @@ public sealed class EditProcessor : IEditProcessor
         // V2 fields carry Nullable but no DefaultValue — match the v1 contract by
         // treating any non-nullable, non-geometry, non-system field as required.
         var primaryIdFieldName = resource.FindPrimaryIdField()?.Name;
-        var trackingFields = EditorTrackingFields.Names(resource.Editing).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var serverStampedFields = ServerStampedFields(resource);
         foreach (var field in resource.SchemaFields)
         {
-            if (field.Nullable || trackingFields.Contains(field.Name))
+            if (field.Nullable || serverStampedFields.Contains(field.Name))
             {
                 continue;
             }

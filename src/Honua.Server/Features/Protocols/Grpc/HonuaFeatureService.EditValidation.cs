@@ -82,7 +82,11 @@ internal sealed partial class HonuaFeatureService
         ValidateUniqueUpdateTargets(visible.Batch, edit.InvalidUpdates);
         var rules = WithInvalidRows(ApplyEditRules(call, visible.Batch, visible.Stored), edit.InvalidRows);
         requestBatch = CalculatedEventBatch(requestBatch, rules.Batch);
-        var globalIds = edit.GlobalIds with { ExistingGlobalIds = StoredGlobalIds(visible.Stored, edit.GlobalIds.Field) };
+        var globalIds = edit.GlobalIds with
+        {
+            ExistingGlobalIds = StoredGlobalIds(visible.Stored, edit.GlobalIds.Field),
+            UpdateObjectIds = [.. requestBatch.Updates.Select(static update => update.Id)],
+        };
         var owned = await ApplyOwnerPolicyAsync(edit, rules.Batch).ConfigureAwait(false);
         // Change events carry the stamped tracking values, as GeoServices events do.
         var stamped = GrpcEditorTracking.Stamp(call.Layer.Resource, owned, stamp);

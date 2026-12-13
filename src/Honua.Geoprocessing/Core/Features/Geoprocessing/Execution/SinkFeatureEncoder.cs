@@ -41,7 +41,6 @@ internal static partial class SinkFeatureEncoder
         using (var writer = new Utf8JsonWriter(stream))
         {
             writer.WriteStartObject();
-            writer.WriteString(BatchIdPropertyKey, batchId);
 
             if (feature.Attributes is { } table)
             {
@@ -49,10 +48,18 @@ internal static partial class SinkFeatureEncoder
                 var values = table.GetValues();
                 for (var i = 0; i < names.Length; i++)
                 {
+                    if (string.Equals(names[i], BatchIdPropertyKey, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
                     WriteAttribute(writer, names[i], values[i]);
                 }
             }
 
+            // Write the system batch marker last and skip any user-supplied key with the same
+            // name so untrusted attributes can never forge or erase batch isolation in JSONB.
+            writer.WriteString(BatchIdPropertyKey, batchId);
             writer.WriteEndObject();
         }
 

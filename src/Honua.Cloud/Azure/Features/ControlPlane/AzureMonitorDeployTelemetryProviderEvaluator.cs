@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Xml;
 using Azure.Core;
 using Azure.Identity;
+using Honua.Core.Features.Infrastructure.Validation;
 
 namespace Honua.ControlPlane;
 
@@ -34,6 +35,14 @@ internal sealed class AzureMonitorLogsQueryClient(IHttpClientFactory httpClientF
     // https://api.loganalytics.azure.cn or https://api.loganalytics.us) supply an endpoint override
     // on the telemetry connection's BaseUrl.
     internal const string DefaultEndpoint = "https://api.loganalytics.io";
+
+    private static readonly string[] AllowedEndpointSuffixes =
+    [
+        ".loganalytics.io",
+        ".loganalytics.azure.cn",
+        ".loganalytics.us",
+        ".loganalytics.azure.de",
+    ];
 
     private readonly TokenCredential _credential = AzureControlPlaneCredential.SharedDefault;
 
@@ -100,18 +109,19 @@ internal sealed class AzureMonitorLogsQueryClient(IHttpClientFactory httpClientF
         return request;
     }
 
-    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    internal static Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
+        _ = cancellationToken;
         if (response.IsSuccessStatusCode)
         {
-            return;
+            return Task.CompletedTask;
         }
 
-        var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        throw new HttpRequestException(
-            $"Azure Monitor Logs query failed with status {(int)response.StatusCode}: {body}",
+        // Do not echo raw upstream error bodies into exception messages or logs.
+        return Task.FromException(new HttpRequestException(
+            $"Azure Monitor Logs query failed with status {(int)response.StatusCode}.",
             null,
-            response.StatusCode);
+            response.StatusCode));
     }
 
     private static byte[] BuildQueryPayload(string query, TimeSpan window)
@@ -194,15 +204,20 @@ internal sealed class AzureMonitorLogsQueryClient(IHttpClientFactory httpClientF
             : AzureMonitorScalarReading.Unavailable;
     }
 
-    private static Uri ResolveEndpoint(string? endpointOverride)
+    internal static Uri ResolveEndpoint(string? endpointOverride)
     {
-        if (!string.IsNullOrWhiteSpace(endpointOverride) &&
-            Uri.TryCreate(endpointOverride.Trim(), UriKind.Absolute, out var overrideUri))
+        if (string.IsNullOrWhiteSpace(endpointOverride))
         {
-            return overrideUri;
+            return new Uri(DefaultEndpoint);
         }
 
-        return new Uri(DefaultEndpoint);
+        var trimmed = endpointOverride.Trim();
+        if (ProviderEndpointPolicy.Validate(trimmed, AllowedEndpointSuffixes) is { } error)
+        {
+            throw new ArgumentException($"Azure Monitor Logs endpoint {error}", nameof(endpointOverride));
+        }
+
+        return new Uri(trimmed, UriKind.Absolute);
     }
 }
 

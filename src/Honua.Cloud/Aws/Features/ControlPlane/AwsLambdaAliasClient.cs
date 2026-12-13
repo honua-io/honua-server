@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.RegularExpressions;
 using Amazon.Lambda;
 using Amazon.Lambda.Model;
 using Honua.Cloud.Aws.Features;
+using Honua.Core.Features.Infrastructure.Validation;
 
 namespace Honua.ControlPlane;
 
@@ -39,8 +41,9 @@ internal interface IAwsLambdaAliasClient
         CancellationToken cancellationToken = default);
 }
 
-internal sealed class AwsSdkLambdaAliasClient : IAwsLambdaAliasClient
+internal sealed partial class AwsSdkLambdaAliasClient : IAwsLambdaAliasClient
 {
+    private static readonly string[] ServiceHostSuffixes = [".amazonaws.com", ".amazonaws.com.cn"];
     public async Task<AwsLambdaAliasState> GetAliasAsync(
         string functionName,
         string aliasName,
@@ -101,6 +104,11 @@ internal sealed class AwsSdkLambdaAliasClient : IAwsLambdaAliasClient
     // regional endpoint, keeping production behaviour unchanged.
     internal static AmazonLambdaClient CreateClient(string? region, string? serviceUrl)
     {
+        if (!string.IsNullOrWhiteSpace(serviceUrl) && ValidateServiceUrl(serviceUrl) is { } serviceUrlError)
+        {
+            throw new ArgumentException($"AWS Lambda service URL {serviceUrlError}", nameof(serviceUrl));
+        }
+
         var config = new AmazonLambdaConfig();
 
         // An explicit endpoint takes precedence for the request URL while the region (when set)
@@ -109,6 +117,19 @@ internal sealed class AwsSdkLambdaAliasClient : IAwsLambdaAliasClient
 
         return new AmazonLambdaClient(config);
     }
+
+    internal static string? ValidateServiceUrl(string serviceUrl)
+        => ProviderEndpointPolicy.Validate(serviceUrl, ServiceHostSuffixes)
+            ?? (IsLoopbackOrLambdaHost(serviceUrl) ? null : "host must be an AWS Lambda service endpoint.");
+
+    private static bool IsLoopbackOrLambdaHost(string serviceUrl)
+        => Uri.TryCreate(serviceUrl.Trim(), UriKind.Absolute, out var uri)
+            && (uri.IsLoopback || LambdaServiceHost().IsMatch(uri.IdnHost.TrimEnd('.')));
+
+    [GeneratedRegex(
+        @"^(?:fips\.)?lambda(?:-fips)?\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$|^[a-z0-9-]+\.lambda\.[a-z0-9-]+\.vpce\.amazonaws\.com(?:\.cn)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LambdaServiceHost();
 
     private static AwsLambdaAliasState ToState(
         string aliasName,

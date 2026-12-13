@@ -1579,6 +1579,11 @@ internal static partial class TilesEndpoints
             }
 
             parsedIds.Add(value);
+            if (parsedIds.Count > MaxCollectionsPerDatasetRasterTileRequest)
+            {
+                error = $"At most {MaxCollectionsPerDatasetRasterTileRequest} collections may be requested per dataset tile request.";
+                return false;
+            }
         }
 
         if (parsedIds.Count == 0)

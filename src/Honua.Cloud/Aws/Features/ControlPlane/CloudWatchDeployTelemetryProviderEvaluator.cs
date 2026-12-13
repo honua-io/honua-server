@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text.RegularExpressions;
 using Amazon.CloudWatch;
 using Amazon.CloudWatch.Model;
 using Honua.Cloud.Aws.Features;
+using Honua.Core.Features.Infrastructure.Validation;
 
 namespace Honua.ControlPlane;
 
@@ -26,8 +28,9 @@ internal interface ICloudWatchMetricClient
         CancellationToken cancellationToken = default);
 }
 
-internal sealed class AwsSdkCloudWatchMetricClient : ICloudWatchMetricClient
+internal sealed partial class AwsSdkCloudWatchMetricClient : ICloudWatchMetricClient
 {
+    private static readonly string[] ServiceHostSuffixes = [".amazonaws.com", ".amazonaws.com.cn"];
     public async Task<CloudWatchSignalReading> GetExpressionReadingAsync(
         string? region,
         string expression,
@@ -113,6 +116,11 @@ internal sealed class AwsSdkCloudWatchMetricClient : ICloudWatchMetricClient
     // default regional endpoint, keeping production behaviour unchanged.
     internal static AmazonCloudWatchClient CreateClient(string? region, string? serviceUrl)
     {
+        if (!string.IsNullOrWhiteSpace(serviceUrl) && ValidateServiceUrl(serviceUrl) is { } serviceUrlError)
+        {
+            throw new ArgumentException($"AWS CloudWatch service URL {serviceUrlError}", nameof(serviceUrl));
+        }
+
         var config = new AmazonCloudWatchConfig();
 
         // An explicit endpoint takes precedence for the request URL while the region (when set)
@@ -121,6 +129,19 @@ internal sealed class AwsSdkCloudWatchMetricClient : ICloudWatchMetricClient
 
         return new AmazonCloudWatchClient(config);
     }
+
+    internal static string? ValidateServiceUrl(string serviceUrl)
+        => ProviderEndpointPolicy.Validate(serviceUrl, ServiceHostSuffixes)
+            ?? (IsLoopbackOrCloudWatchHost(serviceUrl) ? null : "host must be an AWS CloudWatch service endpoint.");
+
+    private static bool IsLoopbackOrCloudWatchHost(string serviceUrl)
+        => Uri.TryCreate(serviceUrl.Trim(), UriKind.Absolute, out var uri)
+            && (uri.IsLoopback || CloudWatchServiceHost().IsMatch(uri.IdnHost.TrimEnd('.')));
+
+    [GeneratedRegex(
+        @"^(?:fips\.)?monitoring(?:-fips)?\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?$|^[a-z0-9-]+\.monitoring\.[a-z0-9-]+\.vpce\.amazonaws\.com(?:\.cn)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CloudWatchServiceHost();
 }
 
 internal sealed class CloudWatchDeployTelemetryProviderEvaluator(

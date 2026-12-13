@@ -26,7 +26,8 @@ internal static partial class OgcTileCacheExportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("OgcTileCacheExport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/export", HandleExport)
             .WithName("ExportOgcTileCache")

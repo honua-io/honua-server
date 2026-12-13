@@ -1144,6 +1144,7 @@ internal sealed class Cql2FilterProcessor(
         }
 
         string? literalValue = null;
+        var collectionOnRight = false;
         if (IsCollectionReference(binary.Left) && binary.Right is Literal { Value: { } rightValue })
         {
             literalValue = Convert.ToString(rightValue, System.Globalization.CultureInfo.InvariantCulture);
@@ -1151,13 +1152,16 @@ internal sealed class Cql2FilterProcessor(
         else if (IsCollectionReference(binary.Right) && binary.Left is Literal { Value: { } leftValue })
         {
             literalValue = Convert.ToString(leftValue, System.Globalization.CultureInfo.InvariantCulture);
+            collectionOnRight = true;
         }
         else
         {
             return false;
         }
 
-        var comparison = string.CompareOrdinal(collectionId ?? string.Empty, literalValue ?? string.Empty);
+        var comparison = collectionOnRight
+            ? string.CompareOrdinal(literalValue ?? string.Empty, collectionId ?? string.Empty)
+            : string.CompareOrdinal(collectionId ?? string.Empty, literalValue ?? string.Empty);
         var result = binary.Operator switch
         {
             BinaryOperator.Equal => comparison == 0,

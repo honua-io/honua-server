@@ -16,7 +16,9 @@ internal sealed class MetadataV2SpecCatalogSnapshot : ISpecCatalogSnapshot
         ArgumentNullException.ThrowIfNull(layers);
 
         Version = $"metadata-v2-layers-{layers.Count}";
-        _layersById = layers.ToDictionary(layer => layer.LayerId);
+        _layersById = layers
+            .GroupBy(layer => layer.LayerId)
+            .ToDictionary(group => group.Key, group => group.First());
         _layersByName = layers
             .GroupBy(layer => layer.Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);

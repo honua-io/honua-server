@@ -77,10 +77,11 @@ public sealed partial class AuditExportDispatcher
             {
                 throw;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Sink contract is non-throwing; defensively treat an escaped
-                // exception as a transient failure so it follows the retry path.
+                // exception (including internal sink timeouts) as a transient
+                // failure so it follows the retry and dead-letter path.
                 LogSinkThrew(sink.SinkType, ex);
                 result = AuditSinkResult.TransientFailure(ex.Message);
             }

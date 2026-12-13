@@ -323,17 +323,18 @@ public sealed partial class SceneTilesPublishExecutorTests : IDisposable
             BuildIntent(sceneId: "replicated"), CancellationToken.None);
 
         var record = _registration.Records.Single(r => r.Id == "replicated");
-        record.AssetStoragePrefix.Should().Be("scenes/replicated",
-            "the registration must record the object-store prefix so other nodes can hydrate.");
+        var expectedPrefix = $"scenes/replicated/{record.DatasetId:N}";
+        record.AssetStoragePrefix.Should().Be(expectedPrefix,
+            "the registration must record the publication-scoped object-store prefix so other nodes can hydrate without concurrent publish clobbering.");
 
-        storage.Keys.Should().Contain("scenes/replicated/tileset.json");
-        storage.Keys.Should().Contain("scenes/replicated/tile_0000.glb");
-        storage.Keys.Should().Contain($"scenes/replicated/{SceneAssetHydration.ManifestObjectName}");
+        storage.Keys.Should().Contain($"{expectedPrefix}/tileset.json");
+        storage.Keys.Should().Contain($"{expectedPrefix}/tile_0000.glb");
+        storage.Keys.Should().Contain($"{expectedPrefix}/{SceneAssetHydration.ManifestObjectName}");
 
         File.Exists(Path.Join(outcome.Result.AssetRoot, SceneAssetHydration.MarkerFileName))
             .Should().BeTrue("the promoted local dir must be stamped so the publishing node treats it as a cache.");
         // The marker is a local-only stamp; it must NOT be replicated to the store.
-        storage.Keys.Should().NotContain($"scenes/replicated/{SceneAssetHydration.MarkerFileName}");
+        storage.Keys.Should().NotContain($"{expectedPrefix}/{SceneAssetHydration.MarkerFileName}");
     }
 
     [UnitTest]

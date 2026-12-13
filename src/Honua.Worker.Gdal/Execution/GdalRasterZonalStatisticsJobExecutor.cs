@@ -203,6 +203,8 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
             }
 
+            string? sourceInfoJson = null;
+            var probedSourceInfo = false;
             var zonalResults = new List<ZonalRow>();
             var index = 0;
             foreach (var feature in zones)
@@ -220,6 +222,37 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                     zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
                         $"unsupported geometry '{geometry.GeometryType}'"));
                     continue;
+                }
+
+                var zoneEnvelope = geometry.EnvelopeInternal;
+                if (!GdalOutputGridGuard.TryAdmitCutlineExtent(
+                        sourceInput,
+                        zoneEnvelope.Width,
+                        zoneEnvelope.Height,
+                        opts,
+                        out var zoneGridError,
+                        sourceInfoJson))
+                {
+                    Log.InvalidInputs(logger, job.OperationId, zoneGridError);
+                    return JobExecutionResult.InvalidInput($"Invalid zonal statistics inputs: {zoneGridError}");
+                }
+
+                if (!probedSourceInfo)
+                {
+                    probedSourceInfo = true;
+                    sourceInfoJson = await GdalNoData.TryReadSourceInfoJsonAsync(
+                        runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
+                    if (!GdalOutputGridGuard.TryAdmitCutlineExtent(
+                            sourceInput,
+                            zoneEnvelope.Width,
+                            zoneEnvelope.Height,
+                            opts,
+                            out var probedZoneGridError,
+                            sourceInfoJson))
+                    {
+                        Log.InvalidInputs(logger, job.OperationId, probedZoneGridError);
+                        return JobExecutionResult.InvalidInput($"Invalid zonal statistics inputs: {probedZoneGridError}");
+                    }
                 }
 
                 // Both second segments are generated relative literals (an internal

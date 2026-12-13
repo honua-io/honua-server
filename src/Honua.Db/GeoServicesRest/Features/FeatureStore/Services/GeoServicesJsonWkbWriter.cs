@@ -319,7 +319,7 @@ internal static class GeoServicesJsonWkbWriter
         var allRings = ReadAllRings(rings);
 
         // Separate shells (CW, negative signed area) from holes (CCW, positive signed area).
-        var shells = new List<(int Index, RingData Ring)>();
+        var shells = new List<(int Index, RingData Ring, double AbsArea)>();
         var holes = new List<(int Index, RingData Ring)>();
         for (var i = 0; i < allRings.Count; i++)
         {
@@ -329,7 +329,7 @@ internal static class GeoServicesJsonWkbWriter
             // Use <= 0 so that degenerate (zero-area) rings fall into shells.
             if (area <= 0.0)
             {
-                shells.Add((i, ring));
+                shells.Add((i, ring, Math.Abs(area)));
             }
             else
             {
@@ -343,26 +343,28 @@ internal static class GeoServicesJsonWkbWriter
         {
             for (var i = 0; i < allRings.Count; i++)
             {
-                shells.Add((i, allRings[i]));
+                shells.Add((i, allRings[i], Math.Abs(SignedArea(allRings[i].Coords))));
             }
 
             holes.Clear();
         }
 
-        // Assign each hole to the first shell whose ring contains the hole's first vertex.
+        // Assign each hole to the smallest-area shell whose ring contains the hole's first vertex
+        // so nested island-with-hole MultiPolygons attach inner holes to the innermost shell.
         var holeAssignments = new Dictionary<int, List<byte[]>>();
         foreach (var (_, holeRing) in holes)
         {
             var assigned = -1;
+            var smallestArea = double.PositiveInfinity;
             if (holeRing.Coords.Length > 0)
             {
                 var (hx, hy) = holeRing.Coords[0];
-                foreach (var (shellIdx, shellRing) in shells)
+                foreach (var (shellIdx, shellRing, absArea) in shells)
                 {
-                    if (PointInRing(hx, hy, shellRing.Coords))
+                    if (absArea < smallestArea && PointInRing(hx, hy, shellRing.Coords))
                     {
                         assigned = shellIdx;
-                        break;
+                        smallestArea = absArea;
                     }
                 }
             }
@@ -387,7 +389,7 @@ internal static class GeoServicesJsonWkbWriter
 
         // Build one WKB Polygon per shell.
         var polygonBuffers = new List<byte[]>(shells.Count);
-        foreach (var (shellIdx, shellRing) in shells)
+        foreach (var (shellIdx, shellRing, _) in shells)
         {
             holeAssignments.TryGetValue(shellIdx, out var assignedHoles);
             var ringBuffers = new List<byte[]>(1 + (assignedHoles?.Count ?? 0));

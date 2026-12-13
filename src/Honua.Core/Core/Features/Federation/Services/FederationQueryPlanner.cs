@@ -102,16 +102,28 @@ internal sealed class FederationQueryPlanner : IFederationQueryPlanner
 
         if (query.Limit is not null || query.Offset is not null)
         {
-            // Paging can only push down when the full sort is also remote; otherwise the
-            // remote page would be computed over an unordered (or locally re-sorted) set
-            // and would not match the federated result page.
+            // Paging can only push down when ordering and every filter predicate also push down
+            // and no local join is required; otherwise remote OFFSET/LIMIT would truncate candidate
+            // rows before local refinement runs.
             var orderPushedDown = !(query.OrderBy is { IsDefaultOrEmpty: false }) || capabilities.SupportsOrderByPushdown;
-            var pushed = capabilities.SupportsPagingPushdown && orderPushedDown;
+            var allFiltersPushedDown = decisions.All(static d =>
+                d.Predicate is not (FederationPredicateKind.AttributeFilter
+                    or FederationPredicateKind.SpatialFilter
+                    or FederationPredicateKind.TemporalFilter)
+                || d.PushedDown);
+            var pushed = capabilities.SupportsPagingPushdown
+                && orderPushedDown
+                && allFiltersPushedDown
+                && !joinsLocalLayer;
             var reason = !capabilities.SupportsPagingPushdown
                 ? "paging unsupported remotely; over-fetch and page locally"
-                : orderPushedDown
-                    ? "offset/limit paging"
-                    : "ordering refined locally, so paging is applied locally after the sort";
+                : !orderPushedDown
+                    ? "ordering refined locally, so paging is applied locally after the sort"
+                    : !allFiltersPushedDown
+                        ? "filter predicates refined locally, so paging is applied locally after filtering"
+                        : joinsLocalLayer
+                            ? "local join required, so paging is applied locally after the join"
+                            : "offset/limit paging";
 
             decisions.Add(new FederationPredicateDecision(FederationPredicateKind.Paging, pushed, reason));
         }

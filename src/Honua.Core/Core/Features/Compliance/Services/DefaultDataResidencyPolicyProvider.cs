@@ -9,6 +9,7 @@ namespace Honua.Core.Features.Compliance.Services;
 // The primary region is allowed even when it is absent from the explicit allow list.
 public sealed class DefaultDataResidencyPolicyProvider
 {
+    private const string UnspecifiedRegion = "unspecified";
     private readonly IOptionsMonitor<ComplianceOptions> _options;
 
     public DefaultDataResidencyPolicyProvider(IOptionsMonitor<ComplianceOptions> options)
@@ -34,7 +35,7 @@ public sealed class DefaultDataResidencyPolicyProvider
 
         if (string.IsNullOrWhiteSpace(primary))
         {
-            primary = "unspecified";
+            primary = UnspecifiedRegion;
         }
 
         var allowed = NormalizeAllowedRegions(residency.AllowedRegions, primary);
@@ -68,6 +69,12 @@ public sealed class DefaultDataResidencyPolicyProvider
                 "Residency policy is informational only — egress allowed but recorded.");
         }
 
+        if (string.Equals(normalizedRegion, UnspecifiedRegion, StringComparison.OrdinalIgnoreCase))
+        {
+            return DataResidencyDecision.Deny(normalizedRegion, policy,
+                "Region 'unspecified' is not a valid egress region under an enforced residency policy.");
+        }
+
         if (policy.IsRegionAllowed(normalizedRegion))
         {
             return DataResidencyDecision.Allow(normalizedRegion, policy,
@@ -85,7 +92,9 @@ public sealed class DefaultDataResidencyPolicyProvider
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ordered = new List<string>(configured.Count + 1);
 
-        if (!string.IsNullOrWhiteSpace(primary) && seen.Add(primary))
+        if (!string.IsNullOrWhiteSpace(primary)
+            && !string.Equals(primary, UnspecifiedRegion, StringComparison.OrdinalIgnoreCase)
+            && seen.Add(primary))
         {
             ordered.Add(primary);
         }

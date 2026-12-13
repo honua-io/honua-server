@@ -46,6 +46,11 @@ internal sealed record JobExecutionRuntime(
     JobExecutionCoordination Coordination,
     ILogger<JobExecutionService> Logger);
 
+internal sealed record JobReconciliationContext(
+    IJobStoreClock? StoreClock = null,
+    IReconcilableJobSource? ReconcilableJobs = null,
+    IEnumerable<IBatchComputeBackend>? Backends = null);
+
 internal static class JobWorkerOptionsServiceCollectionExtensions
 {
     internal static IServiceCollection AddJobWorkerOptions(this IServiceCollection services)
@@ -64,6 +69,10 @@ internal static class JobWorkerOptionsServiceCollectionExtensions
         services.TryAddTransient<JobExecutionCallbacks>();
         services.TryAddTransient<JobExecutionCoordination>();
         services.TryAddTransient<JobExecutionRuntime>();
+        services.TryAddTransient(static sp => new JobReconciliationContext(
+            sp.GetService<IJobStoreClock>(),
+            sp.GetService<IReconcilableJobSource>(),
+            sp.GetServices<IBatchComputeBackend>()));
         return services;
     }
 }

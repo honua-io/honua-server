@@ -46,7 +46,8 @@ internal static partial class RasterImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Raster Import")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = v1Group.MapPost("/", HandleImportRaster)
             .WithName("ImportRasterV1")

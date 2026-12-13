@@ -281,6 +281,7 @@ internal sealed class McpPlatformOpsReader(
     public async Task<McpProposeOperationOutput> ProposeMetadataReleaseAsync(ClaimsPrincipal principal, McpMetadataReleaseMutationArgument argument, CancellationToken cancellationToken)
     {
         await EnsureMutationAuthorizedAsync(principal, OperatorResourceType.Deployment, OperatorOperation.Publish, cancellationToken).ConfigureAwait(false);
+        EnsurePlatformDeployAuthority(principal, OperatorOperation.Publish);
         var payload = new MetadataReleaseExecutionPayload
         {
             PackageId = Clean(argument.PackageId) ?? throw new GeoprocessingValidationException("'packageId' is required."),

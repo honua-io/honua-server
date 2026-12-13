@@ -12,6 +12,8 @@ public enum PortalCredentialSourceKind
     AdminPassword = 2,
 
     FederatedToken = 3,
+
+    OAuthClient = 4,
 }
 
 public sealed record PortalCredentialSource(

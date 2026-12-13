@@ -218,14 +218,26 @@ internal static class ImageServerGeometryHelpers
                 return true;
             }
 
+            var distanceOverflow = false;
             var coordinates = sampleDistance is > 0
-                ? CollectCoordinatesAtDistance(root, sampleDistance.Value, maxPointCount)
+                ? CollectCoordinatesAtDistance(root, sampleDistance.Value, maxPointCount, out distanceOverflow)
                 : CollectCoordinates(root);
+            if (sampleDistance is > 0 && distanceOverflow)
+            {
+                error = "geometry coordinates overflow sample distance interpolation.";
+                return false;
+            }
             if (coordinates.Count > 0)
             {
                 var list = new List<SamplePoint>(coordinates.Count);
                 foreach (var (x, y) in coordinates)
                 {
+                    if (!double.IsFinite(x) || !double.IsFinite(y))
+                    {
+                        error = "geometry coordinates must be finite numbers.";
+                        return false;
+                    }
+
                     list.Add(new SamplePoint(x, y, srid));
                 }
 
@@ -239,9 +251,17 @@ internal static class ImageServerGeometryHelpers
                 TryReadNumber(root, "xmax", out var xmax) &&
                 TryReadNumber(root, "ymax", out var ymax))
             {
+                var centerX = (xmin * 0.5) + (xmax * 0.5);
+                var centerY = (ymin * 0.5) + (ymax * 0.5);
+                if (!double.IsFinite(centerX) || !double.IsFinite(centerY))
+                {
+                    error = "geometry envelope coordinates must be finite numbers.";
+                    return false;
+                }
+
                 points = new[]
                 {
-                    new SamplePoint((xmin + xmax) / 2.0, (ymin + ymax) / 2.0, srid),
+                    new SamplePoint(centerX, centerY, srid),
                 };
                 return true;
             }
@@ -254,8 +274,10 @@ internal static class ImageServerGeometryHelpers
     private static List<(double X, double Y)> CollectCoordinatesAtDistance(
         JsonElement root,
         double sampleDistance,
-        int maxPointCount)
+        int maxPointCount,
+        out bool overflowed)
     {
+        overflowed = false;
         // sampleDistance applies along each path/ring independently. Multipoints retain
         // their explicit locations and never acquire synthetic links between parts.
         if (root.TryGetProperty("points", out var pointsElement) && pointsElement.ValueKind == JsonValueKind.Array)
@@ -293,7 +315,27 @@ internal static class ImageServerGeometryHelpers
                     var end = part[i];
                     var dx = end.X - start.X;
                     var dy = end.Y - start.Y;
-                    var length = Math.Sqrt((dx * dx) + (dy * dy));
+                    if (!double.IsFinite(dx) || !double.IsFinite(dy))
+                    {
+                        overflowed = true;
+                        return [];
+                    }
+
+                    var scale = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                    if (scale <= 0)
+                    {
+                        continue;
+                    }
+
+                    var sx = dx / scale;
+                    var sy = dy / scale;
+                    var length = scale * Math.Sqrt((sx * sx) + (sy * sy));
+                    if (!double.IsFinite(length))
+                    {
+                        overflowed = true;
+                        return [];
+                    }
+
                     if (length <= 0)
                     {
                         continue;
@@ -304,7 +346,15 @@ internal static class ImageServerGeometryHelpers
                     {
                         distanceAlongSegment += distanceToNextSample;
                         var fraction = distanceAlongSegment / length;
-                        result.Add((start.X + (dx * fraction), start.Y + (dy * fraction)));
+                        var sampleX = start.X + (dx * fraction);
+                        var sampleY = start.Y + (dy * fraction);
+                        if (!double.IsFinite(sampleX) || !double.IsFinite(sampleY))
+                        {
+                            overflowed = true;
+                            return [];
+                        }
+
+                        result.Add((sampleX, sampleY));
                         distanceToNextSample = sampleDistance;
                     }
 

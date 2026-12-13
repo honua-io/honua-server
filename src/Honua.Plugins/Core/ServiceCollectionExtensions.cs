@@ -36,6 +36,7 @@ public static class ServiceCollectionExtensions
         // fails ValidateScopes/ValidateOnBuild in Development. Its only consumer —
         // FeatureServerEditsDependencies — is itself scoped, and the validators/hooks it
         // aggregates are singletons (safe to consume from a scoped service).
+        services.TryAddSingleton<PluginEditPipelineState>();
         services.TryAddScoped<IPluginEditPipeline, PluginEditPipeline>();
 
         // Replace, not TryAdd: edit protocols register the no-op hooks so they work without

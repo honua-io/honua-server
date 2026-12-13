@@ -117,7 +117,7 @@ internal static class LzwDecoder
 
                 var firstChar = stack[stackTop - 1];
 
-                EnsureCapacity(ref output, written, stackTop + 1, maxDecompressedBytes, bytePool);
+                EnsureCapacity(ref output, written, isDeferredCode ? stackTop + 1 : stackTop, maxDecompressedBytes, bytePool);
                 for (var i = stackTop - 1; i >= 0; i--)
                 {
                     output[written++] = stack[i];

@@ -477,7 +477,9 @@ internal sealed class ImageServerIdentifyHandler
             var coords = request.Geometry.Split(',', StringSplitOptions.TrimEntries);
             if (coords.Length == 2 &&
                 double.TryParse(coords[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) &&
-                double.TryParse(coords[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+                double.TryParse(coords[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) &&
+                double.IsFinite(x) &&
+                double.IsFinite(y))
             {
                 return (x, y, srid);
             }
@@ -503,8 +505,12 @@ internal sealed class ImageServerIdentifyHandler
                 return (null, null, null);
             }
 
-            var centerX = (envelope.XMin + envelope.XMax) / 2.0;
-            var centerY = (envelope.YMin + envelope.YMax) / 2.0;
+            var centerX = (envelope.XMin * 0.5) + (envelope.XMax * 0.5);
+            var centerY = (envelope.YMin * 0.5) + (envelope.YMax * 0.5);
+            if (!double.IsFinite(centerX) || !double.IsFinite(centerY))
+            {
+                return (null, null, null);
+            }
 
             // Explicit sr wins; otherwise honour the geometry's embedded spatialReference.
             return (centerX, centerY, srid ?? envelope.Srid);

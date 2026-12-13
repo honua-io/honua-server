@@ -123,6 +123,18 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
+            var cutlineEnvelope = boundary.EnvelopeInternal;
+            if (!GdalOutputGridGuard.TryAdmitCutlineExtent(
+                    sourceInput,
+                    cutlineEnvelope.Width,
+                    cutlineEnvelope.Height,
+                    opts,
+                    out var cutlineGridError))
+            {
+                Log.InvalidInputs(logger, job.OperationId, cutlineGridError);
+                return JobExecutionResult.InvalidInput($"Invalid clip inputs: {cutlineGridError}");
+            }
+
             if (sourceInput.InlineBytes is { } inlineBytes)
             {
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
@@ -145,8 +157,21 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 // nodata sentinel (zero may be a legitimate source value).
                 "-dstalpha",
             };
-            var sourceNoData = await GdalNoData.TryReadSourceNoDataAsync(
+            var sourceInfoJson = await GdalNoData.TryReadSourceInfoJsonAsync(
                 runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
+            if (!GdalOutputGridGuard.TryAdmitCutlineExtent(
+                    sourceInput,
+                    cutlineEnvelope.Width,
+                    cutlineEnvelope.Height,
+                    opts,
+                    out var infoCutlineGridError,
+                    sourceInfoJson))
+            {
+                Log.InvalidInputs(logger, job.OperationId, infoCutlineGridError);
+                return JobExecutionResult.InvalidInput($"Invalid clip inputs: {infoCutlineGridError}");
+            }
+
+            var sourceNoData = sourceInfoJson is null ? null : GdalNoData.ParseBandNoData(sourceInfoJson);
             if (sourceNoData.HasValue)
             {
                 args.Add("-dstnodata");

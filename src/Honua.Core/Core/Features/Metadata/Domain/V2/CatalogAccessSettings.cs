@@ -20,6 +20,8 @@ public static class CatalogAccessSettings
         "capabilities", "declaredOperations", "protocols", "enabledProtocols", "enabled", "isEnabled",
         "queryable", "deleted", "retired", "storageBindings", "connections", "storageBindingIds",
         "primaryStorageBindingId", "connectionId", "secretRef", "endpoint", "locator",
+        "targetFacetIds", "servicePathAliases", "wmsProtectedLayers", "attributeRules",
+        "contingentValueGroups", "subtypes",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static bool Match(string firstDocument, string secondDocument)

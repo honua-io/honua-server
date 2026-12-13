@@ -338,10 +338,10 @@ internal sealed class DatabricksStatementClient
             ApplyAuthorization(message, target);
 
             using var httpResponse = await _httpClient.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            var chunk = await ReadResponseAsync(httpResponse, cancellationToken).ConfigureAwait(false);
+            var chunk = await ReadResultChunkAsync(httpResponse, cancellationToken).ConfigureAwait(false);
 
-            AppendRows(rows, chunk.Result);
-            nextLink = chunk.Result?.NextChunkInternalLink;
+            AppendRows(rows, chunk);
+            nextLink = chunk.NextChunkInternalLink;
         }
 
         return rows;
@@ -402,6 +402,34 @@ internal sealed class DatabricksStatementClient
             .ConfigureAwait(false);
 
         return result ?? throw new InvalidOperationException("Databricks Statement Execution API returned an empty response body.");
+    }
+
+    private static async Task<DatabricksStatementResult> ReadResultChunkAsync(
+        HttpResponseMessage httpResponse,
+        CancellationToken cancellationToken)
+    {
+        if (!httpResponse.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException(
+                $"Databricks Statement Execution API returned HTTP {(int)httpResponse.StatusCode}.");
+        }
+
+        // Databricks SQL Statement Execution API 2.0 /result/chunks/{chunk_index} returns a
+        // top-level ResultData object (not wrapped in {"result": ...}). Tolerate a wrapped
+        // envelope for compatibility with legacy stubs.
+        await using var stream = await httpResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var root = document.RootElement;
+        if (root.ValueKind == JsonValueKind.Object
+            && root.TryGetProperty("result", out var wrapped)
+            && wrapped.ValueKind == JsonValueKind.Object)
+        {
+            return wrapped.Deserialize(DatabricksJsonContext.Default.DatabricksStatementResult)
+                ?? throw new InvalidOperationException("Databricks Statement Execution API returned an empty result chunk.");
+        }
+
+        return root.Deserialize(DatabricksJsonContext.Default.DatabricksStatementResult)
+            ?? throw new InvalidOperationException("Databricks Statement Execution API returned an empty result chunk.");
     }
 
     private static InvalidOperationException BuildError(DatabricksStatementResponse response)

@@ -34,12 +34,69 @@ internal static class AdminOperationRequestValidator
         _ => request.Parameters.GetValueOrDefault(name)
     };
 
-    internal static string? RouteError(string name, string? value) => value switch
+    internal static string? RouteError(string name, string? value)
     {
-        _ when string.IsNullOrWhiteSpace(value) => $"Required route parameter '{name}' is missing.",
-        "." or ".." => $"Route parameter '{name}' must not be a dot segment.",
-        _ => null
-    };
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return $"Required route parameter '{name}' is missing.";
+        }
+
+        var trimmed = value.Trim();
+        if (trimmed is "." or "..")
+        {
+            return $"Route parameter '{name}' must not be a dot segment.";
+        }
+
+        if (value.IndexOfAny(['\\', '?', '#']) >= 0 || value.Any(char.IsControl))
+        {
+            return $"Route parameter '{name}' contains disallowed path characters.";
+        }
+
+        return null;
+    }
+
+    internal static string BindPath(OperationRequest request, string path)
+    {
+        foreach (var name in RouteNames(path))
+        {
+            var value = request.Parameters.GetValueOrDefault(name);
+            if (RouteError(name, value) is { } routeError)
+            {
+                throw new ArgumentException(routeError);
+            }
+
+            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(value!), StringComparison.Ordinal);
+        }
+
+        return path;
+    }
+
+    internal static void EnsureNormalizedLoopbackPathMatchesTemplate(string expectedFullTemplate, Uri uri)
+    {
+        var templateSegments = expectedFullTemplate.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var actualSegments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (templateSegments.Length != actualSegments.Length)
+        {
+            throw new ArgumentException("Loopback path normalization altered the operation route template.");
+        }
+
+        for (var i = 0; i < templateSegments.Length; i++)
+        {
+            var expected = templateSegments[i];
+            var actual = actualSegments[i];
+            if (expected.StartsWith('{') && expected.EndsWith('}'))
+            {
+                if (string.IsNullOrWhiteSpace(actual) || actual is "." or "..")
+                {
+                    throw new ArgumentException("Loopback route parameter resolved to an invalid path segment.");
+                }
+            }
+            else if (!string.Equals(expected, actual, StringComparison.Ordinal))
+            {
+                throw new ArgumentException("Loopback path does not match the operation route template.");
+            }
+        }
+    }
 
     private static HashSet<string> RouteNames(string path) => path.Split('/').Where(static segment => segment.StartsWith('{') && segment.EndsWith('}')).Select(static segment => segment[1..^1]).ToHashSet(StringComparer.Ordinal);
 }

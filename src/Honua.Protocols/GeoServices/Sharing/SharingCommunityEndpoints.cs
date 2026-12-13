@@ -550,8 +550,7 @@ internal static class SharingCommunityEndpoints
             return true;
         }
 
-        var user = ResolveUsername(principal);
-        return record.Members.Contains(user, StringComparer.OrdinalIgnoreCase) || IsAdmin(principal);
+        return IsOwnerOrMember(record, principal) || IsAdmin(principal);
     }
 
     private static bool CanSeeMembers(PortalGroupRecord record, ClaimsPrincipal principal)
@@ -566,13 +565,66 @@ internal static class SharingCommunityEndpoints
             return true;
         }
 
-        var user = ResolveUsername(principal);
-        return string.Equals(record.Owner, user, StringComparison.OrdinalIgnoreCase)
-            || record.Members.Contains(user, StringComparer.OrdinalIgnoreCase);
+        return IsOwnerOrMember(record, principal);
     }
 
     private static bool CanAdministerGroup(PortalGroupRecord record, string caller, ClaimsPrincipal principal)
-        => string.Equals(record.Owner, caller, StringComparison.OrdinalIgnoreCase) || IsAdmin(principal);
+        => string.Equals(record.Owner, caller, StringComparison.OrdinalIgnoreCase)
+            || MatchesAnyCallerIdentity(record.Owner, principal)
+            || IsAdmin(principal);
+
+    private static bool IsOwnerOrMember(PortalGroupRecord record, ClaimsPrincipal principal)
+    {
+        foreach (var identity in EnumerateCallerIdentities(principal))
+        {
+            if (string.Equals(record.Owner, identity, StringComparison.OrdinalIgnoreCase)
+                || record.Members.Contains(identity, StringComparer.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesAnyCallerIdentity(string? value, ClaimsPrincipal principal)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        foreach (var identity in EnumerateCallerIdentities(principal))
+        {
+            if (string.Equals(value, identity, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<string> EnumerateCallerIdentities(ClaimsPrincipal principal)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static IEnumerable<string?> Candidates(ClaimsPrincipal user)
+        {
+            yield return user.FindFirstValue(ClaimTypes.NameIdentifier);
+            yield return user.FindFirstValue("sub");
+            yield return ServiceDataEditorAuthorization.ResolveReadableLogin(user);
+            yield return user.Identity?.Name;
+        }
+
+        foreach (var candidate in Candidates(principal))
+        {
+            if (!string.IsNullOrWhiteSpace(candidate) && seen.Add(candidate))
+            {
+                yield return candidate;
+            }
+        }
+    }
 
     private static bool IsAdmin(ClaimsPrincipal principal)
         => principal.IsInRole(AdminRole) ||

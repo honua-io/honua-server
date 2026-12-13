@@ -35,6 +35,7 @@ internal static class JobSecurityContextCapture
         // could resolve a same-valued subject from another IdP, so it is authorization
         // identity rather than a budgeted descriptive claim.
         "iss",
+        OwnerIdentityScope.SubjectIssuerClaim,
 
         // The managed-membership marker is budget-exempt for the same "dropping it WIDENS
         // authority" reason as the scope-governance claims: if a pathological token pushed the
@@ -369,8 +370,11 @@ internal static class JobSecurityContextCapture
 
     private static string? ResolveMembershipIssuer(JobSecurityContext context)
         => context.Claims.FirstOrDefault(claim =>
-            string.Equals(claim.Type, "iss", StringComparison.Ordinal)
-            && !string.IsNullOrWhiteSpace(claim.Value))?.Value;
+               string.Equals(claim.Type, OwnerIdentityScope.SubjectIssuerClaim, StringComparison.Ordinal)
+               && !string.IsNullOrWhiteSpace(claim.Value))?.Value
+           ?? context.Claims.FirstOrDefault(claim =>
+               string.Equals(claim.Type, "iss", StringComparison.Ordinal)
+               && !string.IsNullOrWhiteSpace(claim.Value))?.Value;
 
     // A managed-membership marker makes a later unresolved revalidation fail closed; a null source or a source error stays unmarked and remains a snapshot fallback.
     public static async Task<bool> IsManagedMembershipAsync(
@@ -394,7 +398,9 @@ internal static class JobSecurityContextCapture
 
         try
         {
-            var issuer = principal.FindFirstValue("iss");
+            var issuer = CanonicalSecurityActor.FindStampedValue(principal, OwnerIdentityScope.SubjectIssuerClaim)
+                ?? principal.FindFirstValue(OwnerIdentityScope.SubjectIssuerClaim)
+                ?? principal.FindFirstValue("iss");
             return await source.ResolveMembershipAsync(principalId, issuer, cancellationToken).ConfigureAwait(false)
                 is not null;
         }

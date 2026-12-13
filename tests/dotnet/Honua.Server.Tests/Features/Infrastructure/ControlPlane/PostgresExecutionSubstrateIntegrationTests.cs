@@ -70,7 +70,7 @@ public sealed class PostgresExecutionSubstrateIntegrationTests(DatabaseFixtureAd
         var callback = new RecordingTerminalCallback();
         using var service = new JobReconciliationService(store, harness.Queue, harness.Queue,
             new ExecutionJobCancellationTokens(), [callback], harness.LogStore,
-            NullLogger<JobReconciliationService>.Instance, harness.JobStore, harness.JobStore);
+            NullLogger<JobReconciliationService>.Instance, new JobReconciliationContext(harness.JobStore, harness.JobStore));
 
         await service.SweepActiveJobsAsync(CancellationToken.None);
 
@@ -97,7 +97,7 @@ public sealed class PostgresExecutionSubstrateIntegrationTests(DatabaseFixtureAd
         // Simulate process loss after durable creation: no progress or pending membership.
         using var sweep = new JobReconciliationService(harness.JobStore, harness.Queue, harness.Queue,
             new ExecutionJobCancellationTokens(), [], harness.LogStore, NullLogger<JobReconciliationService>.Instance,
-            harness.JobStore, harness.JobStore);
+            new JobReconciliationContext(harness.JobStore, harness.JobStore));
         await sweep.SweepActiveJobsAsync(CancellationToken.None);
         await sweep.SweepActiveJobsAsync(CancellationToken.None);
         (await harness.Queue.GetQueueDepthAsync()).Should().Be(1);
@@ -910,8 +910,7 @@ public sealed class PostgresExecutionSubstrateIntegrationTests(DatabaseFixtureAd
             [callback],
             harness.LogStore,
             NullLogger<JobReconciliationService>.Instance,
-            harness.JobStore,
-            harness.JobStore);
+            new JobReconciliationContext(harness.JobStore, harness.JobStore));
 
         await reconciler.SweepActiveJobsAsync(CancellationToken.None);
 
@@ -1020,8 +1019,7 @@ public sealed class PostgresExecutionSubstrateIntegrationTests(DatabaseFixtureAd
             [callback],
             harness.LogStore,
             NullLogger<JobReconciliationService>.Instance,
-            harness.JobStore,
-            harness.JobStore);
+            new JobReconciliationContext(harness.JobStore, harness.JobStore));
 
         await service.StartAsync(CancellationToken.None);
         try
@@ -1098,8 +1096,7 @@ public sealed class PostgresExecutionSubstrateIntegrationTests(DatabaseFixtureAd
             [callback],
             harness.LogStore,
             NullLogger<JobReconciliationService>.Instance,
-            harness.JobStore,
-            harness.JobStore);
+            new JobReconciliationContext(harness.JobStore, harness.JobStore));
 
         // Drive ticks directly: a stalled database read can defer expiry until a later sweep.
         var stored = await ReconcileUntilQueuedAsync(harness.JobStore, service, operationId);

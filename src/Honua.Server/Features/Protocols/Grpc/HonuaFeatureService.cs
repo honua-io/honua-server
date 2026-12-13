@@ -358,7 +358,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         {
             await PublishFeatureChangeEventsAsync(
                 request.ServiceId ?? "unknown",
-                request.LayerId,
+                layer.StorageLayerId,
                 layer,
                 requestBatch,
                 reported,
@@ -1269,7 +1269,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         public IReadOnlyList<MetadataV2Field> ResponseFields { get; init; } = [];
     }
 
-    private readonly record struct GrpcLayerContext(
+    internal readonly record struct GrpcLayerContext(
         MetadataV2Service Service,
         MetadataV2Layer Publication,
         MetadataV2Object Resource,

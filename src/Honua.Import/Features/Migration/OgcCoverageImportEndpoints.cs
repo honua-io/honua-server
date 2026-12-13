@@ -25,7 +25,8 @@ internal static partial class OgcCoverageImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("OgcCoverageImport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/import", HandleImportCoverages)
             .WithName("ImportOgcCoverages")

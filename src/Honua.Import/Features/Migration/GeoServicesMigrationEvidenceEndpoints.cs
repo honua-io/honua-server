@@ -30,7 +30,8 @@ internal static partial class GeoServicesMigrationEvidenceEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Import")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapGet("/migrations", HandleListRuns)
             .WithName("ListGeoServicesMigrationRuns")

@@ -17,8 +17,8 @@ public static partial class FeatureAttributeValidator
         uint number => number,
         long number => number,
         ulong number when number <= long.MaxValue => (long)number,
-        float number when IsWholeNumber(number) => (long)number,
-        double number when IsWholeNumber(number) => (long)number,
+        float number when IsWholeNumber(number) && number >= long.MinValue && number < 9223372036854775808.0f => (long)number,
+        double number when IsWholeNumber(number) && number >= long.MinValue && number < 9223372036854775808.0 => (long)number,
         decimal number when decimal.Truncate(number) == number &&
             number >= long.MinValue && number <= long.MaxValue => (long)number,
         _ => null,

@@ -118,7 +118,9 @@ internal sealed partial class ODataSearchService
         }
 
         var resolvedLayer = await ResolveODataLayerAsync(new(layerId, context, count == true, true), cancellationToken).ConfigureAwait(false);
-        var resource = resolvedLayer.Resource;
+        var resource = context is not null
+            ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resolvedLayer.Resource, cancellationToken).ConfigureAwait(false)
+            : resolvedLayer.Resource;
         var srid = resource.ReadSrid() ?? 4326;
 
         // Build a text search query using PostgreSQL full-text search
@@ -290,9 +292,19 @@ internal sealed partial class ODataSearchService
         // filter(...)/groupby(...)); leading filter segments are field-validated when their
         // OData filter is translated to SQL during processing.
         var segments = ODataAggregationHandler.SplitApplyTransforms(applyExpression);
-        var aggregation = ODataAggregationHandler.ParseApplyExpression(segments[^1]);
+        var parsedSegments = segments.Select(ODataAggregationHandler.ParseApplyExpression).ToArray();
+        for (var i = 0; i < parsedSegments.Length - 1; i++)
+        {
+            if (parsedSegments[i].Type != AggregationType.Filter)
+            {
+                throw new ArgumentException(
+                    $"Unsupported $apply transformation pipeline: only leading filter(...) transforms may precede '{segments[^1]}'.");
+            }
+        }
+
+        var aggregation = parsedSegments[^1];
         ValidateAggregationFields(aggregation, resource);
-        var applyFilters = segments.Select(ODataAggregationHandler.ParseApplyExpression)
+        var applyFilters = parsedSegments
             .Where(parsed => parsed.Type == AggregationType.Filter)
             .Select(parsed => parsed.FilterExpression)
             .Prepend(filter);

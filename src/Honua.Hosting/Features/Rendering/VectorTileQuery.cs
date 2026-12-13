@@ -48,11 +48,6 @@ internal sealed class VectorTileQuery
     private static async Task<FeatureQuery> MaskAsync(HttpContext context, MetadataV2Object resource, FeatureQuery query)
     {
         var hidden = resource.HiddenSchemaFieldNames();
-        if (hidden.Count == 0)
-        {
-            return query;
-        }
-
         var unavailable = new HashSet<string>(hidden, StringComparer.OrdinalIgnoreCase);
         if (query.EnforcedMaskedFields is { IsDefaultOrEmpty: false } enforced)
         {
@@ -64,6 +59,8 @@ internal sealed class VectorTileQuery
                 await maskSource.ResolveAsync(resource, context.RequestAborted).ConfigureAwait(false));
         }
 
-        return query with { EnforcedMaskedFields = [.. unavailable] };
+        return unavailable.Count == 0
+            ? query
+            : query with { EnforcedMaskedFields = [.. unavailable] };
     }
 }

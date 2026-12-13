@@ -429,6 +429,7 @@ public sealed partial class MigrationBatchOrchestrator : IMigrationBatchOrchestr
             TargetSchema = child.TargetSchema,
             AutoPublish = true,
             ServiceName = child.ServiceName,
+            TenantId = child.Target?.TenantId,
             Target = child.Target
         };
 

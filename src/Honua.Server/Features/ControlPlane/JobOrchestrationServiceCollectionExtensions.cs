@@ -72,6 +72,10 @@ internal static class JobOrchestrationServiceCollectionExtensions
         // sweep body is idempotent (per-candidate re-read + optimistic CAS), so the scheduled-tick
         // handler is registered in BOTH modes; the in-process 30s timer is hosted only under
         // TriggerMode=Poll (default, on-prem), keeping that path byte-for-byte unchanged.
+        services.TryAddTransient(static sp => new JobReconciliationContext(
+            sp.GetService<IJobStoreClock>(),
+            sp.GetService<IReconcilableJobSource>(),
+            sp.GetServices<IBatchComputeBackend>()));
         services.TryAddSingleton<JobReconciliationService>();
         services.AddSingleton<IScheduledTickHandler, JobReconciliationScheduledTickHandler>();
         if (ControlPlaneTriggerModeResolver.ShouldHostInProcessTimers(configuration))

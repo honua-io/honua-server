@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FieldWorkflows.Export;
 using Honua.Infrastructure.Authentication;
+using Honua.Server.Features.Admin;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.FieldWorkflows.Export;
@@ -23,7 +24,8 @@ internal static class FieldExportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "FieldWorkflows")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         admin.MapPost("", HandleCreate)
             .WithName("CreateFieldExport")

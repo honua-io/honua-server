@@ -596,14 +596,15 @@ public static class Fes20Parser
         var (srid, axisOrder) = ResolveGeometryCrs(element, defaultSrid);
         var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(srid);
 
+        var totalVertices = 0;
         Geometry geometry = element.Name.LocalName switch
         {
             "Point" => geometryFactory.CreatePoint(ParseSingleCoordinate(element, axisOrder)),
-            "LineString" or "Curve" => geometryFactory.CreateLineString(ParseCoordinateSequence(element, axisOrder)),
-            "Polygon" or "Surface" => ParsePolygonGeometry(element, geometryFactory, axisOrder),
-            "MultiPoint" => ParseMultiPointGeometry(element, geometryFactory, axisOrder),
-            "MultiLineString" or "MultiCurve" => ParseMultiLineStringGeometry(element, geometryFactory, axisOrder),
-            "MultiPolygon" or "MultiSurface" => ParseMultiPolygonGeometry(element, geometryFactory, axisOrder),
+            "LineString" or "Curve" => geometryFactory.CreateLineString(ParseCoordinateSequence(element, axisOrder, ref totalVertices)),
+            "Polygon" or "Surface" => ParsePolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+            "MultiPoint" => ParseMultiPointGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+            "MultiLineString" or "MultiCurve" => ParseMultiLineStringGeometry(element, geometryFactory, axisOrder, ref totalVertices),
+            "MultiPolygon" or "MultiSurface" => ParseMultiPolygonGeometry(element, geometryFactory, axisOrder, ref totalVertices),
             _ => throw Fes20ParseException.Reportable($"GML geometry parsing is not yet implemented for {DescribeElementName(element.Name)}")
         };
 
@@ -616,55 +617,71 @@ public static class Fes20Parser
     private static MultiPoint ParseMultiPointGeometry(
         XElement element,
         GeometryFactory geometryFactory,
-        AxisOrder axisOrder)
+        AxisOrder axisOrder,
+        ref int totalVertices)
     {
-        var points = element.Descendants()
-            .Where(candidate => candidate.Name.NamespaceName == GmlNamespace &&
-                                candidate.Name.LocalName == "Point")
-            .Select(candidate => geometryFactory.CreatePoint(ParseSingleCoordinate(candidate, axisOrder)))
-            .ToArray();
-        if (points.Length == 0)
+        var pointList = new List<Point>();
+        foreach (var candidate in element.Descendants())
+        {
+            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName == "Point")
+            {
+                AddAndEnsureCoordinateBudget(1, ref totalVertices);
+                pointList.Add(geometryFactory.CreatePoint(ParseSingleCoordinate(candidate, axisOrder)));
+            }
+        }
+
+        if (pointList.Count == 0)
         {
             throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain at least one point member.");
         }
 
-        return geometryFactory.CreateMultiPoint(points);
+        return geometryFactory.CreateMultiPoint(pointList.ToArray());
     }
 
     private static MultiLineString ParseMultiLineStringGeometry(
         XElement element,
         GeometryFactory geometryFactory,
-        AxisOrder axisOrder)
+        AxisOrder axisOrder,
+        ref int totalVertices)
     {
-        var lines = element.Descendants()
-            .Where(candidate => candidate.Name.NamespaceName == GmlNamespace &&
-                                candidate.Name.LocalName is "LineString" or "Curve")
-            .Select(candidate => geometryFactory.CreateLineString(ParseCoordinateSequence(candidate, axisOrder)))
-            .ToArray();
-        if (lines.Length == 0)
+        var lineList = new List<LineString>();
+        foreach (var candidate in element.Descendants())
+        {
+            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName is "LineString" or "Curve")
+            {
+                lineList.Add(geometryFactory.CreateLineString(ParseCoordinateSequence(candidate, axisOrder, ref totalVertices)));
+            }
+        }
+
+        if (lineList.Count == 0)
         {
             throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain at least one line member.");
         }
 
-        return geometryFactory.CreateMultiLineString(lines);
+        return geometryFactory.CreateMultiLineString(lineList.ToArray());
     }
 
     private static MultiPolygon ParseMultiPolygonGeometry(
         XElement element,
         GeometryFactory geometryFactory,
-        AxisOrder axisOrder)
+        AxisOrder axisOrder,
+        ref int totalVertices)
     {
-        var polygons = element.Descendants()
-            .Where(candidate => candidate.Name.NamespaceName == GmlNamespace &&
-                                candidate.Name.LocalName is "Polygon" or "Surface")
-            .Select(candidate => ParsePolygonGeometry(candidate, geometryFactory, axisOrder))
-            .ToArray();
-        if (polygons.Length == 0)
+        var polygonList = new List<Polygon>();
+        foreach (var candidate in element.Descendants())
+        {
+            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName is "Polygon" or "Surface")
+            {
+                polygonList.Add(ParsePolygonGeometry(candidate, geometryFactory, axisOrder, ref totalVertices));
+            }
+        }
+
+        if (polygonList.Count == 0)
         {
             throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain at least one polygon member.");
         }
 
-        return geometryFactory.CreateMultiPolygon(polygons);
+        return geometryFactory.CreateMultiPolygon(polygonList.ToArray());
     }
 
     private static FilterExpression ParseTemporalOperand(XElement element)
@@ -754,29 +771,33 @@ public static class Fes20Parser
     private static Polygon ParsePolygonGeometry(
         XElement element,
         GeometryFactory geometryFactory,
-        AxisOrder axisOrder)
+        AxisOrder axisOrder,
+        ref int totalVertices)
     {
         var exterior = element.Descendants()
             .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
                                          candidate.Name.LocalName == "exterior")
             ?? throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain an exterior ring.");
-        var shell = geometryFactory.CreateLinearRing(ParseRingCoordinates(exterior, axisOrder));
-        var holes = element.Descendants()
-            .Where(candidate => candidate.Name.NamespaceName == GmlNamespace &&
-                                candidate.Name.LocalName == "interior")
-            .Select(candidate => geometryFactory.CreateLinearRing(ParseRingCoordinates(candidate, axisOrder)))
-            .ToArray();
+        var shell = geometryFactory.CreateLinearRing(ParseRingCoordinates(exterior, axisOrder, ref totalVertices));
+        var holeList = new List<LinearRing>();
+        foreach (var candidate in element.Descendants())
+        {
+            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName == "interior")
+            {
+                holeList.Add(geometryFactory.CreateLinearRing(ParseRingCoordinates(candidate, axisOrder, ref totalVertices)));
+            }
+        }
 
-        return geometryFactory.CreatePolygon(shell, holes);
+        return geometryFactory.CreatePolygon(shell, holeList.ToArray());
     }
 
-    private static Coordinate[] ParseRingCoordinates(XElement ringContainer, AxisOrder axisOrder)
+    private static Coordinate[] ParseRingCoordinates(XElement ringContainer, AxisOrder axisOrder, ref int totalVertices)
     {
         var ring = ringContainer.Descendants()
             .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
                                          candidate.Name.LocalName == "LinearRing")
             ?? ringContainer;
-        return ParseCoordinateSequence(ring, axisOrder);
+        return ParseCoordinateSequence(ring, axisOrder, ref totalVertices);
     }
 
     private static Coordinate ParseSingleCoordinate(XElement element, AxisOrder axisOrder)
@@ -792,39 +813,35 @@ public static class Fes20Parser
         return ParseCoordinate(pos, axisOrder);
     }
 
-    private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder)
+    private static Coordinate[] ParseCoordinateSequence(XElement element, AxisOrder axisOrder, ref int totalVertices)
     {
         var posList = element.Descendants()
             .FirstOrDefault(candidate => candidate.Name.NamespaceName == GmlNamespace &&
                                          candidate.Name.LocalName == "posList");
         if (posList is not null && !string.IsNullOrWhiteSpace(posList.Value))
         {
-            return ParsePosList(posList, axisOrder);
+            return ParsePosList(posList, axisOrder, ref totalVertices);
         }
 
-        var positions = element.Descendants()
-            .Where(candidate => candidate.Name.NamespaceName == GmlNamespace &&
-                                candidate.Name.LocalName == "pos")
-            .Select(candidate => ParseCoordinate(candidate, axisOrder))
-            .ToArray();
-        if (positions.Length == 0)
+        var positions = new List<Coordinate>();
+        foreach (var candidate in element.Descendants())
+        {
+            if (candidate.Name.NamespaceName == GmlNamespace && candidate.Name.LocalName == "pos")
+            {
+                AddAndEnsureCoordinateBudget(1, ref totalVertices);
+                positions.Add(ParseCoordinate(candidate, axisOrder));
+            }
+        }
+
+        if (positions.Count == 0)
         {
             throw Fes20ParseException.Reportable($"{DescribeElementName(element.Name)} must contain coordinate positions.");
         }
 
-        try
-        {
-            FilterParserGeometryGuard.EnsureCoordinateCount(positions.Length, "FES geometry literal");
-        }
-        catch (ArgumentException ex)
-        {
-            throw Fes20ParseException.Reportable(ex.Message, ex);
-        }
-
-        return positions;
+        return positions.ToArray();
     }
 
-    private static Coordinate[] ParsePosList(XElement posListElement, AxisOrder axisOrder)
+    private static Coordinate[] ParsePosList(XElement posListElement, AxisOrder axisOrder, ref int totalVertices)
     {
         // A 3D posList holds (x, y, z) triples. Reading it in pairs would regroup the ordinates
         // into different horizontal positions, so step by the declared dimension and keep
@@ -839,29 +856,57 @@ public static class Fes20Parser
                 : $"gml:posList ordinate count must be a multiple of srsDimension ({dimension}).");
         }
 
+        var coordinateCount = values.Length / dimension;
+        AddAndEnsureCoordinateBudget(coordinateCount, ref totalVertices);
+
+        var coordinates = new Coordinate[coordinateCount];
+        for (var i = 0; i < values.Length; i += dimension)
+        {
+            if (!double.TryParse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var first) ||
+                !double.TryParse(values[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out var second))
+            {
+                throw Fes20ParseException.Reportable("gml:posList contains invalid numeric ordinates.");
+            }
+
+            if (!double.IsFinite(first) || !double.IsFinite(second))
+            {
+                throw Fes20ParseException.Reportable("Coordinate ordinates must be finite numbers.");
+            }
+
+            for (var extra = 2; extra < dimension; extra++)
+            {
+                if (!double.TryParse(values[i + extra], NumberStyles.Float, CultureInfo.InvariantCulture, out var extraOrd))
+                {
+                    throw Fes20ParseException.Reportable("gml:posList contains invalid numeric ordinates.");
+                }
+
+                if (!double.IsFinite(extraOrd))
+                {
+                    throw Fes20ParseException.Reportable("Coordinate ordinates must be finite numbers.");
+                }
+            }
+
+            coordinates[i / dimension] = CreateCoordinate(first, second, axisOrder);
+        }
+
+        return coordinates;
+    }
+
+    private static void AddAndEnsureCoordinateBudget(int addedVertices, ref int totalVertices)
+    {
+        var updated = addedVertices > FilterParserGuard.MaxGeometryVertices - totalVertices
+            ? FilterParserGuard.MaxGeometryVertices + 1
+            : totalVertices + addedVertices;
         try
         {
-            FilterParserGeometryGuard.EnsureCoordinateCount(values.Length / dimension, "FES geometry literal");
+            FilterParserGeometryGuard.EnsureCoordinateCount(updated, "FES geometry literal");
         }
         catch (ArgumentException ex)
         {
             throw Fes20ParseException.Reportable(ex.Message, ex);
         }
 
-        if (values.Any(value => !double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _)))
-        {
-            throw Fes20ParseException.Reportable("gml:posList contains invalid numeric ordinates.");
-        }
-
-        var coordinates = new Coordinate[values.Length / dimension];
-        for (var i = 0; i < values.Length; i += dimension)
-        {
-            var first = double.Parse(values[i], NumberStyles.Float, CultureInfo.InvariantCulture);
-            var second = double.Parse(values[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture);
-            coordinates[i / dimension] = CreateCoordinate(first, second, axisOrder);
-        }
-
-        return coordinates;
+        totalVertices = updated;
     }
 
     private static Coordinate ParseCoordinate(XElement posElement, AxisOrder axisOrder)
@@ -1082,9 +1127,11 @@ public static class Fes20Parser
 
     private static Literal ParseDistanceLiteral(XElement distanceElement)
     {
-        if (!double.TryParse(distanceElement.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var distance))
+        if (!double.TryParse(distanceElement.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var distance) ||
+            !double.IsFinite(distance) ||
+            distance < 0)
         {
-            throw Fes20ParseException.Reportable("Distance element must contain a valid numeric value.");
+            throw Fes20ParseException.Reportable("Distance element must contain a finite non-negative numeric value.");
         }
 
         // FES 2.0 §7.8.3 (DistanceBufferType): the uom attribute is mandatory.
@@ -1093,6 +1140,10 @@ public static class Fes20Parser
         // distance as metres).
         var uom = distanceElement.Attribute("uom")?.Value;
         distance = ConvertDistanceToMetres(distance, uom);
+        if (!double.IsFinite(distance) || distance < 0)
+        {
+            throw Fes20ParseException.Reportable("Distance element value overflows to a non-finite distance.");
+        }
 
         return new Literal(distance, LiteralType.Number);
     }

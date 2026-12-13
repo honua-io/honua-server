@@ -869,7 +869,23 @@ internal sealed partial class OgcFeaturesTransactionHandler(
             var attributesBuilder = existing.Attributes.ToBuilder();
             if (patchRequest.HasProperties && patchRequest.Properties is null)
             {
-                attributesBuilder.Clear();
+                var publicIdField = OgcFeatureIdentifierResolver.ResolveWritablePublicIdField(resource);
+                var hiddenFields = resource.HiddenSchemaFieldNames();
+                foreach (var existingKey in existing.Attributes.Keys)
+                {
+                    if (publicIdField is not null &&
+                        string.Equals(existingKey, publicIdField.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    if (hiddenFields.Contains(existingKey))
+                    {
+                        continue;
+                    }
+
+                    attributesBuilder.Remove(existingKey);
+                }
             }
             else
             {

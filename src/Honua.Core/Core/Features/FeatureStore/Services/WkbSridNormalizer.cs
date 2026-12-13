@@ -60,21 +60,7 @@ public static class WkbSridNormalizer
     public static bool HasZOrMOrdinates(byte[] wkb)
     {
         ArgumentNullException.ThrowIfNull(wkb);
-
-        ReadOnlySpan<byte> input = wkb;
-        var offset = 0;
-        if (!TryReadByteOrder(input, ref offset, out var littleEndian) ||
-            !TryReadUInt32(input, ref offset, littleEndian, out var rawType))
-        {
-            return false;
-        }
-
-        if (!TryResolveType(rawType, out _, out var ordinateCount))
-        {
-            return false;
-        }
-
-        return ordinateCount > 2;
+        return TryGetDeclaredOrdinates(wkb, out var hasZ, out var hasM) && (hasZ || hasM);
     }
 
     private static bool TryInspectGeometry(

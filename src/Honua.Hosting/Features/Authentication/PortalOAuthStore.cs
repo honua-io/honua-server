@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Infrastructure.Logging;
 using Honua.Infrastructure.Security;
@@ -152,8 +153,10 @@ internal sealed partial class PortalOAuthStore(
         }
         catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
         {
-            // Removal is best effort; the token's own expiry is the safety net.
             PortalOAuthLog.StoreRemoveFailed(logger, LogValueRedactor.Hash(token), storeFailure);
+            throw new ServiceUnavailableException(
+                "Refresh token revocation failed because the token store is unavailable.",
+                storeFailure);
         }
     }
 

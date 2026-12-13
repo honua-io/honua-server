@@ -195,9 +195,9 @@ internal sealed class InMemoryConsoleShareStore : IConsoleShareStore
                     continue;
                 }
 
-                // Embedding being switched off revokes outstanding tokens, and a
-                // token past its hard TTL no longer redeems. Both deny uniformly.
-                if (!state.EmbedEnabled || candidate.IsExpired || candidate.ExpiresAt <= now)
+                // Embedding being switched off, changing the embed audience, or a token
+                // past its hard TTL revokes outstanding tokens. All deny uniformly.
+                if (!state.EmbedEnabled || state.EmbedAudience != candidate.Audience || candidate.IsExpired || candidate.ExpiresAt <= now)
                 {
                     return Task.FromResult<ConsoleEmbedTokenResolution?>(null);
                 }

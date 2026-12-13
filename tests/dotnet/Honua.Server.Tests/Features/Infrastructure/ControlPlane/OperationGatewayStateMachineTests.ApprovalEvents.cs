@@ -49,6 +49,8 @@ public sealed partial class OperationGatewayStateMachineTests
             var authorization = Substitute.For<IAuthorizationService>();
             authorization.AuthorizeAsync(principal, Arg.Any<object>(), AuthenticationExtensions.OpsReadPolicy)
                 .Returns(AuthorizationResult.Success());
+            authorization.AuthorizeAsync(principal, Arg.Any<object>(), AuthenticationExtensions.AdminPolicy)
+                .Returns(AuthorizationResult.Success());
             using var services = new ServiceCollection().BuildServiceProvider();
             var reader = new McpOpsObservabilityReader(Substitute.For<IOpsHealthSnapshotService>(),
                 Substitute.For<IOpsFindingsEvidenceSource>(), ApprovalEventFeed(audit), authorization, services);

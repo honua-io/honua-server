@@ -74,7 +74,7 @@ public static class FilterExpressionNormalizer
             ValidateLikeOperands(left, right);
         }
 
-        if (binary.Operator == BinaryOperator.In && left is PropertyReference listProperty && right is ValueList values)
+        if (binary.Operator is BinaryOperator.In or BinaryOperator.NotIn && left is PropertyReference listProperty && right is ValueList values)
         {
             right = new ValueList(values.Values.Select(value => value is Literal literal
                 ? CoerceLiteral(listProperty, literal, schema)

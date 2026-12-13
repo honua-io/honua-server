@@ -20,7 +20,7 @@ internal sealed partial class HonuaFeatureService
 {
     // One ApplyEdits call's global-ID context; Field is the caller-visible global-ID field.
     // ClientAddIds are the IDs adds supplied; AssignedAddIds the IDs every add was given.
-    private readonly record struct GlobalIdEdit(
+    internal readonly record struct GlobalIdEdit(
         Proto.ApplyEditsRequest Request,
         GrpcLayerContext Layer,
         IServiceProvider Services)
@@ -30,6 +30,8 @@ internal sealed partial class HonuaFeatureService
         public ImmutableArray<string> ClientAddIds { get; init; } = [];
 
         public ImmutableArray<string> AssignedAddIds { get; init; } = [];
+
+        public ImmutableArray<long> UpdateObjectIds { get; init; } = [];
 
         public IReadOnlyDictionary<long, string> ExistingGlobalIds { get; init; } = new Dictionary<long, string>();
     }
@@ -343,7 +345,7 @@ internal sealed partial class HonuaFeatureService
     // Fills result global IDs from selectors or the visibility read, and removes
     // every global ID when the caller may not see the field. Runs before the receipt is stored,
     // so receipts retain the committed identity. Replay applies the current field visibility.
-    private static Proto.ApplyEditsResponse StampResultGlobalIds(GlobalIdEdit edit, Proto.ApplyEditsResponse response)
+    internal static Proto.ApplyEditsResponse StampResultGlobalIds(GlobalIdEdit edit, Proto.ApplyEditsResponse response)
     {
         var request = edit.Request;
         if (edit.Field is null)
@@ -360,7 +362,10 @@ internal sealed partial class HonuaFeatureService
         }
         else
         {
-            StampStoredIds(response.UpdateResults, request.Updates.Select(static update => update.Id), edit.ExistingGlobalIds);
+            var updateObjectIds = !edit.UpdateObjectIds.IsDefaultOrEmpty
+                ? (IEnumerable<long>)edit.UpdateObjectIds
+                : request.Updates.Select(static update => update.Id);
+            StampStoredIds(response.UpdateResults, updateObjectIds, edit.ExistingGlobalIds);
             StampStoredIds(response.DeleteResults, request.Deletes, edit.ExistingGlobalIds);
         }
 
@@ -378,7 +383,8 @@ internal sealed partial class HonuaFeatureService
                 break;
             }
 
-            results[index++].GlobalId = storedIds.GetValueOrDefault(objectId, string.Empty);
+            var resolvedId = objectId != 0 ? objectId : results[index].ObjectId;
+            results[index++].GlobalId = storedIds.GetValueOrDefault(resolvedId, string.Empty);
         }
     }
 

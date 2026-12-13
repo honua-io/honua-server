@@ -8,7 +8,9 @@ using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Migration.Abstractions;
 using Honua.Core.Features.Migration.Domain;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
+using Honua.Infrastructure.MultiTenancy;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Migration;
@@ -148,6 +150,11 @@ internal sealed partial class GeoServerImportJobExecutor : IJobExecutor
         }, run.Token).ConfigureAwait(false);
 
         await using var scope = _scopeFactory.CreateAsyncScope();
+        if (!string.IsNullOrWhiteSpace(request.TenantId))
+        {
+            scope.ServiceProvider.GetService<RequestTenantContext>()?.Set(request.TenantId, TenantContextSource.Claim);
+        }
+
         var resolvedRequest = await ResolveSecretReferencesAsync(request, scope.ServiceProvider, run.Token).ConfigureAwait(false);
         var importer = scope.ServiceProvider.GetRequiredService<IGeoServerImportService>();
         var reporter = new Progress<GeoServerImportProgress>(p =>

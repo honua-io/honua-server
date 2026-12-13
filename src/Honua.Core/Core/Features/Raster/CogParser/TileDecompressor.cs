@@ -107,6 +107,12 @@ public static class TileDecompressor
                 {
                     if (written >= maxDecompressedBytes)
                     {
+                        // Probe one byte to distinguish an exact-ceiling payload at EOF from a true overflow.
+                        if (zlib.ReadByte() == -1)
+                        {
+                            break;
+                        }
+
                         throw new InvalidDataException(
                             $"DEFLATE tile decompressed beyond the {maxDecompressedBytes}-byte limit; refusing to inflate further (possible decompression bomb).");
                     }

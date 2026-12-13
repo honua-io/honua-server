@@ -3,10 +3,14 @@
 
 using System.Collections.Immutable;
 using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -29,6 +33,90 @@ internal static class ImageServerCatalogSecurity
             .GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var resolved = ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context);
         return await ResolveMasksAsync(context, resolved?.Resource, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<ImmutableArray<string>> TryResolveMasksAsync(
+        HttpContext context, int layerId, CancellationToken cancellationToken)
+    {
+        if (context.RequestServices.GetService<IFieldMaskSource>() is not { } maskSource ||
+            context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
+        {
+            return ImmutableArray<string>.Empty;
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var resolved = ImageServerV2Lookups.FindByStorageLayerId(snapshot, layerId, context);
+        if (resolved?.Resource is not { } resource)
+        {
+            return ImmutableArray<string>.Empty;
+        }
+
+        return await maskSource.ResolveAsync(resource, cancellationToken).ConfigureAwait(false);
+    }
+
+    // Authorizes reads against a secondary storage layer (such as a DEM referenced by raster_sensor_metadata.dem_source)
+    // using the same tenant visibility and resource/service access policies enforced on primary ImageServer layers.
+    public static async Task<IResult?> AuthorizeSecondaryLayerReadAsync(
+        HttpContext context,
+        int secondaryLayerId,
+        CancellationToken cancellationToken)
+    {
+        if (context.RequestServices.GetService<IMetadataV2GraphProvider>() is not { } graphProvider)
+        {
+            return null;
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var pinned = ImageServerV2Lookups.FindPinnedStorageLayer(snapshot, secondaryLayerId);
+        MetadataV2Object? resource = pinned?.Resource;
+        if (resource is null && !snapshot.Index.ResourcesByStorageLayerId.TryGetValue(secondaryLayerId, out resource))
+        {
+            return null;
+        }
+
+        var services = snapshot.Graph.Publications
+            .Where(pub => string.Equals(pub.ResourceId, resource.Metadata.Id, StringComparison.Ordinal))
+            .Select(pub => snapshot.Index.ServicesById.GetValueOrDefault(pub.ServiceId))
+            .Where(static svc => svc is not null)
+            .Distinct()
+            .ToArray();
+        if (services.Length == 0 && pinned is { } pinnedLayer &&
+            snapshot.Index.ServicesById.TryGetValue(pinnedLayer.Publication.ServiceId, out var pinnedService))
+        {
+            services = [pinnedService];
+        }
+
+        if (services.Length == 0)
+        {
+            if (!TenantScopeHelpers.IsTenantVisible(context, resource, service: null))
+            {
+                return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+            }
+
+            return await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, resource, AuthorizationOperation.Query, service: null, cancellationToken).ConfigureAwait(false);
+        }
+
+        IResult? lastDenied = null;
+        foreach (var service in services)
+        {
+            if (!TenantScopeHelpers.IsTenantVisible(context, resource, service))
+            {
+                lastDenied ??= StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+                continue;
+            }
+
+            var accessError = await AccessPolicyHelpers.RequireResourceAccessAsync(
+                context, resource, AuthorizationOperation.Query, service, cancellationToken).ConfigureAwait(false);
+            if (accessError is null)
+            {
+                return null;
+            }
+
+            lastDenied = accessError;
+        }
+
+        return lastDenied ?? StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
     }
 
     public static bool IsMasked(ImmutableArray<string> maskedFields, string field)

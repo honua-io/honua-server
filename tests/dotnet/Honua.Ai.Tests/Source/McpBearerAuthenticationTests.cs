@@ -690,6 +690,7 @@ public sealed partial class McpBearerAuthenticationTests(McpBearerAuthentication
             [
                 new Claim("tid", "tenant-a"),
                 new Claim("roles", "admin"),
+                new Claim("roles", "platform_admin"),
                 new Claim("scope", "honua.mcp.full"),
             ];
 

@@ -93,7 +93,7 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
         var offset = query.Offset ?? 0;
         long totalCount;
         var hasMore = false;
-        if ((query.Limit is int limit && limit > 0 && features.Length >= limit)
+        if ((query.Limit is int limit && limit >= 0 && features.Length >= limit)
             || (features.Length == 0 && offset > 0))
         {
             totalCount = await CountAsync(layerId, query, cancellationToken).ConfigureAwait(false);

@@ -310,9 +310,27 @@ public sealed class FeatureFigureBatch(FeatureFigureSource source, MetadataV2Obj
     }
 
     private static ImmutableArray<double> Boundaries(HistogramRange range, int bins)
-        => Enumerable.Range(0, bins + 1)
-            .Select(step => step == bins ? range.Max : range.Min + ((range.Max - range.Min) * step / bins))
-            .ToImmutableArray();
+    {
+        // Divide by bins before multiplying by step so wide finite ranges (e.g. [0, 1e308]
+        // or [-1e308, 1e308]) never overflow (range.Max - range.Min) * step to Infinity.
+        var width = (range.Max / bins) - (range.Min / bins);
+        var builder = ImmutableArray.CreateBuilder<double>(bins + 1);
+        builder.Add(range.Min);
+        for (var step = 1; step < bins; step++)
+        {
+            var boundary = range.Min + (width * step);
+            if (!double.IsFinite(boundary))
+            {
+                var t = (double)step / bins;
+                boundary = ((1.0 - t) * range.Min) + (t * range.Max);
+            }
+
+            builder.Add(boundary);
+        }
+
+        builder.Add(range.Max);
+        return builder.MoveToImmutable();
+    }
 
     private static FeatureFigureBin[] CountIntoBins(
         ImmutableArray<double> boundaries,

@@ -34,7 +34,8 @@ internal static partial class MigrationRunAdminEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Import")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapGet("/", HandleListAsync)
             .WithName("ListMigrationRuns")
@@ -209,11 +210,11 @@ internal static partial class MigrationRunAdminEndpoints
         context.Response.ContentType = "application/json; charset=utf-8";
         context.Response.Headers.ContentDisposition = AttachmentContentDisposition.Create(filename);
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        if (!string.IsNullOrEmpty(record.EvidencePackFingerprint))
+        if (TryFormatSafeETag(record.EvidencePackFingerprint, out var evidenceETag))
         {
             // Quoted ETag per RFC 7232 so HTTP caches treat the fingerprint
             // as opaque rather than weak.
-            context.Response.Headers.ETag = $"\"{record.EvidencePackFingerprint}\"";
+            context.Response.Headers.ETag = evidenceETag;
         }
 
         await context.Response.Body.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
@@ -254,10 +255,10 @@ internal static partial class MigrationRunAdminEndpoints
         context.Response.ContentType = "application/json; charset=utf-8";
         context.Response.Headers.ContentDisposition = AttachmentContentDisposition.Create(filename);
         context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-        if (!string.IsNullOrEmpty(record.ReconciliationScorecardFingerprint))
+        if (TryFormatSafeETag(record.ReconciliationScorecardFingerprint, out var scorecardETag))
         {
             // Quoted ETag per RFC 7232 so HTTP caches treat the fingerprint as opaque.
-            context.Response.Headers.ETag = $"\"{record.ReconciliationScorecardFingerprint}\"";
+            context.Response.Headers.ETag = scorecardETag;
         }
 
         await context.Response.Body.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
@@ -528,6 +529,28 @@ internal static partial class MigrationRunAdminEndpoints
             SourceKind = sourceKind,
             Status = status
         };
+    }
+
+    internal static bool TryFormatSafeETag(string? fingerprint, out string etag)
+    {
+        etag = string.Empty;
+        if (string.IsNullOrWhiteSpace(fingerprint))
+        {
+            return false;
+        }
+
+        // RFC 7232 etagc allows %x21 / %x23-7E (printable ASCII excluding '"' and '\',
+        // and no CR/LF or control characters that could inject HTTP headers).
+        foreach (var ch in fingerprint)
+        {
+            if (ch < 0x21 || ch > 0x7E || ch == '"' || ch == '\\')
+            {
+                return false;
+            }
+        }
+
+        etag = $"\"{fingerprint}\"";
+        return true;
     }
 
     internal static MigrationRunDto ToDto(MigrationRunRecord record) => new()

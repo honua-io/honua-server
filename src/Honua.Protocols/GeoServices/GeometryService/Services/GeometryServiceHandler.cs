@@ -1065,6 +1065,11 @@ internal sealed class GeometryServiceHandler(
                 var lengthUnit = GeometryServiceRequestParser.GetValue(values, "lengthUnit");
                 maxSegmentLengthNative = maxSegmentLength
                     * GeometryServiceRequestParser.GetUnitMultiplier(lengthUnit);
+                if (!double.IsFinite(maxSegmentLengthNative) || maxSegmentLengthNative <= 0)
+                {
+                    GeometryServiceLog.InvalidGeometryInput(_logger, "densify", "maxSegmentLength overflows after unit conversion.");
+                    return CreateError(context, 400, "Parameter 'maxSegmentLength' overflows after unit conversion.");
+                }
             }
 
             var parameters = new DensifyParameters
@@ -1247,6 +1252,11 @@ internal sealed class GeometryServiceHandler(
                 maxDeviationInSpatialReferenceUnits = maxDeviation
                     * GeometryServiceRequestParser.GetUnitMultiplier(deviationUnit)
                     / spatialContext.MetersPerNativeUnit;
+                if (!double.IsFinite(maxDeviationInSpatialReferenceUnits) || maxDeviationInSpatialReferenceUnits <= 0)
+                {
+                    GeometryServiceLog.InvalidGeometryInput(_logger, "generalize", "maxDeviation overflows after unit conversion.");
+                    return CreateError(context, 400, "Parameter 'maxDeviation' overflows after unit conversion.");
+                }
             }
 
             var parameters = new GeneralizeParameters
@@ -1622,6 +1632,11 @@ internal sealed class GeometryServiceHandler(
                 offsetDistanceNative = offsetDistance
                     * GeometryServiceRequestParser.GetUnitMultiplier(offsetUnit)
                     / spatialContext.MetersPerNativeUnit;
+                if (!double.IsFinite(offsetDistanceNative))
+                {
+                    GeometryServiceLog.InvalidGeometryInput(_logger, "offset", "offsetDistance overflows after unit conversion.");
+                    return CreateError(context, 400, "Parameter 'offsetDistance' overflows after unit conversion.");
+                }
             }
 
             var parameters = new OffsetParameters
@@ -2567,26 +2582,124 @@ internal sealed class GeometryServiceHandler(
         var prev = coords[^2];
         var dx = last.X - prev.X;
         var dy = last.Y - prev.Y;
-        var len = Math.Sqrt((dx * dx) + (dy * dy));
-        if (NumericTolerance.IsEffectivelyZero(len))
+
+        double ux;
+        double uy;
+        if (double.IsFinite(dx) && double.IsFinite(dy))
         {
-            return polyline;
+            var scale = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            if (NumericTolerance.IsEffectivelyZero(scale))
+            {
+                return polyline;
+            }
+
+            var sx = dx / scale;
+            var sy = dy / scale;
+            var norm = Math.Sqrt((sx * sx) + (sy * sy));
+            if (!double.IsFinite(norm) || NumericTolerance.IsEffectivelyZero(norm))
+            {
+                return polyline;
+            }
+
+            ux = sx / norm;
+            uy = sy / norm;
+        }
+        else
+        {
+            // Difference overflowed on extreme finite coordinates; scale endpoints by 0.5 before subtracting.
+            var hdx = (last.X * 0.5d) - (prev.X * 0.5d);
+            var hdy = (last.Y * 0.5d) - (prev.Y * 0.5d);
+            var scale = Math.Max(Math.Abs(hdx), Math.Abs(hdy));
+            if (!double.IsFinite(scale) || NumericTolerance.IsEffectivelyZero(scale))
+            {
+                return polyline;
+            }
+
+            var sx = hdx / scale;
+            var sy = hdy / scale;
+            var norm = Math.Sqrt((sx * sx) + (sy * sy));
+            if (!double.IsFinite(norm) || NumericTolerance.IsEffectivelyZero(norm))
+            {
+                return polyline;
+            }
+
+            ux = sx / norm;
+            uy = sy / norm;
         }
 
-        var envelope = trimLine.EnvelopeInternal;
-        var reach = Math.Max(envelope.Width, envelope.Height) + polyline.EnvelopeInternal.MaxExtent + len;
-        var farPoint = new Coordinate(last.X + (dx / len * reach), last.Y + (dy / len * reach));
-        var ray = factory.CreateLineString(new[] { last, farPoint });
-        var hit = ray.Intersection(trimLine);
-        if (hit.IsEmpty || hit.Coordinate is null)
+        var combined = new Envelope(polyline.EnvelopeInternal);
+        combined.ExpandToInclude(trimLine.EnvelopeInternal);
+        var reach = combined.Width + combined.Height;
+        if (double.IsFinite(reach) && reach > 0)
         {
-            return polyline;
+            var farX = last.X + (ux * reach);
+            var farY = last.Y + (uy * reach);
+            if (double.IsFinite(farX) && double.IsFinite(farY))
+            {
+                var ray = factory.CreateLineString(new[] { last, new Coordinate(farX, farY) });
+                var hit = ray.Intersection(trimLine);
+                if (!hit.IsEmpty && hit.Coordinate is not null)
+                {
+                    var extended = new Coordinate[coords.Length + 1];
+                    Array.Copy(coords, extended, coords.Length);
+                    extended[^1] = hit.Coordinate;
+                    return factory.CreateLineString(extended);
+                }
+
+                return polyline;
+            }
         }
 
-        var extended = new Coordinate[coords.Length + 1];
-        Array.Copy(coords, extended, coords.Length);
-        extended[^1] = hit.Coordinate;
-        return factory.CreateLineString(extended);
+        // Analytical fallback when coordinate magnitudes are so large that building a far-point ray would overflow.
+        if (TryIntersectRayWithLineString(last, ux, uy, trimLine.Coordinates, out var hitCoord))
+        {
+            var extended = new Coordinate[coords.Length + 1];
+            Array.Copy(coords, extended, coords.Length);
+            extended[^1] = hitCoord;
+            return factory.CreateLineString(extended);
+        }
+
+        return polyline;
+    }
+
+    private static bool TryIntersectRayWithLineString(
+        Coordinate origin,
+        double ux,
+        double uy,
+        Coordinate[] trimCoords,
+        out Coordinate hit)
+    {
+        hit = null!;
+        var bestT = double.PositiveInfinity;
+        for (var i = 1; i < trimCoords.Length; i++)
+        {
+            var a = trimCoords[i - 1];
+            var b = trimCoords[i];
+            var sx = b.X - a.X;
+            var sy = b.Y - a.Y;
+            var denom = (ux * sy) - (uy * sx);
+            if (!double.IsFinite(denom) || NumericTolerance.IsEffectivelyZero(denom))
+            {
+                continue;
+            }
+
+            var qpx = a.X - origin.X;
+            var qpy = a.Y - origin.Y;
+            var t = ((qpx * sy) - (qpy * sx)) / denom;
+            var u = ((qpx * uy) - (qpy * ux)) / denom;
+            if (double.IsFinite(t) && double.IsFinite(u) && t >= 0 && u >= 0 && u <= 1 && t < bestT)
+            {
+                var hx = a.X + (u * sx);
+                var hy = a.Y + (u * sy);
+                if (double.IsFinite(hx) && double.IsFinite(hy))
+                {
+                    bestT = t;
+                    hit = new Coordinate(hx, hy);
+                }
+            }
+        }
+
+        return !double.IsPositiveInfinity(bestT);
     }
 
     private static List<Coordinate> CutPointsAlongSegment(LineString segment, Geometry trimLine)
@@ -3563,6 +3676,11 @@ internal sealed class GeometryServiceHandler(
         foreach (var requestedDistance in parameters.Distances)
         {
             var distance = requestedDistance * parameters.DistanceUnitToMetersFactor;
+            if (!double.IsFinite(distance))
+            {
+                throw new ArgumentException("Buffer distance overflows after unit conversion.");
+            }
+
             var bufferedAtDistance = new List<byte[]>(inputWkbs.Length);
 
             foreach (var inputWkb in inputWkbs)
@@ -3578,7 +3696,14 @@ internal sealed class GeometryServiceHandler(
                     wkb = await _operationService.ProjectAsync(wkb, parameters.InSR, bufferSrid, ct).ConfigureAwait(false);
                 }
 
-                parameters.OverlayBudget.Check(wkb);
+                if (parameters.Geodesic)
+                {
+                    parameters.OverlayBudget.Check(wkb);
+                }
+                else
+                {
+                    parameters.OverlayBudget.CheckBuffer(wkb, distance);
+                }
                 var result = await _operationService.BufferAsync(
                     wkb,
                     parameters.Geodesic ? 4326 : bufferSrid,
@@ -3820,14 +3945,21 @@ internal sealed class GeometryServiceHandler(
             if (parameters.CalculationType == MeasurementCalculationType.Planar)
             {
                 var geometry = new WKBReader().Read(wkb);
-                lengths[i] = ConvertPlanarLengthFromNativeUnits(
+                var planarLength = ConvertPlanarLengthFromNativeUnits(
                     geometry.Length,
                     spatialContext,
                     parameters.LengthUnit);
-                areas[i] = ConvertPlanarAreaFromNativeUnits(
+                var planarArea = ConvertPlanarAreaFromNativeUnits(
                     ApplyPlanarAreaOrientation(geometry.Area, parameters.GeometryJsonStrings[i]),
                     spatialContext,
                     parameters.AreaUnit);
+                if (!double.IsFinite(planarLength) || !double.IsFinite(planarArea))
+                {
+                    throw new ArgumentException("Computed planar area or length is not finite.");
+                }
+
+                lengths[i] = planarLength;
+                areas[i] = planarArea;
                 continue;
             }
 
@@ -3868,10 +4000,16 @@ internal sealed class GeometryServiceHandler(
             if (parameters.CalculationType == MeasurementCalculationType.Planar)
             {
                 var geometry = new WKBReader().Read(wkb);
-                values[i] = ConvertPlanarLengthFromNativeUnits(
+                var planarLength = ConvertPlanarLengthFromNativeUnits(
                     geometry.Length,
                     spatialContext,
                     parameters.LengthUnit);
+                if (!double.IsFinite(planarLength))
+                {
+                    throw new ArgumentException("Computed planar length is not finite.");
+                }
+
+                values[i] = planarLength;
                 continue;
             }
 
@@ -4313,7 +4451,17 @@ internal sealed class GeometryServiceHandler(
 
     private static double ApplyPlanarAreaOrientation(double areaMagnitude, string geometryJson)
     {
+        if (!double.IsFinite(areaMagnitude))
+        {
+            throw new ArgumentException("Computed planar area is not finite.");
+        }
+
         var signedArea = ComputeShoelaceSignedArea(geometryJson);
+        if (!double.IsFinite(signedArea))
+        {
+            throw new ArgumentException("Computed planar signed area is not finite.");
+        }
+
         return Math.Sign(signedArea) switch
         {
             0 => areaMagnitude,
@@ -4347,11 +4495,17 @@ internal sealed class GeometryServiceHandler(
                 continue;
             }
 
+            // Shift coordinates relative to the first vertex so large coordinate offsets do not overflow products unnecessarily.
+            var origin = coordinates[0];
             for (var i = 0; i < coordinates.Length; i++)
             {
                 var current = coordinates[i];
                 var next = coordinates[(i + 1) % coordinates.Length];
-                total += (current.X * next.Y) - (next.X * current.Y);
+                var cx = current.X - origin.X;
+                var cy = current.Y - origin.Y;
+                var nx = next.X - origin.X;
+                var ny = next.Y - origin.Y;
+                total += (cx * ny) - (nx * cy);
             }
         }
 

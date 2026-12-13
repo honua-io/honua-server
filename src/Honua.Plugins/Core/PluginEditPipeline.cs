@@ -12,6 +12,13 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Plugins;
 
+internal sealed class PluginEditPipelineState
+{
+    public PluginCircuitBreaker AfterHookBreaker { get; } = new();
+
+    public int UnlicensedLogged;
+}
+
 internal sealed partial class PluginEditPipeline : IPluginEditPipeline
 {
     private const string ValidateExtensionPoint = "validate";
@@ -26,8 +33,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
     private readonly IAuditLog _auditLog;
     private readonly ILogger<PluginEditPipeline> _logger;
     private readonly bool _enabledByConfig;
-    private readonly PluginCircuitBreaker _afterHookBreaker = new();
-    private int _unlicensedLogged;
+    private readonly PluginEditPipelineState _state;
 
     public PluginEditPipeline(
         IEnumerable<IFeatureValidator> validators,
@@ -36,7 +42,8 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
         ILicenseEntitlementService licensing,
         IAuditLog auditLog,
         IOptions<PluginOptions> options,
-        ILogger<PluginEditPipeline> logger)
+        ILogger<PluginEditPipeline> logger,
+        PluginEditPipelineState? state = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _validators = OrderByPluginId(validators);
@@ -46,6 +53,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
         _auditLog = auditLog ?? throw new ArgumentNullException(nameof(auditLog));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _enabledByConfig = options.Value.Enabled;
+        _state = state ?? new PluginEditPipelineState();
     }
 
     public bool HasPlugins => _enabledByConfig
@@ -200,7 +208,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
             // Skip after-hooks whose breaker is tripped open: a repeatedly-faulting after-hook is
             // parked (auto-disabled) until the cooldown allows a half-open retry, so a misbehaving
             // hook stops being invoked on every committed edit.
-            if (!_afterHookBreaker.IsAllowed(pluginId))
+            if (!_state.AfterHookBreaker.IsAllowed(pluginId))
             {
                 continue;
             }
@@ -209,7 +217,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
             try
             {
                 await hook.OnAfterEditAsync(context, cancellationToken).ConfigureAwait(false);
-                if (_afterHookBreaker.RecordSuccess(pluginId))
+                if (_state.AfterHookBreaker.RecordSuccess(pluginId))
                 {
                     Log.AfterHookRecovered(_logger, pluginId);
                     await PluginExecutionAudit
@@ -226,7 +234,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
                 // After-hooks are best-effort: the edit is already committed. Never propagate.
                 measure.MarkFailed();
                 Log.AfterHookFailed(_logger, pluginId, context.ServiceId, context.LayerId, ex);
-                if (_afterHookBreaker.RecordFailure(pluginId))
+                if (_state.AfterHookBreaker.RecordFailure(pluginId))
                 {
                     Log.AfterHookAutoDisabled(_logger, pluginId);
                     await PluginExecutionAudit
@@ -244,7 +252,7 @@ internal sealed partial class PluginEditPipeline : IPluginEditPipeline
             return true;
         }
 
-        if (Interlocked.Exchange(ref _unlicensedLogged, 1) == 0)
+        if (Interlocked.Exchange(ref _state.UnlicensedLogged, 1) == 0)
         {
             Log.PluginsUnlicensed(_logger, _validators.Length + _fieldValidators.Length + _hooks.Length);
         }

@@ -115,6 +115,20 @@ internal sealed class FederatedQueryExecutor
     {
         var enabledSources = sources.Where(source => source is not null && source.Enabled).ToArray();
 
+        // When fanning out across multiple sources, do not apply Offset per source or Combine
+        // would apply Offset a second time on the merged slice. Instead, over-fetch up to
+        // (Offset + Limit) from each source with Offset cleared so Combine performs a single
+        // global sort and Offset/Limit slice.
+        var overfetchForCombine = enabledSources.Length > 1 && (query.Offset is not null || query.Limit is not null);
+        var perSourceQuery = query;
+        if (overfetchForCombine)
+        {
+            int? perSourceLimit = query.Limit is int lim
+                ? (int)Math.Min((long)Math.Max(0, query.Offset ?? 0) + Math.Max(0, lim), int.MaxValue)
+                : null;
+            perSourceQuery = query with { Offset = null, Limit = perSourceLimit };
+        }
+
         // Sources are independent of one another (each has its own connector, per-source
         // timeout, and circuit breaker via FetchWithResilienceAsync), so fetch them
         // concurrently instead of one at a time; a slow or broken source no longer delays
@@ -125,7 +139,7 @@ internal sealed class FederatedQueryExecutor
         {
             try
             {
-                var result = await ExecuteAsync(source, query, cancellationToken).ConfigureAwait(false);
+                var result = await ExecuteAsync(source, perSourceQuery, cancellationToken).ConfigureAwait(false);
                 return (Result: result, Failure: (FederatedSourceFailure?)null);
             }
             catch (FederatedSourceUnavailableException ex)
@@ -149,7 +163,7 @@ internal sealed class FederatedQueryExecutor
             }
         }
 
-        var combined = Combine(query, results);
+        var combined = Combine(query, results, applyPagingOnSingleResult: overfetchForCombine);
 
         return new FederatedCombinedResult
         {
@@ -283,35 +297,40 @@ internal sealed class FederatedQueryExecutor
         return new LocalRefinementOutcome(result, unapplied.ToImmutable());
     }
 
-    private static QueryResult<Feature> Combine(in FeatureQuery query, ImmutableArray<FederatedQueryResult>.Builder results)
+    private static QueryResult<Feature> Combine(
+        in FeatureQuery query,
+        ImmutableArray<FederatedQueryResult>.Builder results,
+        bool applyPagingOnSingleResult)
     {
         if (results.Count == 0)
         {
             return QueryResult<Feature>.Empty();
         }
 
-        if (results.Count == 1)
+        if (results.Count == 1 && !applyPagingOnSingleResult)
         {
             return results[0].Result;
         }
 
         var merged = ImmutableArray.CreateBuilder<Feature>();
         long total = 0;
+        var anySourceHasMore = false;
         foreach (var sourceResult in results)
         {
             merged.AddRange(sourceResult.Result.Items);
             total += sourceResult.Result.TotalCount;
+            anySourceHasMore |= sourceResult.Result.HasMoreResults;
         }
 
         var features = merged.ToImmutable();
 
         // Per-source ordering does not yield a global order, so re-apply it across the union.
-        if (query.OrderBy is { IsDefaultOrEmpty: false } orderBy)
+        if (results.Count > 1 && query.OrderBy is { IsDefaultOrEmpty: false } orderBy)
         {
             features = FederationLocalRefinement.ApplyOrderBy(features, orderBy);
         }
 
-        // Cross-source paging is best-effort over the merged candidate rows in this slice.
+        // Cross-source paging is applied once over the merged candidate rows.
         if (query.Offset is not null || query.Limit is not null)
         {
             var skip = query.Offset is > 0 ? query.Offset.Value : 0;
@@ -320,7 +339,7 @@ internal sealed class FederatedQueryExecutor
             {
                 TotalCount = total,
                 Items = page,
-                HasMoreResults = skip + page.Length < features.Length,
+                HasMoreResults = anySourceHasMore || skip + page.Length < features.Length,
             };
         }
 
@@ -328,7 +347,7 @@ internal sealed class FederatedQueryExecutor
         {
             TotalCount = total,
             Items = features,
-            HasMoreResults = false,
+            HasMoreResults = anySourceHasMore,
         };
     }
 

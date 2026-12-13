@@ -34,11 +34,11 @@ public static class I3sToTilesetConverter
                 "The I3S scene layer does not declare a fullExtent and cannot be placed geographically.");
         }
 
-        var wkid = extent.SpatialReference?.Wkid
-            ?? extent.SpatialReference?.LatestWkid
-            ?? layer.SpatialReference?.Wkid
-            ?? layer.SpatialReference?.LatestWkid
-            ?? 0;
+        var wkid = FirstPositiveWkid(
+            extent.SpatialReference?.Wkid,
+            extent.SpatialReference?.LatestWkid,
+            layer.SpatialReference?.Wkid,
+            layer.SpatialReference?.LatestWkid);
 
         if (wkid != Wgs84Wkid)
         {
@@ -95,5 +95,12 @@ public static class I3sToTilesetConverter
             tileContentUris: contentUris,
             generatorTag: GeneratorTag);
     }
+
+    private static int FirstPositiveWkid(int? a, int? b, int? c, int? d)
+        => a is > 0 ? a.Value
+         : b is > 0 ? b.Value
+         : c is > 0 ? c.Value
+         : d is > 0 ? d.Value
+         : 0;
 
 }

@@ -256,7 +256,8 @@ internal static partial class FeatureServerEndpoints
                     ["upsertMatchingField is required when upsert is true."]);
             }
 
-            if (!IsAppendMatchField(resource, appendOptions.UpsertMatchingField))
+            var callerResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+            if (!IsAppendMatchField(callerResource, appendOptions.UpsertMatchingField))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
                     "Invalid upsertMatchingField",
@@ -303,7 +304,7 @@ internal static partial class FeatureServerEndpoints
             var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
                 featureReader,
                 filterService,
-                resource,
+                callerResource,
                 storageLayerId.Value,
                 features,
                 appendOptions.UpsertMatchingField,

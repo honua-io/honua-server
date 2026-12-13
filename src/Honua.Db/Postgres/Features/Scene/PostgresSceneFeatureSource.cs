@@ -103,20 +103,22 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
             cancellationToken.ThrowIfCancellationRequested();
 
             var batch = await ReadBatchAsync(sql, layer.StorageLayerId, lastKey, attributeFields, cancellationToken).ConfigureAwait(false);
-            if (batch.Count == 0)
+            if (batch.RawRowCount == 0)
             {
                 break;
             }
 
-            foreach (var feature in batch)
+            foreach (var feature in batch.Features)
             {
                 yield return feature;
             }
 
-            lastKey = batch[^1].Id;
-            hasMore = batch.Count == PageSize;
+            (lastKey, hasMore) = AdvancePagination(batch, PageSize);
         }
     }
+
+    internal static (long NextLastKey, bool HasMore) AdvancePagination(SceneBatch batch, int pageSize)
+        => (batch.LastObjectId, batch.RawRowCount == pageSize);
 
     internal SqlFragment? ResolveScenePermanentFilter(MetadataV2Object resource)
     {
@@ -143,7 +145,9 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     private static InvalidOperationException SceneFilterFailure(MetadataV2Object resource)
         => new($"Saved permanent filter for resource '{resource.Metadata.Id}' could not be applied to scene publishing.");
 
-    private async Task<List<SceneFeature>> ReadBatchAsync(
+    internal readonly record struct SceneBatch(List<SceneFeature> Features, int RawRowCount, long LastObjectId);
+
+    private async Task<SceneBatch> ReadBatchAsync(
         string sql,
         int layerId,
         long lastKey,
@@ -180,52 +184,66 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
 
         await using (reader)
         {
-            var results = new List<SceneFeature>(PageSize);
+            return await ReadBatchRowsAsync(reader, lastKey, attributeFields, _documentStoreKeyField, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
-            while (await ReadSceneRowAsync(reader, cancellationToken).ConfigureAwait(false))
+    internal static async Task<SceneBatch> ReadBatchRowsAsync(
+        System.Data.Common.DbDataReader reader,
+        long initialLastKey,
+        IReadOnlyList<MetadataV2Field> attributeFields,
+        string? documentStoreKeyField,
+        CancellationToken cancellationToken)
+    {
+        var results = new List<SceneFeature>(PageSize);
+        var rawRowCount = 0;
+        var lastObjectId = initialLastKey;
+
+        while (await ReadSceneRowAsync(reader, cancellationToken).ConfigureAwait(false))
+        {
+            var pk = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture);
+            rawRowCount++;
+            lastObjectId = pk;
+            byte[]? wkb = reader.IsDBNull(1) ? null : (byte[])reader.GetValue(1);
+            if (wkb is null)
             {
-                var pk = Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture);
-                byte[]? wkb = reader.IsDBNull(1) ? null : (byte[])reader.GetValue(1);
-                if (wkb is null)
-                {
-                    continue;
-                }
-
-                var geometry = WkbGeometryReader.Parse(wkb);
-                if (geometry is null)
-                {
-                    continue;
-                }
-
-                var attributes = new Dictionary<string, object?>(attributeFields.Count, StringComparer.Ordinal);
-                for (var i = 0; i < attributeFields.Count; i++)
-                {
-                    var fieldName = attributeFields[i].Name;
-
-                    // attributes ->> @field returns TEXT; the GLB writer's
-                    // ToInt32/ToInt64/ToFloat coercions parse string values
-                    // back to the declared SCHEMA/COMPONENT type, so handing
-                    // raw JSON text through is enough to round-trip integer,
-                    // float, and string columns from the JSONB store.
-                    var raw = reader.IsDBNull(2 + i) ? null : reader.GetValue(2 + i);
-
-                    // A document store keeps its public id as the row key, and an object id the
-                    // attributes do not carry is the row key too, so identify resolves the picked row.
-                    attributes[fieldName] = fieldName == _documentStoreKeyField || (raw is null && IsObjectIdAlias(fieldName))
-                        ? pk
-                        : raw;
-                }
-
-                results.Add(new SceneFeature
-                {
-                    Id = pk,
-                    Geometry = geometry,
-                    Attributes = attributes
-                });
+                continue;
             }
 
-            return results;
+            var geometry = WkbGeometryReader.Parse(wkb);
+            if (geometry is null)
+            {
+                continue;
+            }
+
+            var attributes = new Dictionary<string, object?>(attributeFields.Count, StringComparer.Ordinal);
+            for (var i = 0; i < attributeFields.Count; i++)
+            {
+                var fieldName = attributeFields[i].Name;
+
+                // attributes ->> @field returns TEXT; the GLB writer's
+                // ToInt32/ToInt64/ToFloat coercions parse string values
+                // back to the declared SCHEMA/COMPONENT type, so handing
+                // raw JSON text through is enough to round-trip integer,
+                // float, and string columns from the JSONB store.
+                var raw = reader.IsDBNull(2 + i) ? null : reader.GetValue(2 + i);
+
+                // A document store keeps its public id as the row key, and an object id the
+                // attributes do not carry is the row key too, so identify resolves the picked row.
+                attributes[fieldName] = fieldName == documentStoreKeyField || (raw is null && IsObjectIdAlias(fieldName))
+                    ? pk
+                    : raw;
+            }
+
+            results.Add(new SceneFeature
+            {
+                Id = pk,
+                Geometry = geometry,
+                Attributes = attributes
+            });
         }
+
+        return new SceneBatch(results, rawRowCount, lastObjectId);
     }
 
     private static void AddFragmentParameters(System.Data.Common.DbCommand command, SqlFragment? fragment)
@@ -244,7 +262,7 @@ internal sealed partial class PostgresSceneFeatureSource : ISceneFeatureSource
     }
 
     private static async Task<bool> ReadSceneRowAsync(
-        NpgsqlDataReader reader,
+        System.Data.Common.DbDataReader reader,
         CancellationToken cancellationToken)
     {
         try
