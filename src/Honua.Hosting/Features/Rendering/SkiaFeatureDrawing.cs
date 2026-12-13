@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers;
 using System.Collections.Immutable;
 using Honua.Core.Features.FeatureStore.Domain;
 using SkiaSharp;
@@ -24,23 +23,9 @@ internal static class SkiaFeatureDrawing
             return;
         }
 
-        var rented = ArrayPool<SKPoint>.Shared.Rent(features.Count);
-
-        try
-        {
-            using var cells = CreatePointCells(canvas, features.Count, PointGeneralizationPixels);
-            var count = CollectRenderablePoints(features, transform, rented, cells);
-            if (count == 0)
-            {
-                return;
-            }
-
-            DrawPointBatch(canvas, rented, count, fill);
-        }
-        finally
-        {
-            ArrayPool<SKPoint>.Shared.Return(rented);
-        }
+        using var points = new PointDrawBatch(features.Count, transform);
+        points.AddFeatures(features);
+        points.DrawDefaults(canvas, features.Count, fill);
     }
 
     internal static bool TryRenderBatchedStyleLayer(
@@ -73,60 +58,9 @@ internal static class SkiaFeatureDrawing
             return;
         }
 
-        var rented = ArrayPool<SKPoint>.Shared.Rent(features.Count);
-
-        try
-        {
-            var cellSize = Math.Max(PointGeneralizationPixels, circleStyle.Radius);
-            using var cells = CreatePointCells(canvas, features.Count, cellSize);
-            var count = CollectRenderablePoints(features, transform, rented, cells);
-            if (count == 0)
-            {
-                return;
-            }
-
-            if (ShouldBatchCirclePoints(features.Count, count))
-            {
-                using var circlePaint = CreateBatchedCirclePaint(
-                    circleStyle.FillColor,
-                    Math.Max(1f, circleStyle.Radius * 2f));
-                DrawPointBatch(canvas, rented, count, circlePaint);
-
-                if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-                {
-                    using var strokePaint = CreateBatchedCirclePaint(
-                        circleStyle.StrokeColor.Value,
-                        Math.Max(1f, (circleStyle.Radius * 2f) + circleStyle.StrokeWidth));
-                    DrawPointBatch(canvas, rented, count, strokePaint);
-                }
-            }
-            else
-            {
-                using var circlePaint = new SKPaint
-                {
-                    Style = SKPaintStyle.Fill,
-                    Color = circleStyle.FillColor,
-                    IsAntialias = true
-                };
-                DrawCircleLoop(canvas, rented, count, circleStyle.Radius, circlePaint);
-
-                if (circleStyle.StrokeColor.HasValue && circleStyle.StrokeWidth > 0)
-                {
-                    using var strokePaint = new SKPaint
-                    {
-                        Style = SKPaintStyle.Stroke,
-                        Color = circleStyle.StrokeColor.Value,
-                        StrokeWidth = circleStyle.StrokeWidth,
-                        IsAntialias = true
-                    };
-                    DrawCircleLoop(canvas, rented, count, circleStyle.Radius, strokePaint);
-                }
-            }
-        }
-        finally
-        {
-            ArrayPool<SKPoint>.Shared.Return(rented);
-        }
+        using var points = new PointDrawBatch(features.Count, transform);
+        points.AddFeatures(features);
+        points.DrawCircles(canvas, features.Count, circleStyle);
     }
 
     internal static void RenderStyledFeature(
@@ -310,39 +244,5 @@ internal static class SkiaFeatureDrawing
         {
             canvas.DrawCircle(rented[i], radius, paint);
         }
-    }
-
-    private static bool ShouldBatchCirclePoints(int originalCount, int renderedCount)
-        => originalCount >= PointGeneralizationThreshold && (renderedCount * 20) <= (originalCount * 19);
-
-    private static PointCellSet? CreatePointCells(SKCanvas canvas, int featureCount, float cellSize)
-        => featureCount >= PointGeneralizationThreshold
-            ? new PointCellSet(canvas.DeviceClipBounds, cellSize)
-            : null;
-
-    private static int CollectRenderablePoints(
-        IReadOnlyList<Feature> features,
-        Func<double, double, SKPoint> transform,
-        SKPoint[] rented,
-        PointCellSet? seenCells)
-    {
-        var count = 0;
-
-        foreach (var feature in features)
-        {
-            if (!WkbToSkiaConverter.TryConvertPoint(feature.Geometry, transform, out var point))
-            {
-                continue;
-            }
-
-            if (seenCells is not null && !seenCells.Add(point))
-            {
-                continue;
-            }
-
-            rented[count++] = point;
-        }
-
-        return count;
     }
 }

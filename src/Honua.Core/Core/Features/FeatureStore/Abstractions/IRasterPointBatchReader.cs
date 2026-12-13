@@ -6,6 +6,8 @@ using Honua.Core.Features.FeatureStore.Domain;
 namespace Honua.Core.Features.FeatureStore.Abstractions;
 
 // Each yielded count includes every source row, even those with no drawable point.
+// Nulls and geometries larger than one EWKB Point ZM with SRID (41 bytes)
+// can be skipped without invoking either callback.
 // The consumer can draw and reset its buffer before requesting the next batch.
 public interface IRasterPointBatchReader : IRasterGeometryReader
 {
