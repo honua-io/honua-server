@@ -68,7 +68,7 @@ class TrunkAffectedWorkflowTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("certified_selector", CERTIFIED_SELECTOR)
         selector = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(selector)
-        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}")
+        self.assertEqual(workflow("ci.yml")["run-name"], "CI ${{ github.ref == 'refs/heads/trunk' && inputs.inherit_verdict_from && 'routed ' || github.ref == 'refs/heads/trunk' && inputs.deferred_shards && 'affected deferred ' || github.ref == 'refs/heads/trunk' && (github.event_name == 'schedule' || inputs.full_ci || !inputs.selective_base) && 'full ' || github.ref == 'refs/heads/trunk' && 'affected ' || '' }}${{ inputs.merge_train_nonce }}")
         from trailing_selection import AFFECTED_RUN_TITLE_PREFIX
         self.assertEqual(AFFECTED_RUN_TITLE_PREFIX, "CI affected ")
         scripts = step_scripts(self.job)
@@ -176,7 +176,7 @@ class CompletedBaseExecutionTests(unittest.TestCase):
     def test_green_deferral_run_never_becomes_the_completed_base(self):
         affected_green = self.run_record(0, "success", "2026-11-10T12:00:00Z")
         deferral_green = self.run_record(2, "success", "2026-11-10T14:00:00Z")
-        deferral_green["display_title"] = f"CI deferred {self.heads[2][:12]}"
+        deferral_green["display_title"] = f"CI affected deferred {self.heads[2][:12]}"
         outputs = self.resolve([deferral_green, affected_green], [])
         self.assertEqual(outputs["completed_base"], self.heads[0])
 
@@ -421,8 +421,8 @@ class SupersedeTrailingRunsTests(unittest.TestCase):
                 {**trunk_run(3, PRIOR_HEAD, "CI affected aaaa..bbbb"), "status": "pending"},
                 trunk_run(4, NEWER_HEAD, "CI affected cccc..dddd"),
                 trunk_run(5, PRIOR_HEAD, "CI "),
-                trunk_run(6, PRIOR_HEAD, "CI deferred bbbb"),
-                trunk_run(7, NEWER_HEAD, "CI deferred dddd")]
+                trunk_run(6, PRIOR_HEAD, "CI affected deferred bbbb"),
+                trunk_run(7, NEWER_HEAD, "CI affected deferred dddd")]
         message, cancellations = self.decide(self.module.supersede_from_full_run, runs, 1, FULL_HEAD)
         self.assertEqual(cancellations, [2, 3, 6])
         self.assertIn("(2)", message)

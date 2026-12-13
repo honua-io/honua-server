@@ -60,7 +60,7 @@ jobs:
           completed_base="$(python3 scripts/ci/completed_ci_base.py "${trunk_tip}")"
           green_heads="$(gh api \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&status=success&per_page=100" \
-            --jq '[.workflow_runs[] | select((.display_title // "") | (startswith("CI affected ") or startswith("CI deferred ")) | not)] | sort_by(.updated_at) | reverse | .[].head_sha' </dev/null)"
+            --jq '[.workflow_runs[] | select((.display_title // "") | startswith("CI affected ") | not)] | sort_by(.updated_at) | reverse | .[].head_sha' </dev/null)"
 
           echo "head=${trunk_tip}" >> "$GITHUB_OUTPUT"
           echo "completed_base=${completed_base}" >> "$GITHUB_OUTPUT"
@@ -163,5 +163,5 @@ jobs:
             echo
             echo "Shards PR Gate deferred to trunk for the merges up to ${PUSHED_HEAD}:"
             jq -r '.[] | "- \(.)"' <<<"${shards}"
-            echo "Dispatched \`CI deferred ${PUSHED_HEAD:0:12}\`: ${run_url:-see the CI workflow runs on trunk}"
+            echo "Dispatched \`CI affected deferred ${PUSHED_HEAD:0:12}\`: ${run_url:-see the CI workflow runs on trunk}"
           } | tee -a "$GITHUB_STEP_SUMMARY"

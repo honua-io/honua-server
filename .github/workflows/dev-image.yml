@@ -50,7 +50,8 @@ jobs:
           && github.event.workflow_run.head_branch == 'trunk'
           && github.event.workflow_run.head_repository.full_name == github.repository
           && github.event.workflow_run.event == 'workflow_dispatch'
-          && startsWith(github.event.workflow_run.display_title, 'CI affected '))
+          && startsWith(github.event.workflow_run.display_title, 'CI affected ')
+          && !startsWith(github.event.workflow_run.display_title, 'CI affected deferred '))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -86,7 +87,7 @@ jobs:
           fi
           if [ -z "${sha}" ]; then
             sha="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&event=workflow_dispatch&status=success&per_page=30" \
-              --jq '[.workflow_runs[] | select(.display_title | startswith("CI affected ")) | select(.head_repository.full_name == "'"${GITHUB_REPOSITORY}"'")][0].head_sha // empty')"
+              --jq '[.workflow_runs[] | select(.display_title | startswith("CI affected ")) | select(.display_title | startswith("CI affected deferred ") | not) | select(.head_repository.full_name == "'"${GITHUB_REPOSITORY}"'")][0].head_sha // empty')"
           fi
           if ! [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::no green affected trunk run to build"
