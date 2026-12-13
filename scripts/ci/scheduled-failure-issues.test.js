@@ -436,3 +436,18 @@ test('orchestrated CITE certification runs are swept whoever dispatched them; ot
   assert.equal(github.issues[0].title, 'Scheduled run failing: cite-certification / Build CITE Evidence Bundle');
   assert.match(github.issues[0].body, /runs\/1 /);
 });
+
+test('trunk full CI runs are swept whoever dispatched them; affected runs and other branches are not', async () => {
+  const rule = realConfig.dispatchWorkflows['honua-server']['ci.yml'];
+  const ciConfig = { ...config, dispatchWorkflows: { app: { 'ci.yml': rule } } };
+  const full = { event: 'workflow_dispatch', actor: { login: 'maintainer' }, display_title: 'CI full ' };
+  const github = fakeGithub({
+    dispatchRuns: [withRun(run(1, 'ci.yml', 'failure'), full),
+      withRun(run(2, 'ci.yml', 'failure'), { ...full, display_title: 'CI affected deferred 6a2ca937cb4a' }),
+      withRun(run(3, 'ci.yml', 'failure'), { ...full, head_branch: 'feature' })],
+    jobs: { 1: [job('Server Tests (WFS 1)', 'failure', 1)] },
+  });
+  const report = await sweep({ github, core, config: ciConfig, owner: 'honua-io', now: NOW });
+  assert.deepEqual(report.opened, ['app#100']);
+  assert.match(github.issues[0].body, /runs\/1 /);
+});

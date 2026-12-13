@@ -4,8 +4,8 @@ run-name: Shard timeout budgets refresh
 # Weekly: re-base every server shard's timeout budget from the last week's CI full runs on trunk.
 # Each shard with three or more passing timing receipts (written next to its TRX) gets
 # `p90_test_minutes`, an inner cap of max(floor, 2 x p90) and an outer cap the job overhead above
-# it (shard_budget_policy in .github/ci-shards.json). Changes land through an ordinary PR on the
-# automation/shard-timeout-budgets branch; this workflow never writes trunk.
+# it (shard_budget_policy in .github/ci-shards.json). Changes land through an ordinary PR from a new
+# automation/shard-timeout-budgets-<run id> branch; this workflow never writes trunk.
 on:
   schedule:
     - cron: '41 4 * * 1'
@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           since="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
-          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&status=completed&per_page=100&created=>=${since}" \
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&status=completed&per_page=100&created=>=${since}" \
             --jq '.workflow_runs[] | select(.display_title | startswith("CI full")) | .id' > full-runs.txt
           while read -r run_id; do
             gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" -p 'server-test-results-*' \
