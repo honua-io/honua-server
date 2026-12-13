@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Data;
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
@@ -285,7 +286,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         CancellationToken cancellationToken = default)
     {
         var objectIds = await StreamObjectIdsAsync(layerId, query, cancellationToken).ToArrayAsync(cancellationToken).ConfigureAwait(false);
-        return [.. objectIds];
+        // ToArrayAsync gives this caller sole ownership. No mutable reference escapes.
+        return ImmutableCollectionsMarshal.AsImmutableArray(objectIds);
     }
 
     public async IAsyncEnumerable<long> StreamObjectIdsAsync(
