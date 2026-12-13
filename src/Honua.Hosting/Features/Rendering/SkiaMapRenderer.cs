@@ -359,6 +359,22 @@ internal sealed class SkiaMapRenderer : IDisposable
             ?? throw new InvalidOperationException("Skia failed to encode the rendered PNG image.");
     }
 
+    internal static byte[] EncodeInteractiveSurface(SKSurface surface, string format)
+    {
+        if (string.Equals(format, "png", StringComparison.OrdinalIgnoreCase))
+        {
+            // A single horizontal predictor avoids trying every PNG filter on each row.
+            using var pixels = surface.PeekPixels();
+            using var data = pixels?.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, zLibLevel: 1));
+            if (data is not null)
+            {
+                return data.ToArray();
+            }
+        }
+
+        return EncodeSurface(surface, format);
+    }
+
     internal static byte[] EncodeSurface(SKSurface surface, string format)
     {
         if (string.Equals(format, "png8", StringComparison.OrdinalIgnoreCase))

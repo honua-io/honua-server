@@ -219,7 +219,7 @@ internal static partial class WmsRequestHandlers
             }
 
             outsideSurface.Canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
-            var outsideBytes = SkiaMapRenderer.EncodeSurface(outsideSurface, imageFormat);
+            var outsideBytes = SkiaMapRenderer.EncodeInteractiveSurface(outsideSurface, imageFormat);
             return Results.Bytes(outsideBytes, contentType);
         }
 
@@ -353,7 +353,7 @@ internal static partial class WmsRequestHandlers
                 cancellationToken).ConfigureAwait(false);
         }
 
-        var imageBytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
+        var imageBytes = SkiaMapRenderer.EncodeInteractiveSurface(surface, imageFormat);
 
         stopwatch.Stop();
         HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
