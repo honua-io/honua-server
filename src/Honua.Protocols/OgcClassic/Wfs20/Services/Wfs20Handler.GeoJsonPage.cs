@@ -30,7 +30,7 @@ internal sealed partial class Wfs20Handler
             GeometryType = OgcClassicJsonContext.Default.SimpleGeoJsonGeometry,
             ValueType = OgcClassicJsonContext.Default.Object
         };
-        var buffer = new PooledByteBuffer();
+        PooledByteBuffer? buffer = new PooledByteBuffer();
         try
         {
             using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
@@ -49,12 +49,13 @@ internal sealed partial class Wfs20Handler
                 WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
             }
 
-            return new PooledUtf8ContentResult(buffer, format.ContentType);
+            var result = new PooledUtf8ContentResult(buffer, format.ContentType);
+            buffer = null; // The result owns the buffer until the response is sent.
+            return result;
         }
-        catch
+        finally
         {
-            buffer.Dispose();
-            throw;
+            buffer?.Dispose();
         }
     }
 
