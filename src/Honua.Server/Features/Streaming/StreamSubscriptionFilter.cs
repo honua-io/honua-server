@@ -406,8 +406,11 @@ internal sealed class StreamSubscriptionFilter
                 return true;
             }
 
+            const long minUnixMs = -62135596800000L;
+            const long maxUnixMs = 253402300799999L;
             if (element.ValueKind == JsonValueKind.Number &&
-                element.TryGetInt64(out var epochMilliseconds))
+                element.TryGetInt64(out var epochMilliseconds) &&
+                epochMilliseconds is >= minUnixMs and <= maxUnixMs)
             {
                 value = DateTimeOffset.FromUnixTimeMilliseconds(epochMilliseconds);
                 return true;

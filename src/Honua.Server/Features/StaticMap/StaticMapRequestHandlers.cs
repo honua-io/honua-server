@@ -349,7 +349,7 @@ internal static partial class StaticMapEndpoints
             {
                 context.RequestAborted.ThrowIfCancellationRequested();
 
-                var (sqlFilter, filterError) = BuildFilterSql(parameters.Filter, layer, context);
+                var (sqlFilter, filterError) = await BuildFilterSqlAsync(parameters.Filter, layer, context).ConfigureAwait(false);
                 if (filterError is not null)
                 {
                     return StandardErrorHelpers.CreateBadRequest(context, filterError);
@@ -420,7 +420,7 @@ internal static partial class StaticMapEndpoints
 
     // ----- Parsing helpers -----
 
-    private static bool TryParseCenterZoom(string? value, out double lon, out double lat, out int zoom)
+    internal static bool TryParseCenterZoom(string? value, out double lon, out double lat, out int zoom)
     {
         lon = lat = 0;
         zoom = 0;
@@ -438,7 +438,9 @@ internal static partial class StaticMapEndpoints
 
         if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out lon) ||
             !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out lat) ||
-            !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out zoom))
+            !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out zoom) ||
+            !double.IsFinite(lon) ||
+            !double.IsFinite(lat))
         {
             return false;
         }
@@ -525,7 +527,7 @@ internal static partial class StaticMapEndpoints
         return DefaultDpi;
     }
 
-    private static bool TryParseMarkers(string? value, int maxMarkers, out MapMarker[] markers, out string? error)
+    internal static bool TryParseMarkers(string? value, int maxMarkers, out MapMarker[] markers, out string? error)
     {
         markers = [];
         error = null;
@@ -553,7 +555,11 @@ internal static partial class StaticMapEndpoints
             }
 
             if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var mLon) ||
-                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var mLat))
+                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var mLat) ||
+                !double.IsFinite(mLon) ||
+                !double.IsFinite(mLat) ||
+                mLon < -180 || mLon > 180 ||
+                mLat < -90 || mLat > 90)
             {
                 error = $"Invalid marker coordinates at index {i}.";
                 return false;
@@ -570,7 +576,7 @@ internal static partial class StaticMapEndpoints
     private static int CountMarkerSegments(string? value)
         => string.IsNullOrWhiteSpace(value) ? 0 : value.Split('|').Length;
 
-    private static bool TryParsePath(string? value, int maxVertices, out MapPath? path, out string? error)
+    internal static bool TryParsePath(string? value, int maxVertices, out MapPath? path, out string? error)
     {
         path = null;
         error = null;
@@ -596,9 +602,16 @@ internal static partial class StaticMapEndpoints
                 color = styleParts[0];
             }
 
-            if (styleParts.Length >= 2 &&
-                float.TryParse(styleParts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var sw))
+            if (styleParts.Length >= 2)
             {
+                if (!float.TryParse(styleParts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var sw) ||
+                    !float.IsFinite(sw) ||
+                    sw <= 0f)
+                {
+                    error = "Invalid path stroke width.";
+                    return false;
+                }
+
                 strokeWidth = sw;
             }
 
@@ -629,7 +642,11 @@ internal static partial class StaticMapEndpoints
             }
 
             if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var pLon) ||
-                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var pLat))
+                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var pLat) ||
+                !double.IsFinite(pLon) ||
+                !double.IsFinite(pLat) ||
+                pLon < -180 || pLon > 180 ||
+                pLat < -90 || pLat > 90)
             {
                 error = $"Invalid path vertex coordinates at index {i - startIndex}.";
                 return false;
@@ -786,7 +803,7 @@ internal static partial class StaticMapEndpoints
             extent.MinX, extent.MinY, extent.MaxX, extent.MaxY, 4326);
     }
 
-    private static (SqlFragment? Filter, string? Error) BuildFilterSql(
+    internal static async Task<(SqlFragment? Filter, string? Error)> BuildFilterSqlAsync(
         string? filterExpression, StaticMapRenderLayer layer, HttpContext context)
     {
         if (string.IsNullOrWhiteSpace(filterExpression))
@@ -801,7 +818,11 @@ internal static partial class StaticMapEndpoints
             return (null, parseResult.ErrorMessage ?? "Invalid filter expression.");
         }
 
-        var result = filterService.Translate(parseResult.Expression, layer.Resource);
+        var visibleResource = (await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, layer.Resource, context.RequestAborted).ConfigureAwait(false))
+            .WithoutHiddenSchemaFields();
+
+        var result = filterService.Translate(parseResult.Expression, visibleResource);
         if (!result.IsSuccess)
         {
             return (null, result.ErrorMessage ?? "Invalid filter expression.");
@@ -815,7 +836,7 @@ internal static partial class StaticMapEndpoints
             ?? resource.ReadSrid()
             ?? SpatialReference.WGS84.Wkid;
 
-    private readonly record struct StaticMapRenderLayer(
+    internal readonly record struct StaticMapRenderLayer(
         MetadataV2Object Resource,
         int PublicLayerId,
         int StorageLayerId,
