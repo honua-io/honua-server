@@ -13,6 +13,10 @@ public interface IParitySurface
     bool Serves(ParityQuery query);
 
     Task<ParityOutcome> ReadAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityQuery query);
+
+    bool Raises(ParityError error);
+
+    Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error);
 }
 
 public sealed record ParityHttpResponse(string Request, int Status, string Body)
@@ -26,9 +30,13 @@ public static class ParityHttp
 {
     public const string CorrelationHeader = "X-Correlation-ID";
 
-    public static async Task<ParityHttpResponse> GetAsync(HttpClient client, string request)
+    public static Task<ParityHttpResponse> GetAsync(HttpClient client, string request)
+        => SendAsync(client, HttpMethod.Get, request);
+
+    public static async Task<ParityHttpResponse> SendAsync(HttpClient client, HttpMethod method, string request, HttpContent? content = null)
     {
-        using var response = await client.GetAsync(request);
+        using var message = new HttpRequestMessage(method, request) { Content = content };
+        using var response = await client.SendAsync(message);
         var body = await response.Content.ReadAsStringAsync();
         var correlationId = response.Headers.TryGetValues(CorrelationHeader, out var values) ? values.FirstOrDefault() : null;
         return new(request, (int)response.StatusCode, body)

@@ -38,6 +38,22 @@ public sealed class OgcFeaturesSurface(string format) : IParitySurface
         _ => throw new ArgumentOutOfRangeException(nameof(query), query, null),
     };
 
+    public bool Raises(ParityError error) => true;
+
+    public Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        var collection = $"/ogc/features/collections/{layer.StorageLayerId}";
+        var request = error switch
+        {
+            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{collection}/items?f={format}&limit={ParityQueries.MalformedLimit}"),
+            ParityError.UnknownResource => new(HttpMethod.Get, $"{collection}/{ParityErrors.UnknownSegment}?f={format}"),
+            ParityError.MethodNotAllowed => new(HttpMethod.Patch, $"{collection}/items?f={format}"),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{collection}/items?f={format}"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        return ParityErrors.SendAsync(fixture.Client, error, request);
+    }
+
     internal static string PopulationAboveThreshold
         => string.Create(CultureInfo.InvariantCulture, $"{ParityLayer.PopulationField} > {ParityLayer.PopulationThreshold}");
 }
@@ -47,6 +63,7 @@ public sealed class OgcFeaturesSurface(string format) : IParitySurface
 public sealed class WfsSurface(string outputFormat) : IParitySurface
 {
     private const string Crs84 = "urn:ogc:def:crs:OGC:1.3:CRS84";
+    private const string GetFeatureById = "urn:ogc:def:query:OGC-WFS::GetFeatureById";
 
     public string Name => outputFormat == "text/csv" ? "wfs-csv" : "wfs-geojson";
 
@@ -74,8 +91,28 @@ public sealed class WfsSurface(string outputFormat) : IParitySurface
         _ => throw new ArgumentOutOfRangeException(nameof(query), query, null),
     };
 
-    private static string ResourceId(PublishedParityLayer layer)
-        => string.Create(CultureInfo.InvariantCulture, $"{layer.WfsTypeName.Replace(':', '.')}.{ParityLayer.SingleFeatureId}");
+    public bool Raises(ParityError error) => true;
+
+    public Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        const string getFeature = "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0";
+        var request = error switch
+        {
+            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get,
+                $"{getFeature}&OUTPUTFORMAT={ParityHttp.Escape(outputFormat)}&TYPENAMES={ParityHttp.Escape(layer.WfsTypeName)}&COUNT={ParityQueries.MalformedLimit}"),
+            // A RESOURCEID filter that matches nothing is an empty collection; the GetFeatureById stored query,
+            // which answers in GML only, is the 404.
+            ParityError.UnknownResource => new(HttpMethod.Get,
+                $"{getFeature}&STOREDQUERY_ID={ParityHttp.Escape(GetFeatureById)}&ID={ParityHttp.Escape(ResourceId(layer, ParityErrors.UnknownFeatureId))}"),
+            ParityError.MethodNotAllowed => new(HttpMethod.Put, "/wfs"),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, "/wfs"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        return ParityErrors.SendAsync(fixture.Client, error, request);
+    }
+
+    private static string ResourceId(PublishedParityLayer layer, long featureId = ParityLayer.SingleFeatureId)
+        => string.Create(CultureInfo.InvariantCulture, $"{layer.WfsTypeName.Replace(':', '.')}.{featureId}");
 
     private static string PopulationFilter => string.Create(CultureInfo.InvariantCulture, $"""
         <fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsGreaterThan><fes:ValueReference>{ParityLayer.PopulationField}</fes:ValueReference><fes:Literal>{ParityLayer.PopulationThreshold}</fes:Literal></fes:PropertyIsGreaterThan></fes:Filter>
@@ -124,6 +161,22 @@ public sealed class ODataSurface : IParitySurface
         };
         var response = await ParityHttp.GetAsync(fixture.Client, request);
         return ParityHttp.ReadJson(response, root => Entities(layer.Layer, root));
+    }
+
+    public bool Raises(ParityError error) => true;
+
+    public Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        var entity = $"/odata/Layers({layer.StorageLayerId})";
+        var request = error switch
+        {
+            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{entity}/Features?$top={ParityQueries.MalformedLimit}"),
+            ParityError.UnknownResource => new(HttpMethod.Get, $"{entity}/{ParityErrors.UnknownSegment}"),
+            ParityError.MethodNotAllowed => new(HttpMethod.Delete, entity),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, $"{entity}/Features"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        return ParityErrors.SendAsync(fixture.Client, error, request);
     }
 
     private static string Intersects(ParityBbox bbox) => $"geo.intersects(Geometry, geography'{bbox.ToWktPolygon()}')";
@@ -177,5 +230,23 @@ public sealed class StacSurface : IParitySurface
         };
         var response = await ParityHttp.GetAsync(fixture.Client, request);
         return ParityHttp.ReadJson(response, root => ParityGeoJson.Collection(layer.Layer, root));
+    }
+
+    public bool Raises(ParityError error) => true;
+
+    public Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        var collectionId = layer.StacCollectionId
+            ?? throw new InvalidOperationException($"Parity layer {layer.Layer.Key} is not advertised as a STAC collection.");
+        var collection = $"/stac/collections/{ParityHttp.Escape(collectionId)}";
+        var request = error switch
+        {
+            ParityError.MalformedParameter => new ParityErrorRequest(HttpMethod.Get, $"{collection}/items?limit={ParityQueries.MalformedLimit}"),
+            ParityError.UnknownResource => new(HttpMethod.Get, $"{collection}/{ParityErrors.UnknownSegment}"),
+            ParityError.MethodNotAllowed => new(HttpMethod.Delete, $"{collection}/items"),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, "/stac/search"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        return ParityErrors.SendAsync(fixture.Client, error, request);
     }
 }

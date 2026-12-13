@@ -3,6 +3,7 @@
 
 using System.Net.Http.Json;
 using System.Text.Json;
+using Honua.Ai.Protocols.Mcp;
 using Honua.Ai.Protocols.Mcp.MapTools;
 
 namespace Honua.Server.Tests.Features.ProtocolParity;
@@ -56,6 +57,28 @@ public sealed class McpQuerySurface : IParitySurface
             .Select(feature => ParityGeoJson.Feature(layer.Layer, feature, new(ParityNormalizer.Wgs84, IdPrefix: null)))
             .ToArray();
         return ParityOutcome.Answered(description, body, features);
+    }
+
+    // MCP names no resource in its URL; an unknown layer is a tool error inside a JSON-RPC answer.
+    public bool Raises(ParityError error) => error != ParityError.UnknownResource;
+
+    public async Task<ParityErrorAnswer> ProvokeAsync(ProtocolParityFixture fixture, PublishedParityLayer layer, ParityError error)
+    {
+        if (error == ParityError.MalformedParameter)
+        {
+            // Clients of the current protocol version get an HTTP 400 for a body that is not JSON.
+            using var malformed = new StringContent("{\"jsonrpc\":\"2.0\",", System.Text.Encoding.UTF8, "application/json");
+            malformed.Headers.Add(McpModernProtocol.VersionHeader, McpModernProtocol.Version);
+            return ParityErrorAnswer.From(await ParityHttp.SendAsync(fixture.Client, HttpMethod.Post, "/mcp", malformed));
+        }
+
+        var request = error switch
+        {
+            ParityError.MethodNotAllowed => new ParityErrorRequest(HttpMethod.Put, "/mcp"),
+            ParityError.PayloadTooLarge => new(HttpMethod.Post, "/mcp"),
+            _ => throw new ArgumentOutOfRangeException(nameof(error), error, null),
+        };
+        return await ParityErrors.SendAsync(fixture.Client, error, request);
     }
 
     private static Dictionary<string, object> Arguments(PublishedParityLayer layer, ParityQuery query)
