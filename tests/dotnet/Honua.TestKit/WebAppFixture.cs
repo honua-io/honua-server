@@ -57,6 +57,8 @@ public sealed class WebAppFixture : IAsyncLifetime
     private int _disposeState;
     private bool _useKestrel;
     private bool _usePrivateDatabase;
+    private const string InstalledSchema = "honua";
+    private bool _useInstalledSchema;
     private PostgresFixture? _databaseOwner;
     private Action<KestrelServerOptions>? _configureKestrelListeners;
     private string? _seedPath;
@@ -128,10 +130,6 @@ public sealed class WebAppFixture : IAsyncLifetime
         await (_databaseOwner is { } owner ? _postgres.InitializeOnDatabaseOfAsync(owner)
             : _usePrivateDatabase ? _postgres.InitializePrivateDatabaseAsync(nameof(WebAppFixture))
             : _postgres.InitializeAsync());
-        if (_databaseOwner is null && !_usePrivateDatabase)
-        {
-            await FeatureChangeLogBootstrap.EnsureAsync(_postgres);
-        }
 
         await InitializeIsolatedHostAsync();
     }
@@ -162,7 +160,15 @@ public sealed class WebAppFixture : IAsyncLifetime
                 ?? throw new InvalidOperationException("The schema owner must be initialized before a host shares its schema.");
         }
 
-        if (string.IsNullOrWhiteSpace(_currentSchema))
+        if (_useInstalledSchema)
+        {
+            _currentSchema = InstalledSchema;
+            if (!string.IsNullOrWhiteSpace(_seedPath))
+            {
+                await postgres.ApplySeedAsync(_seedPath, _currentSchema, _seedProfile);
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(_currentSchema))
         {
             _currentSchema = await postgres.CreateIsolatedSchemaAsync(nameof(WebAppFixture));
             await SeedSchemaAsync(_currentSchema);
@@ -405,23 +411,13 @@ public sealed class WebAppFixture : IAsyncLifetime
         _serviceScope?.Dispose();
         _serviceScope = null;
 
-        try
+        if (_useSharedServer)
         {
-            if (_hasSharedReference || _postgres is not null)
-            {
-                await Postgres.RefuseSharedHonuaAttachmentTablesAsync();
-            }
+            await DisposeSharedServerAsync();
         }
-        finally
+        else
         {
-            if (_useSharedServer)
-            {
-                await DisposeSharedServerAsync();
-            }
-            else
-            {
-                await DisposePrivateServerAsync();
-            }
+            await DisposePrivateServerAsync();
         }
     }
 
@@ -457,7 +453,7 @@ public sealed class WebAppFixture : IAsyncLifetime
     {
         try
         {
-            if (_currentSchema is not null && _postgres is not null && _schemaOwner is null)
+            if (_currentSchema is not null && _postgres is not null && _schemaOwner is null && !_useInstalledSchema)
             {
                 await _postgres.DropSchemaAsync(_currentSchema);
             }
@@ -556,6 +552,15 @@ public sealed class WebAppFixture : IAsyncLifetime
     public WebAppFixture UsePrivateDatabase()
     {
         _usePrivateDatabase = true;
+        return this;
+    }
+
+    // Serves the canonical schema of a private migrated database, as an installed server does.
+    // Families that resolve against the request schema, such as SensorThings, need this shape.
+    public WebAppFixture UseInstalledSchema()
+    {
+        _usePrivateDatabase = true;
+        _useInstalledSchema = true;
         return this;
     }
 
@@ -716,7 +721,6 @@ public sealed class WebAppFixture : IAsyncLifetime
             await ServerTestData.SeedAsync(Postgres, schemaName).ConfigureAwait(false);
         }
 
-        await ServerTestData.EnsureFixtureAttachmentsAsync(Postgres, schemaName).ConfigureAwait(false);
     }
 
     private static string ResolveSeedPath(string seedPath)

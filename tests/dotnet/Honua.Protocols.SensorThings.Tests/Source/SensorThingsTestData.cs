@@ -12,6 +12,9 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 
 internal static class SensorThingsTestData
 {
+    internal static WebAppFixture InstalledHost()
+        => new WebAppFixture().UseInstalledSchema().UseSeed("tests/seed/sensorthings.yaml");
+
     internal static async Task<long> CreateFeatureAsync(WebAppFixture fixture)
     {
         using var admin = fixture.CreateAdminClient();

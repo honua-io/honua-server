@@ -61,7 +61,7 @@ public sealed class MountedGeoServicesUrlTests : IAsyncLifetime
     {
         var fixture = await CreateFixtureAsync(publicBaseUrl);
         var storage = fixture.GetService<ICloudFileStorage>();
-        await AttachmentTestData.SeedAsync(fixture.Postgres, storage, 0, 1, fixture.CurrentSchema!);
+        await AttachmentTestData.SeedAsync(fixture.Postgres, storage, 0, 1);
         try
         {
             using var response = await fixture.Client.GetAsync(
@@ -82,7 +82,7 @@ public sealed class MountedGeoServicesUrlTests : IAsyncLifetime
         }
         finally
         {
-            await AttachmentTestData.CleanupAsync(fixture.Postgres, storage, 0, 1, fixture.CurrentSchema!);
+            await AttachmentTestData.CleanupAsync(fixture.Postgres, storage, 0, 1);
         }
     }
 
@@ -142,7 +142,7 @@ public sealed class MountedGeoServicesUrlTests : IAsyncLifetime
 
     private async Task<WebAppFixture> CreateFixtureAsync(string? publicBaseUrl = null)
     {
-        var fixture = new WebAppFixture().WithTestLicense(HonuaEdition.Enterprise);
+        var fixture = new WebAppFixture().UsePrivateDatabase().WithTestLicense(HonuaEdition.Enterprise);
         _fixture = fixture;
         fixture.ConfigureWebHost(builder =>
         {

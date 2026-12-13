@@ -645,7 +645,10 @@ public class OgcMapsBasicTests : IAsyncLifetime
     public async Task GetDatasetMap_WithMisalignedRasterCollections_ReturnsMap()
     {
         const string rasterName = "ogc-maps-misaligned-grid-2487";
-        var dataSource = _fixture.GetService<NpgsqlDataSource>();
+        // Rasters reference honua.layers, which shared hosts reseed concurrently.
+        await using var fixture = new WebAppFixture().UsePrivateDatabase();
+        await fixture.InitializeAsync();
+        var dataSource = fixture.GetService<NpgsqlDataSource>();
         await using var connection = await dataSource.OpenConnectionAsync();
 
         try
@@ -667,7 +670,7 @@ public class OgcMapsBasicTests : IAsyncLifetime
                 await insert.ExecuteNonQueryAsync();
             }
 
-            var response = await _fixture.Client.GetAsync(
+            var response = await fixture.Client.GetAsync(
                 "/ogc/maps/map?collections=0,1&bbox=-123,37,-122,38&width=256&height=256&f=png");
 
             response.StatusCode.Should().Be(

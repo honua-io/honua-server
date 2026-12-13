@@ -170,7 +170,7 @@ public partial class PostgresAttachmentStoreTests
         Assert.Equivalent(attachment, replay);
         Assert.Equal(request.Keywords, replay.NativeMetadata!.Keywords);
         Assert.Equal(request.Sha256, replay.NativeMetadata.Sha256);
-        await _fixture.ExecuteAsync($"DELETE FROM \"{_schemaName}\".attachments WHERE id = {attachment.Id};");
+        await _database.ExecuteAsync($"DELETE FROM \"{_schemaName}\".attachments WHERE id = {attachment.Id};");
         Assert.Equivalent(attachment, await NewUploadSessionStore().CommitAsync(key, "ignored-after-delete"));
     }
 
@@ -182,7 +182,7 @@ public partial class PostgresAttachmentStoreTests
         var sessions = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(sessions, CreateSessionRequest());
         var attachment = await CommitPreparedSessionAsync(sessions, key);
-        await _fixture.ExecuteAsync($"UPDATE \"{_schemaName}\".attachments SET storage_path = 'legacy-replacement' WHERE id = {attachment.Id};");
+        await _database.ExecuteAsync($"UPDATE \"{_schemaName}\".attachments SET storage_path = 'legacy-replacement' WHERE id = {attachment.Id};");
         Assert.Empty(await _attachmentStore.GetNativeMetadataAsync(new AttachmentNativeMetadataQuery(TestLayerId, TestFeatureId, [attachment.Id])));
     }
 
@@ -193,9 +193,9 @@ public partial class PostgresAttachmentStoreTests
     {
         var sessions = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(sessions, CreateSessionRequest());
-        await _fixture.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions ADD CONSTRAINT reject_commits CHECK (state <> 'committed');");
+        await _database.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions ADD CONSTRAINT reject_commits CHECK (state <> 'committed');");
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => CommitPreparedSessionAsync(sessions, key));
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var command = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM \"{_schemaName}\".attachment_native_metadata", connection);
         Assert.Equal(0L, await command.ExecuteScalarAsync());
     }

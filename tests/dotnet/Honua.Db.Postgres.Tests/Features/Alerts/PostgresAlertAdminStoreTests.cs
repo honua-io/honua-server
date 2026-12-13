@@ -19,7 +19,6 @@ public sealed class PostgresAlertAdminStoreTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task GetRuleHealthAsync_UsesCurrentStateForActiveIncidentCount()
     {
-        await EnsureAlertSchemaAsync();
         await ClearAlertTablesAsync();
 
         try
@@ -74,7 +73,6 @@ public sealed class PostgresAlertAdminStoreTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task GetRuleHealthAsync_SanitizesDeliveryLastError()
     {
-        await EnsureAlertSchemaAsync();
         await ClearAlertTablesAsync();
 
         try
@@ -109,124 +107,10 @@ public sealed class PostgresAlertAdminStoreTests(PostgresFixture fixture)
         }
     }
 
-    private async Task EnsureAlertSchemaAsync()
-    {
-        // This DDL creates the literal, process-global
-        // honua.alert_* tables (search_path isolation does not scope them), so apply it under the
-        // shared seed advisory lock to keep parallel [Collection("Database")] tests off the 40P01
-        // deadlock path racing ACCESS EXCLUSIVE catalog locks on the same global objects.
-        await fixture.ApplyGlobalSeedSqlAsync("""
-            CREATE SCHEMA IF NOT EXISTS honua;
-
-            CREATE TABLE IF NOT EXISTS honua.alert_zones (
-                zone_id BIGSERIAL PRIMARY KEY,
-                service_id TEXT NOT NULL,
-                zone_name TEXT NOT NULL,
-                geometry GEOMETRY(MULTIPOLYGON),
-                metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-
-            CREATE TABLE IF NOT EXISTS honua.alert_rules (
-                rule_id BIGSERIAL PRIMARY KEY,
-                service_id TEXT NOT NULL,
-                layer_id INT NOT NULL,
-                zone_id BIGINT NULL REFERENCES honua.alert_zones(zone_id) ON DELETE CASCADE,
-                rule_name TEXT NOT NULL,
-                trigger_type SMALLINT NOT NULL,
-                conditions JSONB NOT NULL DEFAULT '{}'::jsonb,
-                cooldown_seconds INT NOT NULL DEFAULT 0,
-                severity TEXT NOT NULL DEFAULT 'warning',
-                edition_required SMALLINT NOT NULL DEFAULT 1,
-                channels TEXT[] NOT NULL DEFAULT '{}'::text[],
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-
-            CREATE TABLE IF NOT EXISTS honua.alert_state (
-                rule_id BIGINT NOT NULL REFERENCES honua.alert_rules(rule_id) ON DELETE CASCADE,
-                layer_id INT NOT NULL,
-                objectid BIGINT NOT NULL,
-                inside BOOLEAN NOT NULL DEFAULT FALSE,
-                entered_at TIMESTAMPTZ,
-                last_evaluated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                last_alert_at TIMESTAMPTZ,
-                last_generation BIGINT NOT NULL DEFAULT 0,
-                threshold_state JSONB NOT NULL DEFAULT '{}'::jsonb,
-                PRIMARY KEY (rule_id, layer_id, objectid)
-            );
-
-            CREATE TABLE IF NOT EXISTS honua.alert_events (
-                event_id BIGSERIAL PRIMARY KEY,
-                dedupe_key TEXT NOT NULL UNIQUE,
-                rule_id BIGINT NOT NULL REFERENCES honua.alert_rules(rule_id) ON DELETE CASCADE,
-                zone_id BIGINT NULL REFERENCES honua.alert_zones(zone_id) ON DELETE SET NULL,
-                service_id TEXT NOT NULL,
-                layer_id INT NOT NULL,
-                objectid BIGINT NOT NULL,
-                trigger_type SMALLINT NOT NULL,
-                generation BIGINT NOT NULL,
-                severity TEXT NOT NULL,
-                occurred_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                payload JSONB NOT NULL DEFAULT '{}'::jsonb,
-                incident_status SMALLINT NOT NULL DEFAULT 1,
-                incident_duration_ms BIGINT NOT NULL DEFAULT 0,
-                source_event_id TEXT NULL,
-                job_id TEXT NULL,
-                operation_instance_id TEXT NULL,
-                correlation_id TEXT NULL,
-                audit_id TEXT NULL,
-                proposal_id TEXT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-
-            ALTER TABLE IF EXISTS honua.alert_events
-                ADD COLUMN IF NOT EXISTS source_event_id TEXT,
-                ADD COLUMN IF NOT EXISTS job_id TEXT,
-                ADD COLUMN IF NOT EXISTS operation_instance_id TEXT,
-                ADD COLUMN IF NOT EXISTS correlation_id TEXT,
-                ADD COLUMN IF NOT EXISTS audit_id TEXT,
-                ADD COLUMN IF NOT EXISTS proposal_id TEXT;
-
-            CREATE TABLE IF NOT EXISTS honua.alert_event_lifecycle (
-                event_id BIGINT PRIMARY KEY REFERENCES honua.alert_events(event_id) ON DELETE CASCADE,
-                lifecycle_status SMALLINT NOT NULL DEFAULT 0,
-                acknowledged_at TIMESTAMPTZ NULL,
-                acknowledged_by TEXT NULL,
-                suppressed_until TIMESTAMPTZ NULL,
-                suppressed_by TEXT NULL,
-                resolved_at TIMESTAMPTZ NULL,
-                resolved_by TEXT NULL,
-                note TEXT NULL,
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-
-            CREATE TABLE IF NOT EXISTS honua.alert_dispatch (
-                dispatch_id BIGSERIAL PRIMARY KEY,
-                event_id BIGINT NOT NULL REFERENCES honua.alert_events(event_id) ON DELETE CASCADE,
-                channel_type SMALLINT NOT NULL,
-                destination TEXT,
-                status SMALLINT NOT NULL DEFAULT 0,
-                attempts INT NOT NULL DEFAULT 0,
-                max_attempts INT NOT NULL DEFAULT 5,
-                next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                last_attempt_at TIMESTAMPTZ,
-                delivered_at TIMESTAMPTZ,
-                last_error TEXT,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-            """);
-    }
-
     // Every literal honua.* mutation (TRUNCATE teardown + INSERT helpers) routes
     // through the shared schema-mutation advisory lock so this parallelized collection
     // serializes its global-schema writes with sibling collections instead of racing the
-    // catalog and deadlocking (40P01). The DDL setup (EnsureAlertSchemaAsync) was already
-    // locked via ApplyGlobalSeedSqlAsync; only these data paths leaked.
+    // catalog and deadlocking (40P01).
     private async Task ClearAlertTablesAsync()
     {
         await fixture.ApplyGlobalSeedSqlAsync("""

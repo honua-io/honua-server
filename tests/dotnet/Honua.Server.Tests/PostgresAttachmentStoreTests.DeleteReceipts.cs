@@ -22,7 +22,7 @@ public partial class PostgresAttachmentStoreTests
         await Task.WhenAll(NewMutationStore().DeleteAsync(request), NewMutationStore().DeleteAsync(request));
         Assert.Empty(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId));
         await NewMutationStore().DeleteAsync(request);
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var count = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM \"{_schemaName}\".import_attachment_cleanup WHERE storage_path = '{attachment.StoragePath}'", connection);
         Assert.Equal(1L, await count.ExecuteScalarAsync());
         var conflict = await Assert.ThrowsAsync<AttachmentUploadException>(() => NewMutationStore().DeleteAsync(request with { AttachmentId = attachment.Id + 1 }));
@@ -39,19 +39,19 @@ public partial class PostgresAttachmentStoreTests
         var sessions = await CreateUploadSessionStoreAsync();
         var attachment = await CommitPreparedSessionAsync(sessions, await PrepareCommitSessionAsync(sessions, CreateSessionRequest()));
         var request = CreateDeleteRequest(attachment.Id);
-        await _fixture.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_mutation_receipts ADD CONSTRAINT reject_receipts CHECK (false);");
+        await _database.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_mutation_receipts ADD CONSTRAINT reject_receipts CHECK (false);");
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => NewMutationStore().DeleteAsync(request));
         Assert.NotNull(await _attachmentStore.GetAsync(TestLayerId, TestFeatureId, attachment.Id));
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var count = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM \"{_schemaName}\".import_attachment_cleanup", connection);
         Assert.Equal(0L, await count.ExecuteScalarAsync());
-        await _fixture.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_mutation_receipts DROP CONSTRAINT reject_receipts;");
+        await _database.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_mutation_receipts DROP CONSTRAINT reject_receipts;");
         await NewMutationStore().DeleteAsync(request);
         Assert.Empty(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId));
     }
 
     private PostgresAttachmentMutationStore NewMutationStore() => new(
-        new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore);
+        new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore);
 
     private static AttachmentDeleteRequest CreateDeleteRequest(long attachmentId) => new()
     {

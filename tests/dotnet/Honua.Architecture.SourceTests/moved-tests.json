@@ -265,15 +265,6 @@
       "testAttributes": 2
     },
     {
-      "original": "tests/dotnet/Honua.Architecture.Tests/SeedRbacTableParityTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/SeedRbacTableParityTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "SeedRbacTableParityTests"
-      ],
-      "testAttributes": 1
-    },
-    {
       "original": "tests/dotnet/Honua.Architecture.Tests/ImportAuthorizationArchitectureTests.cs",
       "current": "tests/dotnet/Honua.Architecture.SourceTests/ImportAuthorizationArchitectureTests.cs",
       "namespace": "Honua.Architecture.Tests",

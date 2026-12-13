@@ -20,7 +20,6 @@ public sealed class PostgresMigrationRunCheckpointStoreTests(PostgresFixture fix
     [IntegrationTest]
     public async Task SaveAsync_ThenLoadAsync_RoundTripsCheckpoint()
     {
-        await EnsureTableAsync();
         var store = CreateStore();
         var runId = $"ckpt-roundtrip-{Guid.NewGuid():N}";
         var checkpoint = NewCheckpoint(runId, phase: "apply", marker: "item-42", completed: 42, attempt: 2);
@@ -39,7 +38,6 @@ public sealed class PostgresMigrationRunCheckpointStoreTests(PostgresFixture fix
     [IntegrationTest]
     public async Task LoadAsync_WhenNoCheckpoint_ReturnsNull()
     {
-        await EnsureTableAsync();
         var store = CreateStore();
 
         var loaded = await store.LoadAsync($"ckpt-missing-{Guid.NewGuid():N}");
@@ -50,7 +48,6 @@ public sealed class PostgresMigrationRunCheckpointStoreTests(PostgresFixture fix
     [IntegrationTest]
     public async Task SaveAsync_IsIdempotentUpsert_KeepingLatestSnapshot()
     {
-        await EnsureTableAsync();
         var store = CreateStore();
         var runId = $"ckpt-upsert-{Guid.NewGuid():N}";
 
@@ -68,7 +65,6 @@ public sealed class PostgresMigrationRunCheckpointStoreTests(PostgresFixture fix
     [IntegrationTest]
     public async Task SaveAsync_RedactsUrlLikeMarker_ViaSanitizer()
     {
-        await EnsureTableAsync();
         var store = CreateStore();
         var runId = $"ckpt-redact-{Guid.NewGuid():N}";
 
@@ -87,7 +83,6 @@ public sealed class PostgresMigrationRunCheckpointStoreTests(PostgresFixture fix
     [IntegrationTest]
     public async Task DeleteAsync_RemovesCheckpoint_AndReportsPresence()
     {
-        await EnsureTableAsync();
         var store = CreateStore();
         var runId = $"ckpt-delete-{Guid.NewGuid():N}";
         await store.SaveAsync(NewCheckpoint(runId, phase: "apply", marker: "item-3", completed: 3, attempt: 1));
@@ -117,18 +112,6 @@ public sealed class PostgresMigrationRunCheckpointStoreTests(PostgresFixture fix
             CapturedAt = DateTimeOffset.UtcNow,
             Attempt = attempt
         };
-
-    private async Task EnsureTableAsync()
-    {
-        await fixture.ApplyGlobalSeedSqlAsync("""
-            CREATE SCHEMA IF NOT EXISTS honua;
-            CREATE TABLE IF NOT EXISTS honua.migration_run_checkpoints (
-                run_id      TEXT        PRIMARY KEY,
-                checkpoint  JSONB       NOT NULL,
-                updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
-            );
-            """);
-    }
 
     private sealed class TestConnectionProvider(NpgsqlDataSource dataSource) : IAdoNetDatabaseConnectionProvider
     {

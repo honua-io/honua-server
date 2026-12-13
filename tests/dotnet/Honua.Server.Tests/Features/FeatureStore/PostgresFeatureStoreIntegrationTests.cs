@@ -51,7 +51,7 @@ public partial class PostgresFeatureStoreIntegrationTests : IAsyncLifetime
         // advisory lock so this per-test namespace DDL does not race a concurrent collection's locked
         // DROP SCHEMA ... CASCADE on the shared catalog and deadlock (40P01).
         await _fixture.CreateSchemaUnderLockAsync(_testSchema);
-        await EnsureLayerCatalogAsync();
+        await SeedLayerCatalogAsync();
 
         var createSql = $@"
             CREATE TABLE {_testSchema}.features (
@@ -75,61 +75,8 @@ public partial class PostgresFeatureStoreIntegrationTests : IAsyncLifetime
         await _fixture.DropSchemaAsync(_testSchema);
     }
 
-    private async Task EnsureLayerCatalogAsync()
+    private async Task SeedLayerCatalogAsync()
     {
-        var createCatalogSql = """
-            CREATE SCHEMA IF NOT EXISTS honua;
-
-            CREATE TABLE IF NOT EXISTS honua.layers (
-                layer_id SERIAL PRIMARY KEY,
-                layer_name TEXT NOT NULL,
-                description TEXT,
-                table_schema TEXT NOT NULL DEFAULT current_schema(),
-                table_name TEXT NOT NULL,
-                primary_key_column TEXT NOT NULL DEFAULT 'objectid',
-                geometry_column TEXT DEFAULT 'geometry',
-                storage_srid INT,
-                temporal_column TEXT,
-                storage_options JSONB NOT NULL DEFAULT '{}'::jsonb,
-                geometry_type TEXT NOT NULL,
-                srid INT NOT NULL DEFAULT 4326,
-                extent GEOMETRY(POLYGON, 4326),
-                min_scale DOUBLE PRECISION,
-                max_scale DOUBLE PRECISION,
-                default_visibility BOOLEAN NOT NULL DEFAULT TRUE,
-                enabled BOOLEAN NOT NULL DEFAULT TRUE,
-                metadata JSONB,
-                created_at TIMESTAMPTZ DEFAULT NOW()
-            );
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS table_schema TEXT NOT NULL DEFAULT current_schema();
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS metadata JSONB;
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS primary_key_column TEXT NOT NULL DEFAULT 'objectid';
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS geometry_column TEXT DEFAULT 'geometry';
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS storage_srid INT;
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS temporal_column TEXT;
-
-            ALTER TABLE honua.layers
-                ADD COLUMN IF NOT EXISTS storage_options JSONB NOT NULL DEFAULT '{}'::jsonb;
-            """;
-
-        // The createCatalogSql script creates/ALTERs the literal,
-        // process-global honua.layers table (search_path isolation does not scope it), so apply it
-        // under the shared seed advisory lock to keep parallel [Collection("Database")] tests off
-        // the 40P01 deadlock path racing ACCESS EXCLUSIVE catalog locks on the same global object.
-        await _fixture.ApplyGlobalSeedSqlAsync(createCatalogSql);
-
         var insertSql = $"""
             INSERT INTO honua.layers (
                 layer_id,
@@ -152,7 +99,7 @@ public partial class PostgresFeatureStoreIntegrationTests : IAsyncLifetime
             """;
 
         // The catalog INSERT mutates the global honua.layers table; route it through the
-        // shared schema-mutation advisory lock (like the DDL above) so it serializes with parallel
+        // shared schema-mutation advisory lock so it serializes with parallel
         // seeders instead of racing the catalog (40P01).
         await _fixture.ApplyGlobalSeedSqlAsync(insertSql);
         await _fixture.SeedIsolatedLayerCatalogAsync(
