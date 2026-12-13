@@ -110,13 +110,13 @@ public static partial class GeoParquetFeatureWriter
         Schema schema,
         GeoParquetLimits? limits,
         NativeGeometryStatistics? statistics = null) => new()
-    {
-        Schema = schema,
-        RowsPerRowGroup = limits?.RowsPerRowGroup,
-        CompressWithZstd = limits?.CompressWithZstd == true,
-        OnRowsAppended = statistics is null ? null : statistics.AddSlice,
-        OnRowGroupWritten = statistics is null ? null : statistics.CompleteRowGroup,
-    };
+        {
+            Schema = schema,
+            RowsPerRowGroup = limits?.RowsPerRowGroup,
+            CompressWithZstd = limits?.CompressWithZstd == true,
+            OnRowsAppended = statistics is null ? null : statistics.AddSlice,
+            OnRowGroupWritten = statistics is null ? null : statistics.CompleteRowGroup,
+        };
 
     private static Schema DocumentedSchema(Schema schema, ArtifactNotes notes)
     {

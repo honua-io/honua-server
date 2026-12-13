@@ -170,7 +170,7 @@ internal sealed partial class FileImportJobExecutor(
                 var importService = scope.ServiceProvider.GetRequiredService<IFileImportService>();
                 result = await importService.ImportFileAsync(active, progress, cancellationToken).ConfigureAwait(false);
 
-                AfterImport:
+            AfterImport:
                 if (result.Success)
                 {
                     // None, not the job token: a committed import still refreshes its snapshot when
