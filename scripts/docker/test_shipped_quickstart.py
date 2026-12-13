@@ -151,6 +151,31 @@ class AssertionTests(unittest.TestCase):
                           "localBuildStarted": False}, error.diagnostic)
         self.assertNotIn("private", json.dumps(error.diagnostic))
 
+    def test_failed_documented_block_reports_its_name_and_exception_class_only(self):
+        blocks = {"seed": "seed", "clients": "clients", "publish": "example", "query": "python publish.py"}
+        failure = subprocess.CompletedProcess([], 1, "private stdout",
+            "Traceback (most recent call last):\n  File \"/tmp/honua-package-x/publish.py\", line 12, in <module>\n"
+            "  File \"/private/site-packages/client.py\", line 40, in call\n"
+            "honua_admin.errors.ApiError: HTTP 503: private password rejected\n")
+        with tempfile.TemporaryDirectory() as directory:
+            installation = proof.Installation(Path(directory))
+            succeeded = subprocess.CompletedProcess([], 0, "", "")
+            with patch.object(proof.subprocess, "run", side_effect=[succeeded, succeeded, failure]), \
+                    self.assertRaises(proof.CommandFailure) as result:
+                installation.publish(blocks)
+        self.assertEqual("query", result.exception.diagnostic["documentedBlock"])
+        self.assertEqual("honua_admin.errors.ApiError", result.exception.diagnostic["exceptionType"])
+        self.assertEqual(503, result.exception.diagnostic["httpStatus"])
+        self.assertEqual(12, result.exception.diagnostic["scriptLine"])
+        self.assertNotIn("private", json.dumps(result.exception.diagnostic))
+
+    def test_unrecognized_exception_names_and_scripts_are_not_reported(self):
+        result = subprocess.CompletedProcess([], 1, "", 'File "/tmp/s3cr3t_token.py", line 3\nhnua_s3cr3tError: x\n')
+        error = proof.CommandFailure(["bash", "-c", "block"], result)
+        self.assertNotIn("exceptionType", error.diagnostic)
+        self.assertIsNone(error.script_line("publish.py"))
+        self.assertNotIn("s3cr3t", json.dumps(error.diagnostic))
+
     def test_build_tooling_failure_emits_only_fixed_labels(self):
         result = subprocess.CompletedProcess([], 1, "private stdout",
             "postgres Warning pull access denied for private/image\n"

@@ -157,7 +157,8 @@ internal static partial class PrintingToolsEndpoints
             .WithSummary("Discover and execute PrintingTools through the GPServer SOAP binding")
             .WithDescription("SOAP binding for Utilities/PrintingTools. Discovery and execution use the print handlers.")
             .WithTags("PrintingTools")
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(Honua.Protocols.GeoServices.Soap.GeoServicesSoapProtocol.ApiKeyRefusal);
 
         return endpoints;
     }

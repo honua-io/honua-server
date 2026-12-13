@@ -62,7 +62,8 @@ internal static partial class ImageServerSoapEndpoints
             .Produces(StatusCodes.Status500InternalServerError, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
             .Produces(StatusCodes.Status501NotImplemented, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
             .Produces(StatusCodes.Status503ServiceUnavailable, contentType: "text/xml", additionalContentTypes: ["application/soap+xml"])
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(ApiKeyRefusal);
     }
 
     internal static async Task<IResult> HandlePostSoapImageServer(

@@ -13,6 +13,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.CustomCode;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -37,6 +38,7 @@ internal static class CustomCodeArtifactEndpoints
             // UploadAsync validates the dedicated callback credential and current job
             // attempt before reading bytes; ordinary user/admin auth cannot grant upload.
             .AllowAnonymous()
+            .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("UploadCustomCodeArtifact")
             .WithSummary("Upload an immutable output using a job and attempt bound callback credential")
@@ -63,6 +65,7 @@ internal static class CustomCodeArtifactEndpoints
             // Authenticated strictly by the redeemed job+attempt callback credential;
             // keeps model weight URLs and credentials completely out of AWS Batch container overrides.
             .AllowAnonymous()
+            .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("DownloadPackModelWeights")
             .WithSummary("Stream release-pinned model weights using a redeemed job-attempt capability credential")
