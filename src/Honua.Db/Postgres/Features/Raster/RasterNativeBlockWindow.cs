@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Data.Common;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -39,6 +40,9 @@ internal readonly record struct NativeBlockExport(int LayerId, long RasterId, Na
 internal sealed class RasterNativeBlockWindow
 {
     internal const int MaximumCells = 4_194_304;
+
+    // The pool bucket that fits a 256x256 block of four-byte samples plus its WKB header.
+    private const int MaximumBlockBytes = 512 * 1024;
 
     private readonly string _tiffSql;
     private readonly string _pngSql;
@@ -190,13 +194,35 @@ internal sealed class RasterNativeBlockWindow
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             canvas ??= RasterBlockCanvas.TryCreate(reader, window);
-            var noData = reader.GetFieldValue<double?[]>(6);
-            if (canvas is null || !canvas.TryPlace(reader.GetFieldValue<byte[]>(7), noData))
+            if (canvas is null || !TryPlaceBlock(reader, canvas, ArrayPool<byte>.Shared))
             {
                 return null;
             }
         }
 
         return canvas?.ToResult(cancellationToken);
+    }
+
+    internal static bool TryPlaceBlock(DbDataReader reader, RasterBlockCanvas canvas, ArrayPool<byte> pool)
+    {
+        const int blockOrdinal = 7;
+        var noData = reader.GetFieldValue<double?[]>(6);
+        var length = reader.GetBytes(blockOrdinal, 0, null, 0, 0);
+        if (length is <= 0 or > MaximumBlockBytes)
+        {
+            return false;
+        }
+
+        var byteCount = (int)length;
+        var buffer = pool.Rent(byteCount);
+        try
+        {
+            return reader.GetBytes(blockOrdinal, 0, buffer, 0, byteCount) == byteCount
+                && canvas.TryPlace(buffer.AsSpan(0, byteCount), noData);
+        }
+        finally
+        {
+            pool.Return(buffer);
+        }
     }
 }
