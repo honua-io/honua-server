@@ -337,7 +337,7 @@ internal static partial class FeatureServerEndpoints
             layerId,
             request,
             limitsOptions.Value.Edits,
-            ApplyEditsIdempotency.ForDerivedEdits(context, () => ApplyEditsRequestFingerprint.Of(values)),
+            ApplyEditsIdempotency.ForDerivedEdits(context, () => ApplyEditsRequestFingerprint.Of("append", values)),
             cancellationToken: cancellationToken);
 
         if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
@@ -452,7 +452,7 @@ internal static partial class FeatureServerEndpoints
 
         var calculateIdempotency = new ApplyEditsIdempotencyChoice(
             calculateIdempotencyKey,
-            calculateIdempotencyKey is null ? null : ApplyEditsRequestFingerprint.Of(values));
+            calculateIdempotencyKey is null ? null : ApplyEditsRequestFingerprint.Of("calculate", values));
 
         var calcExpression = GetValueString(values, "calcExpression");
         if (string.IsNullOrWhiteSpace(calcExpression))

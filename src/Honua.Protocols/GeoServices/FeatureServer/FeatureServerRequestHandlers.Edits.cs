@@ -257,7 +257,7 @@ internal static partial class FeatureServerEndpoints
         }
 
         var deletesFromFilter = resolveResult.Ids != null;
-        var filterFingerprint = deletesFromFilter ? ApplyEditsRequestFingerprint.Of(filterValues, request) : null;
+        var filterFingerprint = deletesFromFilter ? ApplyEditsRequestFingerprint.Of("deleteFeatures", filterValues, request) : null;
         if (resolveResult.Ids != null)
         {
             // A filter that selects no rows is still a well-formed request, so it returns an empty

@@ -55,12 +55,17 @@ internal static class ApplyEditsRequestFingerprint
     }
 
     // For writes the server derives from the client's parameters, such as a filtered delete, append or calculate.
-    public static string Of(IEnumerable<KeyValuePair<string, StringValues>> parameters, ApplyEditsRequest? request = null)
+    // The operation is part of the fingerprint, so a receipt of one operation never replays for another.
+    public static string Of(
+        string operation,
+        IEnumerable<KeyValuePair<string, StringValues>> parameters,
+        ApplyEditsRequest? request = null)
     {
         ArgumentNullException.ThrowIfNull(parameters);
         return Hash(writer =>
         {
             writer.WriteStartObject();
+            writer.WriteString("operation", operation);
             writer.WriteStartObject("parameters");
             foreach (var (name, values) in parameters
                 .Select(static pair => (Name: pair.Key.ToUpperInvariant(), pair.Value))
@@ -126,6 +131,12 @@ internal static class ApplyEditsRequestFingerprint
         writer.WriteStartArray(name);
         foreach (var feature in features ?? [])
         {
+            if (feature is null)
+            {
+                writer.WriteNullValue();
+                continue;
+            }
+
             writer.WriteStartObject();
             writer.WritePropertyName("attributes");
             WriteValue(writer, feature.Attributes);
@@ -189,10 +200,10 @@ internal static class ApplyEditsRequestFingerprint
             case bool flag:
                 writer.WriteBooleanValue(flag);
                 break;
+            // Key order is kept: when an attribute name repeats in another case, the first one is the one applied.
             case IDictionary dictionary:
                 writer.WriteStartObject();
-                foreach (var key in dictionary.Keys.Cast<object>()
-                    .OrderBy(static key => Convert.ToString(key, CultureInfo.InvariantCulture), StringComparer.Ordinal))
+                foreach (var key in dictionary.Keys)
                 {
                     writer.WritePropertyName(Convert.ToString(key, CultureInfo.InvariantCulture) ?? string.Empty);
                     WriteValue(writer, dictionary[key]);
