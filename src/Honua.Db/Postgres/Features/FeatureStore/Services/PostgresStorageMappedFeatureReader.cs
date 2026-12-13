@@ -326,14 +326,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return await CountCoreAsync(query, isAssociatedFeatureRead: false, cancellationToken).ConfigureAwait(false);
     }
 
-    private SqlBuilder BuildCountSql(FeatureQuery query)
+    private void AppendCountSql(SqlBuilder sql, FeatureQuery query)
     {
-        var sql = new SqlBuilder();
         if (!query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, $"SELECT COUNT(*)::bigint FROM {BuildFeatureSource(query, sql)}");
             AppendFilter(sql, query);
-            return sql;
+            return;
         }
 
         // Match the distinct select: attribute parameters are bound before the source,
@@ -343,7 +342,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             $"SELECT COUNT(*)::bigint FROM (SELECT DISTINCT {attributesSelect} AS attributes FROM {BuildFeatureSource(query, sql)}");
         AppendFilter(sql, query);
         sql.Append(CultureInfo.InvariantCulture, ") AS distinct_values");
-        return sql;
     }
 
     private async Task<long> CountCoreAsync(
@@ -953,7 +951,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
 
         if (query.SpatialFilter.HasValue && _geometryColumn != null)
         {
-            conditions.Add(BuildSpatialFilter(query, sql));
+            var plan = ChoosePointEnvelopePlan(query, sql, conditions);
+            conditions.Add(BuildSpatialFilter(query, sql, plan));
         }
 
         if (query.TemporalFilter.HasValue)
@@ -1435,35 +1434,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return field?.Type ?? (IsObjectIdField(fieldName) ? MetadataV2FieldType.BigInteger : null);
     }
 
-    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter) =>
-        filter.SpatialRelationship == SpatialRelationship.Intersects &&
-        filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
-        (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
-        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
-        _resource.ReadSrid() == _storageSrid && _resource.ReadBbox() is { } extent &&
-        IsSelectivePointSpan((filter.EnvelopeMinX, filter.EnvelopeMaxX), extent.West, extent.East) &&
-        IsSelectivePointSpan((filter.EnvelopeMinY, filter.EnvelopeMaxY), extent.South, extent.North);
-
-    // Coordinate rechecks help small windows but can cost more on dense regional scans.
-    // Limit both axes to 1/32 of the layer, at most 1/1024 of its bounding area.
-    // Published bounds only choose the predicate. Both predicates test each row.
-    private static bool IsSelectivePointSpan((double? Min, double? Max) bounds, double extentMin, double extentMax)
-    {
-        if (bounds is not (double min, double max))
-        {
-            return false;
-        }
-
-        var span = max - min;
-        var extentSpan = extentMax - extentMin;
-        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / 32;
-    }
-
     private static PointEnvelopeSql BindEnvelope(SpatialFilter filter, SqlBuilder sql) =>
         new((sql.AddParameter(filter.EnvelopeMinX!.Value), sql.AddParameter(filter.EnvelopeMinY!.Value)),
             (sql.AddParameter(filter.EnvelopeMaxX!.Value), sql.AddParameter(filter.EnvelopeMaxY!.Value)));
 
-    private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
+    private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql, PointEnvelopePlan plan)
     {
         var filter = query.SpatialFilter!.Value;
         var geometryColumn = $"{_geometryColumn}::geometry";
@@ -1472,13 +1447,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"{geometryColumn} IS NOT NULL";
         }
 
-        if (CanUseExactPointEnvelope(query, filter))
+        if (plan == PointEnvelopePlan.Coordinates)
         {
             var bounds = BindEnvelope(filter, sql);
             return bounds.Intersects(geometryColumn, bounds.MakeEnvelope(_storageSrid), _storageSrid);
         }
 
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
+        if (plan == PointEnvelopePlan.ScalarSubquery)
+        {
+            return $"ST_Intersects({geometryColumn}, (SELECT {filterGeometry}))";
+        }
 
         return filter.SpatialRelationship switch
         {
@@ -2443,6 +2422,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         public bool HasOuterFilter { get; set; }
 
         public SmallintComparison? SmallintComparison { get; init; }
+
+        public bool CanPrecomputeCountEnvelope { get; init; }
 
         public bool CountsMatchedKeys { get; init; }
 

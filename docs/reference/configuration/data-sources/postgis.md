@@ -344,6 +344,23 @@ help when viewport extents vary, and adds planning CPU on every execution.
 
 ## Source-backed spatial counts
 
+For standalone exact intersection counts on source-backed points, Honua can
+compute the query rectangle once in a scalar subquery. This keeps PostgreSQL
+from estimating the query cost from the area of a freshly bound rectangle.
+The decision uses the published layer bounds in the storage CRS. Windows up
+to 1/32 of each axis keep the small-window coordinate check. Larger windows
+qualify for the subquery only when they cover at most half of each axis and
+1/16 of the bounding area. PostGIS still checks each candidate geometry with
+`ST_Intersects`. The published bounds never limit the rows returned.
+
+The subquery requires default count settings, no other filtering conditions
+apart from a literal true, and a simple rectangle in the storage CRS. It
+excludes distinct counts, caller-owned transactions, counts accompanying a
+feature page and non-default versions. PostgreSQL prepares the subquery and
+the inline form separately. For layers with dense clusters or inaccurate
+extents, compare plans with `Database__PreferSerialSourceSpatialCounts=false`
+to keep the inline expression and disable automatic serial counts.
+
 `Database__DisableJitForSourceSpatialCounts=true` disables PostgreSQL JIT only
 within eligible count queries. The default is `false`. Eligible queries count
 source-backed point layers with a simple intersects/envelope bbox. Distinct

@@ -67,7 +67,14 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         FeatureQuery query,
         CountExecutionOptions options)
     {
-        var sql = BuildCountSql(query);
+        var sql = new SqlBuilder
+        {
+            CanPrecomputeCountEnvelope = options.Scope == CountScope.Standalone &&
+                _preferSerialSourceSpatialCounts is null && !_disableJitForSourceSpatialCounts &&
+                connection.Transaction is null && Transaction.Current is null &&
+                !query.Distinct && query.VersionContext is not { IsDefault: false }
+        };
+        AppendCountSql(sql, query);
         // A caller-owned transaction would retain SET LOCAL beyond this count.
         var useSerialPlan = ShouldUseSerialSourceSpatialCount(query, options.Scope == CountScope.AssociatedFeatureRead);
         var disableJit = ShouldDisableJitForSpatialCount(query);
