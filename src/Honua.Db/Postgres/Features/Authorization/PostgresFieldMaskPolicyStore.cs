@@ -4,14 +4,17 @@
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Db.Postgres.Features.Infrastructure;
+using Honua.Db.Postgres.Features.Security;
 using Npgsql;
 using NpgsqlTypes;
 
 namespace Honua.Db.Postgres.Features.Authorization;
 
-internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILayerFieldMaskPolicyLookup
+internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILayerFieldMaskPolicyLookup, IRegisteredLayerPolicyLookup
 {
+    private const string PolicyColumns = "policy_id, role, service, layer, attribute, description, created_at, updated_at";
     private readonly IAdoNetDatabaseConnectionProvider _connectionProvider;
     private readonly string _table;
     private readonly string _rlsTable;
@@ -32,7 +35,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
     public async Task<IReadOnlyList<FieldMaskPolicy>> ListPoliciesAsync(CancellationToken cancellationToken = default)
     {
         var sql = $"""
-            SELECT policy_id, role, service, layer, attribute, description, created_at, updated_at
+            SELECT {PolicyColumns}
             FROM {_table}
             ORDER BY created_at DESC
             """;
@@ -45,7 +48,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
     public async Task<FieldMaskPolicy?> GetPolicyAsync(Guid policyId, CancellationToken cancellationToken = default)
     {
         var sql = $"""
-            SELECT policy_id, role, service, layer, attribute, description, created_at, updated_at
+            SELECT {PolicyColumns}
             FROM {_table}
             WHERE policy_id = @policy_id
             """;
@@ -114,7 +117,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
             {
                 ConnectionProvider = _connectionProvider,
                 Table = _table,
-                SelectColumns = "policy_id, role, service, layer, attribute, description, created_at, updated_at",
+                SelectColumns = PolicyColumns,
                 Roles = roles,
                 Service = service,
                 Layer = layer,
@@ -131,18 +134,87 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
             {
                 ConnectionProvider = _connectionProvider,
                 Table = _table,
-                SelectColumns = "policy_id, role, service, layer, attribute, description, created_at, updated_at",
+                SelectColumns = PolicyColumns,
                 Services = services,
                 Layer = layer,
                 ReadPoliciesAsync = ReadPoliciesAsync
             },
             cancellationToken);
 
+    public async Task<RegisteredLayerPolicies?> TryGetRegisteredLayerPoliciesAsync(
+        ISecureConnectionRegistry registry,
+        RegisteredLayerQuery query,
+        CancellationToken cancellationToken)
+    {
+        if (registry is not PostgresSecureConnectionRegistry postgres
+            || !postgres.SharesPrimaryProvider(_connectionProvider)
+            || string.IsNullOrWhiteSpace(query.ConnectionId)
+            || System.Transactions.Transaction.Current is not null
+            || PostgresMutationTransaction.TryBorrow(_connectionProvider, out _))
+        {
+            return null;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrWhiteSpace(query.Layer);
+        var services = PostgresPolicyStoreHelpers.NormalizeServiceScopes(query.Services);
+        var masks = new NpgsqlBatchCommand(PostgresPolicyStoreHelpers.LayerPolicySql(PolicyColumns, _table, services));
+        PostgresPolicyStoreHelpers.BindLayerParameters(masks.Parameters, services, query.Layer);
+
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var batch = new NpgsqlBatch(connection.Connection) { EnableErrorBarriers = false };
+        batch.BatchCommands.Add(masks);
+        batch.BatchCommands.Add(PostgresSecureConnectionRegistry.CreateLookupBatchCommand(query.ConnectionId));
+        try
+        {
+            await using var reader = await batch.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            var policies = await ReadPoliciesAsync(reader, cancellationToken).ConfigureAwait(false);
+            if (!await reader.NextResultAsync(cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException("The connection result is missing from the registered layer batch.");
+            }
+
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return new RegisteredLayerPolicies(policies, null);
+            }
+
+            return TryReadRegistration(reader, policies);
+        }
+        catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable
+            or PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.InsufficientPrivilege)
+        {
+            // Legacy catalogs and restricted roles need the standalone reads in policy-first order.
+            return null;
+        }
+    }
+
+    private static RegisteredLayerPolicies? TryReadRegistration(
+        NpgsqlDataReader reader, IReadOnlyList<FieldMaskPolicy> policies)
+    {
+        try
+        {
+            return new RegisteredLayerPolicies(policies, PostgresSecureConnectionRegistry.ReadDataConnection(reader));
+        }
+        catch (Exception ex) when (ex is InvalidCastException or ArgumentException or InvalidOperationException or OverflowException)
+        {
+            // A malformed registration must not supersede a denial from the schema policy.
+            return null;
+        }
+    }
+
     private static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(
         NpgsqlCommand command,
         CancellationToken cancellationToken)
     {
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await ReadPoliciesAsync(reader, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<FieldMaskPolicy>> ReadPoliciesAsync(
+        NpgsqlDataReader reader,
+        CancellationToken cancellationToken)
+    {
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return [];

@@ -2195,8 +2195,10 @@ internal sealed partial class Wfs20Handler
                 FeatureProviderReadOperation.Query,
                 cancellationToken)
             .ConfigureAwait(false);
-        return read.UseInjectedReader ? _featureReader : read.Reader;
+        return ReaderFor(read);
     }
+
+    private IFeatureReader ReaderFor(StorageBoundFeatureRead read) => read.UseInjectedReader ? _featureReader : read.Reader;
 
     private async Task<ImmutableArray<Feature>> QuerySourceRowsAsync(
         LayerQueryPlan plan,

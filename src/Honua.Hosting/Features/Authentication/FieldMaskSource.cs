@@ -16,7 +16,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Infrastructure.Authentication;
 
 // Masking still applies when the caller requests the attribute. It is absent only when there is neither a request principal nor a job-security scope, and an empty policy set means no masking.
-internal sealed partial class FieldMaskSource : IFieldMaskSource
+internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
 {
     private readonly IServiceProvider? _backgroundServices;
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -80,32 +80,72 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
 
         var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
-        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        IReadOnlyList<FieldMaskPolicy>? layerPolicies = null;
         if (roles.Count == 0 && _policyStore is ILayerFieldMaskPolicyLookup layerLookup)
         {
-            // Only wildcard roles can match. Keep the same policies for the non-admin fallback.
-            layerPolicies = await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
+            var policies = await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
                 .ConfigureAwait(false);
-            AddPolicyAttributes(maskedFields, layerPolicies.Where(static policy => policy.Role == "*"));
+            return ResolveRolelessMasks(resource, principal, policies);
         }
-        else
+
+        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var service in lookupServices)
         {
-            foreach (var service in lookupServices)
-            {
-                var policies = await _policyStore.GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
-                    .ConfigureAwait(false);
-                AddPolicyAttributes(maskedFields, policies);
-            }
+            var policies = await _policyStore.GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
+                .ConfigureAwait(false);
+            AddPolicyAttributes(maskedFields, policies);
         }
 
         if (maskedFields.Count == 0 && !IsFullAdmin(principal))
         {
-            var fallback = layerPolicies ?? await GetLayerPoliciesAsync(lookupServices, layerName, cancellationToken)
+            var fallback = await GetLayerPoliciesAsync(lookupServices, layerName, cancellationToken)
                 .ConfigureAwait(false);
             AddPolicyAttributes(maskedFields, fallback);
         }
 
+        return ValidateMasks(resource, maskedFields);
+    }
+
+    public async Task<RegisteredLayerMasks?> TryResolveRegisteredMasksAsync(
+        MetadataV2Object resource,
+        LayerRegistration registration,
+        CancellationToken cancellationToken)
+    {
+        var context = _httpContextAccessor.HttpContext;
+        var layer = resource.Metadata.Name;
+        if (_policyStore is not IRegisteredLayerPolicyLookup lookup || context is null ||
+            string.IsNullOrWhiteSpace(layer) ||
+            RbacRoleClaims.Enumerate(context.User, _rbacOptions, context.RequestServices).Count != 0)
+        {
+            return null;
+        }
+
+        var principal = context.User;
+        var services = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
+        var query = new RegisteredLayerQuery(registration.ConnectionId,
+            RowLevelSecurityFilterSource.ResolveLookupServices(services), layer);
+        var result = await lookup.TryGetRegisteredLayerPoliciesAsync(registration.Registry, query, cancellationToken)
+            .ConfigureAwait(false);
+        return result is null ? null
+            : new RegisteredLayerMasks(ResolveRolelessMasks(resource, principal, result.Policies), result.Connection);
+    }
+
+    private ImmutableArray<string> ResolveRolelessMasks(
+        MetadataV2Object resource,
+        ClaimsPrincipal principal,
+        IReadOnlyList<FieldMaskPolicy> policies)
+    {
+        var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddPolicyAttributes(fields, policies.Where(static policy => policy.Role == "*"));
+        if (fields.Count == 0 && !IsFullAdmin(principal))
+        {
+            AddPolicyAttributes(fields, policies);
+        }
+
+        return ValidateMasks(resource, fields);
+    }
+
+    private ImmutableArray<string> ValidateMasks(MetadataV2Object resource, HashSet<string> maskedFields)
+    {
         RefuseObjectIdMask(resource, maskedFields);
         return maskedFields.Count == 0 ? ImmutableArray<string>.Empty : maskedFields.ToImmutableArray();
     }

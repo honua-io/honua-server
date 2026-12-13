@@ -38,6 +38,11 @@ internal static class StorageBoundFeatureReader
                 operation,
                 cancellationToken)
             .ConfigureAwait(false);
+        return Create(binding);
+    }
+
+    internal static StorageBoundFeatureRead Create(FeatureProviderBinding binding)
+    {
         var mapping = binding.StorageMapping;
         var managed = !mapping.IsSourceBacked
             && string.Equals(mapping.TableName, FeatureStorageMapping.ManagedFeaturesTableName, StringComparison.OrdinalIgnoreCase);

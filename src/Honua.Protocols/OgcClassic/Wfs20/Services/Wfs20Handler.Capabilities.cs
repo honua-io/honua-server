@@ -380,13 +380,18 @@ internal sealed partial class Wfs20Handler
                 visibleByResource[resourceId] = visible;
             }
 
-            masked.Add(ReferenceEquals(visible, featureType.Resource)
-                ? featureType
-                : featureType with { Resource = visible, Declared = featureType.Declared.WithoutWfs10Schema() });
+            masked.Add(WithVisibleResource(featureType, visible));
         }
 
         return masked.MoveToImmutable();
     }
+
+    private static WfsFeatureTypeDescriptor WithVisibleResource(
+        WfsFeatureTypeDescriptor featureType,
+        MetadataV2Object visible)
+        => ReferenceEquals(visible, featureType.Resource)
+            ? featureType
+            : featureType with { Resource = visible, Declared = featureType.Declared.WithoutWfs10Schema() };
 
     // A request without type names whose every resource id names a published type reads only those
     // types. The other types would match no id, so the result is unchanged and each skipped type saves a

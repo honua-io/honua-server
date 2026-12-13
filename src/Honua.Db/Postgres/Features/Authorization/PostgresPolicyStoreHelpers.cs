@@ -102,12 +102,7 @@ internal static class PostgresPolicyStoreHelpers
         ArgumentException.ThrowIfNullOrWhiteSpace(query.Layer);
 
         var services = NormalizeServiceScopes(query.Services);
-        var sql = $"""
-            SELECT {query.SelectColumns}
-            FROM {query.Table}
-            WHERE {LayerPredicate(services)}
-            ORDER BY created_at
-            """;
+        var sql = LayerPolicySql(query.SelectColumns, query.Table, services);
 
         await using var connection = await query.ConnectionProvider
             .OpenNpgsqlConnectionAsync(cancellationToken)
@@ -124,6 +119,14 @@ internal static class PostgresPolicyStoreHelpers
             return [];
         }
     }
+
+    internal static string LayerPolicySql(string selectColumns, string table, string[] services)
+        => $"""
+            SELECT {selectColumns}
+            FROM {table}
+            WHERE {LayerPredicate(services)}
+            ORDER BY created_at
+            """;
 
     internal static string[] NormalizeServiceScopes(IReadOnlyCollection<string> services)
     {

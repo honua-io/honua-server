@@ -24,7 +24,7 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 
 [Collection("Database")]
 [Protocol(TestProtocols.Wfs20)]
-public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
+public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
 {
     private const string Marker = "source-row-6356";
     private const string SourceTable = "source_places_6356";
@@ -34,6 +34,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
     private readonly WebAppFixture _fixture = new();
     private readonly ConcurrentQueue<string> _commands = new();
+    private readonly ConcurrentQueue<string> _batches = new();
 
     public async Task InitializeAsync()
     {
@@ -46,10 +47,14 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
                 // Small spatial pages run as a batch with a transaction-local planner setting.
                 tracing.ConfigureBatchEnrichmentCallback((_, batch) =>
                 {
+                    var statements = new List<string>(batch.BatchCommands.Count);
                     foreach (var command in batch.BatchCommands)
                     {
                         _commands.Enqueue(command.CommandText);
+                        statements.Add(command.CommandText);
                     }
+
+                    _batches.Enqueue(string.Join('\n', statements));
                 });
             });
             return builder.Build();
@@ -420,6 +425,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         };
         ActivitySource.AddActivityListener(listener);
         _commands.Clear();
+        _batches.Clear();
         return listener;
     }
 
