@@ -678,9 +678,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var geometrySelect = !readGeometry || _geometryColumn == null
             ? "NULL::bytea"
             : $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})";
-        if (projection == FeatureSelectProjection.RasterGeometry)
+        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
         {
-            sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {geometrySelect} AS geometry");
+            var columns = projection == FeatureSelectProjection.RasterPoints
+                ? BuildRasterPointColumns(query, geometrySelect)
+                : $"{geometrySelect} AS geometry";
+            sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {columns}");
             AppendPagedFeatureSource(sql, query, probeLimit);
             return sql;
         }

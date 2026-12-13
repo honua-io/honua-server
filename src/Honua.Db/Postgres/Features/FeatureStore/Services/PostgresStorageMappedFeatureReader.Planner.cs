@@ -92,7 +92,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         }
 
         // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
-        return options.Projection == FeatureSelectProjection.RasterGeometry &&
+        return (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints) &&
                query.StatementBudget is null &&
                GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
                SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&

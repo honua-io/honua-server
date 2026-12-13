@@ -68,8 +68,26 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterGeomet
         // Exact intersection with this envelope proves a 2D point is finite and needs no clamp.
         // Mixed sources can still contain shapes extending outside it or invalid Z/M ordinates.
         var column = $"{_geometryColumn}::geometry";
-        return $"CASE WHEN ST_GeometryType({column}) = 'ST_Point' AND ST_Zmflag({column}) = 0 " +
-               $"AND ST_SRID({column}) = {_storageSrid} THEN ST_Transform({column}, {outputSrid}) ELSE {fallback} END";
+        return $"CASE WHEN {IsOrdinaryRasterPoint(column)} THEN ST_Transform({column}, {outputSrid}) ELSE {fallback} END";
+    }
+
+    private string IsOrdinaryRasterPoint(string column) =>
+        $"ST_GeometryType({column}) = 'ST_Point' AND ST_Zmflag({column}) = 0 AND ST_SRID({column}) = {_storageSrid}";
+
+    private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
+    {
+        if (query.ExcludeGeometry || _geometryColumn is null || _storageSrid != 4326 ||
+            (query.OutputSrid ?? _advertisedSrid) != 3857 || !CanProjectRasterPointsDirectly(query, 3857))
+        {
+            return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
+        }
+
+        // Preserve the normal encoded geometry for mixed rows. Only XY points in the exact
+        // viewport can bypass PostGIS projection and be sent as a native pair of doubles.
+        var column = $"{_geometryColumn}::geometry";
+        var direct = IsOrdinaryRasterPoint(column);
+        return $"CASE WHEN {direct} THEN NULL ELSE {geometrySelect} END AS geometry, " +
+               $"CASE WHEN {direct} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point";
     }
 
     private bool CanProjectRasterPointsDirectly(FeatureQuery query, int outputSrid) =>

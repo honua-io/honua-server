@@ -122,7 +122,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CancellationToken cancellationToken)
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
-        var sql = options.Projection == FeatureSelectProjection.RasterGeometry
+        var sql = (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
             ? BuildFeatureSelectCore(query, probeLimit, TryGetSmallintComparison(query), options.Projection)
             : BuildSessionSelect(query, options.PagingMode);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
