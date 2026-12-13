@@ -1341,8 +1341,7 @@ internal sealed partial class Wfs20Handler
 
     private static void WriteGmlPages(XmlWriter writer, List<GmlPage> pages)
     {
-        // WKBReader is mutable. Only the current response can reuse it.
-        WKBReader? reader = null;
+        var reader = new BoundedWkbReader();
         foreach (var page in pages)
         {
             if (page.Features.IsEmpty && page.SourceRows.IsEmpty)
@@ -1359,7 +1358,7 @@ internal sealed partial class Wfs20Handler
             foreach (var row in page.SourceRows)
             {
                 var geometry = projection.GeometryName is not null && row.Geometry is { Length: > 0 } bytes
-                    ? (reader ??= new WKBReader()).Read(bytes)
+                    ? reader.Read(bytes)
                     : null;
                 var feature = GmlFeature.Create(row.Id, null, row.Attributes);
                 WriteFeature(writer, projection, new GmlMember(feature, geometry));
