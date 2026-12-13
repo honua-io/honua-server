@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -17,6 +18,65 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
+    [IntegrationTheory]
+    [InlineData(null)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(int.MaxValue - 1)]
+    [InlineData(int.MaxValue)]
+    public async Task QueryGeoServicesRawPointPageAsync_AllRowsFit_ReturnsOnlyStoredPoints(int? limit)
+    {
+        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = limit });
+
+        page.Items.Select(item => item.Id).Should().Equal(1, 2);
+        page.HasMoreResults.Should().BeFalse();
+        page.TotalCount.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_LargePage_LeavesProbeForNextPage()
+    {
+        const int limit = 1025;
+        await _fixture.ExecuteAsync($"INSERT INTO {_schema}.cities (objectid) SELECT generate_series(3, {limit + 1});");
+        var raw = CreateReader();
+        var query = new FeatureQuery { Limit = limit };
+
+        var first = await raw.QueryGeoServicesRawPointPageAsync(1, query);
+        var last = await raw.QueryGeoServicesRawPointPageAsync(1, query with { Offset = limit });
+
+        first.Items.Select(item => item.Id).Should().Equal(Enumerable.Range(1, limit).Select(id => (long)id));
+        first.HasMoreResults.Should().BeTrue();
+        last.Items.Should().ContainSingle().Which.Id.Should().Be(limit + 1);
+        last.HasMoreResults.Should().BeFalse();
+    }
+
+    [IntegrationTheory]
+    [InlineData(0, 0)]
+    [InlineData(1, 2)]
+    public async Task QueryGeoServicesRawPointPageAsync_NoRowsInRange_ReturnsEmptyPage(int limit, int offset)
+    {
+        var page = await CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = limit, Offset = offset });
+
+        page.Items.IsDefault.Should().BeFalse();
+        page.Items.Should().BeEmpty();
+        page.HasMoreResults.Should().BeFalse();
+        page.TotalCount.Should().BeNull();
+    }
+
+    [IntegrationTest]
+    public async Task QueryGeoServicesRawPointPageAsync_MissingProbeKey_ReportsSourceSchemaDrift()
+    {
+        await _fixture.ExecuteAsync($"""
+            ALTER TABLE {_schema}.cities DROP CONSTRAINT cities_pkey;
+            ALTER TABLE {_schema}.cities ALTER COLUMN objectid DROP NOT NULL;
+            UPDATE {_schema}.cities SET objectid = NULL WHERE objectid = 2;
+            """);
+
+        var read = () => CreateReader().QueryGeoServicesRawPointPageAsync(1, new FeatureQuery { Limit = 1 });
+
+        await read.Should().ThrowAsync<SourceSchemaDriftException>();
+    }
+
     [IntegrationTest]
     public async Task QueryGeoServicesRawPointPageAsync_MultiplexedConnection_ReadsUtf8FromActiveSession()
     {

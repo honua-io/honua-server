@@ -29,24 +29,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         var probeLimit = query.Limit is > 0 and < int.MaxValue;
         var sql = BuildRawPointSelect(query, probeLimit);
-        var features = await ReadRawPointsAsync(query, sql, cancellationToken).ConfigureAwait(false);
-        if (features.Count == 0)
-        {
-            return PagedQueryResult<RawGeoServicesFeature>.Empty();
-        }
 
-        var hasMoreResults = probeLimit && features.Count > query.Limit!.Value;
-        if (hasMoreResults)
-        {
-            features.RemoveAt(features.Count - 1);
-        }
-
-        return PagedQueryResult<RawGeoServicesFeature>.Create(features.ToImmutableArray(), hasMoreResults);
-    }
-
-    private async Task<List<RawGeoServicesFeature>> ReadRawPointsAsync(
-        FeatureQuery query, SqlBuilder sql, CancellationToken cancellationToken)
-    {
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         // Eligibility uses the caller's page size, not the probe row. A caller-owned
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
@@ -69,7 +52,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
 
     private enum RawAttributeFormat { Text, Utf8 }
 
-    private readonly record struct RawPointPage(int Capacity, RawAttributeFormat Format);
+    private readonly record struct RawPointPage(int Limit, RawAttributeFormat Format)
+    {
+        private const int MaxInitialCapacity = 1024;
+        private const int UnboundedInitialCapacity = 16;
+
+        public int InitialCapacity => Limit == int.MaxValue
+            ? UnboundedInitialCapacity
+            : Math.Min(Limit, MaxInitialCapacity);
+    }
 
     // A multiplexed connection is bound to a physical session only after the reader opens.
     private static RawPointPage GetRawPointPage(FeatureQuery query, NpgsqlConnection connection)
@@ -77,7 +68,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         // Only opt in on UTF-8 connections. A text client using another encoding
         // still needs Npgsql to decode each value before JSON serialization.
         return new RawPointPage(
-            query.Limit is > 0 and < int.MaxValue ? query.Limit.Value + 1 : 16,
+            query.Limit is > 0 ? query.Limit.Value : int.MaxValue,
             query.PreferUtf8PointAttributes &&
             connection.PostgresParameters.TryGetValue("client_encoding", out var encoding) &&
             string.Equals(encoding, "UTF8", StringComparison.OrdinalIgnoreCase)
@@ -85,16 +76,31 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                 : RawAttributeFormat.Text);
     }
 
-    private async Task<List<RawGeoServicesFeature>> ReadRawPointRowsAsync(
+    private async Task<PagedQueryResult<RawGeoServicesFeature>> ReadRawPointRowsAsync(
         NpgsqlDataReader reader, RawPointPage page, CancellationToken cancellationToken)
     {
-        var features = new List<RawGeoServicesFeature>(page.Capacity);
+        var features = ImmutableArray.CreateBuilder<RawGeoServicesFeature>(page.InitialCapacity);
+        var hasMoreResults = false;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            features.Add(ReadRawPoint(reader, page.Format));
+            // Decode the probe as well so a missing source key still raises schema drift.
+            var point = ReadRawPoint(reader, page.Format);
+            if (features.Count == page.Limit)
+            {
+                hasMoreResults = true;
+                continue;
+            }
+
+            // Stop growth at the page size so a full page can transfer its backing array.
+            if (features.Count == features.Capacity)
+            {
+                features.Capacity = (int)Math.Min(page.Limit, 2L * features.Count);
+            }
+
+            features.Add(point);
         }
 
-        return features;
+        return PagedQueryResult<RawGeoServicesFeature>.Create(features.DrainToImmutable(), hasMoreResults);
     }
 
     private SqlBuilder BuildRawPointSelect(FeatureQuery query, bool probeLimit)
