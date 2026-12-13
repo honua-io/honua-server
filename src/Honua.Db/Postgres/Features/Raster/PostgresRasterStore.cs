@@ -760,15 +760,18 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
         }
 
-        var displayBounds = IsUnrenderedPicture(query)
-            ? await ReadDisplayBoundsAsync(
+        var displayStats = IsUnrenderedPicture(query)
+            ? await ReadDisplayStatisticsAsync(
                 new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
                 cancellationToken).ConfigureAwait(false)
-            : null;
-        var framedGray = frameClipExtent && CanFrameGrayPng(query, displayBounds);
+            : [];
+        var displayBounds = BuildAutoTileStretchBounds(displayStats);
+        // Byte-range pixels need the same explicit alpha mask as stretched pixels.
+        var grayRange = displayBounds?[0] ?? new StretchBounds(0, byte.MaxValue);
+        var framedGray = frameClipExtent && CanFrameGrayPng(query, displayStats, grayRange);
         if (framedGray)
         {
-            rasterExpr = PreserveValidZero(sourcePixels);
+            rasterExpr = PrepareGraySource(sourcePixels, grayRange, query.ResamplingAlgorithm);
         }
 
         // 1. Clip to region if specified
@@ -859,7 +862,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         }
 
-        var outputPixels = framedGray ? BuildFramedGrayPng(displayBounds![0]) : "rast";
+        var outputPixels = framedGray ? BuildFramedGrayPng(grayRange) : "rast";
         await using var command = connection.CreateCommand();
         // Keep the source window and final raster in their own executor projections.
         // Pulling either up repeats the raster work for every downstream metadata expression.

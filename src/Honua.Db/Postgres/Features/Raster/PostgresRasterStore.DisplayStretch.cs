@@ -28,20 +28,16 @@ internal sealed partial class PostgresRasterStore
         SourceRangeRequest source,
         CancellationToken cancellationToken)
     {
-        var bounds = await ReadDisplayBoundsAsync(source, cancellationToken).ConfigureAwait(false);
+        var stats = await ReadDisplayStatisticsAsync(source, cancellationToken).ConfigureAwait(false);
+        var bounds = BuildAutoTileStretchBounds(stats);
         return bounds is { Count: > 0 } ? BuildStretchedRasterExpression(rasterExpr, bounds) : rasterExpr;
     }
 
-    private async Task<IReadOnlyList<StretchBounds>?> ReadDisplayBoundsAsync(
+    private async Task<RasterStatistics[]> ReadDisplayStatisticsAsync(
         SourceRangeRequest source, CancellationToken cancellationToken)
     {
         var stats = await ReadSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
-        if (source.Bands is null && stats.Length > 4)
-        {
-            stats = stats[..3];
-        }
-
-        return BuildAutoTileStretchBounds(stats);
+        return source.Bands is not { Length: > 0 } && stats.Length > 4 ? stats[..3] : stats;
     }
 
     private static bool IsUnrenderedPicture(RasterQuery query)
@@ -76,7 +72,7 @@ internal sealed partial class PostgresRasterStore
         var stats = source.RasterIds.Length == 1
             ? await ReadOrBackfillRasterStatisticsAsync(source, cancellationToken).ConfigureAwait(false)
             : await ReadMosaicSourceRangeAsync(source, cancellationToken).ConfigureAwait(false);
-        return source.Bands is null ? [.. stats] : OrderStatisticsByRequestedBands(stats, source.Bands);
+        return source.Bands is { Length: > 0 } bands ? OrderStatisticsByRequestedBands(stats, bands) : [.. stats];
     }
 
     // Statistics are persisted at import; a raster registered before that is computed once and persisted.
