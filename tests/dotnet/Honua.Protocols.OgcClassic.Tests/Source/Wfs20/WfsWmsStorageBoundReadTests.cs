@@ -246,21 +246,33 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema);
         await using var insert = connection.CreateCommand();
         insert.CommandText = $"""
+            ALTER TABLE {SourceTable} ALTER COLUMN geom TYPE geometry;
             INSERT INTO {SourceTable} (objectid, name, geom)
-            VALUES (3, 'empty', ST_GeomFromText('POINT EMPTY', 4326));
+            VALUES (3, 'empty', ST_GeomFromText('POINT EMPTY', 4326)),
+                   (4, 'height', ST_GeomFromText('POINT Z (10 20 7.125)', 4326)),
+                   (5, 'measure', ST_GeomFromText('POINT M (10.123456789 10.123456789 42)', 4326)),
+                   (6, 'both', ST_GeomFromText('POINT ZM (-10 -20 -0.375 42)', 4326));
             """;
         await insert.ExecuteNonQueryAsync();
 
         var body = await ReadAsync(
             $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}&SRSNAME={crs}");
         var collection = XDocument.Parse(body).Root!;
-        ((string?)collection.Attribute("numberReturned")).Should().Be("3");
+        ((string?)collection.Attribute("numberReturned")).Should().Be("6");
         XNamespace ns = $"http://honua.io/wfs/{ServiceName}";
-        collection.Descendants(ns + "geom").Should().HaveCount(2);
+        collection.Descendants(ns + "geom").Should().HaveCount(5);
         body.Should().Contain(PointProperty(firstPosition)).And.Contain(PointProperty(secondPosition));
+        body.Should().Contain(PointProperty(firstPosition, "7.125"))
+            .And.Contain(PointProperty("10.123456789 10.123456789"))
+            .And.Contain(PointProperty(secondPosition, "-0.375"));
 
-        string PointProperty(string position)
-            => $"""<{ServiceName}:geom><gml:Point srsName="{crs}" xmlns:gml="http://www.opengis.net/gml/3.2"><gml:pos>{position}</gml:pos></gml:Point></{ServiceName}:geom>""";
+        string PointProperty(string position, string? height = null)
+        {
+            var pos = height is null
+                ? $"<gml:pos>{position}</gml:pos>"
+                : $"""<gml:pos srsDimension="3">{position} {height}</gml:pos>""";
+            return $"""<{ServiceName}:geom><gml:Point srsName="{crs}" xmlns:gml="http://www.opengis.net/gml/3.2">{pos}</gml:Point></{ServiceName}:geom>""";
+        }
     }
 
     private ActivityListener CaptureCommands()
