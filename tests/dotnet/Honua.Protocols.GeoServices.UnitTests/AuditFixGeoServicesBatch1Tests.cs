@@ -41,10 +41,8 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices;
 
-/// <summary>
-/// Regression tests for GeoServices FeatureServer, MapServer, and VectorTileServer audit fixes
-/// (GEO-02, GEO-07, GEO-09, GEO-10, GEO-11, GEO-12, GADV-05).
-/// </summary>
+// Regression tests for GeoServices FeatureServer, MapServer, and VectorTileServer audit fixes
+// (GEO-02, GEO-07, GEO-09, GEO-10, GEO-11, GEO-12, GADV-05).
 public sealed class AuditFixGeoServicesBatch1Tests
 {
     private static MetadataV2Object CreateLayerWithHiddenField(string hiddenFieldName = "secret_notes")

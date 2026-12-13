@@ -41,9 +41,7 @@ using NSubstitute;
 
 namespace Honua.Protocols.OgcClassic.UnitTests;
 
-/// <summary>
-/// Regression tests for OGC Classic Batch 4 audit fixes (OGC-04 WFS-T, OGCX-03, OGCX-04, OGCX-06, OGCX-07).
-/// </summary>
+// Regression tests for OGC Classic Batch 4 audit fixes (OGC-04 WFS-T, OGCX-03, OGCX-04, OGCX-06, OGCX-07).
 public sealed class AuditFixOgcClassicBatch4Tests
 {
     [UnitTest]

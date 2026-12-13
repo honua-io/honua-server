@@ -51,9 +51,7 @@ using NSubstitute;
 
 namespace Honua.Protocols.OgcApi.UnitTests;
 
-/// <summary>
-/// Regression tests for OGC API Batch 3 audit fixes (OGC-03, OGC-08, OGCX-01, OGCX-02, OGCX-05, OGCX-08).
-/// </summary>
+// Regression tests for OGC API Batch 3 audit fixes (OGC-03, OGC-08, OGCX-01, OGCX-02, OGCX-05, OGCX-08).
 public sealed class AuditFixOgcApiBatch3Tests
 {
     [UnitTest]

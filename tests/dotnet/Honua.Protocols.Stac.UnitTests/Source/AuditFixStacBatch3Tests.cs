@@ -34,9 +34,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.Stac;
 
-/// <summary>
-/// Regression tests for STAC Batch 3 audit fixes (OGC-02).
-/// </summary>
+// Regression tests for STAC Batch 3 audit fixes (OGC-02).
 public sealed class AuditFixStacBatch3Tests
 {
     [UnitTest]

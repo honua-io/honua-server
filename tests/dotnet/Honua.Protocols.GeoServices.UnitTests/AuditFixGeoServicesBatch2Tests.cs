@@ -53,10 +53,8 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices;
 
-/// <summary>
-/// Regression tests for GeoServices Batch 2 audit fixes
-/// (GEO-06, GADV-01, GADV-03, GADV-04, GADV-06, GADV-07, GADV-08, GADV-09, GADV-10, GADV-11, GADV-12, GADV-13, GADV-14).
-/// </summary>
+// Regression tests for GeoServices Batch 2 audit fixes
+// (GEO-06, GADV-01, GADV-03, GADV-04, GADV-06, GADV-07, GADV-08, GADV-09, GADV-10, GADV-11, GADV-12, GADV-13, GADV-14).
 public sealed class AuditFixGeoServicesBatch2Tests
 {
     private static ILicenseEntitlementService CreateAllEntitledLicenseService()

@@ -42,9 +42,7 @@ using NSubstitute;
 
 namespace Honua.Protocols.OData.UnitTests;
 
-/// <summary>
-/// Regression tests for OData Batch 4 audit fixes (OGC-04, OGC-06, OGC-09).
-/// </summary>
+// Regression tests for OData Batch 4 audit fixes (OGC-04, OGC-06, OGC-09).
 public sealed class AuditFixODataBatch4Tests
 {
     [UnitTest]

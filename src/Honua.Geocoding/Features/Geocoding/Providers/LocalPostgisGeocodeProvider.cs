@@ -203,6 +203,11 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
         }
 
         var prefix = Normalize(request.Text);
+        if (string.IsNullOrEmpty(prefix))
+        {
+            return [];
+        }
+
         var limit = ValidateMaxResults(request.MaxResults);
 
         var sql = $"""
@@ -319,8 +324,13 @@ internal sealed partial class LocalPostgisGeocodeProvider : BaseGeocodeProvider,
     // Score is derived from match shape against the normalized record text so identical inputs are
     // deterministic across runs and platforms (no reliance on pg_trgm scoring): exact equality is
     // 100, a prefix match 90, otherwise an all-tokens-contained match scaled by length overlap.
-    private static double ScoreMatch(string normalizedQuery, string recordSearchText)
+    internal static double ScoreMatch(string normalizedQuery, string recordSearchText)
     {
+        if (string.IsNullOrEmpty(normalizedQuery))
+        {
+            return 0.0;
+        }
+
         if (string.Equals(normalizedQuery, recordSearchText, StringComparison.Ordinal))
         {
             return 100.0;

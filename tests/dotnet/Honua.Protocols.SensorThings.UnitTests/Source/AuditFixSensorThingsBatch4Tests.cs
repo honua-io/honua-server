@@ -11,9 +11,7 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 
-/// <summary>
-/// Regression tests for SensorThings Batch 4 audit fixes (OGC-01).
-/// </summary>
+// Regression tests for SensorThings Batch 4 audit fixes (OGC-01).
 [Protocol(TestProtocols.SensorThings)]
 public sealed class AuditFixSensorThingsBatch4Tests
 {
