@@ -54,11 +54,13 @@
     "Core and Cloud Contracts 3",
     "Core and Cloud Contracts 4"
   ],
-  "_shard_budget_policy_comment": "Timeout budgets (#3054). `test_timeout_minutes` is the INNER cap that scripts/ci/run-server-test-shard.sh applies to `dotnet test`; `timeout_minutes` is the OUTER GitHub job cap. Policy: (1) the outer cap must exceed the inner cap by at least `shard_budget_policy.min_job_overhead_minutes` so the inner timeout always fires first and the log/timing/TRX artifacts still upload \u2014 measured non-test job overhead (checkout, setup-dotnet, restore/materialize, uploads) is p90 ~7.2 min and max ~9.7 min across recent batch runs, so the required gap is 10; scripts/ci/validate-ci-router.sh enforces it. (2) A shard's measured p90 test-step duration should sit at or below `shard_budget_policy.target_utilization` of its inner cap. The inner cap exists to bound a genuine HANG, not to bound normal test growth, so a shard that legitimately needs more time gets a bigger budget rather than an intermittent exit-124. (3) run-server-test-shard.sh emits HONUA_SHARD_LOW_HEADROOM once a PASSING shard consumes `shard_budget_policy.warn_utilization` of its budget, which is the signal to re-run this audit and either raise the budget or split the shard. Budgets in this file were last re-based from 20 batch-CI runs on 2026-07-29, then revised on 2026-08-16 by two evidence-driven capacity splits rather than cap increases: 'Infra and Security' into three 30/40 children, and 'Server Features Data and Sharing' into a 30/40 Streaming child and a 38/48 enrichment/sharing child (#3229). See docs/internal/ci/shard-timeout-budgets.md.",
+  "_shard_budget_policy_comment": "Timeout budgets. `test_timeout_minutes` is the INNER cap that scripts/ci/run-server-test-shard.sh applies to `dotnet test`; `timeout_minutes` is the OUTER GitHub job cap. Both are measured, not hand-set: the weekly Shard Timeout Budgets workflow (.github/workflows/shard-timeout-budgets.yml) runs `scripts/ci/shard-timing-plan.py budgets --write` over the last week's full-run timing receipts and opens a PR. Each shard with at least three passing receipts gets `p90_test_minutes` (nearest-rank p90 of its test step), an inner cap of max(`min_test_timeout_minutes`, `p90_timeout_multiplier` x p90) and an outer cap `min_job_overhead_minutes` above it, so the inner timeout always fires first and the log/timing/TRX artifacts still upload (non-test job overhead is p90 ~7.2 min, max ~9.7 min; scripts/ci/validate-ci-router.sh enforces the gap). A shard with fewer receipts keeps its committed budget. The caps bound a genuine HANG (the runner's 5-minute stall watchdog catches a silent one sooner); 2 x p90 keeps measured p90 well under `target_utilization`, and run-server-test-shard.sh emits HONUA_SHARD_LOW_HEADROOM once a passing shard consumes `warn_utilization` of its budget.",
   "shard_budget_policy": {
     "min_job_overhead_minutes": 10,
     "target_utilization": 0.7,
-    "warn_utilization": 0.8
+    "warn_utilization": 0.8,
+    "p90_timeout_multiplier": 2,
+    "min_test_timeout_minutes": 8
   },
   "_full_shard_paths_comment": "Cross-cutting code with the highest blast radius. A pull request that changes a file under one of these prefixes runs EVERY non-advisory shard in PR Gate, ignoring the affected-shard cap and the time budget, because a defect here breaks shards no routing signal can name (an auth handler change that passed a capped selection turned five trunk shards red). src/Honua.Hosting/Features/Authentication/, src/Honua.Core/Core/Features/Authorization/ and src/Honua.Server/Startup/AuthenticationOptionsRegistration.cs: authentication and permission resolution that every endpoint runs. src/Honua.Hosting/Features/Middleware/ and src/Honua.Server/Features/Infrastructure/Middleware/: the request pipeline every endpoint passes through. src/Honua.Server/Startup/JsonContextRegistration.cs and src/Honua.Core/Abstractions/Serialization/: the shared HTTP serialization contexts and converters. Measured on the 300 trunk merges up to 11 Dec 2026, 43 touch one of these paths. Runner capacity bounds this list: host composition, catalog core and the Honua.Core abstractions stay on the capped selector. A feature-owned path belongs in a shard's `paths`.",
   "full_shard_paths": [
@@ -643,8 +645,8 @@
       "artifact_suffix": "core-endpoints",
       "log_name": "server-tests-core-endpoints",
       "_comment": "#6451: lossless method partition of Core Endpoints after a 41-minute capacity timeout. All source triggers, tier policy and 41m/51m budgets are unchanged. The complement retains metadata, rendering and future methods.",
-      "timeout_minutes": 51,
-      "test_timeout_minutes": 41,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -664,7 +666,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Core Endpoint Queries",
@@ -673,8 +676,8 @@
       "artifact_suffix": "core-endpoint-queries",
       "log_name": "server-tests-core-endpoint-queries",
       "_comment": "#6451: lossless method partition of Core Endpoints after a 41-minute capacity timeout. All source triggers, tier policy and 41m/51m budgets are unchanged. The complement retains metadata, rendering and future methods.",
-      "timeout_minutes": 51,
-      "test_timeout_minutes": 41,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -694,7 +697,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Core Endpoint Mutations",
@@ -703,8 +707,8 @@
       "artifact_suffix": "core-endpoint-mutations",
       "log_name": "server-tests-core-endpoint-mutations",
       "_comment": "#6451: lossless method partition of Core Endpoints after a 41-minute capacity timeout. All source triggers, tier policy and 41m/51m budgets are unchanged. The complement retains metadata, rendering and future methods.",
-      "timeout_minutes": 51,
-      "test_timeout_minutes": 41,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -724,7 +728,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Core Attachments",
@@ -733,8 +738,8 @@
       "artifact_suffix": "core-attachments",
       "log_name": "server-tests-core-attachments",
       "_comment": "#6451: lossless capacity split of Core Attachments and Records. Retains both budgets, all source triggers and tier policy. Earlier child selectors are excluded so overlapping substrings cannot duplicate execution.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -758,7 +763,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Core Related Records and Limits",
@@ -767,8 +773,8 @@
       "artifact_suffix": "core-records-limits",
       "log_name": "server-tests-core-records-limits",
       "_comment": "#6451: lossless capacity split of Core Attachments and Records. Retains both budgets, all source triggers and tier policy. Earlier child selectors are excluded so overlapping substrings cannot duplicate execution.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -792,7 +798,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Core OGC Features and CRS",
@@ -801,8 +808,8 @@
       "artifact_suffix": "core-ogc-features-crs",
       "log_name": "server-tests-core-ogc-features-crs",
       "_comment": "#6451: lossless capacity split of Core Attachments and Records. Retains both budgets, all source triggers and tier policy. Earlier child selectors are excluded so overlapping substrings cannot duplicate execution.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -826,7 +833,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Core and Cloud Contracts 1",
@@ -835,8 +843,8 @@
       "artifact_suffix": "core-cloud-contracts-1",
       "log_name": "server-tests-core-cloud-contracts-1",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -879,7 +887,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Core and Cloud Contracts 2",
@@ -888,8 +897,8 @@
       "artifact_suffix": "core-cloud-contracts-2",
       "log_name": "server-tests-core-cloud-contracts-2",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -932,7 +941,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Core and Cloud Contracts 3",
@@ -941,8 +951,8 @@
       "artifact_suffix": "core-cloud-contracts-3",
       "log_name": "server-tests-core-cloud-contracts-3",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -985,7 +995,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 2.1
     },
     {
       "name": "Core and Cloud Contracts 4",
@@ -994,8 +1005,8 @@
       "artifact_suffix": "core-cloud-contracts-4",
       "log_name": "server-tests-core-cloud-contracts-4",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "timeout_minutes": 36,
-      "test_timeout_minutes": 26,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1038,7 +1049,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 2.2
     },
     {
       "name": "Admin & Infrastructure 1",
@@ -1046,8 +1058,8 @@
       "dispatch_rank": 3.8,
       "artifact_suffix": "admin-infra-1",
       "log_name": "server-tests-admin-infra-1",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1066,7 +1078,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Admin & Infrastructure 3",
@@ -1074,8 +1087,8 @@
       "dispatch_rank": 3.9,
       "artifact_suffix": "admin-infra-3",
       "log_name": "server-tests-admin-infra-3",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1094,7 +1107,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Raster Serving Scene Geometry and Terrain 1",
@@ -1102,8 +1116,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "raster-serving-scene-geometry-terrain-1",
       "log_name": "server-tests-raster-serving-scene-geometry-terrain-1",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1134,7 +1148,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Raster Serving Scene Geometry and Terrain 2",
@@ -1142,8 +1157,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "raster-serving-scene-geometry-terrain-2",
       "log_name": "server-tests-raster-serving-scene-geometry-terrain-2",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1174,7 +1189,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Migration 1",
@@ -1182,8 +1198,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "migration-1",
       "log_name": "server-tests-migration-1",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1233,7 +1249,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
         "tests/fixtures/toolbox-translation/"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Migration 2",
@@ -1241,8 +1258,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "migration-2",
       "log_name": "server-tests-migration-2",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1292,7 +1309,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
         "tests/fixtures/toolbox-translation/"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Migration 3",
@@ -1300,8 +1318,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "migration-3",
       "log_name": "server-tests-migration-3",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1351,7 +1369,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
         "tests/fixtures/toolbox-translation/"
-      ]
+      ],
+      "p90_test_minutes": 0.9
     },
     {
       "name": "File and Raster Import 1",
@@ -1359,8 +1378,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "file-and-raster-import-1",
       "log_name": "server-tests-file-and-raster-import-1",
-      "timeout_minutes": 38,
-      "test_timeout_minutes": 28,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1427,7 +1446,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "File and Raster Import 2",
@@ -1435,8 +1455,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "file-and-raster-import-2",
       "log_name": "server-tests-file-and-raster-import-2",
-      "timeout_minutes": 38,
-      "test_timeout_minutes": 28,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1503,7 +1523,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.0
     },
     {
       "name": "File and Raster Import 3",
@@ -1511,8 +1532,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "file-and-raster-import-3",
       "log_name": "server-tests-file-and-raster-import-3",
-      "timeout_minutes": 38,
-      "test_timeout_minutes": 28,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1579,7 +1600,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 2.2
     },
     {
       "name": "FeatureServer MVT Tiles",
@@ -1587,8 +1609,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "featureserver-mvt-tiles",
       "log_name": "server-tests-featureserver-mvt-tiles",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1609,7 +1631,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "FeatureServer Replica Management",
@@ -1617,8 +1640,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "featureserver-replica-management",
       "log_name": "server-tests-featureserver-replica-management",
-      "timeout_minutes": 38,
-      "test_timeout_minutes": 28,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1647,7 +1670,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "FeatureServer Replica Sync",
@@ -1655,8 +1679,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "featureserver-replica-sync",
       "log_name": "server-tests-featureserver-replica-sync",
-      "timeout_minutes": 38,
-      "test_timeout_minutes": 28,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1685,7 +1709,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "FeatureServer Replica",
@@ -1693,8 +1718,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "featureserver-replica",
       "log_name": "server-tests-featureserver-replica",
-      "timeout_minutes": 38,
-      "test_timeout_minutes": 28,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1723,7 +1748,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "FeatureServer Maintenance and Temporal",
@@ -1731,8 +1757,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "featureserver-maintenance-temporal",
       "log_name": "server-tests-featureserver-maintenance-temporal",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1754,7 +1780,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "FeatureServer Editing and Relationships",
@@ -1762,8 +1789,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "featureserver-editing-and-relationships",
       "log_name": "server-tests-featureserver-editing-and-relationships",
-      "timeout_minutes": 47,
-      "test_timeout_minutes": 37,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1814,7 +1841,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs",
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "FeatureServer Query Services and Replication 1",
@@ -1827,8 +1855,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "featureserver-query-services-and-replication-1",
       "log_name": "server-tests-featureserver-query-services-and-replication-1",
-      "timeout_minutes": 47,
-      "test_timeout_minutes": 37,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1879,7 +1907,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs",
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "FeatureServer Query Services and Replication 2",
@@ -1887,8 +1916,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "featureserver-query-services-and-replication-2",
       "log_name": "server-tests-featureserver-query-services-and-replication-2",
-      "timeout_minutes": 47,
-      "test_timeout_minutes": 37,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1939,7 +1968,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs",
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "FeatureServer Query Services and Replication 3",
@@ -1947,8 +1977,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "featureserver-query-services-and-replication-3",
       "log_name": "server-tests-featureserver-query-services-and-replication-3",
-      "timeout_minutes": 47,
-      "test_timeout_minutes": 37,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -1999,7 +2029,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs",
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "FeatureServer Query Services and Replication 4",
@@ -2007,8 +2038,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "featureserver-query-services-and-replication-4",
       "log_name": "server-tests-featureserver-query-services-and-replication-4",
-      "timeout_minutes": 47,
-      "test_timeout_minutes": 37,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2059,7 +2090,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs",
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "OGC API Features 1",
@@ -2071,8 +2103,8 @@
       "dispatch_rank": 1.6,
       "artifact_suffix": "ogc-api-features-1",
       "log_name": "server-tests-ogc-api-features-1",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2084,7 +2116,8 @@
         "src/Honua.Hosting/Features/Services/",
         "src/Honua.Protocols/OgcApi/Features/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Features/"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "OGC API Features 2",
@@ -2092,8 +2125,8 @@
       "dispatch_rank": 2.7,
       "artifact_suffix": "ogc-api-features-2",
       "log_name": "server-tests-ogc-api-features-2",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2105,7 +2138,8 @@
         "src/Honua.Hosting/Features/Services/",
         "src/Honua.Protocols/OgcApi/Features/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Features/"
-      ]
+      ],
+      "p90_test_minutes": 1.4
     },
     {
       "name": "WFS 1",
@@ -2118,8 +2152,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "wfs-1",
       "log_name": "server-tests-wfs-1",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2136,7 +2170,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 1.1
     },
     {
       "name": "WFS 2",
@@ -2144,8 +2179,8 @@
       "dispatch_rank": 1.6,
       "artifact_suffix": "wfs-2",
       "log_name": "server-tests-wfs-2",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2162,7 +2197,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "WFS 3",
@@ -2170,8 +2206,8 @@
       "dispatch_rank": 3.4,
       "artifact_suffix": "wfs-3",
       "log_name": "server-tests-wfs-3",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2188,7 +2224,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "WFS 5",
@@ -2196,8 +2233,8 @@
       "dispatch_rank": 3.4,
       "artifact_suffix": "wfs-5",
       "log_name": "server-tests-wfs-5",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2214,7 +2251,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 0.3
     },
     {
       "name": "WFS 7",
@@ -2222,8 +2260,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "wfs-7",
       "log_name": "server-tests-wfs-7",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2240,7 +2278,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "WFS 8",
@@ -2248,8 +2287,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "wfs-8",
       "log_name": "server-tests-wfs-8",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2266,7 +2305,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "WFS 9",
@@ -2274,8 +2314,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "wfs-9",
       "log_name": "server-tests-wfs-9",
-      "timeout_minutes": 80,
-      "test_timeout_minutes": 70,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2292,7 +2332,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wcs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
-      ]
+      ],
+      "p90_test_minutes": 0.8
     },
     {
       "name": "WFS Endpoints",
@@ -2300,8 +2341,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "wfs-endpoints",
       "log_name": "server-tests-wfs-endpoints",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2312,7 +2353,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/OgcClassic/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.8
     },
     {
       "name": "STAC and API Governance 1",
@@ -2320,8 +2362,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "stac-api-governance-1",
       "log_name": "server-tests-stac-api-governance-1",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2343,7 +2385,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "STAC and API Governance 2",
@@ -2351,8 +2394,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "stac-api-governance-2",
       "log_name": "server-tests-stac-api-governance-2",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2374,7 +2417,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OData Core Endpoints",
@@ -2382,8 +2426,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "odata-core-endpoints",
       "log_name": "server-tests-odata-core-endpoints",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2402,7 +2446,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataParquetFormatTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataQueryHandlerTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OData Core",
@@ -2410,8 +2455,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "odata-core",
       "log_name": "server-tests-odata-core",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2430,7 +2475,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataParquetFormatTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataQueryHandlerTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.2
     },
     {
       "name": "OData Advanced and Filters",
@@ -2440,8 +2486,8 @@
       "log_name": "server-tests-odata-advanced-filters",
       "_comment": "Refs #7170: re-packed 2 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 1.80m on full run 44921455496 (26-run child rank sum 6.6m -> 4.3m estimate).",
       "csproj": "tests/dotnet/Honua.Protocols.OData.Tests/Honua.Protocols.OData.Tests.csproj",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2459,7 +2505,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataSpatialReferenceTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataTemporalFilteringTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "OData Pagination and Spatial",
@@ -2467,8 +2514,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "odata-pagination-spatial",
       "log_name": "server-tests-odata-pagination-spatial",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2488,7 +2535,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataTemporalFilteringTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
-      "_comment": "Round-2 offline TRX split (#3770): pagination/spatial half of the 30.1m-p90 parent. September 2026 shard-headroom rebalance (#3204), from the trunk-red run 34072577139 and the TRX artifacts of runs 34054772215 / 34058058911 / 34066674166 / 34072577139. Sizing is `scripts/ci/summarize-trx-class-intervals.py` union-of-intervals (startTime..endTime), which includes the fixture/collection setup that `duration` omits; the same measure predicted the #4455 STAC split's post-split wall to 7.1m against an actual 6.5-7.5m. Budgets are unchanged. Adopts ODataFilterFunctionTests (3.1m) from `OData Advanced and Filters`, which sat exactly on the 75% line at 16.4m of 22m. 6.4m -> 9.5m of 22m (43%); the donor drops to 13.2m of 22m (60%)."
+      "_comment": "Round-2 offline TRX split (#3770): pagination/spatial half of the 30.1m-p90 parent. September 2026 shard-headroom rebalance (#3204), from the trunk-red run 34072577139 and the TRX artifacts of runs 34054772215 / 34058058911 / 34066674166 / 34072577139. Sizing is `scripts/ci/summarize-trx-class-intervals.py` union-of-intervals (startTime..endTime), which includes the fixture/collection setup that `duration` omits; the same measure predicted the #4455 STAC split's post-split wall to 7.1m against an actual 6.5-7.5m. Budgets are unchanged. Adopts ODataFilterFunctionTests (3.1m) from `OData Advanced and Filters`, which sat exactly on the 75% line at 16.4m of 22m. 6.4m -> 9.5m of 22m (43%); the donor drops to 13.2m of 22m (60%).",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Core Mutation Concurrency",
@@ -2497,8 +2545,8 @@
       "artifact_suffix": "core-mutation-concurrency",
       "log_name": "server-tests-core-mutation-concurrency",
       "_comment": "September 2026 capacity split of Core and Cloud Contracts (runs 34025905230, 34028070097). PatchConcurrencyTests arrived with #4354 under [Collection(\"Database\")] \u2014 the one database collection still declared DisableParallelization \u2014 so its cases execute strictly one at a time and add their full duration to whichever shard owns them rather than overlapping with it. Measured on the two timeout runs: 15 of 40 cases in 246.6s on 34025905230 (16.4s per case) and 26 of 40 in 422.3s on 34028070097 (16.2s per case), the class still running when the 26m cap fired both times \u2014 about 10.9 minutes for all 40. Isolating the class follows the shard_budget_policy preference for an evidence-driven split over a cap increase, and gives the write-path concurrency family room to grow without re-saturating Core and Cloud Contracts.",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2513,7 +2561,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "OData Mutations and Batch 1",
@@ -2521,8 +2570,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "odata-mutations-batch-1",
       "log_name": "server-tests-odata-mutations-batch-1",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2541,7 +2590,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataMultipartBatchTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/Services/",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "OData Mutations and Batch 2",
@@ -2549,8 +2599,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "odata-mutations-batch-2",
       "log_name": "server-tests-odata-mutations-batch-2",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2569,7 +2619,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataMultipartBatchTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/Services/",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "OData Mutations and Batch 3",
@@ -2577,8 +2628,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "odata-mutations-batch-3",
       "log_name": "server-tests-odata-mutations-batch-3",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2597,7 +2648,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataMultipartBatchTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/Services/",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OData Client Certification",
@@ -2605,8 +2657,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "odata-client-certification",
       "log_name": "server-tests-odata-client-certification",
-      "timeout_minutes": 35,
-      "test_timeout_minutes": 25,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": true,
@@ -2620,7 +2672,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataClientIntegrationTests.cs",
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataClientModels.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.3
     },
     {
       "name": "OGC API Maps Basic and Conformance",
@@ -2628,8 +2681,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "ogc-api-maps-basic-conformance",
       "log_name": "server-tests-ogc-api-maps-basic-conformance",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2640,7 +2693,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/OgcApi/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/"
-      ]
+      ],
+      "p90_test_minutes": 1.0
     },
     {
       "name": "OGC API Maps Rendering and Records 1",
@@ -2648,8 +2702,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "ogc-api-maps-rendering-records-1",
       "log_name": "server-tests-ogc-api-maps-rendering-records-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2662,7 +2716,8 @@
         "src/Honua.Protocols/OgcApi/Records/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "OGC API Maps Rendering and Records 2",
@@ -2670,8 +2725,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "ogc-api-maps-rendering-records-2",
       "log_name": "server-tests-ogc-api-maps-rendering-records-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2684,7 +2739,8 @@
         "src/Honua.Protocols/OgcApi/Records/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/"
-      ]
+      ],
+      "p90_test_minutes": 1.4
     },
     {
       "name": "OGC API Maps Rendering and Records 3",
@@ -2692,8 +2748,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "ogc-api-maps-rendering-records-3",
       "log_name": "server-tests-ogc-api-maps-rendering-records-3",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2706,7 +2762,8 @@
         "src/Honua.Protocols/OgcApi/Records/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "OGC API Tiles Coverages and Processes 1",
@@ -2714,8 +2771,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "ogc-api-tiles-coverages-processes-1",
       "log_name": "server-tests-ogc-api-tiles-coverages-processes-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2735,7 +2792,8 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Processes/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OGC API Tiles Coverages and Processes 2",
@@ -2743,8 +2801,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "ogc-api-tiles-coverages-processes-2",
       "log_name": "server-tests-ogc-api-tiles-coverages-processes-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2764,7 +2822,8 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Processes/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "OGC API Tiles Coverages and Processes 3",
@@ -2772,8 +2831,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "ogc-api-tiles-coverages-processes-3",
       "log_name": "server-tests-ogc-api-tiles-coverages-processes-3",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2793,7 +2852,8 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Processes/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OGC API Tiles Coverages and Processes 4",
@@ -2801,8 +2861,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "ogc-api-tiles-coverages-processes-4",
       "log_name": "server-tests-ogc-api-tiles-coverages-processes-4",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2822,7 +2882,8 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Processes/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "OGC Classic Maps Core",
@@ -2834,8 +2895,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "ogc-classic-maps-core",
       "log_name": "server-tests-ogc-classic-maps-core",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2850,7 +2911,8 @@
         "src/Honua.Server/Features/StaticMap/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/MetadataV2LifecycleRoutingTests.cs",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wms/"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OGC Classic Maps Supporting",
@@ -2858,8 +2920,8 @@
       "dispatch_rank": 2.9,
       "artifact_suffix": "ogc-classic-maps-supporting",
       "log_name": "server-tests-ogc-classic-maps-supporting",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2880,7 +2942,8 @@
         "src/Honua.Protocols/OgcClassic/Wcs20/",
         "src/Honua.Protocols/OgcClassic/Wfs20/",
         "src/Honua.Protocols/OgcClassic/Wmts/"
-      ]
+      ],
+      "p90_test_minutes": 1.5
     },
     {
       "name": "OGC Classic WMTS",
@@ -2894,8 +2957,8 @@
       "log_name": "server-tests-ogc-classic-wmts",
       "_comment": "Refs #7170: re-packed 2 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 1.20m on full run 44921455496 (26-run child rank sum 5.9m -> 3.7m estimate).",
       "csproj": "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Honua.Protocols.OgcClassic.Tests.csproj",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2904,7 +2967,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/OgcClassic/Wmts/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wmts/"
-      ]
+      ],
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices MapServer",
@@ -2917,8 +2981,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "geoservices-mapserver",
       "log_name": "server-tests-geoservices-mapserver",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2933,7 +2997,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "GeoServices MapServer Export",
@@ -2941,8 +3006,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "geoservices-mapserver-export",
       "log_name": "server-tests-geoservices-mapserver-export",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2958,7 +3023,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "_comment": "Source class split for #4533. Preserves original 29-minute test and 39-minute job caps; complete measured timing verification remains required."
+      "_comment": "Source class split for #4533. Preserves original 29-minute test and 39-minute job caps; complete measured timing verification remains required.",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices MapServer Identify",
@@ -2966,8 +3032,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "geoservices-mapserver-identify",
       "log_name": "server-tests-geoservices-mapserver-identify",
-      "timeout_minutes": 39,
-      "test_timeout_minutes": 29,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -2983,7 +3049,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "_comment": "Source class split for #4533. Preserves original 29-minute test and 39-minute job caps; complete measured timing verification remains required."
+      "_comment": "Source class split for #4533. Preserves original 29-minute test and 39-minute job caps; complete measured timing verification remains required.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "GeoServices ImageServer",
@@ -2993,8 +3060,8 @@
       "log_name": "server-tests-geoservices-imageserver",
       "_comment": "Refs #7170: re-packed 6 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 1.95m on full run 44921455496 (26-run child rank sum 16.0m -> 4.5m estimate).",
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "timeout_minutes": 45,
-      "test_timeout_minutes": 35,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3015,7 +3082,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerMultidimensionalSoapAssertions.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.1
     },
     {
       "name": "GeoServices GPServer and NAServer 1",
@@ -3023,8 +3091,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "geoservices-gpserver-naserver-1",
       "log_name": "server-tests-geoservices-gpserver-naserver-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3044,7 +3112,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "GeoServices GPServer and NAServer 2",
@@ -3052,8 +3121,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "geoservices-gpserver-naserver-2",
       "log_name": "server-tests-geoservices-gpserver-naserver-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3073,7 +3142,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices GPServer and NAServer 3",
@@ -3081,8 +3151,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "geoservices-gpserver-naserver-3",
       "log_name": "server-tests-geoservices-gpserver-naserver-3",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3102,7 +3172,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices GPServer SOAP",
@@ -3110,8 +3181,8 @@
       "dispatch_rank": 5.0,
       "artifact_suffix": "geoservices-gpserver-soap",
       "log_name": "server-tests-geoservices-gpserver-soap",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3131,7 +3202,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.2
     },
     {
       "name": "GeoServices GPServer Durable and Aliases",
@@ -3139,8 +3211,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "geoservices-gpserver-durable-aliases",
       "log_name": "server-tests-geoservices-gpserver-durable-aliases",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3160,7 +3232,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices GPServer Endpoints",
@@ -3168,8 +3241,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "geoservices-gpserver-endpoints",
       "log_name": "server-tests-geoservices-gpserver-endpoints",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3185,7 +3258,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 1",
@@ -3193,8 +3267,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "geoservices-geometry-vectortile-versioning-1",
       "log_name": "server-tests-geoservices-geometry-vectortile-versioning-1",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3218,7 +3292,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 2",
@@ -3226,8 +3301,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-geometry-vectortile-versioning-2",
       "log_name": "server-tests-geoservices-geometry-vectortile-versioning-2",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3251,7 +3326,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 3",
@@ -3259,8 +3335,8 @@
       "dispatch_rank": 1.6,
       "artifact_suffix": "geoservices-geometry-vectortile-versioning-3",
       "log_name": "server-tests-geoservices-geometry-vectortile-versioning-3",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3284,7 +3360,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.3
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 4",
@@ -3292,8 +3369,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-geometry-vectortile-versioning-4",
       "log_name": "server-tests-geoservices-geometry-vectortile-versioning-4",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3317,7 +3394,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 5",
@@ -3325,8 +3403,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "geoservices-geometry-vectortile-versioning-5",
       "log_name": "server-tests-geoservices-geometry-vectortile-versioning-5",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3350,7 +3428,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 1.0
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 6",
@@ -3358,8 +3437,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "geoservices-geometry-vectortile-versioning-6",
       "log_name": "server-tests-geoservices-geometry-vectortile-versioning-6",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3383,7 +3462,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "GeoServices Versioning 1",
@@ -3391,8 +3471,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-versioning-1",
       "log_name": "server-tests-geoservices-versioning-1",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3416,7 +3496,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "GeoServices Versioning 2",
@@ -3424,8 +3505,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "geoservices-versioning-2",
       "log_name": "server-tests-geoservices-versioning-2",
-      "timeout_minutes": 34,
-      "test_timeout_minutes": 24,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3449,7 +3530,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 2.0
     },
     {
       "name": "Security and Authorization 1",
@@ -3457,8 +3539,8 @@
       "dispatch_rank": 1.6,
       "artifact_suffix": "security-authorization-1",
       "log_name": "server-tests-security-authorization-1",
-      "timeout_minutes": 70,
-      "test_timeout_minutes": 60,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3481,7 +3563,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 0.3
     },
     {
       "name": "Security and Authorization 2",
@@ -3489,8 +3572,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "security-authorization-2",
       "log_name": "server-tests-security-authorization-2",
-      "timeout_minutes": 70,
-      "test_timeout_minutes": 60,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3513,7 +3596,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Security and Authorization 3",
@@ -3521,8 +3605,8 @@
       "dispatch_rank": 4.0,
       "artifact_suffix": "security-authorization-3",
       "log_name": "server-tests-security-authorization-3",
-      "timeout_minutes": 70,
-      "test_timeout_minutes": 60,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3545,7 +3629,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Combined same-project sibling filter union preserving unchanged test/job budgets, CPU settings, report flags, and affected paths; original members are locked in scripts/ci/fixtures/same-project-packing-contract.json."
+      "_comment": "Combined same-project sibling filter union preserving unchanged test/job budgets, CPU settings, report flags, and affected paths; original members are locked in scripts/ci/fixtures/same-project-packing-contract.json.",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Security and Authorization 5",
@@ -3553,8 +3638,8 @@
       "dispatch_rank": 4.1,
       "artifact_suffix": "security-authorization-5",
       "log_name": "server-tests-security-authorization-5",
-      "timeout_minutes": 70,
-      "test_timeout_minutes": 60,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3577,7 +3662,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Combined same-project sibling filter union preserving unchanged test/job budgets, CPU settings, report flags, and affected paths; original members are locked in scripts/ci/fixtures/same-project-packing-contract.json."
+      "_comment": "Combined same-project sibling filter union preserving unchanged test/job budgets, CPU settings, report flags, and affected paths; original members are locked in scripts/ci/fixtures/same-project-packing-contract.json.",
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Security and Authorization 7",
@@ -3585,8 +3671,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "security-authorization-7",
       "log_name": "server-tests-security-authorization-7",
-      "timeout_minutes": 70,
-      "test_timeout_minutes": 60,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3609,7 +3695,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Caching File Storage Styling and Infrastructure",
@@ -3617,8 +3704,8 @@
       "dispatch_rank": 3.3,
       "artifact_suffix": "caching-file-storage-styling-infrastructure",
       "log_name": "server-tests-caching-file-storage-styling-infrastructure",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3655,7 +3742,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "_comment": "Capacity split after run 38245273076 exhausted its 30m test budget while producing output. Excludes only Styling, which is partitioned into the two adjacent children; test bodies, tier predicates and 30m/40m budgets are unchanged."
+      "_comment": "Capacity split after run 38245273076 exhausted its 30m test budget while producing output. Excludes only Styling, which is partitioned into the two adjacent children; test bodies, tier predicates and 30m/40m budgets are unchanged.",
+      "p90_test_minutes": 3.2
     },
     {
       "name": "Styling Styles Endpoints",
@@ -3663,8 +3751,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "styling-styles-endpoints",
       "log_name": "server-tests-styling-styles-endpoints",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3693,7 +3781,8 @@
         "tests/dotnet/Honua.Server.Tests/Features/Infrastructure/",
         "tests/dotnet/Honua.Server.Tests/Features/Styling/"
       ],
-      "_comment": "Whole-class child of the original caching/file/storage/styling/infrastructure selection. Preserves original tier predicates, CPU policy, path claims and 30m/40m budgets; fixture/assertion behavior is unchanged."
+      "_comment": "Whole-class child of the original caching/file/storage/styling/infrastructure selection. Preserves original tier predicates, CPU policy, path claims and 30m/40m budgets; fixture/assertion behavior is unchanged.",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Styling Depth and Catalog",
@@ -3701,8 +3790,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "styling-depth-catalog",
       "log_name": "server-tests-styling-depth-catalog",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3731,7 +3820,8 @@
         "tests/dotnet/Honua.Server.Tests/Features/Infrastructure/",
         "tests/dotnet/Honua.Server.Tests/Features/Styling/"
       ],
-      "_comment": "Whole-class child of the original caching/file/storage/styling/infrastructure selection. Preserves original tier predicates, CPU policy, path claims and 30m/40m budgets; fixture/assertion behavior is unchanged."
+      "_comment": "Whole-class child of the original caching/file/storage/styling/infrastructure selection. Preserves original tier predicates, CPU policy, path claims and 30m/40m budgets; fixture/assertion behavior is unchanged.",
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Operator Eval Harness 1",
@@ -3739,8 +3829,8 @@
       "dispatch_rank": 2.8,
       "artifact_suffix": "operator-eval-1",
       "log_name": "server-tests-operator-eval-1",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": true,
       "upload_odata_evidence": false,
@@ -3772,7 +3862,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Operator Eval Harness 2",
@@ -3780,8 +3871,8 @@
       "dispatch_rank": 2.9,
       "artifact_suffix": "operator-eval-2",
       "log_name": "server-tests-operator-eval-2",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3813,7 +3904,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.6
     },
     {
       "name": "gRPC Protocol and Scene 3",
@@ -3821,8 +3913,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "grpc-protocol-scene-3",
       "log_name": "server-tests-grpc-protocol-scene-3",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3842,7 +3934,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "gRPC Protocol and Scene 4",
@@ -3850,8 +3943,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "grpc-protocol-scene-4",
       "log_name": "server-tests-grpc-protocol-scene-4",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3871,7 +3964,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "gRPC Protocol and Scene 5",
@@ -3879,8 +3973,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "grpc-protocol-scene-5",
       "log_name": "server-tests-grpc-protocol-scene-5",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3900,7 +3994,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "gRPC Protocol and Scene 6",
@@ -3908,8 +4003,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "grpc-protocol-scene-6",
       "log_name": "server-tests-grpc-protocol-scene-6",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3929,7 +4024,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.3
     },
     {
       "name": "gRPC Protocol and Scene 7",
@@ -3937,8 +4033,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "grpc-protocol-scene-7",
       "log_name": "server-tests-grpc-protocol-scene-7",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "1",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3958,7 +4054,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.4
     },
     {
       "name": "MCP Endpoints",
@@ -3966,8 +4063,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "mcp-endpoints",
       "log_name": "server-tests-mcp-endpoints",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -3990,7 +4087,8 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTaxonomyAlignmentTests.Shared.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.9
     },
     {
       "name": "MCP and Sessions 1",
@@ -3998,8 +4096,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "mcp-and-sessions-1",
       "log_name": "server-tests-mcp-and-sessions-1",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4023,7 +4121,8 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
-      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative."
+      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "MCP and Sessions 2",
@@ -4031,8 +4130,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "mcp-and-sessions-2",
       "log_name": "server-tests-mcp-and-sessions-2",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4056,7 +4155,8 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
-      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative."
+      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Scene",
@@ -4064,8 +4164,8 @@
       "dispatch_rank": 2.6,
       "artifact_suffix": "scene",
       "log_name": "server-tests-scene",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4076,7 +4176,8 @@
         "src/Honua.Scene/",
         "tests/dotnet/Honua.Protocols.Scene.Tests/Source/"
       ],
-      "_comment": "Whole-class capacity split after run 38054987297 exhausted its 30m active-output budget. Retains the original Scene classes outside the I3s prefix; the complementary sibling preserves every I3S class. Both inherit the original paths and 30m test / 40m job caps."
+      "_comment": "Whole-class capacity split after run 38054987297 exhausted its 30m active-output budget. Retains the original Scene classes outside the I3s prefix; the complementary sibling preserves every I3S class. Both inherit the original paths and 30m test / 40m job caps.",
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Scene I3S Resources 1",
@@ -4084,8 +4185,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "scene-i3s-resources-1",
       "log_name": "server-tests-scene-i3s-resources-1",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4096,7 +4197,8 @@
         "src/Honua.Scene/",
         "tests/dotnet/Honua.Protocols.Scene.Tests/Source/"
       ],
-      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative."
+      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Scene I3S Resources 2",
@@ -4104,8 +4206,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "scene-i3s-resources-2",
       "log_name": "server-tests-scene-i3s-resources-2",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4116,7 +4218,8 @@
         "src/Honua.Scene/",
         "tests/dotnet/Honua.Protocols.Scene.Tests/Source/"
       ],
-      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative."
+      "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "SensorThings 1",
@@ -4250,8 +4353,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "stac-protocol-1",
       "log_name": "server-tests-stac-protocol-1",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4261,7 +4364,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
-      ]
+      ],
+      "p90_test_minutes": 0.9
     },
     {
       "name": "STAC Protocol 2",
@@ -4269,8 +4373,8 @@
       "dispatch_rank": 1.6,
       "artifact_suffix": "stac-protocol-2",
       "log_name": "server-tests-stac-protocol-2",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4280,7 +4384,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "STAC Protocol 3",
@@ -4288,8 +4393,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "stac-protocol-3",
       "log_name": "server-tests-stac-protocol-3",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4299,7 +4404,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
-      ]
+      ],
+      "p90_test_minutes": 0.8
     },
     {
       "name": "STAC Protocol 4",
@@ -4307,8 +4413,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "stac-protocol-4",
       "log_name": "server-tests-stac-protocol-4",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4318,7 +4424,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
-      ]
+      ],
+      "p90_test_minutes": 1.0
     },
     {
       "name": "STAC Items and Collections",
@@ -4329,8 +4436,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "stac-items-collections",
       "log_name": "server-tests-stac-items-collections",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4341,7 +4448,8 @@
         "src/Honua.Core/Core/Features/Validation/",
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
-      ]
+      ],
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Geocoding",
@@ -4350,8 +4458,8 @@
       "artifact_suffix": "geocoding",
       "log_name": "server-tests-geocoding",
       "_comment": "Refs #7170: re-packed 3 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 3.30m on full run 44921455496 (26-run child rank sum 10.8m -> 5.8m estimate).",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4368,7 +4476,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Admin Operations Endpoints",
@@ -4376,8 +4485,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "server-features-admin-operations-endpoints",
       "log_name": "server-tests-server-features-admin-operations-endpoints",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4409,7 +4518,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Server Features Admin Runtime Operations",
@@ -4417,8 +4527,8 @@
       "dispatch_rank": 2.7,
       "artifact_suffix": "server-features-admin-runtime-operations",
       "log_name": "server-tests-server-features-admin-runtime-operations",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4450,7 +4560,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 3.8
     },
     {
       "name": "Server Features Admin Layer Publishing",
@@ -4458,8 +4569,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "server-features-admin-layer-publishing",
       "log_name": "server-tests-server-features-admin-layer-publishing",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4491,7 +4602,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Admin Tiles and Scenes",
@@ -4499,8 +4611,8 @@
       "dispatch_rank": 2.6,
       "artifact_suffix": "server-features-admin-tiles-scenes",
       "log_name": "server-tests-server-features-admin-tiles-scenes",
-      "timeout_minutes": 45,
-      "test_timeout_minutes": 35,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4530,7 +4642,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Server Features Admin Layer Management 1",
@@ -4538,8 +4651,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "server-features-admin-layer-management-1",
       "log_name": "server-tests-server-features-admin-layer-management-1",
-      "timeout_minutes": 45,
-      "test_timeout_minutes": 35,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4569,7 +4682,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Admin Layer Management 2",
@@ -4577,8 +4691,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-admin-layer-management-2",
       "log_name": "server-tests-server-features-admin-layer-management-2",
-      "timeout_minutes": 45,
-      "test_timeout_minutes": 35,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4608,7 +4722,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.6
     },
     {
       "name": "Server Features Admin Authentication and Credentials",
@@ -4616,8 +4731,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-admin-authentication-and-credentials",
       "log_name": "server-tests-server-features-admin-authentication-and-credentials",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4654,7 +4769,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Admin OAuth and OIDC",
@@ -4662,8 +4778,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "server-features-admin-oauth-and-oidc",
       "log_name": "server-tests-server-features-admin-oauth-and-oidc",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4700,7 +4816,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Admin API Keys",
@@ -4708,8 +4825,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "server-features-admin-api-keys",
       "log_name": "server-tests-server-features-admin-api-keys",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4746,7 +4863,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Server Features Admin Client Certificates",
@@ -4754,8 +4872,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "server-features-admin-client-certificates",
       "log_name": "server-tests-server-features-admin-client-certificates",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4792,7 +4910,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.3
     },
     {
       "name": "Server Features Admin Authorization 1",
@@ -4800,8 +4919,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-admin-authorization-1",
       "log_name": "server-tests-server-features-admin-authorization-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4834,7 +4953,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Admin Authorization 2",
@@ -4842,8 +4962,8 @@
       "dispatch_rank": 2.9,
       "artifact_suffix": "server-features-admin-authorization-2",
       "log_name": "server-tests-server-features-admin-authorization-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4876,7 +4996,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Server Features Admin Authorization Matrix",
@@ -4884,8 +5005,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "server-features-admin-authorization-matrix",
       "log_name": "server-tests-server-features-admin-authorization-matrix",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4918,7 +5039,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Server Features Admin Release Control 1",
@@ -4926,8 +5048,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-admin-release-control-1",
       "log_name": "server-tests-server-features-admin-release-control-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4956,7 +5078,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Admin Release Control 2",
@@ -4964,8 +5087,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-admin-release-control-2",
       "log_name": "server-tests-server-features-admin-release-control-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -4994,7 +5117,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Admin Platform and Connections",
@@ -5003,8 +5127,8 @@
       "artifact_suffix": "server-features-admin-platform-connections",
       "log_name": "server-tests-server-features-admin-platform-connections",
       "_comment": "Refs #7170: re-packed 3 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 2.77m on full run 44921455496 (26-run child rank sum 9.5m -> 5.3m estimate).",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5029,7 +5153,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Admin Governance and Sharing 1",
@@ -5037,8 +5162,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-admin-governance-sharing-1",
       "log_name": "server-tests-server-features-admin-governance-sharing-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5068,7 +5193,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Admin Governance and Sharing 2",
@@ -5076,8 +5202,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-admin-governance-sharing-2",
       "log_name": "server-tests-server-features-admin-governance-sharing-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5107,7 +5233,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Admin Governance and Sharing 3",
@@ -5115,8 +5242,8 @@
       "dispatch_rank": 2.6,
       "artifact_suffix": "server-features-admin-governance-sharing-3",
       "log_name": "server-tests-server-features-admin-governance-sharing-3",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5146,7 +5273,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Console Sessions and Access 1",
@@ -5154,8 +5282,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "server-features-console-sessions-access-1",
       "log_name": "server-tests-server-features-console-sessions-access-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5181,7 +5309,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Console Sessions and Access 2",
@@ -5189,8 +5318,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-console-sessions-access-2",
       "log_name": "server-tests-server-features-console-sessions-access-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5216,7 +5345,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Console and Alerts 1",
@@ -5224,8 +5354,8 @@
       "dispatch_rank": 3.3,
       "artifact_suffix": "server-features-console-alerts-1",
       "log_name": "server-tests-server-features-console-alerts-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5251,7 +5381,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Server Features Console and Alerts 2",
@@ -5259,8 +5390,8 @@
       "dispatch_rank": 2.7,
       "artifact_suffix": "server-features-console-alerts-2",
       "log_name": "server-tests-server-features-console-alerts-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5286,7 +5417,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
-      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership."
+      "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Server Features Admin Network and Jobs",
@@ -5295,8 +5427,8 @@
       "artifact_suffix": "server-features-admin-network-jobs",
       "log_name": "server-tests-server-features-admin-network-jobs",
       "_comment": "Refs #7170: re-packed 3 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 1.60m on full run 44921455496 (26-run child rank sum 8.6m -> 4.1m estimate).",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5326,7 +5458,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Admin Catalog and Configuration",
@@ -5335,8 +5468,8 @@
       "artifact_suffix": "server-features-admin-catalog-configuration",
       "log_name": "server-tests-server-features-admin-catalog-configuration",
       "_comment": "Refs #7170: re-packed 3 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 2.63m on full run 44921455496 (26-run child rank sum 10.0m -> 5.1m estimate).",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5376,7 +5509,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Server Features Admin Integrations and Automation 1",
@@ -5384,8 +5518,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "server-features-admin-integrations-automation-1",
       "log_name": "server-tests-server-features-admin-integrations-automation-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5433,7 +5567,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Admin Integrations and Automation 2",
@@ -5441,8 +5576,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-admin-integrations-automation-2",
       "log_name": "server-tests-server-features-admin-integrations-automation-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5490,7 +5625,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Admin Integrations and Automation 3",
@@ -5498,8 +5634,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-admin-integrations-automation-3",
       "log_name": "server-tests-server-features-admin-integrations-automation-3",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5547,7 +5683,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Admin Integrations and Automation 4",
@@ -5555,8 +5692,8 @@
       "dispatch_rank": 3.4,
       "artifact_suffix": "server-features-admin-integrations-automation-4",
       "log_name": "server-tests-server-features-admin-integrations-automation-4",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5604,7 +5741,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 2.5
     },
     {
       "name": "Server Features Admin Alert Endpoints",
@@ -5612,8 +5750,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "server-features-admin-alert-endpoints",
       "log_name": "server-tests-server-features-admin-alert-endpoints",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5661,7 +5799,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Server Features Streaming Snapshot and Conformance",
@@ -5669,8 +5808,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "server-features-streaming-snapshot-conformance",
       "log_name": "server-tests-server-features-streaming-snapshot-conformance",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5692,7 +5831,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Data Enrichment and Capabilities",
@@ -5700,8 +5840,8 @@
       "dispatch_rank": 2.6,
       "artifact_suffix": "server-features-data-enrichment-capabilities",
       "log_name": "server-tests-server-features-data-enrichment-capabilities",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5741,7 +5881,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted."
+      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Server Features Sharing 1",
@@ -5749,8 +5890,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-sharing-1",
       "log_name": "server-tests-server-features-sharing-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5790,7 +5931,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted."
+      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
+      "p90_test_minutes": 0.3
     },
     {
       "name": "Server Features Sharing 2",
@@ -5798,8 +5940,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-sharing-2",
       "log_name": "server-tests-server-features-sharing-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5839,7 +5981,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted."
+      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Sharing OAuth and Portal",
@@ -5847,8 +5990,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-sharing-oauth-portal",
       "log_name": "server-tests-server-features-sharing-oauth-portal",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5888,7 +6031,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted."
+      "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Analytics Studio Export and Reporting 1",
@@ -5896,8 +6040,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-analytics-studio-export-reporting-1",
       "log_name": "server-tests-server-features-analytics-studio-export-reporting-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5938,7 +6082,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Analytics Studio Export and Reporting 2",
@@ -5946,8 +6091,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "server-features-analytics-studio-export-reporting-2",
       "log_name": "server-tests-server-features-analytics-studio-export-reporting-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -5988,7 +6133,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Analytics Studio Export and Reporting 3",
@@ -5996,8 +6142,8 @@
       "dispatch_rank": 2.8,
       "artifact_suffix": "server-features-analytics-studio-export-reporting-3",
       "log_name": "server-tests-server-features-analytics-studio-export-reporting-3",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6038,7 +6184,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 2.0
     },
     {
       "name": "Server Features Collaboration Mobile and Identity 1",
@@ -6046,8 +6193,8 @@
       "dispatch_rank": 2.4,
       "artifact_suffix": "server-features-collaboration-mobile-identity-1",
       "log_name": "server-tests-server-features-collaboration-mobile-identity-1",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6073,7 +6220,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Collaboration Mobile and Identity 2",
@@ -6081,8 +6229,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "server-features-collaboration-mobile-identity-2",
       "log_name": "server-tests-server-features-collaboration-mobile-identity-2",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6108,7 +6256,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Spec Printing and Static Maps 1",
@@ -6116,8 +6265,8 @@
       "dispatch_rank": 3.9,
       "artifact_suffix": "server-features-spec-printing-staticmap-1",
       "log_name": "server-tests-server-features-spec-printing-staticmap-1",
-      "timeout_minutes": 60,
-      "test_timeout_minutes": 48,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6182,7 +6331,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Server Features Spec Printing and Static Maps 3",
@@ -6190,8 +6340,8 @@
       "dispatch_rank": 3.4,
       "artifact_suffix": "server-features-spec-printing-staticmap-3",
       "log_name": "server-tests-server-features-spec-printing-staticmap-3",
-      "timeout_minutes": 60,
-      "test_timeout_minutes": 48,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6256,7 +6406,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Server Features Streaming Transports",
@@ -6264,8 +6415,8 @@
       "dispatch_rank": 3.0,
       "artifact_suffix": "server-features-streaming-transports",
       "log_name": "server-tests-server-features-streaming-transports",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6333,7 +6484,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Server Features Streaming Endpoints 1",
@@ -6341,8 +6493,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "server-features-streaming-endpoints-1",
       "log_name": "server-tests-server-features-streaming-endpoints-1",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6411,7 +6563,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Streaming Endpoints 2",
@@ -6419,8 +6572,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-streaming-endpoints-2",
       "log_name": "server-tests-server-features-streaming-endpoints-2",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6489,7 +6642,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Streaming Endpoints 3",
@@ -6497,8 +6651,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "server-features-streaming-endpoints-3",
       "log_name": "server-tests-server-features-streaming-endpoints-3",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6567,7 +6721,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Streaming Endpoints 4",
@@ -6575,8 +6730,8 @@
       "dispatch_rank": 2.3,
       "artifact_suffix": "server-features-streaming-endpoints-4",
       "log_name": "server-tests-server-features-streaming-endpoints-4",
-      "timeout_minutes": 42,
-      "test_timeout_minutes": 32,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6645,7 +6800,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests."
+      "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Miscellaneous 1",
@@ -6654,8 +6810,8 @@
       "artifact_suffix": "server-features-miscellaneous-1",
       "log_name": "server-tests-server-features-miscellaneous-1",
       "_comment": "Refs #7170: re-packed 5 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 3.15m on full run 44921455496 (26-run child rank sum 15.0m -> 5.7m estimate).",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6718,7 +6874,8 @@
         "src/Honua.Core/Core/Features/Forms/",
         "src/Honua.Db/Postgres/Features/Forms/",
         "src/Honua.Server/Features/Forms/"
-      ]
+      ],
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Server Features Miscellaneous 5",
@@ -6726,8 +6883,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "server-features-miscellaneous-5",
       "log_name": "server-tests-server-features-miscellaneous-5",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6821,7 +6978,8 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/MapToolLayerResolver.cs",
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Server Features Miscellaneous 6",
@@ -6829,8 +6987,8 @@
       "dispatch_rank": 2.0,
       "artifact_suffix": "server-features-miscellaneous-6",
       "log_name": "server-tests-server-features-miscellaneous-6",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -6924,7 +7082,8 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/MapToolLayerResolver.cs",
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Miscellaneous 7",
@@ -6932,8 +7091,8 @@
       "dispatch_rank": 3.2,
       "artifact_suffix": "server-features-miscellaneous-7",
       "log_name": "server-tests-server-features-miscellaneous-7",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7027,7 +7186,8 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/MapToolLayerResolver.cs",
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Server Features Miscellaneous 8",
@@ -7035,8 +7195,8 @@
       "dispatch_rank": 2.8,
       "artifact_suffix": "server-features-miscellaneous-8",
       "log_name": "server-tests-server-features-miscellaneous-8",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7130,7 +7290,8 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/MapToolLayerResolver.cs",
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 3.2
     },
     {
       "name": "Server Features Packages and Temporal 1",
@@ -7138,8 +7299,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-packages-temporal-1",
       "log_name": "server-tests-server-features-packages-temporal-1",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7167,7 +7328,8 @@
         "tests/dotnet/Honua.Server.Tests/Features/Temporal/",
         "tests/dotnet/Honua.Server.Tests/Features/WorkflowPackages/"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Packages and Temporal 2",
@@ -7175,8 +7337,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "server-features-packages-temporal-2",
       "log_name": "server-tests-server-features-packages-temporal-2",
-      "timeout_minutes": 37,
-      "test_timeout_minutes": 27,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7204,7 +7366,8 @@
         "tests/dotnet/Honua.Server.Tests/Features/Temporal/",
         "tests/dotnet/Honua.Server.Tests/Features/WorkflowPackages/"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.7
     },
     {
       "name": "Server Features Identity",
@@ -7212,8 +7375,8 @@
       "dispatch_rank": 2.7,
       "artifact_suffix": "server-features-identity",
       "log_name": "server-tests-server-features-identity",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7239,7 +7402,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Migration Source Imports",
@@ -7247,8 +7411,8 @@
       "dispatch_rank": 4.2,
       "artifact_suffix": "migration-source-imports",
       "log_name": "server-tests-migration-source-imports",
-      "timeout_minutes": 70,
-      "test_timeout_minutes": 25,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7297,7 +7461,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
         "tests/fixtures/toolbox-translation/"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 1.7
     },
     {
       "name": "Cloud and Streaming Import 1",
@@ -7305,8 +7470,8 @@
       "dispatch_rank": 2.8,
       "artifact_suffix": "cloud-and-streaming-import-1",
       "log_name": "server-tests-cloud-and-streaming-import-1",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7351,7 +7516,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 2.0
     },
     {
       "name": "Cloud and Streaming Import 2",
@@ -7359,8 +7525,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "cloud-and-streaming-import-2",
       "log_name": "server-tests-cloud-and-streaming-import-2",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7405,7 +7571,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 1",
@@ -7413,8 +7580,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-catalog-and-imageserver-support-1",
       "log_name": "server-tests-geoservices-catalog-and-imageserver-support-1",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7437,7 +7604,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 2",
@@ -7445,8 +7613,8 @@
       "dispatch_rank": 2.2,
       "artifact_suffix": "geoservices-catalog-and-imageserver-support-2",
       "log_name": "server-tests-geoservices-catalog-and-imageserver-support-2",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7469,7 +7637,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 1.1
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 3",
@@ -7477,8 +7646,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "geoservices-catalog-and-imageserver-support-3",
       "log_name": "server-tests-geoservices-catalog-and-imageserver-support-3",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7501,7 +7670,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 4",
@@ -7509,8 +7679,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-catalog-and-imageserver-support-4",
       "log_name": "server-tests-geoservices-catalog-and-imageserver-support-4",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7533,7 +7703,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 5",
@@ -7541,8 +7712,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-catalog-and-imageserver-support-5",
       "log_name": "server-tests-geoservices-catalog-and-imageserver-support-5",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7565,7 +7736,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.4
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 6",
@@ -7573,8 +7745,8 @@
       "dispatch_rank": 1.7,
       "artifact_suffix": "geoservices-catalog-and-imageserver-support-6",
       "log_name": "server-tests-geoservices-catalog-and-imageserver-support-6",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7597,7 +7769,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices ImageServer Rendering and Support 1",
@@ -7605,8 +7778,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "geoservices-imageserver-rendering-and-support-1",
       "log_name": "server-tests-geoservices-imageserver-rendering-and-support-1",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7629,7 +7802,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 1.0
     },
     {
       "name": "GeoServices ImageServer Rendering and Support 2",
@@ -7637,8 +7811,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "geoservices-imageserver-rendering-and-support-2",
       "log_name": "server-tests-geoservices-imageserver-rendering-and-support-2",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7661,7 +7835,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices ImageServer Rendering and Support 3",
@@ -7669,8 +7844,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "geoservices-imageserver-rendering-and-support-3",
       "log_name": "server-tests-geoservices-imageserver-rendering-and-support-3",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7693,7 +7868,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices ImageServer Raster Rendering",
@@ -7703,8 +7879,8 @@
       "log_name": "server-tests-geoservices-imageserver-raster-rendering",
       "_comment": "Refs #7170: re-packed 2 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 2.15m on full run 44921455496 (26-run child rank sum 6.8m -> 4.7m estimate).",
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "timeout_minutes": 40,
-      "test_timeout_minutes": 30,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7725,7 +7901,8 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerMultidimensionalSoapAssertions.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.3
     },
     {
       "name": "OData Errors and Conformance",
@@ -7733,8 +7910,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "odata-errors-and-conformance",
       "log_name": "server-tests-odata-errors-and-conformance",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7752,7 +7929,8 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataQueryHandlerTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Protocols.OData.Tests/Honua.Protocols.OData.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Protocols.OData.Tests/Honua.Protocols.OData.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Capabilities",
@@ -7760,12 +7938,12 @@
       "dispatch_rank": 2.7,
       "artifact_suffix": "server-features-capabilities",
       "log_name": "server-tests-server-features-capabilities",
-      "timeout_minutes": 44,
-      "test_timeout_minutes": 34,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
-      "_comment": "A completed 23.4-minute build-host reproduction sets a 34-minute cap at 70% utilization; reserve ten additional minutes for job overhead. See docs/internal/ci/shard-timeout-budgets.md for qualification.",
+      "_comment": "A completed 23.4-minute build-host reproduction sets a 34-minute cap at 70% utilization; reserve ten additional minutes for job overhead.for qualification.",
       "filter": "FullyQualifiedName~Honua.Server.Tests.Features.Capabilities.",
       "paths": [
         "src/Honua.Core/Core/Features/Authorization/",
@@ -7800,7 +7978,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.9
     },
     {
       "name": "MCP Authentication and Governance",
@@ -7808,8 +7987,8 @@
       "dispatch_rank": 2.1,
       "artifact_suffix": "mcp-authentication-and-governance",
       "log_name": "server-tests-mcp-authentication-and-governance",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7832,7 +8011,8 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
-      "csproj": "tests/dotnet/Honua.Ai.Tests/Honua.Ai.Tests.csproj"
+      "csproj": "tests/dotnet/Honua.Ai.Tests/Honua.Ai.Tests.csproj",
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Core Spatial Query and Streaming",
@@ -7840,8 +8020,8 @@
       "dispatch_rank": 1.6,
       "artifact_suffix": "core-spatial-query-and-streaming",
       "log_name": "server-tests-core-spatial-query-and-streaming",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7863,7 +8043,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "csproj": ""
+      "csproj": "",
+      "p90_test_minutes": 0.3
     },
     {
       "name": "OGC API Tiles Endpoints and CRS",
@@ -7873,8 +8054,8 @@
       "log_name": "server-tests-ogc-api-tiles-endpoints-and-crs",
       "_comment": "Refs #7170: re-packed 2 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 2.73m on full run 44921455496 (26-run child rank sum 7.6m -> 5.2m estimate).",
       "csproj": "tests/dotnet/Honua.Protocols.OgcApi.Tests/Honua.Protocols.OgcApi.Tests.csproj",
-      "timeout_minutes": 32,
-      "test_timeout_minutes": 22,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7890,7 +8071,8 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Edr/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Processes/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
-      ]
+      ],
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Elevation and Terrain Analysis",
@@ -7899,8 +8081,8 @@
       "artifact_suffix": "elevation-and-terrain-analysis",
       "log_name": "server-tests-elevation-and-terrain-analysis",
       "_comment": "Refs #7170: re-packed 2 over-split children into 1 shard after .NET 11 + managed-output reuse reduced combined test execution to 2.35m on full run 44921455496 (26-run child rank sum 6.8m -> 4.8m estimate).",
-      "timeout_minutes": 25,
-      "test_timeout_minutes": 15,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -7930,7 +8112,8 @@
         "tests/dotnet/Shared/SceneUnitSupport/InMemoryCloudFileStorage.cs",
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
-      ]
+      ],
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Provider and AI Units",
@@ -7938,8 +8121,8 @@
       "dispatch_rank": 4.6,
       "artifact_suffix": "provider-ai-units",
       "log_name": "server-tests-provider-ai-units",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -8173,7 +8356,8 @@
         "tests/dotnet/Honua.Db.Redshift.UnitTests/Honua.Redshift.UnitTests.csproj",
         "tests/dotnet/Honua.Db.SqlServer.UnitTests/Honua.SqlServer.UnitTests.csproj",
         "tests/dotnet/Honua.Snowflake.UnitTests/Honua.Snowflake.UnitTests.csproj"
-      ]
+      ],
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Runtime Units",
@@ -8181,8 +8365,8 @@
       "dispatch_rank": 1.9,
       "artifact_suffix": "runtime-units",
       "log_name": "server-tests-runtime-units",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -8219,7 +8403,8 @@
         "tests/dotnet/Honua.Routing.UnitTests/Honua.Routing.UnitTests.csproj",
         "tests/dotnet/Honua.Scene.UnitTests/Honua.Scene.UnitTests.csproj",
         "tests/dotnet/Honua.ServiceDefaults.UnitTests/Honua.ServiceDefaults.UnitTests.csproj"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "SensorThings Unit and Component",
@@ -8259,8 +8444,8 @@
       "dispatch_rank": 1.8,
       "artifact_suffix": "protocol-units",
       "log_name": "server-tests-protocol-units",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -8310,7 +8495,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.UnitTests/Honua.Protocols.OgcClassic.UnitTests.csproj",
         "tests/dotnet/Honua.Protocols.Scene.UnitTests/Honua.Protocols.Scene.UnitTests.csproj",
         "tests/dotnet/Honua.Protocols.Stac.UnitTests/Honua.Protocols.Stac.UnitTests.csproj"
-      ]
+      ],
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Protocol and Host Components",
@@ -8319,8 +8505,8 @@
       "dispatch_rank": 3.1,
       "artifact_suffix": "protocol-host-components",
       "log_name": "server-tests-protocol-host-components",
-      "timeout_minutes": 30,
-      "test_timeout_minutes": 20,
+      "timeout_minutes": 18,
+      "test_timeout_minutes": 8,
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
@@ -8376,7 +8562,8 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.ComponentTests/Honua.Protocols.OgcClassic.ComponentTests.csproj",
         "tests/dotnet/Honua.Hosting.ComponentTests/Honua.Hosting.ComponentTests.csproj"
       ],
-      "supplemental_source_paths": true
+      "supplemental_source_paths": true,
+      "p90_test_minutes": 1.1
     }
   ]
 }

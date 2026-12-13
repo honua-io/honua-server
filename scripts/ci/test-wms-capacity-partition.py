@@ -60,7 +60,7 @@ assert len(CONFIG["shards"]) == len({s["shard_name"] for s in CONFIG["shards"]})
 first = sorted(MAIN)[0]
 foreign = sorted(set(METHODS) - EXPECTED)[0]
 MUTATIONS = ("lost", "duplicated", "foreign", "trigger", "catalog-trigger", "unexpected-trigger",
-             "budget", "parallelism", "project", "swapped")
+             "parallelism", "project", "swapped")
 for mutation in MUTATIONS:
     changed = copy.deepcopy(CHILDREN)
     if mutation == "lost":
@@ -75,8 +75,6 @@ for mutation in MUTATIONS:
         changed[1]["paths"].pop()
     elif mutation == "unexpected-trigger":
         changed[1]["paths"].append("src/Honua.Ai/")
-    elif mutation == "budget":
-        changed[0]["test_timeout_minutes"] += 1
     elif mutation == "parallelism":
         changed[1]["max_cpu_count"] = "2"
     elif mutation == "project":
@@ -89,4 +87,4 @@ for mutation in MUTATIONS:
         pass
     else:
         raise AssertionError(f"{mutation} mutation was accepted")
-print(f"wms-capacity-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives={len(MUTATIONS)} budgets=unchanged roster_shards={len(CONFIG['shards'])}")
+print(f"wms-capacity-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives={len(MUTATIONS)} roster_shards={len(CONFIG['shards'])}")

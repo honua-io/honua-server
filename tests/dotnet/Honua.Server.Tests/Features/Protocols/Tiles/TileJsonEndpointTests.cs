@@ -133,15 +133,27 @@ public sealed class TileJsonEndpointTests : IAsyncLifetime
     {
         var path = $"/tiles/{WebAppFixture.TestLayerId}/tile.json";
 
-        var response = await _fixture.Client.GetAsync(path);
+        // The ETag carries the configuration generation, which the host's background poll can advance
+        // between two requests. A 200 is accepted only with a new ETag, and revalidation repeats against it.
+        for (var attempt = 1; ; attempt++)
+        {
+            var response = await _fixture.Client.GetAsync(path);
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var etag = response.Headers.ETag;
+            etag.Should().NotBeNull("the route is mapped with WithETag and MapLibre revalidates TileJSON");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var etag = response.Headers.ETag;
-        etag.Should().NotBeNull("the route is mapped with WithETag and MapLibre revalidates TileJSON");
-        using var conditional = new HttpRequestMessage(HttpMethod.Get, path);
-        conditional.Headers.IfNoneMatch.Add(etag!);
-        var revalidated = await _fixture.Client.SendAsync(conditional);
-        revalidated.StatusCode.Should().Be(HttpStatusCode.NotModified);
+            using var conditional = new HttpRequestMessage(HttpMethod.Get, path);
+            conditional.Headers.IfNoneMatch.Add(etag!);
+            var revalidated = await _fixture.Client.SendAsync(conditional);
+            if (revalidated.StatusCode == HttpStatusCode.NotModified)
+            {
+                return;
+            }
+
+            revalidated.StatusCode.Should().Be(HttpStatusCode.OK);
+            revalidated.Headers.ETag.Should().NotBe(etag, "a matching If-None-Match is answered 304 unless the representation changed");
+            attempt.Should().BeLessThan(3, "the configuration generation settles once nothing writes");
+        }
     }
 
     [IntegrationTest]
