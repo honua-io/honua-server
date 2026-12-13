@@ -29,7 +29,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
         string service = "svc",
         int layer = 0,
         string principal = "alice")
-        => new(service, layer, new IdempotencyCaller("none", principal), key);
+        => new(service, layer, new IdempotencyCaller("none", principal), key, ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest()));
 
     [UnitTest]
     [Operation(Operations.ApplyEdits)]
@@ -57,9 +57,9 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var replay = await store.TryGetAsync(Scope());
 
         replay.Should().NotBeNull();
-        replay!.Success.Should().BeTrue();
-        replay.AddResults.Should().ContainSingle();
-        replay.AddResults![0].ObjectId.Should().Be(99);
+        replay!.Response.Success.Should().BeTrue();
+        replay.Response.AddResults.Should().ContainSingle();
+        replay.Response.AddResults![0].ObjectId.Should().Be(99);
     }
 
     [UnitTest]
@@ -76,8 +76,43 @@ public sealed class ApplyEditsIdempotencyStoreTests
         var replay = await store.TryGetAsync(Scope());
 
         replay.Should().NotBeNull();
-        replay!.AddResults![0].ObjectId.Should().Be(7);
+        replay!.Response.AddResults![0].ObjectId.Should().Be(7);
     }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public async Task TryGetAsync_SameKeyForADifferentRequest_ReportsTheMismatch()
+    {
+        var store = new DistributedApplyEditsIdempotencyStore(
+            new InMemoryIdempotencyReservationStore(),
+            NullLogger<DistributedApplyEditsIdempotencyStore>.Instance);
+        var recorded = Scope() with { RequestFingerprint = ApplyEditsRequestFingerprint.Of(AddRequest("a")) };
+        var reused = recorded with { RequestFingerprint = ApplyEditsRequestFingerprint.Of(AddRequest("b")) };
+
+        (await store.SetAsync(recorded, "unreserved", SampleResponse())).Should().BeTrue();
+
+        (await store.TryGetAsync(recorded))!.MatchesRequest.Should().BeTrue();
+        (await store.TryGetAsync(reused))!.MatchesRequest.Should().BeFalse();
+    }
+
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void RequestFingerprint_CoversTheEditsAndInSr()
+    {
+        var baseline = ApplyEditsRequestFingerprint.Of(AddRequest("a"));
+
+        ApplyEditsRequestFingerprint.Of(AddRequest("a")).Should().Be(baseline);
+        ApplyEditsRequestFingerprint.Of(AddRequest("b")).Should().NotBe(baseline);
+        var reprojected = AddRequest("a");
+        reprojected.InSr = "3857";
+        ApplyEditsRequestFingerprint.Of(reprojected).Should().NotBe(baseline);
+    }
+
+    private static ApplyEditsRequest AddRequest(string name)
+        => new()
+        {
+            Adds = [new GeoServicesFeature { Attributes = new Dictionary<string, object?> { ["name"] = name } }]
+        };
 
     [UnitTest]
     [Operation(Operations.ApplyEdits)]
@@ -163,7 +198,7 @@ public sealed class ApplyEditsIdempotencyStoreTests
 
         var replay = await store.TryGetAsync(scope);
         replay.Should().NotBeNull("a recorded response must survive a release");
-        replay!.AddResults![0].ObjectId.Should().Be(1234);
+        replay!.Response.AddResults![0].ObjectId.Should().Be(1234);
     }
 
     [UnitTest]

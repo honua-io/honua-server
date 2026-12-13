@@ -68,6 +68,27 @@ public sealed class FeatureServerApplyEditsIdempotentReplayTests : IAsyncLifetim
     [IntegrationTest]
     [Operation(Operations.ApplyEdits)]
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
+    public async Task ApplyEdits_ReusedIdempotencyKeyWithDifferentEdits_IsRefusedWithConflict()
+    {
+        var key = Guid.NewGuid().ToString("n");
+        var firstName = $"reused-first-{key}";
+        var secondName = $"reused-second-{key}";
+
+        (await ReadAsync(await PostAsync(AddPayload(firstName), key))).Should().Contain("addResults");
+
+        var reusedBody = await ReadAsync(await PostAsync(AddPayload(secondName), key));
+
+        using var document = JsonDocument.Parse(reusedBody);
+        document.RootElement.TryGetProperty("error", out var error).Should().BeTrue(
+            "a key reused for different edits must be refused, not answered with the first request's results: {0}", reusedBody);
+        error.GetProperty("code").GetInt32().Should().Be(409, reusedBody);
+        (await CountAsync(firstName)).Should().Be(1);
+        (await CountAsync(secondName)).Should().Be(0, "the refused request must not write");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ApplyEdits)]
+    [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task ApplyEdits_ResubmitWithADifferentIdempotencyKey_CreatesASecondRow()
     {
         // Control for the test above: without this, a schema-level unique constraint (or any other
