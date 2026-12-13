@@ -38,7 +38,7 @@ assert partitions[0]["granularity"] == "method"
 assert all(name in partitions[0]["children"] for name in names)
 for field in ("artifact_suffix", "log_name", "shard_name"):
     assert len({shard[field] for shard in config["shards"]}) == len(config["shards"]), field
-for mutation in ("missing", "duplicate", "foreign", "budget", "trigger"):
+for mutation in ("missing", "duplicate", "foreign", "trigger"):
     broken = copy.deepcopy(children)
     if mutation == "missing":
         broken[0]["filter"] += "&FullyQualifiedName!=" + min(selected[0])
@@ -46,8 +46,6 @@ for mutation in ("missing", "duplicate", "foreign", "budget", "trigger"):
         broken[1]["filter"] = original["filter"]
     elif mutation == "foreign":
         broken[0]["filter"] += "|FullyQualifiedName~Honua.Server.Tests.Features.Admin."
-    elif mutation == "budget":
-        broken[0]["test_timeout_minutes"] += 1
     else:
         broken[0]["paths"] = broken[0]["paths"][1:]
     try:

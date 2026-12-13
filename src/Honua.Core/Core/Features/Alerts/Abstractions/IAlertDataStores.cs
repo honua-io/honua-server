@@ -117,6 +117,10 @@ public interface IAlertDispatchStore
         string? errorMessage,
         CancellationToken cancellationToken = default);
 
+    // Dead-letters the claimed dispatch and, given a circuit trip, counts it toward its channel's circuit in the
+    // same transaction, so a crash cannot leave a dead-letter the circuit never counted.
+    Task<AlertDeadLetterOutcome> DeadLetterAsync(AlertDeadLetter deadLetter, CancellationToken cancellationToken = default);
+
     // A rate-cap deferral returns the dispatch to pending without counting against the retry budget and never dead-letters it.
     Task<bool> RescheduleAsync(
         long dispatchId,

@@ -27,6 +27,10 @@ public sealed class AlertChannelCircuitBreakerTests
             },
         }), _time);
 
+    // What the dispatch store's dead-letter does to the channel row in the same transaction.
+    private Task<bool> DeadLetterAsync(AlertChannelCircuitBreaker breaker)
+        => breaker.DeadLetterTrip(Webhook) is { } trip ? _store.RecordDeadLetterAsync(trip) : Task.FromResult(false);
+
     [UnitTest]
     public async Task AdmitDelivery_WhenClosed_AdmitsAsClosed()
     {
@@ -39,9 +43,9 @@ public sealed class AlertChannelCircuitBreakerTests
     {
         var breaker = Create(threshold: 3, cooldown: TimeSpan.FromMinutes(10));
 
-        (await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None)).Should().BeFalse("below threshold");
-        (await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None)).Should().BeFalse("below threshold");
-        (await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None)).Should().BeTrue("threshold reached — breaker opens");
+        (await DeadLetterAsync(breaker)).Should().BeFalse("below threshold");
+        (await DeadLetterAsync(breaker)).Should().BeFalse("below threshold");
+        (await DeadLetterAsync(breaker)).Should().BeTrue("threshold reached — breaker opens");
 
         (await breaker.IsOpenAsync(Webhook, CancellationToken.None)).Should().BeTrue();
         (await breaker.AdmitDeliveryAsync(Webhook, CancellationToken.None)).Should().Be(AlertCircuitAdmission.Denied);
@@ -52,7 +56,7 @@ public sealed class AlertChannelCircuitBreakerTests
     public async Task AdmitDelivery_AfterCooldown_AdmitsSingleHalfOpenProbe()
     {
         var breaker = Create(threshold: 1, cooldown: TimeSpan.FromMinutes(5));
-        await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None);
+        await DeadLetterAsync(breaker);
 
         _time.Advance(TimeSpan.FromMinutes(5));
         (await breaker.AdmitDeliveryAsync(Webhook, CancellationToken.None)).Should().Be(AlertCircuitAdmission.Probe, "cooldown elapsed — one probe admitted");
@@ -63,7 +67,7 @@ public sealed class AlertChannelCircuitBreakerTests
     public async Task RecordSuccess_OfTheProbe_ClosesBreaker()
     {
         var breaker = Create(threshold: 1);
-        await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None);
+        await DeadLetterAsync(breaker);
         _time.Advance(TimeSpan.FromMinutes(5));
         var probe = await breaker.AdmitDeliveryAsync(Webhook, CancellationToken.None);
 
@@ -78,7 +82,7 @@ public sealed class AlertChannelCircuitBreakerTests
     {
         var breaker = Create(threshold: 1);
         var inFlight = await breaker.AdmitDeliveryAsync(Webhook, CancellationToken.None);
-        await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None);
+        await DeadLetterAsync(breaker);
 
         await breaker.RecordSuccessAsync(Webhook, inFlight, CancellationToken.None);
 
@@ -92,7 +96,7 @@ public sealed class AlertChannelCircuitBreakerTests
 
         for (var i = 0; i < 10; i++)
         {
-            (await breaker.RecordDeadLetterAsync(Webhook, CancellationToken.None)).Should().BeFalse();
+            (await DeadLetterAsync(breaker)).Should().BeFalse();
         }
 
         (await breaker.IsOpenAsync(Webhook, CancellationToken.None)).Should().BeFalse();

@@ -154,6 +154,53 @@ class SchedulingTests(unittest.TestCase):
             self.assertNotEqual(subprocess.run(command, input='Unknown\n', text=True, capture_output=True).returncode, 0)
 
 
+class BudgetTests(unittest.TestCase):
+    def budget_config(self):
+        cfg = config()
+        cfg['shard_budget_policy'] = {'min_job_overhead_minutes': 10, 'p90_timeout_multiplier': 2,
+                                      'min_test_timeout_minutes': 8}
+        for shard in cfg['shards']:
+            shard.update(test_timeout_minutes=40, timeout_minutes=50)
+        return cfg
+
+    def test_timeouts_are_twice_p90_above_the_floor_and_unsampled_shards_keep_theirs(self):
+        cfg = self.budget_config()
+        samples = {'A': [{'seconds': 60 * minutes} for minutes in (3, 4, 5, 6, 7, 8, 9, 10, 11, 12.4)],
+                   'B': [{'seconds': 60}, {'seconds': 60}]}
+        report = plan.budgets(cfg, samples)
+        a, b = cfg['shards']
+        self.assertEqual((a['p90_test_minutes'], a['test_timeout_minutes'], a['timeout_minutes']), (11, 22, 32))
+        self.assertEqual((b['test_timeout_minutes'], b['timeout_minutes']), (40, 50))
+        self.assertNotIn('p90_test_minutes', b)
+        self.assertEqual(report['unsampled'], ['B'])
+        self.assertEqual(report['testTimeoutMinutesTotal'], 62)
+
+    def test_fast_shards_get_the_floor(self):
+        cfg = self.budget_config()
+        report = plan.budgets(cfg, {'A': [{'seconds': 30}] * 3, 'B': [{'seconds': 200}] * 3})
+        self.assertEqual([(s['test_timeout_minutes'], s['timeout_minutes']) for s in cfg['shards']], [(8, 18), (8, 18)])
+        self.assertEqual(plan.budgets(cfg, {'A': [{'seconds': 30}] * 3, 'B': [{'seconds': 200}] * 3})['changes'], [])
+        self.assertEqual(len(report['changes']), 2)
+
+    def test_cli_writes_only_budget_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cfg = self.budget_config()
+            file = root / 'config.json'
+            file.write_text(json.dumps(cfg, indent=2) + '\n')
+            for i in range(3):
+                (root / f'A-{i}.timing.json').write_text(json.dumps(timing('A', index=i, seconds=600, started_at=(datetime.now(timezone.utc) - timedelta(days=i + 1)).isoformat())))
+            command = [sys.executable, str(ROOT / 'scripts/ci/shard-timing-plan.py'), 'budgets', '--config', str(file),
+                       '--timings-dir', str(root), '--write']
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            written = json.loads(file.read_text())
+            self.assertEqual((written['shards'][0]['test_timeout_minutes'], written['shards'][0]['timeout_minutes']), (20, 30))
+            written['shards'][0].update(test_timeout_minutes=40, timeout_minutes=50)
+            del written['shards'][0]['p90_test_minutes']
+            self.assertEqual(written, cfg)
+
+
 class RecommendationTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

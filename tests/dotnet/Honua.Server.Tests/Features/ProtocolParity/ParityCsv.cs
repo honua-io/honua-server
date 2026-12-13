@@ -7,17 +7,17 @@ using System.Text.Json;
 
 namespace Honua.Server.Tests.Features.ProtocolParity;
 
-// Reads a CSV feature table: an id column, one column per field and a geometry column written as
+// Reads a CSV feature table: the layer's object id column, one column per field and a geometry column written as
 // GeoJSON or WKT. An empty cell is a null; CSV has no other way to write one.
 public static class ParityCsv
 {
     private static readonly string[] GeometryColumns = ["geometry", "geom", "wkt", "the_geom", "shape"];
 
-    public static IReadOnlyList<CanonicalFeature> Parse(ParityLayer layer, string body, int srid)
+    public static IReadOnlyList<CanonicalFeature> Parse(PublishedParityLayer layer, string body, int srid)
     {
         var rows = ReadRows(body.TrimStart('\uFEFF'));
         var header = rows.FirstOrDefault() ?? [];
-        var idColumn = header.FindIndex(static name => string.Equals(name, ParityLayer.IdField, StringComparison.OrdinalIgnoreCase));
+        var idColumn = header.FindIndex(name => string.Equals(name, layer.IdField, StringComparison.OrdinalIgnoreCase));
         if (idColumn < 0)
         {
             throw new FormatException($"The CSV header has no id column: {string.Join(',', header)}");
@@ -28,7 +28,7 @@ public static class ParityCsv
             .Where(static row => row.Any(static cell => cell.Length > 0))
             .Select(row => new CanonicalFeature(
                 long.TryParse(row[idColumn], NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) ? id : -1,
-                ParityNormalizer.Attributes(layer, field => ReadCell(header, row, field)),
+                ParityNormalizer.Attributes(layer.Layer, field => ReadCell(header, row, field)),
                 geometryColumn >= 0 ? ReadGeometry(row[geometryColumn], srid) : []))
             .ToArray();
     }
