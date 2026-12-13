@@ -363,8 +363,13 @@ internal sealed class SkiaMapRenderer : IDisposable
     {
         if (string.Equals(format, "png", StringComparison.OrdinalIgnoreCase))
         {
-            // A single horizontal predictor avoids trying every PNG filter on each row.
             using var pixels = surface.PeekPixels();
+            if (pixels is not null && SparsePngEncoder.TryEncode(pixels) is { } sparse)
+            {
+                return sparse;
+            }
+
+            // A single horizontal predictor avoids trying every PNG filter on each row.
             using var data = pixels?.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, zLibLevel: 1));
             if (data is not null)
             {
