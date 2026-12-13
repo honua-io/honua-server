@@ -23,6 +23,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
     private const string OnePass = "honua:first-page-total";
     private string _schema = null!;
     private MetadataV2Bbox? _publishedExtent;
+    private bool _forceCustomPlanForPointViewports;
     private int? _layerDiscriminator;
     private NpgsqlDataSource _source = null!;
     private readonly IAdoNetDatabaseConnectionProvider _provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
@@ -351,5 +352,8 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             LayerDiscriminatorColumn: _layerDiscriminator.HasValue ? "id" : null, LayerDiscriminatorValue: _layerDiscriminator,
             ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "True" }),
         connection: null, connectionEncryptionService: null,
-        preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false);
+        preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false)
+    {
+        ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports
+    };
 }

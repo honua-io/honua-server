@@ -98,4 +98,69 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         plans.GetInt32(1).Should().Be(2);
         plans.GetInt64(2).Should().Be(2);
     }
+
+    [IntegrationTest]
+    public async Task QueryPageAsync_TinyNativeView_PreservesExplicitPostgresCustomPlan()
+    {
+        _publishedExtent = new MetadataV2Bbox { West = -180, East = 180, South = -90, North = 90 };
+        var reader = CreateReader("points", Reads.OnePass);
+        await using (var setup = await _source.OpenConnectionAsync())
+        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_custom_plan", setup))
+        {
+            await force.ExecuteNonQueryAsync();
+        }
+
+        var viewport = Viewport(0, 0);
+        var query = viewport with
+        {
+            SpatialFilter = viewport.SpatialFilter!.Value with
+            {
+                EnvelopeMinX = -0.05, EnvelopeMaxX = 0.05, EnvelopeMinY = -0.05, EnvelopeMaxY = 0.05
+            }
+        };
+        (await reader.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);
+
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT sum(custom_plans)::int FROM pg_prepared_statements
+            WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%AS objectid,%' AND statement LIKE '%&&%'
+            """, connection);
+        (await command.ExecuteScalarAsync()).Should().Be(1);
+    }
+
+    [IntegrationTest]
+    public async Task QueryPageAsync_CustomPlanOptIn_ReplansOnlyTheFirstUnfilteredHundredPointPage()
+    {
+        _publishedExtent = new MetadataV2Bbox { West = -180, East = 180, South = -90, North = 90 };
+        var standard = CreateReader("points", Reads.OnePass);
+        _forceCustomPlanForPointViewports = true;
+        var reader = CreateReader("points", Reads.OnePass);
+        await using (var setup = await _source.OpenConnectionAsync())
+        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup))
+        {
+            await force.ExecuteNonQueryAsync();
+        }
+
+        var wide = Viewport(29, 29);
+        var page = await reader.QueryPageAsync(1, wide);
+        page.Items.Should().HaveCount(100);
+        page.Items[0].Id.Should().Be(1);
+        (await reader.QueryPageAsync(1, wide with { Offset = 1 })).Items[0].Id.Should().Be(2);
+        (await standard.QueryPageAsync(1, wide)).Items.Should().HaveCount(100);
+        (await reader.QueryPageAsync(1, wide with { Limit = 50 })).Items.Should().HaveCount(50);
+        (await reader.QueryPageAsync(1, wide with { ObjectIds = [2L] })).Items.Should().ContainSingle(f => f.Id == 2);
+
+        await AssertSessionRestoredAsync();
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT current_setting('plan_cache_mode'), sum(custom_plans)::int, sum(generic_plans)::int
+            FROM pg_prepared_statements
+            WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%AS objectid,%' AND statement LIKE '%ST_Intersects(%'
+            """, connection);
+        await using var plans = await command.ExecuteReaderAsync();
+        (await plans.ReadAsync()).Should().BeTrue();
+        plans.GetString(0).Should().Be("force_generic_plan");
+        plans.GetInt32(1).Should().Be(1);
+        plans.GetInt32(2).Should().Be(4);
+    }
 }
