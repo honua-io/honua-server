@@ -272,9 +272,12 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
             };
 
-            var store = CreateStore(schemaName);
+            var releases = 0;
+            var store = CreateStore(schemaName, () => releases++);
             var first = await store.ExportImageAsync(LayerId, id, query);
+            releases.Should().Be(1);
             var next = await store.ExportImageAsync(LayerId, id, query);
+            releases.Should().Be(2);
             var before = await ReadFramedPixelsAsync(schemaName, first.Data);
             var after = await ReadFramedPixelsAsync(schemaName, next.Data);
             if (size == 1)
@@ -305,7 +308,9 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             var id = await InsertGridRasterAsync(schemaName, "readonly",
                 ("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 500], ARRAY[1000, -1]]::double precision[][]"));
             await fixture.ExecuteAsync("ALTER TABLE raster_statistics ADD CONSTRAINT reject_insert CHECK (false)", schemaName);
-            var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
+            var releases = 0;
+            var store = CreateStore(schemaName, () => releases++);
+            var exported = await store.ExportImageAsync(LayerId, id, new RasterQuery
             {
                 OutputFormat = RasterFormat.PNG,
                 ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((0, 0, 2, 2)), Srid = 4326 },
@@ -315,6 +320,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
             });
 
+            releases.Should().Be(1);
             var (gray, alpha) = await ReadFramedPixelsAsync(schemaName, exported.Data);
             gray[0].Should().Be(0);
             gray[1].Should().BeInRange(127, 128);
@@ -349,9 +355,9 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         return (reader.GetFieldValue<int[]>(0), reader.GetFieldValue<int[]>(1));
     }
 
-    private PostgresRasterStore CreateStore(string schemaName)
+    private PostgresRasterStore CreateStore(string schemaName, Action? onRelease = null)
         => new(
-            new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource),
+            new PostgresRasterMapRendererTests.FixtureConnectionProvider(fixture.DataSource, onRelease),
             NullLogger<PostgresRasterStore>.Instance,
             FixtureBypassDatabaseSchemaGuard.Instance,
             schemaName);

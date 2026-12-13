@@ -102,11 +102,12 @@ internal sealed class RasterBlockCanvas
         return true;
     }
 
-    public RasterResult? ToResult(CancellationToken cancellationToken)
+    public RasterResult ToResult(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (_pixels is null)
         {
-            return null;
+            throw new InvalidOperationException("A raster block must be placed before encoding.");
         }
 
         var data = _display is null
