@@ -197,23 +197,21 @@ internal sealed partial class FeatureServerQueryExecutor
         foreach (var feature in result.Items)
         {
             writer.WriteStartObject();
-            writer.WritePropertyName("attributes");
             attributes.Write(feature);
 
             if (returnGeometry)
             {
-                writer.WritePropertyName("geometry");
                 if (feature.X.HasValue && feature.Y.HasValue &&
                     double.IsFinite(feature.X.Value) && double.IsFinite(feature.Y.Value))
                 {
-                    writer.WriteStartObject();
-                    writer.WriteNumber("x", feature.X.Value);
-                    writer.WriteNumber("y", feature.Y.Value);
+                    writer.WriteStartObject("geometry"u8);
+                    writer.WriteNumber("x"u8, feature.X.Value);
+                    writer.WriteNumber("y"u8, feature.Y.Value);
                     writer.WriteEndObject();
                 }
                 else
                 {
-                    writer.WriteNullValue();
+                    writer.WriteNull("geometry"u8);
                 }
             }
 

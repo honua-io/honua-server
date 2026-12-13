@@ -4,6 +4,7 @@
 using System.Buffers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -13,6 +14,9 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttributeSelection selection) : IDisposable
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly int TrueValue = (int)GeoServicesAttributeProjection.ToEsriValue(true)!;
+    private static readonly int FalseValue = (int)GeoServicesAttributeProjection.ToEsriValue(false)!;
+    private readonly JsonEncodedText _objectIdName = JsonEncodedText.Encode(selection.ObjectIdFieldName);
     private byte[]? _rowBuffer;
 
     public void Dispose() => ReturnBuffer();
@@ -28,7 +32,7 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
 
     internal void Write(RawGeoServicesFeature feature)
     {
-        writer.WriteStartObject();
+        writer.WriteStartObject("attributes"u8);
         if (!feature.Utf8Attributes.IsEmpty)
         {
             WriteDeclaredAttributes(feature.Utf8Attributes.Span);
@@ -38,7 +42,7 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
             WriteDeclaredAttributes(Encode(feature.AttributesJson));
         }
 
-        writer.WritePropertyName(selection.ObjectIdFieldName);
+        writer.WritePropertyName(_objectIdName);
         WriteObjectId(feature);
         writer.WriteEndObject();
     }
@@ -62,7 +66,7 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
         reader.Read();
         if (reader.TokenType == JsonTokenType.StartObject)
         {
-            WriteProperties(ref reader);
+            WriteProperties(ref reader, json);
         }
         else
         {
@@ -73,7 +77,7 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
         reader.Read();
     }
 
-    private void WriteProperties(ref Utf8JsonReader reader)
+    private void WriteProperties(ref Utf8JsonReader reader, ReadOnlySpan<byte> json)
     {
         var ordinal = 0;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
@@ -86,41 +90,56 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
 
             RawAttributeSelection.WriteName(writer, reader.ValueSpan, choice);
             reader.Read();
-            WriteValue(ref reader, choice.TemporalType);
+            WriteValue(ref reader, choice.TemporalType, json);
         }
     }
 
-    private void WriteValue(ref Utf8JsonReader reader, MetadataV2FieldType? temporalType)
+    private void WriteValue(
+        ref Utf8JsonReader reader,
+        MetadataV2FieldType? temporalType,
+        ReadOnlySpan<byte> json)
     {
-        if (reader.TokenType is JsonTokenType.Number or JsonTokenType.String)
+        switch (reader.TokenType)
         {
-            if (temporalType is null)
-            {
-                WriteScalar(ref reader);
+            case JsonTokenType.True:
+            case JsonTokenType.False:
+                writer.WriteNumberValue(reader.GetBoolean() ? TrueValue : FalseValue);
                 return;
-            }
-
-            if (temporalType is MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset)
-            {
-                WriteTimestamp(ref reader);
+            case JsonTokenType.Null:
+                writer.WriteNullValue();
                 return;
-            }
+            case JsonTokenType.StartObject:
+            case JsonTokenType.StartArray:
+                WriteStructuredValue(ref reader, json);
+                return;
         }
 
-        if (reader.TokenType == JsonTokenType.Null)
+        if (temporalType is null)
         {
-            writer.WriteNullValue();
-            return;
+            WriteScalar(ref reader);
         }
-
-        if (reader.TokenType is JsonTokenType.True or JsonTokenType.False)
+        else if (temporalType is MetadataV2FieldType.DateTime or MetadataV2FieldType.TimestampOffset)
         {
-            JsonSerializer.Serialize(writer, GeoServicesAttributeProjection.ToEsriValue(reader.GetBoolean()),
-                FeatureServerJsonContext.Default.Object);
-            return;
+            WriteTimestamp(ref reader);
+        }
+        else
+        {
+            WriteConvertedValue(ref reader, temporalType.Value);
+        }
+    }
+
+    private void WriteStructuredValue(ref Utf8JsonReader reader, ReadOnlySpan<byte> json)
+    {
+        // GeoServices projects a complete object or array as its original JSON text.
+        var start = (int)reader.TokenStartIndex;
+        reader.Skip();
+        var value = json[start..(int)reader.BytesConsumed];
+        if (!Utf8.IsValid(value))
+        {
+            throw new InvalidOperationException("The attribute contains invalid UTF-8.");
         }
 
-        WriteConvertedValue(ref reader, temporalType);
+        writer.WriteStringValue(value);
     }
 
     private void WriteTimestamp(ref Utf8JsonReader reader)
@@ -177,16 +196,11 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
                 : null;
     }
 
-    private void WriteConvertedValue(ref Utf8JsonReader reader, MetadataV2FieldType? temporalType)
+    private void WriteConvertedValue(ref Utf8JsonReader reader, MetadataV2FieldType type)
     {
         using var document = JsonDocument.ParseValue(ref reader);
         var value = document.RootElement;
-        if (value.ValueKind is JsonValueKind.Array or JsonValueKind.Object)
-        {
-            JsonSerializer.Serialize(writer, GeoServicesAttributeProjection.ToEsriValue(value),
-                FeatureServerJsonContext.Default.Object);
-        }
-        else if (temporalType is { } type && GeoServicesFieldConventions.TryConvertTemporalValue(value, type, out var converted))
+        if (GeoServicesFieldConventions.TryConvertTemporalValue(value, type, out var converted))
         {
             JsonSerializer.Serialize(writer, converted, FeatureServerJsonContext.Default.Object);
         }
@@ -205,12 +219,25 @@ internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttribut
         }
         else if (reader.ValueIsEscaped)
         {
-            writer.WriteStringValue(reader.GetString());
+            WriteEscapedString(ref reader);
         }
         else
         {
             writer.WriteStringValue(reader.ValueSpan);
         }
+    }
+
+    private void WriteEscapedString(ref Utf8JsonReader reader)
+    {
+        const int MaxStackBytes = 256;
+        if (reader.ValueSpan.Length > MaxStackBytes)
+        {
+            writer.WriteStringValue(reader.GetString());
+            return;
+        }
+
+        Span<byte> buffer = stackalloc byte[MaxStackBytes];
+        writer.WriteStringValue(buffer[..reader.CopyString(buffer)]);
     }
 
     private void WriteObjectId(RawGeoServicesFeature feature)
