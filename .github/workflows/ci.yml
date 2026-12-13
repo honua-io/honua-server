@@ -3818,9 +3818,10 @@ jobs:
     needs: [pr-template-check, pr-readiness, changes, targeted-shards, ci-router-validation, build, protocol-profiles, runtime-proofs, format, test-all, aot-build, js-integration-tests, maplibre-compat, mcp-certification, core-package-compatibility, postgres-compat, docker-build, quickstart-console-smoke, store-image-proofs, geoparquet-interop, geoarrow-interop]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # actions: read lets a routed run list its own skipped jobs for the receipt below.
+    # actions: write lets a routed run list its own skipped jobs for the receipt below and a full trunk
+    # run request the failure-issue sweep.
     permissions:
-      actions: read
+      actions: write
       contents: read
     steps:
       - name: Check required job results
@@ -3907,3 +3908,12 @@ jobs:
           # A rerun attempt writes its own receipt; the selector reads the newest.
           overwrite: true
           retention-days: 90
+
+      # A full trunk run dispatched with the Actions token raises no workflow_run event, so it asks the
+      # failure sweep to file (or close) its stop-the-line and per-job issues once this run settles.
+      - name: Request the failure-issue sweep for this run
+        if: always() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && !inputs.deferred_shards && !inputs.inherit_verdict_from && (inputs.full_ci || !inputs.selective_base)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run scheduled-failure-issues.yml --repo "${GITHUB_REPOSITORY}" --ref trunk -f after_run="${GITHUB_RUN_ID}"

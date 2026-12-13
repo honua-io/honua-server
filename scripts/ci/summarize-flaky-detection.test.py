@@ -176,17 +176,26 @@ class FlakeHuntPlanTests(unittest.TestCase):
             values = dict(line.split("=", 1) for line in output.read_text().splitlines()) if output.exists() else {}
             return result, values
 
-    def test_wfs_five_iterations_rejected_before_allocating_jobs(self):
-        result, outputs = self.plan(5)
+    @staticmethod
+    def wfs_budget():
+        root = Path(__file__).resolve().parents[2]
+        shards = json.loads((root / ".github/ci-shards.json").read_text())["shards"]
+        cap = next(shard["test_timeout_minutes"] for shard in shards if shard["name"] == "WFS 1")
+        return cap, (350 - 25) // cap
+
+    def test_wfs_iterations_past_the_job_cap_rejected_before_allocating_jobs(self):
+        _, most = self.wfs_budget()
+        result, outputs = self.plan(most + 1)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("maximum iterations at this budget: 4", result.stderr)
+        self.assertIn(f"maximum iterations at this budget: {most}", result.stderr)
         self.assertEqual(outputs, {})
 
-    def test_wfs_four_iterations_preserve_setup_allowance(self):
-        result, outputs = self.plan(4)
+    def test_wfs_most_iterations_preserve_setup_allowance(self):
+        cap, most = self.wfs_budget()
+        result, outputs = self.plan(most)
         self.assertEqual(result.returncode, 0, result.stderr)
         row = json.loads(outputs["matrix"])["include"][0]
-        self.assertEqual(row["job_timeout_minutes"], 305)
+        self.assertEqual(row["job_timeout_minutes"], cap * most + 25)
 
     def test_adhoc_over_cap_rejected_but_exact_cap_allowed(self):
         project = "tests/dotnet/Honua.Core.Tests/Honua.Core.Tests.csproj"

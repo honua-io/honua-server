@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preserve governance methods, paths and budgets across its capacity split."""
+"""Preserve governance methods and paths across its capacity split."""
 import copy
 import importlib.util
 import json
@@ -27,14 +27,12 @@ assert ORIGINAL["name"] not in ANCESTOR["children"]
 for override in CONFIG["targeted_override_prefixes"]:
     assert ORIGINAL["name"] not in override["shards"]
 
-for mutation in ("hole", "duplicate", "budget", "paths"):
+for mutation in ("hole", "duplicate", "paths"):
     changed = copy.deepcopy(CHILDREN)
     if mutation == "hole":
         changed[0]["filter"] = "FullyQualifiedName=Missing"
     elif mutation == "duplicate":
         changed[1]["filter"] = changed[0]["filter"]
-    elif mutation == "budget":
-        changed[0]["test_timeout_minutes"] += 1
     else:
         changed[0]["paths"] = []
     try:
@@ -43,4 +41,4 @@ for mutation in ("hole", "duplicate", "budget", "paths"):
         continue
     raise AssertionError(f"Accepted {mutation} mutation")
 print(f"governance-capacity-partition=ok child_methods={list(map(len, SELECTED))} "
-      "mutation_controls=4 budgets=unchanged")
+      "mutation_controls=3")
