@@ -115,6 +115,9 @@ internal static partial class FeatureServerLog
     [LoggerMessage(EventId = 2408, Level = LogLevel.Warning, Message = "ApplyEdits idempotency conflict for service '{ServiceId}' layer {LayerId}: concurrent request with same key")]
     public static partial void ApplyEditsIdempotencyConflict(ILogger logger, string serviceId, int layerId);
 
+    [LoggerMessage(EventId = 2411, Level = LogLevel.Warning, Message = "ApplyEdits refused for service '{ServiceId}' layer {LayerId}: the Idempotency-Key was already used for a different request")]
+    public static partial void ApplyEditsIdempotencyKeyReused(ILogger logger, string serviceId, int layerId);
+
     [LoggerMessage(EventId = 2409, Level = LogLevel.Warning, Message = "Replica upload idempotency store unavailable for service '{ServiceId}' replica '{ReplicaId}'; retry deduplication is degraded")]
     public static partial void ReplicaUploadIdempotencyStoreUnavailable(ILogger logger, string serviceId, string replicaId, Exception exception);
 

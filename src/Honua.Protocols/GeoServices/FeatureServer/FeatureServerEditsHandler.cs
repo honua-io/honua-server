@@ -289,17 +289,26 @@ internal sealed partial class FeatureServerEditsHandler(
                     return StandardErrorHelpers.CreateBadRequest(httpContext, IdempotencyCaller.UnbindableCallerMessage);
                 }
 
-                idempotencyScope = new ApplyEditsIdempotencyScope(serviceId, layerId, caller, idempotencyKey);
+                var requestFingerprint = idempotencyOverride?.RequestFingerprint ?? ApplyEditsRequestFingerprint.Of(request);
+                idempotencyScope = new ApplyEditsIdempotencyScope(
+                    serviceId, layerId, caller, new ApplyEditsRequestIdentity(idempotencyKey, requestFingerprint));
             }
 
             if (idempotencyScope is { } replayScope)
             {
                 var replay = await _idempotencyStore.TryGetAsync(replayScope, cancellationToken).ConfigureAwait(false);
-                if (replay is not null)
+                if (replay is not null && !replay.IsFor(replayScope))
+                {
+                    FeatureServerLog.ApplyEditsIdempotencyKeyReused(_logger, serviceId, layerId);
+                    return StandardErrorHelpers.CreateConflict(httpContext,
+                        "The Idempotency-Key was already used for a different request. Send new edits with a new Idempotency-Key.");
+                }
+
+                if (replay is { } recorded)
                 {
                     FeatureServerLog.ApplyEditsReplayed(_logger, serviceId, layerId);
                     scope.SetSuccess(0);
-                    return Results.Json(replay, FeatureServerJsonContext.Default.ApplyEditsResponse,
+                    return Results.Json(recorded.Response, FeatureServerJsonContext.Default.ApplyEditsResponse,
                         contentType: "application/json");
                 }
 

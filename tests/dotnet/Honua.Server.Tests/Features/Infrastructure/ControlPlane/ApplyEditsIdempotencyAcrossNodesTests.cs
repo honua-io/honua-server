@@ -16,7 +16,7 @@ namespace Honua.Server.Tests.Features.Infrastructure.ControlPlane;
 [Operation(Operations.TestInfrastructure)]
 public sealed class ApplyEditsIdempotencyAcrossNodesTests(DatabaseFixtureAdapter database) : IClassFixture<DatabaseFixtureAdapter>
 {
-    private static readonly ApplyEditsIdempotencyScope _scope = new("svc", 0, new IdempotencyCaller("none", "alice"), "key-across-nodes");
+    private static readonly ApplyEditsIdempotencyScope _scope = new("svc", 0, new IdempotencyCaller("none", "alice"), new ApplyEditsRequestIdentity("key-across-nodes", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
 
     [IntegrationTest]
     public async Task TryReserveAsync_EightNodesAtOnce_ExactlyOneEditRuns()
@@ -38,7 +38,7 @@ public sealed class ApplyEditsIdempotencyAcrossNodesTests(DatabaseFixtureAdapter
         (await applying.SetAsync(_scope, token!, new ApplyEditsResponse { Success = true })).Should().BeTrue();
 
         var retryNode = NodeOver(harness);
-        (await retryNode.TryGetAsync(_scope))!.Success.Should().BeTrue();
+        (await retryNode.TryGetAsync(_scope))!.Response.Success.Should().BeTrue();
         (await retryNode.TryReserveAsync(_scope)).Should().BeNull();
     }
 
