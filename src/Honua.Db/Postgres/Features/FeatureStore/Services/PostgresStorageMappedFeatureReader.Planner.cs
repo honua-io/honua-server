@@ -114,6 +114,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     // In tiny windows, planning can cost more than the indexed read. Wider windows can
     // switch to a primary-key scan, so keep them out of the reusable statement.
     private bool CanReuseTinyPointPagePlan(FeatureQuery query) =>
+        _layerDiscriminatorColumn is null &&
         !ForceCustomPlanForPointViewports && query.Offset.GetValueOrDefault() == 0 &&
         query.StatementBudget is null && !query.IncludeReadStateToken && HasOnlySpatialPredicate(query) &&
         query.SpatialFilter is { ReturnDistance: false } filter && CanUseExactPointEnvelope(query, filter, axisDivisor: 1024);

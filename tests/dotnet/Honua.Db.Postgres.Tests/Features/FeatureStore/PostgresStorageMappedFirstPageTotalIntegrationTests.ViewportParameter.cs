@@ -14,6 +14,12 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         var reader = CreateReader("points", Reads.OnePass);
         var viewport = Viewport(49, 2);
+        await using (var setup = await _source.OpenConnectionAsync())
+        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup))
+        {
+            await force.ExecuteNonQueryAsync();
+        }
+
         // Exercise one prepared statement with adjacent representable doubles around a grid edge.
         foreach (var east in new[] { 49d, Math.BitDecrement(49d), Math.BitIncrement(49d), 49d })
         {
@@ -36,10 +42,14 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
-            SELECT parameter_types[1]::text FROM pg_prepared_statements
+            SELECT parameter_types[1]::text, generic_plans FROM pg_prepared_statements
             WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%ST_Intersects(%' AND statement LIKE '%AS objectid,%'
             """, connection);
-        (await command.ExecuteScalarAsync()).Should().Be("geometry");
+        await using var plans = await command.ExecuteReaderAsync();
+        (await plans.ReadAsync()).Should().BeTrue();
+        plans.GetString(0).Should().Be("geometry");
+        plans.GetInt64(1).Should().Be(4);
+        (await plans.ReadAsync()).Should().BeFalse();
     }
 
     [IntegrationTest]
@@ -58,19 +68,34 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         };
 
         (await reader.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);
+        var shifted = query with
+        {
+            SpatialFilter = query.SpatialFilter!.Value with { EnvelopeMinX = 0.95, EnvelopeMaxX = 1.05 }
+        };
+        (await reader.QueryPageAsync(1, shifted)).Items.Should().ContainSingle(f => f.Id == 2);
         (await reader.QueryPageAsync(1, query with { ObjectIds = [2L] })).Items.Should().BeEmpty();
         (await reader.QueryPageAsync(1, query with { Offset = 1 })).Items.Should().BeEmpty();
+        _layerDiscriminator = 1;
+        var shared = CreateReader("points", Reads.OnePass);
+        (await shared.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);
         (await reader.QueryPageAsync(1, Viewport(1, 1))).Items.Should().HaveCount(4);
 
         await AssertSessionRestoredAsync();
+        await AssertTinyViewportPlansAsync();
+    }
+
+    private async Task AssertTinyViewportPlansAsync()
+    {
         await using var connection = await _source.OpenConnectionAsync();
         await using var command = new NpgsqlCommand("""
-            SELECT current_setting('plan_cache_mode'), coalesce(sum(generic_plans), 0)::int
+            SELECT current_setting('plan_cache_mode'), coalesce(sum(generic_plans), 0)::int,
+                   max(generic_plans) FILTER (WHERE statement LIKE '%honua:tiny-point-page%')
             FROM pg_prepared_statements WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%AS objectid,%' AND statement LIKE '%&&%'
             """, connection);
         await using var plans = await command.ExecuteReaderAsync();
         (await plans.ReadAsync()).Should().BeTrue();
         plans.GetString(0).Should().Be("auto");
-        plans.GetInt32(1).Should().Be(1);
+        plans.GetInt32(1).Should().Be(2);
+        plans.GetInt64(2).Should().Be(2);
     }
 }

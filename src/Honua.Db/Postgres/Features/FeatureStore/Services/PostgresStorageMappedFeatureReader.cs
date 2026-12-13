@@ -2483,6 +2483,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         private readonly StringBuilder _text = new();
         private readonly List<object?> _parameters = [];
 
+        public IReadOnlyList<object?> Parameters => _parameters;
+
         public bool IsFeaturePage { get; init; }
 
         public void BindTo(NpgsqlParameterCollection parameters)
