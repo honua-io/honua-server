@@ -23,7 +23,7 @@ public sealed class OgcFeaturesSurface(string format) : IParitySurface
         };
         var response = await ParityHttp.GetAsync(fixture.Client, request);
         return format == "csv"
-            ? ParityTextOutcome.Csv(response, layer.Layer, ParityNormalizer.Wgs84)
+            ? ParityTextOutcome.Csv(response, layer, ParityNormalizer.Wgs84)
             : ParityHttp.ReadJson(response, root => ParityGeoJson.Collection(layer.Layer, root));
     }
 
@@ -75,7 +75,7 @@ public sealed class WfsSurface(string outputFormat) : IParitySurface
             + $"&TYPENAMES={ParityHttp.Escape(layer.WfsTypeName)}&OUTPUTFORMAT={ParityHttp.Escape(outputFormat)}&{Parameters(layer, query)}";
         var response = await ParityHttp.GetAsync(fixture.Client, request);
         return outputFormat == "text/csv"
-            ? ParityTextOutcome.Csv(response, layer.Layer, layer.Layer.StorageSrid)
+            ? ParityTextOutcome.Csv(response, layer, layer.Layer.StorageSrid)
             : ParityHttp.ReadJson(response, root => ParityGeoJson.Collection(layer.Layer, root, $"{layer.WfsTypeName.Replace(':', '.')}."));
     }
 
@@ -122,7 +122,7 @@ public sealed class WfsSurface(string outputFormat) : IParitySurface
 public static class ParityTextOutcome
 {
     // WFS and OGC report a refused request as an exception document or problem details, never as CSV.
-    public static ParityOutcome Csv(ParityHttpResponse response, ParityLayer layer, int srid)
+    public static ParityOutcome Csv(ParityHttpResponse response, PublishedParityLayer layer, int srid)
     {
         if (response.Status >= 400)
         {
