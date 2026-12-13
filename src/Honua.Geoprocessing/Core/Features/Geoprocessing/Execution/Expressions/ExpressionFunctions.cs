@@ -38,6 +38,8 @@ internal static class ExpressionFunctions
             ["parsedate"] = (1, 1),
         };
 
+    internal const int MaxOutputStringLength = 65_536;
+
     public static string AllowedFunctionList { get; } =
         string.Join(", ", Arities.Keys.OrderBy(k => k, StringComparer.Ordinal));
 
@@ -68,7 +70,14 @@ internal static class ExpressionFunctions
                     var sb = new System.Text.StringBuilder();
                     foreach (var arg in args)
                     {
-                        sb.Append(ExpressionEngine.ToInvariantString(arg.Evaluate(context)));
+                        var part = ExpressionEngine.ToInvariantString(arg.Evaluate(context));
+                        if ((long)sb.Length + part.Length > MaxOutputStringLength)
+                        {
+                            throw new ExpressionEvaluationException(
+                                $"String concatenation exceeds maximum output length of {MaxOutputStringLength} characters.");
+                        }
+
+                        sb.Append(part);
                     }
 
                     return sb.ToString();
@@ -98,7 +107,36 @@ internal static class ExpressionFunctions
                     var s = ExpressionEngine.ToInvariantString(args[0].Evaluate(context));
                     var from = ExpressionEngine.ToInvariantString(args[1].Evaluate(context));
                     var to = ExpressionEngine.ToInvariantString(args[2].Evaluate(context));
-                    return from.Length == 0 ? s : s.Replace(from, to, StringComparison.Ordinal);
+                    if (from.Length == 0)
+                    {
+                        if (s.Length > MaxOutputStringLength)
+                        {
+                            throw new ExpressionEvaluationException(
+                                $"String result exceeds maximum output length of {MaxOutputStringLength} characters.");
+                        }
+
+                        return s;
+                    }
+
+                    if (to.Length > from.Length)
+                    {
+                        var occurrences = CountOccurrences(s, from);
+                        var delta = (long)(to.Length - from.Length);
+                        if (s.Length + (occurrences * delta) > MaxOutputStringLength)
+                        {
+                            throw new ExpressionEvaluationException(
+                                $"String replacement exceeds maximum output length of {MaxOutputStringLength} characters.");
+                        }
+                    }
+
+                    var replaced = s.Replace(from, to, StringComparison.Ordinal);
+                    if (replaced.Length > MaxOutputStringLength)
+                    {
+                        throw new ExpressionEvaluationException(
+                            $"String replacement exceeds maximum output length of {MaxOutputStringLength} characters.");
+                    }
+
+                    return replaced;
                 }
             case "length":
                 return (double)ExpressionEngine.ToInvariantString(args[0].Evaluate(context)).Length;
@@ -212,6 +250,19 @@ internal static class ExpressionFunctions
         _ => throw new ExpressionEvaluationException(
             $"cast target type '{targetType}' is not supported (allowed: int, long, double, string, bool)"),
     };
+
+    private static int CountOccurrences(string source, string value)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = source.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
+    }
 
     private static DateTimeOffset ToDate(object? value) => value switch
     {

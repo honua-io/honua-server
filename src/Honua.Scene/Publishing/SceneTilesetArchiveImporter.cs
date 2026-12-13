@@ -573,7 +573,17 @@ internal sealed partial class SceneTilesetArchiveImporter
 
             var warnings = new List<string>();
             var contentUris = new List<string>();
-            var extent = TryExtractExtent(tileRoot, boundingVolume, warnings);
+            SceneExtent? extent;
+            try
+            {
+                extent = TryExtractExtent(tileRoot, boundingVolume, warnings);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or FormatException)
+            {
+                throw new ValidationException(
+                    $"{SceneGenerationErrorCodes.OptionsInvalid}: Root '{tilesetFileName}' contains an invalid transform or boundingVolume.",
+                    ex);
+            }
             ValidateContentReferences(tileRoot, contentUris.Add, depth: 0);
 
             return (new TilesetInspectionResult(version, extent, warnings.AsReadOnly()), contentUris);

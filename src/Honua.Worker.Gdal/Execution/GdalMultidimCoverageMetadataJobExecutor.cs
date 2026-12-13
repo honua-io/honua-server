@@ -94,7 +94,7 @@ internal sealed partial class GdalMultidimCoverageMetadataJobExecutor(
         }
 
         var localStorageRoot = provider == CloudStorageProvider.Local
-            ? (string.IsNullOrWhiteSpace(opts.LocalCoverageRoot) ? opts.ScratchRoot : opts.LocalCoverageRoot)
+            ? opts.LocalCoverageRoot
             : null;
 
         string vsiPath;

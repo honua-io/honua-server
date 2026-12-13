@@ -143,7 +143,6 @@ internal sealed partial class JobExecutionService : BackgroundService
         var executorList = executors as IJobExecutor[] ?? [.. executors];
         _executorsByKind = executorList.GroupBy(e => e.Kind).ToDictionary(g => g.Key, g => g.ToArray());
         _acceptedKinds = new(executorList.Select(e => e.Kind));
-        _acceptedRuntimeProfiles = BuildAcceptedProfiles(executorList);
     }
 
     internal JobExecutionService(
@@ -178,28 +177,10 @@ internal sealed partial class JobExecutionService : BackgroundService
 
     private readonly HashSet<ExecutionJobKind> _acceptedKinds;
 
-    // Aggregated runtime-profile claim fence. The union of every registered
-    // executor's accepted profiles. Each executor defaults to managed/default only
-    // (RuntimeProfiles.DefaultAccepted), so a lean worker composed entirely of
-    // default executors accepts only managed/default jobs and can never claim a
-    // native job. A worker whose executors declare { "native" } accepts native jobs.
-    // This set is always non-empty for a worker with at least one executor and is
-    // passed to the queue claim so the fence is enforced at the claim boundary.
-    private readonly IReadOnlySet<string> _acceptedRuntimeProfiles;
-
-    private static HashSet<string> BuildAcceptedProfiles(IEnumerable<IJobExecutor> executors)
-    {
-        var profiles = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var executor in executors)
-        {
-            foreach (var profile in executor.AcceptedRuntimeProfiles)
-            {
-                profiles.Add(profile);
-            }
-        }
-
-        return profiles;
-    }
+    private static IReadOnlySet<string> EffectiveAcceptedProfiles(IJobExecutor executor)
+        => executor.AcceptedRuntimeProfiles is { Count: > 0 } profiles
+            ? profiles
+            : RuntimeProfiles.DefaultAccepted;
 
     private IJobExecutor? ResolveExecutor(ExecutionJobKind kind, string? runtimeProfile)
     {
@@ -208,13 +189,48 @@ internal sealed partial class JobExecutionService : BackgroundService
             return null;
         }
 
-        if (candidates.Length == 1)
+        return candidates.FirstOrDefault(candidate =>
+            RuntimeProfiles.CanClaim(EffectiveAcceptedProfiles(candidate), runtimeProfile));
+    }
+
+    private (IReadOnlySet<ExecutionJobKind> Kinds, IReadOnlySet<string> RuntimeProfiles)[] BuildClaimBuckets(
+        IReadOnlySet<ExecutionJobKind> acceptedKinds)
+    {
+        var buckets = new Dictionary<string, (HashSet<ExecutionJobKind> Kinds, HashSet<string> Profiles)>(StringComparer.Ordinal);
+        foreach (var kind in acceptedKinds)
         {
-            return candidates[0];
+            if (!_executorsByKind.TryGetValue(kind, out var candidates) || candidates.Length == 0)
+            {
+                continue;
+            }
+
+            var kindProfiles = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var candidate in candidates)
+            {
+                foreach (var profile in EffectiveAcceptedProfiles(candidate))
+                {
+                    kindProfiles.Add(profile);
+                }
+            }
+
+            if (kindProfiles.Count == 0)
+            {
+                continue;
+            }
+
+            var bucketKey = string.Join('\0', kindProfiles.OrderBy(static p => p, StringComparer.Ordinal));
+            if (!buckets.TryGetValue(bucketKey, out var bucket))
+            {
+                bucket = (new HashSet<ExecutionJobKind>(), kindProfiles);
+                buckets[bucketKey] = bucket;
+            }
+
+            bucket.Kinds.Add(kind);
         }
 
-        return candidates.FirstOrDefault(candidate =>
-            RuntimeProfiles.CanClaim(candidate.AcceptedRuntimeProfiles, runtimeProfile));
+        return buckets.Values
+            .Select(static b => ((IReadOnlySet<ExecutionJobKind>)b.Kinds, (IReadOnlySet<string>)b.Profiles))
+            .ToArray();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -256,6 +272,7 @@ internal sealed partial class JobExecutionService : BackgroundService
         var pacer = new IdlePollPacer(wake, PollInterval, PollInterval);
         Log.WorkerStarted(logger, workerId);
 
+        var claimBuckets = BuildClaimBuckets(acceptedKinds);
         while (!claimToken.IsCancellationRequested)
         {
             pacer.BeginPoll();
@@ -263,8 +280,15 @@ internal sealed partial class JobExecutionService : BackgroundService
 
             try
             {
-                claimedId = await jobQueue.TryClaimAsync(
-                    workerId, acceptedKinds, _acceptedRuntimeProfiles, claimToken).ConfigureAwait(false);
+                foreach (var (bucketKinds, bucketProfiles) in claimBuckets)
+                {
+                    claimedId = await jobQueue.TryClaimAsync(
+                        workerId, bucketKinds, bucketProfiles, claimToken).ConfigureAwait(false);
+                    if (claimedId != null)
+                    {
+                        break;
+                    }
+                }
 
                 if (claimedId != null)
                 {
@@ -1005,9 +1029,11 @@ internal sealed partial class JobExecutionService : BackgroundService
         ExecutionJobRecord job;
         ExecutionJobRecord final;
         ExecutionJobStatus effectiveStatus;
+        ExecutionJobRecord? prefetched = null;
         for (var casAttempt = 1; ; casAttempt++)
         {
-            var current = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+            var current = prefetched ?? await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+            prefetched = null;
             cancellationToken.ThrowIfCancellationRequested();
             if (current == null)
             {
@@ -1036,15 +1062,59 @@ internal sealed partial class JobExecutionService : BackgroundService
                 break;
             }
 
-            // Without a partition lease a failed CAS only means a concurrent nonterminal write moved the
-            // version: a provider observation from the serving host's reconciler while a batch-launched
-            // execution worker owns the attempt, or a progress stamp. The next read re-checks ownership,
-            // so rebuild the terminal record from fresh state instead of handing an executed attempt back
-            // for another run. A partition-lease rejection may be a lost lease and keeps its fail path.
-            if (partitionLeaseId is not null || casAttempt >= FinalizeCasAttempts)
+            // A failed CAS may be a benign concurrent nonterminal write (e.g., a reconciler
+            // observation or progress stamp moving the version while this worker still owns the
+            // attempt and any partition lease). Retry up to FinalizeCasAttempts only when the
+            // record version actually advanced and the partition lease (if any) is still owned.
+            if (casAttempt >= FinalizeCasAttempts)
             {
                 Log.TerminalStateSkipped(logger, operationId, "CAS conflict or partition lease lost on finalize");
                 return false;
+            }
+
+            if (partitionLeaseId is not null)
+            {
+                var afterFailure = await jobStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (afterFailure == null)
+                {
+                    return true;
+                }
+
+                if (IsTerminalOrNotOwnedBy(afterFailure, workerId))
+                {
+                    Log.TerminalStateSkipped(logger, operationId, afterFailure.Status.ToString());
+                    return true;
+                }
+
+                if (afterFailure.Version == job.Version)
+                {
+                    Log.TerminalStateSkipped(logger, operationId, "partition lease lost on finalize");
+                    return false;
+                }
+
+                bool leaseStillOwned;
+                try
+                {
+                    leaseStillOwned = await jobStore.RenewLeaseAsync(
+                            partitionLeaseId,
+                            partitionLeaseOwner!,
+                            _partitionLeaseDuration,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+                {
+                    leaseStillOwned = false;
+                }
+
+                if (!leaseStillOwned)
+                {
+                    Log.TerminalStateSkipped(logger, operationId, "partition lease lost on finalize");
+                    return false;
+                }
+
+                prefetched = afterFailure;
             }
         }
 

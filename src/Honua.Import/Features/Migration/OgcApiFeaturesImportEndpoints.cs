@@ -26,7 +26,8 @@ internal static partial class OgcApiFeaturesImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Import")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/collection", HandleImportCollection)
             .WithName("ImportOgcApiFeaturesCollection")

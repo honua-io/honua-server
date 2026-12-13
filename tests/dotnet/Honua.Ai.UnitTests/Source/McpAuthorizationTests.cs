@@ -266,7 +266,7 @@ public sealed class McpAuthorizationTests
         var resource = WorkspaceReader(lifecycle);
 
         var allowed = await resource.ReadAsync(
-            Principal("member-1", scope: "team-a", tenantId: "tenant-1"),
+            Principal("member-1", scope: "team-a"),
             "honua://workspaces/ws-shared",
             CancellationToken.None);
         McpTestFactory.ParseJson(allowed.Contents[0].Text).GetProperty("workspaceId").GetString()
@@ -280,7 +280,7 @@ public sealed class McpAuthorizationTests
             Arg.Any<CancellationToken>());
 
         var act = async () => await resource.ReadAsync(
-            Principal("outsider", tenantId: "tenant-1"),
+            Principal("outsider"),
             "honua://workspaces/ws-shared",
             CancellationToken.None);
         await act.Should().ThrowAsync<GeoprocessingNotFoundException>();
@@ -327,14 +327,14 @@ public sealed class McpAuthorizationTests
         var resource = WorkspaceReader(lifecycle);
 
         var allowed = await resource.ReadAsync(
-            Principal("member-1", scope: "team-a", tenantId: "tenant-a", scopeClaimType: "team"),
+            Principal("member-1", scope: "team-a", scopeClaimType: "team"),
             "honua://workspaces/ws-shared",
             CancellationToken.None);
         McpTestFactory.ParseJson(allowed.Contents[0].Text).GetProperty("workspaceId").GetString()
             .Should().Be("ws-shared");
 
         var groupsInsteadOfConfiguredClaim = async () => await resource.ReadAsync(
-            Principal("member-2", scope: "team-a", tenantId: "tenant-a", scopeClaimType: "groups"),
+            Principal("member-2", scope: "team-a", scopeClaimType: "groups"),
             "honua://workspaces/ws-shared",
             CancellationToken.None);
         await groupsInsteadOfConfiguredClaim.Should().ThrowAsync<GeoprocessingNotFoundException>();

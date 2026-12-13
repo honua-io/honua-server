@@ -110,6 +110,8 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             });
         }
 
+        _unobservedOutcomes.TryRemove(job.OperationId, out _);
+
         // Non-blocking admission: never hold the reconciliation lease waiting for a slot. When the pool
         // is saturated, defer with a pending marker so a later reconcile launches the process.
         if (!_slots.Wait(0, CancellationToken.None))
@@ -159,8 +161,11 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
             return Task.FromResult(ObserveTrackedExecution(job, execution));
         }
 
-        // Preserve terminal outcomes across delayed reconciliation after scratch/process cleanup.
-        if (_unobservedOutcomes.TryRemove(job.OperationId, out var preservedOutcome))
+        // Preserve terminal outcomes across delayed reconciliation and retryable persistence
+        // CAS conflicts after scratch/process cleanup. Retained entries are cleared on a new
+        // launch or bounded LRU eviction, never destructively removed on first observation.
+        if (!IsPendingMarker(job.ProviderOperationId)
+            && _unobservedOutcomes.TryGetValue(job.OperationId, out var preservedOutcome))
         {
             return Task.FromResult(CreateObservation(job, preservedOutcome.Status, preservedOutcome.Message));
         }
@@ -174,8 +179,10 @@ internal sealed partial class LocalProcessPoolBatchComputeBackend : IBatchComput
         if (snapshot.Status.IsTerminal())
         {
             execution.MarkObserved();
+            RetainUnobservedOutcome(
+                job.OperationId,
+                new TerminalOutcome(snapshot.Status, snapshot.Message, DateTimeOffset.UtcNow));
             EvictExecution(job.OperationId, execution);
-            _unobservedOutcomes.TryRemove(job.OperationId, out _);
         }
 
         return CreateObservation(job, snapshot.Status, snapshot.Message);

@@ -666,16 +666,17 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
     private string GetMetadataFilePath(string fileId)
     {
         // Deterministic publish flows can use slash-bearing object keys as fileIds.
-        // Encode separators so the metadata file lives flat under _metadataPath
-        // and Directory.GetFiles(*.json) still finds it.
+        // Percent-encode '%' and path/drive delimiters injectively so distinct keys
+        // (such as "a/b" and "a_b") never collide while keeping the metadata file flat
+        // under _metadataPath so Directory.GetFiles(*.json) still finds it.
         var safeName = fileId
-            .Replace('/', '_')
-            .Replace('\\', '_');
+            .Replace("%", "%25", StringComparison.Ordinal)
+            .Replace("/", "%2F", StringComparison.Ordinal)
+            .Replace("\\", "%5C", StringComparison.Ordinal)
+            .Replace(":", "%3A", StringComparison.Ordinal);
 
-        // Defence-in-depth: the slash/backslash replacement above already prevents
-        // POSIX-style traversal, but it does not prevent a rooted result on platforms
-        // where a bare "C:" prefix (no separator) makes a path rooted. Resolve and
-        // verify containment the same way GetSafeFullPath does for storage paths.
+        // Defence-in-depth: resolve and verify containment the same way GetSafeFullPath
+        // does for storage paths.
         var candidate = Path.GetFullPath(Path.Join(_metadataPath, $"{safeName}.json"));
         var root = Path.GetFullPath(_metadataPath) + Path.DirectorySeparatorChar;
         if (!candidate.StartsWith(root, StringComparison.Ordinal))
@@ -705,6 +706,11 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         if (segments.Any(segment => segment == ".."))
         {
             throw new ArgumentException("Object key override must not contain relative traversal segments.", nameof(objectKey));
+        }
+
+        if (segments.Length > 0 && string.Equals(segments[0], ".metadata", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Object key override must not target the reserved '.metadata' directory.", nameof(objectKey));
         }
     }
 
@@ -745,6 +751,16 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
                 nameof(storagePath));
         }
 
+        var metadataRoot = Path.GetFullPath(_metadataPath);
+        var metadataPrefix = metadataRoot + Path.DirectorySeparatorChar;
+        if (string.Equals(combined, metadataRoot, StringComparison.OrdinalIgnoreCase)
+            || combined.StartsWith(metadataPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(
+                "Storage path must not target the reserved '.metadata' directory.",
+                nameof(storagePath));
+        }
+
         return combined;
     }
 
@@ -771,6 +787,11 @@ internal sealed class LocalFileStorage : CloudFileStorageBase
         if (segments.Any(segment => segment == ".."))
         {
             throw new ArgumentException("Folder must not contain relative traversal segments.", nameof(folder));
+        }
+
+        if (segments.Length > 0 && string.Equals(segments[0], ".metadata", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Folder must not target the reserved '.metadata' directory.", nameof(folder));
         }
     }
 }

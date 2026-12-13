@@ -124,7 +124,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     $"{SceneGenerationErrorCodes.LayerNotFound}: SourceId '{intent.SourceId}' is not a valid layer id.");
             }
 
-            var source = await ResolveSourceLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+            var (source, parentServicePolicies) = await ResolveSourceLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
             var resource = source.Resource;
             activity?.SetTag(HonuaTelemetry.Tags.LayerId, source.StorageLayerId);
 
@@ -317,7 +317,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 // (legacy behaviour).
                 var newDatasetId = Guid.NewGuid();
                 var storagePrefix = await SceneAssetStorageUploader.UploadTreeAsync(
-                    _storage, stagingDirectory, sceneId, cancellationToken).ConfigureAwait(false);
+                    _storage, stagingDirectory, sceneId, cancellationToken, publicationId: newDatasetId).ConfigureAwait(false);
                 if (storagePrefix is not null)
                 {
                     await SceneOutputGuard.RunAsync(() => SceneAssetHydration.WriteMarkerAsync(
@@ -337,6 +337,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                     generationOptions.CacheMaxAgeSeconds,
                     editionGate,
                     resource.AccessPolicy,
+                    parentServicePolicies,
                     createdBy: TryGetTargetConfig(intent, TargetConfigCreatedBy) ?? "publisher",
                     cancellationToken).ConfigureAwait(false);
 
@@ -680,11 +681,16 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
     private static bool WillProduceVertices(SceneFeature feature)
     {
         var vertices = feature.Geometry.Vertices;
+        var parts = feature.Geometry.Parts;
         return feature.Geometry.Kind switch
         {
             SceneGeometryKind.Point => vertices.Count >= 1,
-            SceneGeometryKind.LineString => vertices.Count >= 2,
-            SceneGeometryKind.Polygon => CountDistinctRingVertices(vertices) >= 3,
+            SceneGeometryKind.LineString => parts is { Count: > 0 }
+                ? parts.Any(part => part.Count >= 2)
+                : vertices.Count >= 2,
+            SceneGeometryKind.Polygon => parts is { Count: > 0 }
+                ? parts.Any(ring => CountDistinctRingVertices(ring) >= 3)
+                : CountDistinctRingVertices(vertices) >= 3,
             _ => false
         };
     }
@@ -889,7 +895,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         _ => (null, string.Empty)
     };
 
-    private async Task<SceneSourceLayer> ResolveSourceLayerAsync(
+    private async Task<(SceneSourceLayer Source, IReadOnlyList<AccessPolicy> ParentServicePolicies)> ResolveSourceLayerAsync(
         int layerId,
         CancellationToken cancellationToken)
     {
@@ -900,8 +906,20 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
                 $"{SceneGenerationErrorCodes.LayerNotFound}: Layer {layerId} not found.");
         }
 
+        List<AccessPolicy>? parentPolicies = null;
+        foreach (var publication in snapshot.Index.PublicationsByResource[resource.Metadata.Id])
+        {
+            if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service)
+                && service.AccessPolicy is { } servicePolicy)
+            {
+                parentPolicies ??= [];
+                parentPolicies.Add(servicePolicy);
+            }
+        }
+
         var binding = snapshot.ResolveStorageBinding(resource);
-        return new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId) { StorageBinding = binding };
+        var source = new SceneSourceLayer(resource, binding?.StorageLayerId ?? layerId) { StorageBinding = binding };
+        return (source, parentPolicies ?? (IReadOnlyList<AccessPolicy>)[]);
     }
 
     private static string SanitizePropertyId(string name)
@@ -1020,6 +1038,7 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         int cacheMaxAgeSeconds,
         string? editionGate,
         AccessPolicy? layerAccessPolicy,
+        IReadOnlyList<AccessPolicy> parentServicePolicies,
         string createdBy,
         CancellationToken cancellationToken)
     {
@@ -1028,11 +1047,11 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
             return null;
         }
 
-        // Carry the source resource's access policy through to the registered
-        // scene so a tileset materialised from a protected feature layer does
-        // not silently expose its geometry and attributes to the anonymous
-        // serving path.
-        var (isPublic, requiresAuth, allowedRoles) = ResolveSceneAccess(layerAccessPolicy);
+        // Carry the source resource's and publishing parent service's access policies
+        // through to the registered scene so a tileset materialised from a protected
+        // feature layer does not silently expose its geometry and attributes to the
+        // anonymous serving path.
+        var (isPublic, requiresAuth, allowedRoles) = ResolveSceneAccess(layerAccessPolicy, parentServicePolicies);
 
         var record = new SceneDatasetRecord
         {
@@ -1077,32 +1096,62 @@ internal sealed partial class SceneTilesPublishExecutor : IPublishExecutor
         }
     }
 
-    private static (bool IsPublic, bool RequiresAuth, string[]? AllowedRoles) ResolveSceneAccess(
-        AccessPolicy? layerAccessPolicy)
+    internal static (bool IsPublic, bool RequiresAuth, string[]? AllowedRoles) ResolveSceneAccess(
+        AccessPolicy? layerAccessPolicy,
+        IReadOnlyList<AccessPolicy>? parentServicePolicies = null)
     {
-        // No layer-level access policy ⇒ default (public scene).
-        // Existing public layers continue to materialise public tilesets.
-        if (layerAccessPolicy is null)
+        // Evaluate layer policy and any publishing parent service policies conjunctively,
+        // matching AccessPolicyEvaluator: if either the resource or a parent service
+        // disallows anonymous reads, the materialized scene must require authentication
+        // and carry the effective role restrictions.
+        var requiresAuth = false;
+        HashSet<string>? effectiveRoles = null;
+
+        void Accumulate(AccessPolicy? policy)
+        {
+            if (policy is null || policy.AllowAnonymous)
+            {
+                return;
+            }
+
+            requiresAuth = true;
+            if (policy.AllowedRoles is { Length: > 0 } roles)
+            {
+                if (effectiveRoles is null)
+                {
+                    effectiveRoles = new HashSet<string>(roles, StringComparer.OrdinalIgnoreCase);
+                }
+                else
+                {
+                    effectiveRoles.IntersectWith(roles);
+                }
+            }
+        }
+
+        Accumulate(layerAccessPolicy);
+        if (parentServicePolicies is { Count: > 0 })
+        {
+            foreach (var servicePolicy in parentServicePolicies)
+            {
+                Accumulate(servicePolicy);
+            }
+        }
+
+        if (!requiresAuth)
         {
             return (IsPublic: true, RequiresAuth: false, AllowedRoles: null);
         }
 
-        // Anonymous reads accepted on the source ⇒ public scene. Even if a
-        // role allow-list is set on the layer it is a *write* gate; the scene
-        // tileset is read-only so the public branch is correct.
-        if (layerAccessPolicy.AllowAnonymous)
+        if (effectiveRoles is { Count: 0 })
         {
-            return (IsPublic: true, RequiresAuth: false, AllowedRoles: null);
+            throw new ValidationException(
+                "Cannot publish scene because layer and parent service access policies have disjoint AllowedRoles.");
         }
 
-        // Protected source ⇒ protected scene. AllowedRoles is forwarded; an
-        // empty/null list keeps the dataset role-unrestricted but
-        // authentication is still required, mirroring how the manual scene-
-        // registry endpoint maps RequiresAuth = true with no roles.
         return (
             IsPublic: false,
             RequiresAuth: true,
-            AllowedRoles: layerAccessPolicy.AllowedRoles is { Length: > 0 } roles ? roles : null);
+            AllowedRoles: effectiveRoles is { Count: > 0 } ? effectiveRoles.ToArray() : null);
     }
 
     private async Task CompensateRegistrationAsync(Guid datasetId, string sceneId)
