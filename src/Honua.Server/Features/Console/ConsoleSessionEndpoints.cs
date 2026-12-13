@@ -24,7 +24,8 @@ internal static class ConsoleSessionEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Console")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         group.MapGet("/session", HandleGetSession)
             .WithDisplayName("Get Console Session Bootstrap")

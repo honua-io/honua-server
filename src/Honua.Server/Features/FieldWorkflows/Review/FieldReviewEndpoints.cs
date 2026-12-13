@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.FieldWorkflows.Review;
 using Honua.Infrastructure.Authentication;
+using Honua.Server.Features.Admin;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Server.Features.FieldWorkflows.Review;
@@ -23,7 +24,8 @@ internal static class FieldReviewEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "FieldWorkflows")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         admin.MapGet("", HandleList)
             .WithName("ListFieldSubmissions")

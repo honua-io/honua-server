@@ -459,6 +459,21 @@ internal sealed class GeocodingHandler(
             return StandardErrorHelpers.CreateBadRequest(context, "text is required.");
         }
 
+        try
+        {
+            // Cap length and distinct tokens before any provider builds a predicate per token.
+            GeocodeQueryLimits.EnsureBounded(text, "text");
+        }
+        catch (GeocodeRequestException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
+        }
+
+        if (!TryParseCountryFilter(values, out var countryCodes, out var countryError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, countryError!);
+        }
+
         if (!TryParsePositiveInt(
             GetValue(values, "maxSuggestions"),
             _options.Nominatim.DefaultMaxSuggestions,
@@ -508,7 +523,7 @@ internal sealed class GeocodingHandler(
             var providerRequest = new Honua.Geocoding.Features.Geocoding.Domain.SuggestGeocodeRequest(
                 Text: text.Trim(),
                 MaxResults: maxSuggestions,
-                CountryCodes: GetValue(values, "countryCodes") ?? GetValue(values, "countryCode"),
+                CountryCodes: countryCodes,
                 CategoryFilter: requestedCategories is null ? null : string.Join(',', requestedCategories))
             {
                 SearchBounds = suggestBounds,
@@ -1614,6 +1629,12 @@ internal sealed class GeocodingHandler(
             return false;
         }
 
+        if (!double.IsFinite(xmin) || !double.IsFinite(ymin) || !double.IsFinite(xmax) || !double.IsFinite(ymax))
+        {
+            error = "searchExtent coordinates must be finite numbers.";
+            return false;
+        }
+
         if (xmin > xmax || ymin > ymax)
         {
             error = "searchExtent is invalid: xmin/ymin must not exceed xmax/ymax.";
@@ -1686,7 +1707,9 @@ internal sealed class GeocodingHandler(
         }
 
         return double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out x)
-            && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y);
+            && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out y)
+            && double.IsFinite(x)
+            && double.IsFinite(y);
     }
 
     private static bool TryReadCoordinate(JsonElement root, string name, out double value)
@@ -1699,12 +1722,13 @@ internal sealed class GeocodingHandler(
 
         if (property.ValueKind == JsonValueKind.Number)
         {
-            return property.TryGetDouble(out value);
+            return property.TryGetDouble(out value) && double.IsFinite(value);
         }
 
         if (property.ValueKind == JsonValueKind.String)
         {
-            return double.TryParse(property.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            return double.TryParse(property.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && double.IsFinite(value);
         }
 
         return false;
