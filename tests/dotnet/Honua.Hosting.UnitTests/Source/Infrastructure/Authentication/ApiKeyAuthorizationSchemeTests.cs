@@ -71,14 +71,46 @@ public sealed class ApiKeyAuthorizationSchemeTests
     }
 
     [UnitTest]
-    public async Task XApiKeyHeader_WinsOverAuthorizationApiKey()
+    public async Task DifferentKeyInEachHeader_IsRefusedWhicheverIsValid()
     {
-        var context = ContextWithAuthorization("ApiKey wrong-key-value");
+        foreach (var (header, authorization) in new[]
+                 {
+                     (BootstrapAdminPassword, "wrong-key-value"),
+                     ("wrong-key-value", BootstrapAdminPassword),
+                 })
+        {
+            var context = ContextWithAuthorization("ApiKey " + authorization);
+            context.Request.Headers["X-API-Key"] = header;
+
+            var result = await AuthenticateAsync(new InMemoryAdminApiKeyStore(), context);
+
+            result.Succeeded.Should().BeFalse("a refused key is never masked by a valid one in the other header");
+        }
+    }
+
+    [UnitTest]
+    public async Task SameKeyInBothHeaders_Authenticates()
+    {
+        var context = ContextWithAuthorization("ApiKey " + BootstrapAdminPassword);
         context.Request.Headers["X-API-Key"] = BootstrapAdminPassword;
 
         var result = await AuthenticateAsync(new InMemoryAdminApiKeyStore(), context);
 
-        result.Succeeded.Should().BeTrue("an explicit X-API-Key keeps precedence");
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [UnitTheory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task BlankXApiKeyHeader_FailsInsteadOfAnonymous(string blank)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Headers["X-API-Key"] = blank;
+
+        var result = await AuthenticateAsync(new InMemoryAdminApiKeyStore(), context);
+
+        result.None.Should().BeFalse("a blank key is a malformed credential, not an absent one");
+        result.Succeeded.Should().BeFalse();
     }
 
     [UnitTest]

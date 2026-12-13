@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Grpc.AspNetCore.Server;
 using Microsoft.AspNetCore.Authentication;
 
 namespace Honua.Infrastructure.Authentication;
@@ -19,14 +20,14 @@ internal static class ApiKeyAuthenticationFailure
             && context.GetEndpoint()?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is null;
     }
 
-    // Runs after the default scheme judged a bearer and did not authenticate; a key never rescues a failed bearer, only its rejection is recorded.
+    // Runs after the default scheme judged its credential; a presented key is judged even when another credential
+    // authenticated, so a refused key is never masked. A key never rescues or replaces that identity, only its rejection is recorded.
     internal static IApplicationBuilder UsePresentedApiKeyCheck(this IApplicationBuilder app)
     {
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (context, next) =>
         {
-            if (context.User.Identity?.IsAuthenticated != true &&
-                !HasFailure(context) &&
+            if (!HasFailure(context) &&
                 !ScopedJobAuthentication.HasCandidate(context) &&
                 HasPresentedApiKey(context.Request))
             {
@@ -40,8 +41,7 @@ internal static class ApiKeyAuthenticationFailure
 
     internal static bool HasPresentedApiKey(HttpRequest request)
     {
-        var apiKeyValues = request.Headers[AuthenticationChallenge.ApiKeyHeader];
-        if (apiKeyValues.Count > 1 || !string.IsNullOrWhiteSpace(apiKeyValues.FirstOrDefault()))
+        if (request.Headers.ContainsKey(AuthenticationChallenge.ApiKeyHeader))
         {
             return true;
         }
@@ -74,7 +74,8 @@ internal static class ApiKeyAuthenticationFailure
                 return;
             }
 
-            if (context.Request.ContentType?.StartsWith(GrpcContentType, StringComparison.OrdinalIgnoreCase) == true)
+            if (context.GetEndpoint()?.Metadata.GetMetadata<GrpcMethodMetadata>() is not null &&
+                context.Request.ContentType?.StartsWith(GrpcContentType, StringComparison.OrdinalIgnoreCase) == true)
             {
                 context.Response.StatusCode = StatusCodes.Status200OK;
                 context.Response.ContentType = GrpcContentType;

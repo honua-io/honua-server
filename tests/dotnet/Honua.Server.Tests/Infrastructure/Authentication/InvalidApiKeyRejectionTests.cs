@@ -241,6 +241,148 @@ public sealed class InvalidApiKeyRejectionTests(InvalidApiKeyRejectionTests.Host
         bodies.Distinct().Should().ContainSingle("a refused restricted key must not confirm that the key exists");
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    public async Task BlankApiKeyHeader_IsRefusedLikeAnInvalidKey()
+    {
+        using var client = _fixture.CreateClient();
+
+        // The in-process client drops a zero-length header value, so the server receives a whitespace-only one;
+        // the handler tests cover the empty value.
+        foreach (var path in new[] { OgcConformance, OgcWmsCapabilities })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.TryAddWithoutValidation("X-API-Key", "   ").Should().BeTrue();
+
+            using var response = await client.SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, path);
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    public async Task RefusedKeyBesideValidOperatorBearer_IsRefused()
+    {
+        var revokedKey = await IssueRevokedKeyAsync();
+        var bearer = IssueOperatorBearer();
+        using var client = _fixture.CreateClient();
+
+        foreach (var path in new[] { OgcConformance, OgcWmsCapabilities })
+        {
+            using var bearerOnly = new HttpRequestMessage(HttpMethod.Get, path);
+            bearerOnly.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+            using var bearerOnlyResponse = await client.SendAsync(bearerOnly);
+            bearerOnlyResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"{path} with the bearer alone");
+
+            foreach (var (refusedKey, kind) in new[] { (revokedKey, "revoked"), (UnknownManagedKey, "unknown"), ("   ", "blank") })
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, path);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+                request.Headers.TryAddWithoutValidation("X-API-Key", refusedKey).Should().BeTrue();
+
+                using var response = await client.SendAsync(request);
+
+                response.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path} with a valid bearer and a {kind} key");
+            }
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task RefusedKeyBesideValidKeyInAnotherHeader_IsRefused()
+    {
+        var revokedKey = await IssueRevokedKeyAsync();
+        var validKey = await IssueKeyAsync(restrictions: null);
+        using var client = _fixture.CreateClient();
+
+        var pairs = new (string Header, string Value)[][]
+        {
+            [("X-API-Key", validKey), ("Authorization", "ApiKey " + revokedKey)],
+            [("X-API-Key", validKey), ("Authorization", "ApiKey " + UnknownManagedKey)],
+            [("X-API-Key", revokedKey), ("Authorization", "ApiKey " + validKey)],
+            [("X-API-Key", validKey), (PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader, "Bearer " + revokedKey)],
+        };
+
+        foreach (var headers in pairs)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
+            foreach (var (header, value) in headers)
+            {
+                request.Headers.TryAddWithoutValidation(header, value).Should().BeTrue();
+            }
+
+            using var response = await client.SendAsync(request);
+
+            response.StatusCode.Should().Be(
+                HttpStatusCode.Unauthorized,
+                string.Join(" + ", headers.Select(static header => header.Header)));
+        }
+
+        using var sameKeyTwice = new HttpRequestMessage(HttpMethod.Get, OgcConformance);
+        sameKeyTwice.Headers.Add("X-API-Key", validKey);
+        sameKeyTwice.Headers.TryAddWithoutValidation("Authorization", "ApiKey " + validKey).Should().BeTrue();
+        using var sameKeyResponse = await client.SendAsync(sameKeyTwice);
+        sameKeyResponse.StatusCode.Should().Be(HttpStatusCode.OK, "one key sent in both headers is one credential");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    [Endpoint("GET /ogc/services/{serviceId}/wms")]
+    public async Task FormerAdminPasswordInGeoServicesHeader_OutsideGeoServices_IsRefusedNotAnonymous()
+    {
+        using var client = _fixture.CreateClient();
+
+        foreach (var path in new[] { OgcConformance, OgcWmsCapabilities })
+        {
+            using var current = new HttpRequestMessage(HttpMethod.Get, path);
+            current.Headers.TryAddWithoutValidation(
+                PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader,
+                "Bearer " + WebAppFixture.SharedAdminPassword).Should().BeTrue();
+            using var currentResponse = await client.SendAsync(current);
+            currentResponse.StatusCode.Should().Be(HttpStatusCode.OK, $"{path} with the current admin password");
+
+            using var former = new HttpRequestMessage(HttpMethod.Get, path);
+            former.Headers.TryAddWithoutValidation(
+                PortalTokenAuthenticationHandler.GeoServicesAuthorizationHeader,
+                "Bearer " + WebAppFixture.SharedAdminPassword + "-before-rotation").Should().BeTrue();
+            using var formerResponse = await client.SendAsync(former);
+            formerResponse.StatusCode.Should().Be(HttpStatusCode.Unauthorized, $"{path} with a former admin password");
+        }
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /ogc/features/conformance")]
+    public async Task HttpRoute_RejectedKeyWithGrpcContentType_AnswersTheRouteHttp401()
+    {
+        using var client = _fixture.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, OgcConformance)
+        {
+            Content = new ByteArrayContent([]),
+        };
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/grpc");
+        request.Headers.Add("X-API-Key", UnknownManagedKey);
+
+        using var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        response.Headers.Contains("grpc-status").Should().BeFalse();
+        response.Headers.WwwAuthenticate.Should().NotBeEmpty();
+    }
+
+    private string IssueOperatorBearer()
+    {
+        var issuance = _fixture.Services.GetRequiredService<OperatorBearerTokenService>().Issue(
+            [
+                new AdminAuthSessionClaim { Type = System.Security.Claims.ClaimTypes.NameIdentifier, Value = "operator-1" },
+                new AdminAuthSessionClaim { Type = System.Security.Claims.ClaimTypes.Role, Value = "admin" },
+            ],
+            DateTimeOffset.UtcNow.AddMinutes(10));
+        return issuance!.Token;
+    }
+
     private async Task<string> IssueKeyAsync(AdminApiKeyRestrictions? restrictions)
     {
         var store = _fixture.Services.GetRequiredService<IAdminApiKeyStore>();

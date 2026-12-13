@@ -31,6 +31,7 @@ internal sealed class ApiKeyAuthenticationHandler(
     private const string RequestNotPermittedMessage = "This API key is not permitted from this origin or network.";
     private const string SourceRefusedMessage = "Too many failed authentication attempts from this source";
     private static readonly AuthenticateResult RepeatedApiKeyFailure = AuthenticateResult.Fail("Multiple API key values were supplied.");
+    private static readonly AuthenticateResult EmptyApiKeyFailure = AuthenticateResult.Fail("An empty API key was supplied.");
     private static readonly object SourceRefusedRetryAfterKey = new();
     private static readonly Guid DevelopmentBypassActorId = new("00000000-0000-0000-0000-000000000001");
     internal static readonly Guid BootstrapAdminActorId = new("00000000-0000-0000-0000-000000000002");
@@ -94,10 +95,26 @@ internal sealed class ApiKeyAuthenticationHandler(
             return (null, RepeatedApiKeyFailure);
         }
 
-        var providedApiKey = GetApiKeyFromHeader() ?? GetApiKeyFromAuthorizationScheme();
+        var headerApiKey = GetApiKeyFromHeader();
+        var authorizationApiKey = GetApiKeyFromAuthorizationScheme();
+        // codeql[cs/user-controlled-bypass]: this branch only refuses; a different key in each header leaves
+        // no single credential to judge, and reading one would ignore the other.
+        if (headerApiKey is not null && authorizationApiKey is not null &&
+            !string.Equals(headerApiKey.Trim(), authorizationApiKey, StringComparison.Ordinal))
+        {
+            return (null, RepeatedApiKeyFailure);
+        }
+
+        var providedApiKey = headerApiKey ?? authorizationApiKey;
         if (!string.IsNullOrEmpty(providedApiKey))
         {
             return (providedApiKey, null);
+        }
+
+        // codeql[cs/user-controlled-bypass]: this branch only refuses; a blank key is a malformed credential, not an absent one.
+        if (Request.Headers.ContainsKey(ApiKeyHeader))
+        {
+            return (null, EmptyApiKeyFailure);
         }
 
         if (TryGetApiKeyFromBasicAuthorizationHeader(out providedApiKey, out var basicFailure))

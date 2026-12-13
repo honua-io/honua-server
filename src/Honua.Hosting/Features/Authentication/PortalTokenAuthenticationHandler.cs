@@ -30,7 +30,8 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var (token, hasConflictingValues, fromQuery) = await ExtractTokenAsync().ConfigureAwait(false);
+        var (token, hasConflictingValues, transport) = await ExtractTokenAsync().ConfigureAwait(false);
+        var fromQuery = transport == PortalTokenTransport.Query;
         if (hasConflictingValues)
         {
             // Two different values leave no single credential to judge; one of them may be a refused key.
@@ -61,13 +62,14 @@ internal sealed class PortalTokenAuthenticationHandler(
         // An unknown or expired issued token is never an API key, so it neither reaches the key check nor counts as a failed attempt.
         if (HasIssuedTokenShape(token))
         {
+            MarkRejectedCredential(token, transport);
             return AuthenticateResult.Fail(InvalidTokenMessage);
         }
 
         var apiKey = await TryAuthenticateApiKeyAsync(token).ConfigureAwait(false);
         if (apiKey.Rejection == ApiKeyRejection.SourceRefused)
         {
-            MarkRejectedManagedKey(token);
+            MarkRejectedCredential(token, transport);
             return AuthenticateResult.Fail(SourceRefusedMessage);
         }
 
@@ -86,14 +88,15 @@ internal sealed class PortalTokenAuthenticationHandler(
             return AuthenticateResult.Success(new AuthenticationTicket(apiKeyPrincipal, apiKey.Success!.Properties!, Scheme.Name));
         }
 
-        MarkRejectedManagedKey(token);
+        MarkRejectedCredential(token, transport);
         return AuthenticateResult.Fail(InvalidTokenMessage);
     }
 
-    // A rejected value shaped like a managed API key is a refused key on every route, never an anonymous request.
-    private void MarkRejectedManagedKey(string token)
+    // A rejected value shaped like a managed API key, or any value in the dedicated GeoServices credential header,
+    // is a refused credential on every route, never an anonymous request.
+    private void MarkRejectedCredential(string token, PortalTokenTransport transport)
     {
-        if (InMemoryAdminApiKeyStore.HasManagedKeyShape(token))
+        if (transport == PortalTokenTransport.GeoServicesHeader || InMemoryAdminApiKeyStore.HasManagedKeyShape(token))
         {
             ApiKeyAuthenticationFailure.Mark(Context);
         }
@@ -141,7 +144,7 @@ internal sealed class PortalTokenAuthenticationHandler(
         return apiKey;
     }
 
-    private async ValueTask<(string? Token, bool HasConflictingValues, bool FromQuery)> ExtractTokenAsync()
+    private async ValueTask<(string? Token, bool HasConflictingValues, PortalTokenTransport Transport)> ExtractTokenAsync()
     {
         if (Request.Query.TryGetValue(TokenQueryParameter, out var queryToken) &&
             !StringValues.IsNullOrEmpty(queryToken) &&
@@ -150,7 +153,7 @@ internal sealed class PortalTokenAuthenticationHandler(
             var extracted = ReadRepeatedToken(queryToken);
             if (extracted.HasConflictingValues || extracted.Token is not null)
             {
-                return (extracted.Token, extracted.HasConflictingValues, true);
+                return (extracted.Token, extracted.HasConflictingValues, PortalTokenTransport.Query);
             }
         }
 
@@ -159,7 +162,7 @@ internal sealed class PortalTokenAuthenticationHandler(
             var fromEsri = TryReadBearerHeader(esriHeader);
             if (!string.IsNullOrEmpty(fromEsri))
             {
-                return (fromEsri, false, false);
+                return (fromEsri, false, PortalTokenTransport.GeoServicesHeader);
             }
         }
 
@@ -168,12 +171,12 @@ internal sealed class PortalTokenAuthenticationHandler(
             var fromAuthorization = TryReadBearerHeader(authHeader);
             if (!string.IsNullOrEmpty(fromAuthorization))
             {
-                return (fromAuthorization, false, false);
+                return (fromAuthorization, false, PortalTokenTransport.Authorization);
             }
         }
 
         var fromForm = await TryReadFormTokenAsync().ConfigureAwait(false);
-        return (fromForm.Token, fromForm.HasConflictingValues, false);
+        return (fromForm.Token, fromForm.HasConflictingValues, PortalTokenTransport.Form);
     }
 
     private bool IsStacPaginationCursor(StringValues queryToken)
@@ -278,4 +281,12 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         return null;
     }
+}
+
+internal enum PortalTokenTransport
+{
+    Query,
+    GeoServicesHeader,
+    Authorization,
+    Form,
 }
