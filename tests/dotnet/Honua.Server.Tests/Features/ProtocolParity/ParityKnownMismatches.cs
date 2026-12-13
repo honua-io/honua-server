@@ -28,11 +28,7 @@ public sealed record KnownReadBackGap(int Issue, string Reader);
 
 public static class ParityKnownReadBackGaps
 {
-    public static readonly IReadOnlyList<KnownReadBackGap> All =
-    [
-        new(11116, "wfs-csv"),
-        new(11116, "export-csv"),
-    ];
+    public static readonly IReadOnlyList<KnownReadBackGap> All = [];
 
     public static KnownReadBackGap? For(string reader) => All.FirstOrDefault(gap => gap.Reader == reader);
 }

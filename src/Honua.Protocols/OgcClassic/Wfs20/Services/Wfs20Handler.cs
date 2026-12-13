@@ -1271,6 +1271,9 @@ internal sealed partial class Wfs20Handler
     private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, IReadOnlyList<MetadataV2Field> AttributeFields)
     {
         public bool IncludeGeometry { get; init; }
+
+        // A store can return the object id only as the feature id, so its column is filled from there.
+        public string? ObjectIdFieldName { get; } = MetadataV2ObjectIdField.Resolve(Descriptor.Resource)?.Name;
     }
 
     private WfsCsvRow BuildCsvRow(WfsCsvShape shape, Feature feature)
@@ -1278,9 +1281,13 @@ internal sealed partial class Wfs20Handler
         var attributes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in shape.AttributeFields)
         {
-            attributes[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
-                ? ConvertFieldValueToInvariantString(value, field)
-                : null;
+            var value = feature.Attributes.GetValueOrDefault(field.Name);
+            if (IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = feature.Id;
+            }
+
+            attributes[field.Name] = ConvertFieldValueToInvariantString(value, field);
         }
 
         // The CSV geometry column is GeoJSON, which is always longitude,latitude
