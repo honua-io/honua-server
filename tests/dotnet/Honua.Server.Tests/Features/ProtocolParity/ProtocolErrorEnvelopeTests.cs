@@ -28,13 +28,22 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
         where surface.Raises(error)
         select (surface.Name, error);
 
-    public static TheoryData<string, ParityError> ActiveCases => Rows(issue: null);
+    public static TheoryData<string, ParityError> Cases
+    {
+        get
+        {
+            var rows = new TheoryData<string, ParityError>();
+            foreach (var (surface, error) in Matrix)
+            {
+                rows.Add(surface, error);
+            }
 
-    public static TheoryData<string, ParityError> EmptyMethodNotAllowedCases => Rows(issue: ParityKnownErrorGaps.EmptyMethodNotAllowed);
+            return rows;
+        }
+    }
 
     [IntegrationTheory]
-    [MemberData(nameof(ActiveCases))]
-    [MemberData(nameof(EmptyMethodNotAllowedCases), Skip = "#11079: WFS, MCP and the admin layer export answer a wrong method with an empty 405.")]
+    [MemberData(nameof(Cases))]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     [Endpoint("GET /wfs")]
@@ -57,31 +66,6 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
         }
     }
 
-    private static TheoryData<string, ParityError> Rows(int? issue)
-    {
-        var rows = new TheoryData<string, ParityError>();
-        foreach (var (surface, error) in Matrix.Where(row => ParityKnownErrorGaps.IssueFor(row.Surface, row.Error) == issue))
-        {
-            rows.Add(surface, error);
-        }
-
-        return rows;
-    }
-
     private static string Excerpt(string body) => body.Length <= 400 ? body : body[..400] + "…";
 }
 
-// A surface that does not yet answer an error with an error document: its rows run as skipped theory rows
-// naming the open issue. Delete the entry in the change that fixes the issue to turn them on.
-public static class ParityKnownErrorGaps
-{
-    public const int EmptyMethodNotAllowed = 11079;
-
-    private static readonly HashSet<string> _routingAnswersMethodNotAllowed = new(StringComparer.Ordinal)
-    {
-        "wfs-geojson", "wfs-csv", "mcp", "export-csv",
-    };
-
-    public static int? IssueFor(string surface, ParityError error)
-        => error == ParityError.MethodNotAllowed && _routingAnswersMethodNotAllowed.Contains(surface) ? EmptyMethodNotAllowed : null;
-}
