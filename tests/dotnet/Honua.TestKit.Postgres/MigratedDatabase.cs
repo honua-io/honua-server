@@ -22,6 +22,12 @@ public sealed class MigratedDatabase : IAsyncDisposable
 
     public NpgsqlDataSource DataSource { get; }
 
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var command = DataSource.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+    }
+
     public async ValueTask DisposeAsync()
     {
         await DataSource.DisposeAsync().ConfigureAwait(false);

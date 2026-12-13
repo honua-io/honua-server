@@ -66,14 +66,14 @@ public partial class PostgresAttachmentStoreTests
     {
         var store = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(store, CreateSessionRequest());
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             ALTER TABLE "{_schemaName}".attachment_upload_sessions
             ADD CONSTRAINT reject_commits CHECK (state <> 'committed');
             """);
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => CommitPreparedSessionAsync(store, key));
         Assert.Empty(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId));
         Assert.Equal(AttachmentUploadState.Uploading, (await store.GetAsync(key)).State);
-        await _fixture.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions DROP CONSTRAINT reject_commits;");
+        await _database.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions DROP CONSTRAINT reject_commits;");
         var committed = await CommitPreparedSessionAsync(store, key);
         Assert.Equal(committed with { NativeMetadata = null }, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
     }
@@ -97,7 +97,7 @@ public partial class PostgresAttachmentStoreTests
         Assert.Equal(AttachmentUploadObjectKey.ForSession(replacementKey.SessionId), replacement.StoragePath);
         Assert.Equal(replacement with { NativeMetadata = null }, Assert.Single(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId)));
         Assert.Equivalent(original, await store.CommitAsync(firstKey, "ignored-object"));
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var cleanup = new Npgsql.NpgsqlCommand($"SELECT count(*) FROM \"{_schemaName}\".import_attachment_cleanup WHERE storage_path = '{original.StoragePath}'", connection);
         Assert.Equal(1L, await cleanup.ExecuteScalarAsync());
     }
@@ -109,7 +109,7 @@ public partial class PostgresAttachmentStoreTests
     {
         await CreateUploadSessionStoreAsync();
         var publisher = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _fileStorage,
+            new TestDatabaseConnectionProvider(_database.DataSource), _fileStorage,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresAttachmentStore>.Instance, _schemaName,
             attachmentLimits: new Honua.Core.Configuration.AttachmentLimits
             {
@@ -117,7 +117,7 @@ public partial class PostgresAttachmentStoreTests
                 MaxAttachmentSize = 1024,
                 MaxTotalAttachmentSize = 1024
             }, migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!, schemaOptions: new AttachmentStoreSchemaOptions(null, _schemaName));
-        var store = new PostgresAttachmentUploadSessionStore(new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, publisher);
+        var store = new PostgresAttachmentUploadSessionStore(new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, publisher);
         var keys = await Task.WhenAll(Enumerable.Range(0, 2).Select(index =>
             PrepareCommitSessionAsync(store, CreateSessionRequest() with { IdempotencyKey = $"quota-{index}" })));
         var outcomes = await Task.WhenAll(keys.Select(async key =>
@@ -156,7 +156,7 @@ public partial class PostgresAttachmentStoreTests
     {
         var store = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(store, CreateSessionRequest());
-        await _fixture.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions ADD CONSTRAINT reject_commits CHECK (state <> 'committed');");
+        await _database.ExecuteAsync($"ALTER TABLE \"{_schemaName}\".attachment_upload_sessions ADD CONSTRAINT reject_commits CHECK (state <> 'committed');");
         var path = AttachmentUploadObjectKey.ForSession(key.SessionId);
         await Assert.ThrowsAsync<Npgsql.PostgresException>(() => store.CommitAsync(key, async (session, token) =>
         {
@@ -172,12 +172,12 @@ public partial class PostgresAttachmentStoreTests
             return path;
         }));
         Assert.True(await _fileStorage.ExistsAsync(path));
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             UPDATE "{_schemaName}".attachment_upload_sessions
             SET created_at = clock_timestamp() - interval '2 hours', expires_at = clock_timestamp() - interval '1 hour'
             WHERE session_id = '{key.SessionId}';
             """);
-        await new PostgresAttachmentMaintenance(new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore).RunOnceAsync();
+        await new PostgresAttachmentMaintenance(new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore).RunOnceAsync();
         Assert.False(await _fileStorage.ExistsAsync(path));
         Assert.Empty(await _attachmentStore.ListAsync(TestLayerId, TestFeatureId));
     }
@@ -202,17 +202,7 @@ public partial class PostgresAttachmentStoreTests
 
     private async Task<PostgresAttachmentUploadSessionStore> CreateUploadSessionStoreAsync()
     {
-        var assembly = typeof(Program).Assembly;
-        foreach (var filename in new[] { "181_CreateAttachmentUploadSessions.sql", "182_CreateAttachmentNativeMetadata.sql", "205_AddAttachmentPublicationScope.sql", "204_CreateAttachmentUploadCleanupLedger.sql" })
-        {
-            var name = Assert.Single(assembly.GetManifestResourceNames(), name => name.EndsWith(filename, StringComparison.Ordinal));
-            await using var stream = assembly.GetManifestResourceStream(name)!;
-            using var reader = new StreamReader(stream);
-            var sql = (await reader.ReadToEndAsync()).Replace("$HonuaSchema$", $"\"{_schemaName}\"", StringComparison.Ordinal);
-            await _fixture.ExecuteAsync(sql);
-        }
-        await _fixture.ExecuteAsync($"""
-            CREATE TABLE IF NOT EXISTS "{_schemaName}".features (objectid bigint PRIMARY KEY, layer_id integer NOT NULL);
+        await _database.ExecuteAsync($"""
             INSERT INTO "{_schemaName}".features (objectid, layer_id) VALUES ({TestFeatureId}, {TestLayerId})
             ON CONFLICT (objectid) DO NOTHING;
             """);
@@ -220,7 +210,7 @@ public partial class PostgresAttachmentStoreTests
     }
 
     private PostgresAttachmentUploadSessionStore NewUploadSessionStore()
-        => new(new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore);
+        => new(new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore);
 
     private static AttachmentUploadRequest CreateSessionRequest() => new()
     {

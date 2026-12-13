@@ -19,7 +19,7 @@ public partial class PostgresAttachmentStoreTests
         var sessions = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(sessions, CreateSessionRequest());
         var publisher = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _fileStorage,
+            new TestDatabaseConnectionProvider(_database.DataSource), _fileStorage,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresAttachmentStore>.Instance, _schemaName,
             attachmentLimits: new Honua.Core.Configuration.AttachmentLimits
             {
@@ -28,7 +28,7 @@ public partial class PostgresAttachmentStoreTests
                 MaxTotalAttachmentSize = 1024
             }, migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!, schemaOptions: new AttachmentStoreSchemaOptions(null, _schemaName));
         var restarted = new PostgresAttachmentUploadSessionStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, publisher);
+            new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, publisher);
         await Assert.ThrowsAsync<Honua.Core.Exceptions.ValidationException>(() => CommitPreparedSessionAsync(restarted, key));
         Assert.Empty(await publisher.ListAsync(TestLayerId, TestFeatureId));
         Assert.Equal(AttachmentUploadState.Uploading, (await sessions.GetAsync(key)).State);

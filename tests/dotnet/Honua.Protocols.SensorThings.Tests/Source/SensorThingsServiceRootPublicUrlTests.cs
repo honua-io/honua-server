@@ -16,7 +16,7 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 [Protocol(TestProtocols.SensorThings)]
 public sealed class SensorThingsServiceRootPublicUrlTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new WebAppFixture().ConfigureWebHost(builder =>
+    private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost().ConfigureWebHost(builder =>
         builder.ConfigureAppConfiguration((_, configuration) =>
             configuration.AddInMemoryCollection(new Dictionary<string, string?>
             {

@@ -34,7 +34,7 @@ public sealed partial class SensorThingsStreamEndpointsTests(SensorThingsStreamE
         public Task DisposeAsync() => Fixture.DisposeAsync();
     }
 
-    private static WebAppFixture CreateFixture() => new WebAppFixture().ConfigureWebHost(builder =>
+    private static WebAppFixture CreateFixture() => SensorThingsTestData.InstalledHost().ConfigureWebHost(builder =>
     {
         builder.UseSetting("HONUA_DEV_AUTH", "false");
         builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);

@@ -22,7 +22,7 @@ public sealed class SensorThingsFeatureGateTests : IAsyncLifetime
     {
         // Override Protocols:Enabled without "sensorthings" to verify that the adapter
         // respects protocol-module selection when excluded at runtime.
-        _fixture = new WebAppFixture()
+        _fixture = SensorThingsTestData.InstalledHost()
             .ConfigureWebHost(builder =>
             {
                 builder.ConfigureAppConfiguration((_, cfg) =>
