@@ -78,6 +78,39 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_ResolvesStorageMappingOnce()
+    {
+        var schema = _fixture.CurrentSchema!;
+        var graph = BuildSourceTableGraph(schema);
+        var binding = graph.StorageBindings.Single();
+        var options = new CountingOptions(binding.Options);
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(graph with { StorageBindings = [binding with { Options = options }] }, schema: schema);
+        var before = options.EnumerationCount;
+
+        var body = await ReadAsync($"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}" +
+            "&COUNT=1&BBOX=19,9,21,11&OUTPUTFORMAT=application/json");
+
+        body.Should().Contain(Marker);
+        (options.EnumerationCount - before).Should().Be(1, "the provider and managed reader decision share one storage mapping");
+    }
+
+    private sealed class CountingOptions(IReadOnlyDictionary<string, JsonElement> options)
+        : Dictionary<string, JsonElement>(options), IReadOnlyDictionary<string, JsonElement>
+    {
+        public int EnumerationCount { get; private set; }
+
+        IEnumerator<KeyValuePair<string, JsonElement>> IEnumerable<KeyValuePair<string, JsonElement>>.GetEnumerator()
+        {
+            EnumerationCount++;
+            return GetEnumerator();
+        }
+    }
+
     [IntegrationTheory]
     [InlineData("application/json", "application/json", "")]
     [InlineData("application/geo%2Bjson", "application/geo+json", "&PROPERTYNAME=name")]
