@@ -91,6 +91,31 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
         (await response.Content.ReadAsStringAsync()).Should().Be(withOutSr);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
+    public async Task Query_CompactPointWithNestedAttributes_ReturnsEsriScalars()
+    {
+        var id = await InsertFlatGeobufProbeAsync("""
+            {"name":"A\nB","is_capital":true,"description":[1,{"key":"deck"}],"notes":{"value":false}}
+            """);
+        var where = Uri.EscapeDataString($"objectid = {id}");
+        using var response = await _fixture.Client.GetAsync(
+            $"/rest/services/{WebAppFixture.TestServiceId}/FeatureServer/{WebAppFixture.TestLayerId}/query?f=json&where={where}&outFields=*&returnGeometry=true&resultRecordCount=1");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        var feature = document.RootElement.GetProperty("features").EnumerateArray().Should().ContainSingle().Subject;
+        var attributes = feature.GetProperty("attributes");
+        attributes.GetProperty("objectid").GetInt64().Should().Be(id);
+        attributes.GetProperty("name").GetString().Should().Be("A\nB");
+        attributes.GetProperty("is_capital").GetInt32().Should().Be(1);
+        attributes.GetProperty("description").GetString().Should().Be("""[1, {"key": "deck"}]""");
+        attributes.GetProperty("notes").GetString().Should().Be("""{"value": false}""");
+        feature.GetProperty("geometry").GetProperty("x").GetDouble().Should().Be(1);
+    }
+
     [IntegrationTheory]
     [InlineData("enabled = 1", true)]
     [InlineData("enabled = 0", false)]

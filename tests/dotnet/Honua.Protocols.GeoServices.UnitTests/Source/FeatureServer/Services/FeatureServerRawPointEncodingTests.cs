@@ -38,9 +38,12 @@ public sealed class FeatureServerRawPointEncodingTests
 
     [UnitTheory]
     [InlineData("""{"n":-17.59,"label":"sample"}""")]
+    [InlineData("""{"n":true,"label":false}""")]
+    [InlineData("""{"label":"a\nb\u0026c"}""")]
+    [InlineData("""{"label":[42,{"k":true}]}""")]
     [InlineData("""{"created_at":1000,"updated_at":2000}""")]
     [InlineData("""{"created_at":"1970-01-01T00:00:01Z","updated_at":"1970-01-01T00:00:02+00:00"}""")]
-    public void CreateRawGeoServicesPointPayload_FlatRows_AvoidsPerRowDocumentAllocations(string json)
+    public void CreateRawGeoServicesPointPayload_RepeatedRows_AvoidsPerRowAllocations(string json)
     {
         var features = Page(json);
         var control = Page(new string(' ', json.Length));
@@ -104,17 +107,37 @@ public sealed class FeatureServerRawPointEncodingTests
     public void CreateRawGeoServicesPointPayload_RepeatedEscapedAndDuplicateKeys_PreservesExactJson()
     {
         const string json = """
-            {"label":"a<&é","LABEL":"\u003C\"","n":-0.000E+17,"N":1234567890123456789012,
+            {"label":"a<&é","LABEL":"\u003C\"\uD83D\uDE03","n":-0.000E+17,"N":1234567890123456789012,
              "extra":[{"n":3}],"l\u0061bel":null,"__hidden":true,"objectID":7,"n":false,"n":true}
             """;
         const string expected = """
-            {"label":"a\u003C\u0026\u00E9","LABEL":"\u003C\u0022","n":-0.000E+17,"N":1234567890123456789012,"label":null,"n":0,"n":1,"objectid":37}
+            {"label":"a\u003C\u0026\u00E9","LABEL":"\u003C\u0022\uD83D\uDE03","n":-0.000E+17,"N":1234567890123456789012,"label":null,"n":0,"n":1,"objectid":37}
             """;
         using var payload = JsonDocument.Parse(Encode(Page(json)));
         payload.RootElement.GetProperty("features")[999].GetProperty("attributes").GetRawText().Should().Be(expected);
     }
 
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_StructuredValues_PreservesOriginalTextAsStrings()
+    {
+        const string json = """
+            {"label": [ 1, {"n":"é \u003c"} ], "created_at": { "time": -0.5e+7, "time": 1 }, "n": 7}
+            """;
+        using var source = JsonDocument.Parse(json);
+        using var payload = JsonDocument.Parse(Encode(Page(json)));
+        var attributes = payload.RootElement.GetProperty("features")[999].GetProperty("attributes");
+        foreach (var name in new[] { "label", "created_at" })
+        {
+            var value = GeoServicesAttributeProjection.ToEsriValue(source.RootElement.GetProperty(name));
+            var expected = JsonSerializer.Serialize(value, FeatureServerJsonContext.Default.Object);
+            attributes.GetProperty(name).GetRawText().Should().Be(expected);
+        }
+
+        attributes.GetProperty("n").GetInt32().Should().Be(7);
+    }
+
     [UnitTheory]
+    [InlineData("""{"label":[1,{"n":2]}""")]
     [InlineData("""{"n":1} true""")]
     [InlineData("""[{"n":3}""")]
     [InlineData("""{"extra":[1,{"n":2]}""")]
@@ -132,14 +155,14 @@ public sealed class FeatureServerRawPointEncodingTests
         var page = PagedQueryResult<RawGeoServicesFeature>.Create(
         [
             RawGeoServicesFeature.Create(1, " 9.87e+06 ", "[]", 1.5, 2.5),
-            RawGeoServicesFeature.Create(2, "\"a\\u003c&\"", $$"""{"label":"{{longLabel}}"}""", 1.5, 2.5),
+            RawGeoServicesFeature.Create(2, "\"a\\u003c&\"", $$"""{"label":"{{longLabel}}\n\uD83D\uDE03"}""", 1.5, 2.5),
             RawGeoServicesFeature.Create(3, """{"id":4}""", """{"n":5}""", 1.5, 2.5)
         ]);
 
         using var payload = JsonDocument.Parse(Encode(page));
         var rows = payload.RootElement.GetProperty("features");
         rows[0].GetProperty("attributes").GetRawText().Should().Be("""{"objectid":9.87e+06}""");
-        rows[1].GetProperty("attributes").GetProperty("label").GetString().Should().Be(longLabel);
+        rows[1].GetProperty("attributes").GetProperty("label").GetString().Should().Be(longLabel + "\n\U0001F603");
         rows[1].GetProperty("attributes").GetProperty("objectid").GetRawText().Should().Be("\"a\\u003C\\u0026\"");
         rows[2].GetProperty("attributes").GetRawText().Should().Be("""{"n":5,"objectid":3}""");
     }
