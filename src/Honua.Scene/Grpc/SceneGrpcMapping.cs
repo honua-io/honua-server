@@ -86,8 +86,8 @@ internal static class SceneGrpcMapping
                 Ymax = extent.YMax,
                 SpatialReference = new Proto.SpatialReference { Wkid = Wgs84, LatestWkid = Wgs84 },
             },
-            MinHeight = 0,
-            MaxHeight = 0,
+            MinHeight = extent.ZMin ?? 0,
+            MaxHeight = extent.ZMax ?? 0,
         };
     }
 

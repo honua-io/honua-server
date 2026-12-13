@@ -79,6 +79,13 @@ public static class TileStyleSpecWriter
                 hasShowRule = true;
                 showConditions.Add([test, ruleVisible ? "true" : "false"]);
             }
+            else
+            {
+                // Rule leaves visibility unset; it still wins Symbology3DResolver's
+                // first-match evaluation with default visibility ("true"), so emit a
+                // terminating branch so later hide rules cannot override it.
+                showConditions.Add([test, "true"]);
+            }
         }
 
         // Only emit a color expression when at least one rule actually changes

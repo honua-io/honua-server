@@ -11,6 +11,10 @@ internal sealed class SceneGlbAssetReader
 {
     private const int MaxVertices = 250_000;
     private const int MaxVisitedNodes = 100_000;
+    private const int MaxStructuralProperties = 256;
+    private const long MaxStructuralCells = 1_000_000;
+    private const long MaxStructuralStringBytes = 4 * 1024 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly JsonElement _document;
     private readonly byte[] _binary;
     private readonly List<SceneCachedFeature> _features;
@@ -618,9 +622,15 @@ internal sealed class SceneGlbAssetReader
 
                     var component = BatchComponent(value.GetProperty("componentType").GetString());
                     var start = value.GetProperty("byteOffset").GetInt32();
+                    var componentWidth = ComponentWidth(component);
+                    if (start < 0 || (long)start + (long)count * componentWidth > binary.Length)
+                    {
+                        throw new InvalidDataException("Batch scalar buffer exceeds the persisted asset.");
+                    }
+
                     for (var i = 0; i < count; i++)
                     {
-                        rows[i][property.Name] = ReadComponent(binary, checked(start + i * ComponentWidth(component)), component);
+                        rows[i][property.Name] = ReadComponent(binary, checked(start + i * componentWidth), component);
                     }
                 }
             }
@@ -656,8 +666,24 @@ internal sealed class SceneGlbAssetReader
             RejectMetadataModifiers(definition.Value);
         }
 
+        var propertyCount = 0;
+        long totalCells = 0;
+        long totalStringBytes = 0;
+
         foreach (var property in table.GetProperty("properties").EnumerateObject())
         {
+            propertyCount++;
+            if (propertyCount > MaxStructuralProperties)
+            {
+                throw new InvalidDataException("Feature table exceeds maximum property count.");
+            }
+
+            totalCells += count;
+            if (totalCells > MaxStructuralCells)
+            {
+                throw new InvalidDataException("Feature table exceeds maximum attribute cell count.");
+            }
+
             RejectMetadataModifiers(property.Value);
             var definition = schema.GetProperty(property.Name);
             if (definition.TryGetProperty("array", out var array) && array.GetBoolean())
@@ -672,6 +698,11 @@ internal sealed class SceneGlbAssetReader
                 var offsets = ReadView(root, binary, property.Value.GetProperty("stringOffsets").GetInt32());
                 var offsetType = property.Value.TryGetProperty("stringOffsetType", out var encodedType) ? encodedType.GetString() : "UINT32";
                 var width = offsetType == "UINT64" ? 8 : offsetType == "UINT32" ? 4 : throw new InvalidDataException("Unsupported string offset type.");
+                if ((long)(count + 1) * width > offsets.Length)
+                {
+                    throw new InvalidDataException("String offset buffer is truncated.");
+                }
+
                 for (var row = 0; row < count; row++)
                 {
                     var start = checked((int)ReadUnsigned(offsets, row * width, width));
@@ -681,11 +712,24 @@ internal sealed class SceneGlbAssetReader
                         throw new InvalidDataException("String offsets exceed the property buffer.");
                     }
 
-                    rows[row][property.Name] = new UTF8Encoding(false, true).GetString(values.Slice(start, end - start));
+                    var slice = values.Slice(start, end - start);
+                    var decoded = StrictUtf8.GetString(slice);
+                    totalStringBytes += (long)decoded.Length * sizeof(char);
+                    if (totalStringBytes > MaxStructuralStringBytes)
+                    {
+                        throw new InvalidDataException("Feature table string data exceeds maximum decoded byte budget.");
+                    }
+
+                    rows[row][property.Name] = decoded;
                 }
             }
             else if (type == "BOOLEAN")
             {
+                if (((long)count + 7) / 8 > values.Length)
+                {
+                    throw new InvalidDataException("Boolean property buffer is truncated.");
+                }
+
                 for (var row = 0; row < count; row++)
                 {
                     rows[row][property.Name] = (values[row / 8] & (1 << (row % 8))) != 0;
@@ -695,6 +739,11 @@ internal sealed class SceneGlbAssetReader
             {
                 var component = definition.GetProperty("componentType").GetString();
                 var width = StructuralWidth(component);
+                if ((long)count * width > values.Length)
+                {
+                    throw new InvalidDataException("Scalar property buffer is truncated.");
+                }
+
                 for (var row = 0; row < count; row++)
                 {
                     rows[row][property.Name] = ReadStructuralScalar(values, row * width, component);
@@ -791,20 +840,29 @@ internal sealed class SceneGlbAssetReader
     private static int StructuralWidth(string? type) => type switch { "INT8" or "UINT8" => 1, "INT16" or "UINT16" => 2, "INT32" or "UINT32" or "FLOAT32" => 4, "INT64" or "UINT64" or "FLOAT64" => 8, _ => throw new InvalidDataException("Unsupported feature scalar type.") };
     // Explicit boxing prevents the numeric switch's common type from promoting
     // integer values to double and losing Int64 precision above 2^53.
-    private static object ReadStructuralScalar(ReadOnlySpan<byte> bytes, int offset, string? type) => type switch
+    private static object ReadStructuralScalar(ReadOnlySpan<byte> bytes, int offset, string? type)
     {
-        "INT8" => (object)(long)(sbyte)bytes[offset],
-        "UINT8" => (object)(long)bytes[offset],
-        "INT16" => (object)(long)BinaryPrimitives.ReadInt16LittleEndian(bytes[offset..]),
-        "UINT16" => (object)(long)BinaryPrimitives.ReadUInt16LittleEndian(bytes[offset..]),
-        "INT32" => (object)(long)BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]),
-        "UINT32" => (object)(long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]),
-        "INT64" => (object)BinaryPrimitives.ReadInt64LittleEndian(bytes[offset..]),
-        "UINT64" => (object)BinaryPrimitives.ReadUInt64LittleEndian(bytes[offset..]),
-        "FLOAT32" => (double)BinaryPrimitives.ReadSingleLittleEndian(bytes[offset..]),
-        "FLOAT64" => BinaryPrimitives.ReadDoubleLittleEndian(bytes[offset..]),
-        _ => throw new InvalidDataException("Unsupported feature scalar type.")
-    };
+        var width = StructuralWidth(type);
+        if (offset < 0 || (long)offset + width > bytes.Length)
+        {
+            throw new InvalidDataException("Scalar property buffer is truncated.");
+        }
+
+        return type switch
+        {
+            "INT8" => (object)(long)(sbyte)bytes[offset],
+            "UINT8" => (object)(long)bytes[offset],
+            "INT16" => (object)(long)BinaryPrimitives.ReadInt16LittleEndian(bytes[offset..]),
+            "UINT16" => (object)(long)BinaryPrimitives.ReadUInt16LittleEndian(bytes[offset..]),
+            "INT32" => (object)(long)BinaryPrimitives.ReadInt32LittleEndian(bytes[offset..]),
+            "UINT32" => (object)(long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]),
+            "INT64" => (object)BinaryPrimitives.ReadInt64LittleEndian(bytes[offset..]),
+            "UINT64" => (object)BinaryPrimitives.ReadUInt64LittleEndian(bytes[offset..]),
+            "FLOAT32" => (double)BinaryPrimitives.ReadSingleLittleEndian(bytes[offset..]),
+            "FLOAT64" => BinaryPrimitives.ReadDoubleLittleEndian(bytes[offset..]),
+            _ => throw new InvalidDataException("Unsupported feature scalar type.")
+        };
+    }
     private static double ReadComponent(ReadOnlySpan<byte> bytes, int offset, int type) => type switch
     {
         5120 => (sbyte)bytes[offset],
