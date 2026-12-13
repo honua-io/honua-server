@@ -86,13 +86,14 @@ internal static class ODataGeometryConverter
             return GeometryConversionResult.Failure("Unsupported geometry CRS.");
         }
 
-        var srid = crsDefinition?.Srid ?? defaultSrid;
-        var geoJson = BuildGeoJson(geometry);
+        return ConvertGeoJsonToWkb(geometryService, BuildGeoJson(geometry), crsDefinition?.Srid ?? defaultSrid);
+    }
 
+    private static GeometryConversionResult ConvertGeoJsonToWkb(IGeometryService geometryService, string geoJson, int srid)
+    {
         try
         {
-            var wkb = geometryService.ConvertGeoJsonToWkb(geoJson, srid);
-            return GeometryConversionResult.Success(wkb);
+            return GeometryConversionResult.Success(geometryService.ConvertGeoJsonToWkb(geoJson, srid));
         }
         catch (GeometryLimitExceededException ex)
         {

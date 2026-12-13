@@ -4,11 +4,10 @@
 using System.Net;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 
-namespace Honua.Server.Tests.Features.Protocols.Ogc.Api;
+namespace Honua.Server.Tests.Features.Protocols.Ogc.Api.Features;
 
 [Protocol(TestProtocols.OgcApiFeatures)]
 [Operation(Operations.ErrorHandling)]

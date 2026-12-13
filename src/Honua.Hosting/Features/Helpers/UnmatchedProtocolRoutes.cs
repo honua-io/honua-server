@@ -9,8 +9,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Honua.Infrastructure.Helpers;
 
 // Routing answers a path no endpoint matches with an empty 404. A protocol maps this fallback under
-// its prefix so every miss gets that protocol's error body: 405 with Allow for a known path and the
-// wrong method, 400 for a known path with a malformed parameter, 404 otherwise.
+// its prefix so every miss gets that protocol's error body: 415 for a known path and method with an
+// unaccepted content type, 405 with Allow for the wrong method, 400 for a malformed parameter, and
+// 404 otherwise.
 internal static class UnmatchedProtocolRoutes
 {
     public static IEndpointConventionBuilder MapUnmatchedRouteErrors(this IEndpointRouteBuilder endpoints, string prefix)
@@ -23,6 +24,13 @@ internal static class UnmatchedProtocolRoutes
     {
         var request = context.Request;
         var match = MatchRoutes(context, prefix);
+        if (match.MethodMatched)
+        {
+            return StandardErrorHelpers.CreateUnsupportedMediaType(
+                context,
+                $"Content type '{request.ContentType}' is not supported on '{request.Path}'.");
+        }
+
         if (match.AllowedMethods.Count > 0)
         {
             context.Response.Headers.Allow = string.Join(", ", match.AllowedMethods);
@@ -66,7 +74,7 @@ internal static class UnmatchedProtocolRoutes
         }
 
         return allowed.Contains(context.Request.Method, StringComparer.OrdinalIgnoreCase)
-            ? new RouteMatch([], malformedParameter)
+            ? new RouteMatch([], malformedParameter) { MethodMatched = true }
             : new RouteMatch(allowed, malformedParameter);
     }
 
@@ -90,5 +98,10 @@ internal static class UnmatchedProtocolRoutes
 
     private readonly record struct PathMatch(string? FailedParameter);
 
-    private readonly record struct RouteMatch(List<string> AllowedMethods, string? MalformedParameter);
+    // MethodMatched: an endpoint accepts this path and method, so routing refused the request on its
+    // content type, the only other endpoint selection policy these protocols declare.
+    private readonly record struct RouteMatch(List<string> AllowedMethods, string? MalformedParameter)
+    {
+        public bool MethodMatched { get; init; }
+    }
 }
