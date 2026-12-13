@@ -84,7 +84,9 @@ internal sealed partial class OgcFeaturesQueryHandler
             return (null, StandardErrorHelpers.CreateNotFound(context, $"Collection '{collectionId}' has no storage binding."));
         }
 
-        return OgcFeaturesUtilities.ValidateAggregateQueryParameters(context.Request, collection.Resource!) is { } parameterError
+        var callerSchema = await CallerVisibleSchema.HideMaskedFieldsAsync(context, collection.Resource!, cancellationToken)
+            .ConfigureAwait(false);
+        return OgcFeaturesUtilities.ValidateAggregateQueryParameters(context.Request, callerSchema) is { } parameterError
             ? (null, StandardErrorHelpers.CreateBadRequest(context, parameterError.Value ?? "Invalid query parameters."))
             : (new AggregateTarget(collection, layerId, FigureLimits(context)), null);
     }

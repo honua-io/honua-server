@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
@@ -370,12 +371,16 @@ public static partial class OgcStylesEndpoints
         CancellationToken cancellationToken)
         => await AuthorizeStyleAsync(context, styleId, graphProvider, cancellationToken).ConfigureAwait(false) is null;
 
-    // Ordinal, matching OgcStyleProjection.ResolveResourceAsync. A case-variant
-    // name is a different resource; authorizing the first ignore-case hit would
-    // check one layer and serve another's stylesheet.
     private static MetadataV2Object? ResolveStyleResource(MetadataV2GraphSnapshot snapshot, string styleId)
-        => snapshot.Graph.Resources.FirstOrDefault(resource =>
-            string.Equals(resource.Metadata.Name, styleId, StringComparison.Ordinal));
+        => StyleDocumentWithheldFields.ResolveStyledResource(snapshot, styleId);
+
+    private static bool IsMirroredLayerStyleId(string styleId)
+    {
+        const string Prefix = "style-layer-";
+        return styleId.StartsWith(Prefix, StringComparison.Ordinal)
+            && int.TryParse(styleId.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var storageLayerId)
+            && storageLayerId > 0;
+    }
 
     internal static async Task<IResult?> AuthorizeStyleAsync(
         HttpContext context,
@@ -408,16 +413,37 @@ public static partial class OgcStylesEndpoints
         string? styleId,
         CancellationToken cancellationToken)
     {
-        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
-        if (!string.IsNullOrWhiteSpace(styleId) && graphProvider is not null)
+        // OgcStyleProjection.DeleteStyleAsync always deletes from the independent catalog
+        // rather than a per-layer style, so DELETE must always require standalone style write
+        // authority regardless of whether a tenant layer shares the identifier.
+        if (HttpMethods.IsDelete(context.Request.Method))
         {
-            var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-            var resource = StyleDocumentWithheldFields.ResolveStyledResource(snapshot, styleId);
-            if (resource is not null)
+            return AuthorizeStandaloneStyleWrite(context);
+        }
+
+        if (!string.IsNullOrWhiteSpace(styleId))
+        {
+            // Match OgcStyleProjection.ResolveStyledResourceAsync precedence: a non-mirrored
+            // styleId present in the independent style catalog routes PUT to the catalog even
+            // when a tenant layer shares the same name.
+            if (!IsMirroredLayerStyleId(styleId)
+                && context.RequestServices.GetService<IStyleCatalog>() is { } styleCatalog
+                && await styleCatalog.GetStyleAsync(styleId, cancellationToken).ConfigureAwait(false) is not null)
             {
-                return ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, resource)
-                    ? null
-                    : StandardErrorHelpers.CreateNotFound(context, $"Style '{styleId}' not found.");
+                return AuthorizeStandaloneStyleWrite(context);
+            }
+
+            var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+            if (graphProvider is not null)
+            {
+                var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+                var resource = StyleDocumentWithheldFields.ResolveStyledResource(snapshot, styleId);
+                if (resource is not null)
+                {
+                    return ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(context, snapshot, resource)
+                        ? null
+                        : StandardErrorHelpers.CreateNotFound(context, $"Style '{styleId}' not found.");
+                }
             }
         }
 
