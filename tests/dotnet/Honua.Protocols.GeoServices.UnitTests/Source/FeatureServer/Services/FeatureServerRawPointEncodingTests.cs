@@ -136,6 +136,32 @@ public sealed class FeatureServerRawPointEncodingTests
         attributes.GetProperty("n").GetInt32().Should().Be(7);
     }
 
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_Utf8Attributes_MatchesStringBackedPayload()
+    {
+        const string json = """{"label":[{"name":"café \u003C"}],"n":true}""";
+        var text = RawGeoServicesFeature.Create(1, json, 1.5, 2.5);
+        var utf8 = text with { AttributesJson = null, Utf8Attributes = Encoding.UTF8.GetBytes(json) };
+
+        var expected = Encode(PagedQueryResult<RawGeoServicesFeature>.Create([text]));
+        var actual = Encode(PagedQueryResult<RawGeoServicesFeature>.Create([utf8]));
+
+        actual.ToArray().Should().Equal(expected.ToArray());
+    }
+
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_InvalidUtf8InSelectedNestedValue_RejectsEntirePayload()
+    {
+        var bytes = """{"label":[{"name":"!"}]}"""u8.ToArray();
+        bytes[Array.IndexOf(bytes, (byte)'!')] = 0xFF;
+        var row = new RawGeoServicesFeature { Id = 1, Utf8Attributes = bytes, X = 1.5, Y = 2.5 };
+        var page = PagedQueryResult<RawGeoServicesFeature>.Create([row]);
+
+        var encode = () => Encode(page);
+
+        encode.Should().Throw<InvalidOperationException>();
+    }
+
     [UnitTheory]
     [InlineData("""{"label":[1,{"n":2]}""")]
     [InlineData("""{"n":1} true""")]
