@@ -1,0 +1,76 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.TestKit.Attributes;
+using Npgsql;
+
+namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
+
+public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
+{
+    [IntegrationTest]
+    public async Task StreamRasterGeometryBatchesAsync_RegionalView_BindsGeometryAndPreservesExactEdges()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var viewport = Viewport(49, 2);
+        // Exercise one prepared statement with adjacent representable doubles around a grid edge.
+        foreach (var east in new[] { 49d, Math.BitDecrement(49d), Math.BitIncrement(49d), 49d })
+        {
+            var query = viewport with
+            {
+                SpatialFilter = viewport.SpatialFilter!.Value with { EnvelopeMaxX = east },
+                OutputSrid = 3857,
+                ExcludeAttributes = true,
+                Limit = null,
+                Offset = 0
+            };
+
+            var count = 0;
+            await foreach (var batch in reader.StreamRasterGeometryBatchesAsync(query, 40))
+            {
+                count += batch.Length;
+            }
+            count.Should().Be(east < 49 ? 147 : 150);
+        }
+
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT parameter_types[1]::text FROM pg_prepared_statements
+            WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%ST_Intersects(%' AND statement LIKE '%AS objectid,%'
+            """, connection);
+        (await command.ExecuteScalarAsync()).Should().Be("geometry");
+    }
+
+    [IntegrationTest]
+    public async Task QueryPageAsync_TinyNativeViews_ReuseOnlyTheUnfilteredFirstPagePlan()
+    {
+        _publishedExtent = new MetadataV2Bbox { West = -180, East = 180, South = -90, North = 90 };
+        var reader = CreateReader("points", Reads.OnePass);
+        var viewport = Viewport(0, 0);
+        var query = viewport with
+        {
+            SpatialFilter = viewport.SpatialFilter!.Value with
+            {
+                EnvelopeMinX = -0.05, EnvelopeMaxX = 0.05,
+                EnvelopeMinY = -0.05, EnvelopeMaxY = 0.05
+            }
+        };
+
+        (await reader.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);
+        (await reader.QueryPageAsync(1, query with { ObjectIds = [2L] })).Items.Should().BeEmpty();
+        (await reader.QueryPageAsync(1, query with { Offset = 1 })).Items.Should().BeEmpty();
+        (await reader.QueryPageAsync(1, Viewport(1, 1))).Items.Should().HaveCount(4);
+
+        await AssertSessionRestoredAsync();
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT current_setting('plan_cache_mode'), coalesce(sum(generic_plans), 0)::int
+            FROM pg_prepared_statements WHERE statement LIKE 'SELECT ALL %' AND statement LIKE '%AS objectid,%' AND statement LIKE '%&&%'
+            """, connection);
+        await using var plans = await command.ExecuteReaderAsync();
+        (await plans.ReadAsync()).Should().BeTrue();
+        plans.GetString(0).Should().Be("auto");
+        plans.GetInt32(1).Should().Be(1);
+    }
+}

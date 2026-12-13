@@ -22,6 +22,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
 {
     private const string OnePass = "honua:first-page-total";
     private string _schema = null!;
+    private MetadataV2Bbox? _publishedExtent;
     private NpgsqlDataSource _source = null!;
     private readonly IAdoNetDatabaseConnectionProvider _provider = Substitute.For<IAdoNetDatabaseConnectionProvider>();
 
@@ -331,7 +332,12 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
         new MetadataV2Object
         {
             Metadata = new MetadataV2ObjectMetadata { Id = "first-page-total", Name = "first-page-total" },
-            Spatial = new MetadataV2ObjectSpatial { GeometryType = MetadataV2GeometryType.Point },
+            Spatial = new MetadataV2ObjectSpatial
+            {
+                GeometryType = MetadataV2GeometryType.Point,
+                SpatialReference = MetadataV2SpatialReference.Wgs84,
+                Bbox = _publishedExtent
+            },
             SchemaFields =
             [
                 new() { Name = "id", Type = MetadataV2FieldType.BigInteger, SemanticRoles = ["id.primary"] },

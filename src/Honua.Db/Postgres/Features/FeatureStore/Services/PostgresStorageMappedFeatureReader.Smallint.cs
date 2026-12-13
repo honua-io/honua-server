@@ -72,10 +72,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         {
             PostgresSqlSafety.ValidateReadOnlySingleStatement(sql.ToString());
             var queryCommand = new NpgsqlBatchCommand(sql.ToString());
-            foreach (var value in sql.Parameters)
-            {
-                queryCommand.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(value));
-            }
+            sql.BindTo(queryCommand.Parameters);
 
             batch.BatchCommands.Add(queryCommand);
         }

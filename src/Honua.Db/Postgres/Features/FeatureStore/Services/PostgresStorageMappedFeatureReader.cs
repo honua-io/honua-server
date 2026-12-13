@@ -669,7 +669,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         FeatureSelectProjection projection = FeatureSelectProjection.Default)
     {
         var countsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal;
-        var sql = new SqlBuilder { SmallintComparison = comparison, CountsMatchedKeys = countsMatchedKeys };
+        var sql = new SqlBuilder
+        {
+            SmallintComparison = comparison,
+            CountsMatchedKeys = countsMatchedKeys,
+            IsFeaturePage = projection is FeatureSelectProjection.Default or
+                FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
+        };
         // Preserve Z/M ordinates through extended WKB when the canonical query requests it (returnZ/
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
@@ -1460,16 +1466,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
         _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
 
-    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter) =>
+    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter, int axisDivisor = 32) =>
         IsNativePointEnvelope(query, filter) &&
         _resource.ReadSrid() == _storageSrid && _resource.ReadBbox() is { } extent &&
-        IsSelectivePointSpan((filter.EnvelopeMinX, filter.EnvelopeMaxX), extent.West, extent.East) &&
-        IsSelectivePointSpan((filter.EnvelopeMinY, filter.EnvelopeMaxY), extent.South, extent.North);
+        IsSelectivePointSpan((filter.EnvelopeMinX, filter.EnvelopeMaxX), (extent.West, extent.East), axisDivisor) &&
+        IsSelectivePointSpan((filter.EnvelopeMinY, filter.EnvelopeMaxY), (extent.South, extent.North), axisDivisor);
 
     // Coordinate rechecks help small windows but can cost more on dense regional scans.
     // Limit both axes to 1/32 of the layer, at most 1/1024 of its bounding area.
     // Published bounds only choose the predicate. Both predicates test each row.
-    private static bool IsSelectivePointSpan((double? Min, double? Max) bounds, double extentMin, double extentMax)
+    private static bool IsSelectivePointSpan((double? Min, double? Max) bounds, (double Min, double Max) extent, int axisDivisor)
     {
         if (bounds is not (double min, double max))
         {
@@ -1477,13 +1483,34 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var span = max - min;
-        var extentSpan = extentMax - extentMin;
-        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / 32;
+        var extentSpan = extent.Max - extent.Min;
+        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / axisDivisor;
     }
 
     private static PointEnvelopeSql BindEnvelope(SpatialFilter filter, SqlBuilder sql) =>
         new((sql.AddParameter(filter.EnvelopeMinX!.Value), sql.AddParameter(filter.EnvelopeMinY!.Value)),
             (sql.AddParameter(filter.EnvelopeMaxX!.Value), sql.AddParameter(filter.EnvelopeMaxY!.Value)));
+
+    private sealed record ViewportParameter(string Hex);
+
+    // A generic plan can rebuild ST_MakeEnvelope for every row it rechecks. Bind one
+    // geometry instead. Unlike a scalar subquery this keeps the bounds visible to
+    // PostGIS selectivity estimates when PostgreSQL chooses a custom plan.
+    private ViewportParameter? CreateViewportParameter(SpatialFilter filter)
+    {
+        if (_storageSrid <= 0 ||
+            filter.EnvelopeMinX is not double west || filter.EnvelopeMaxX is not double east ||
+            filter.EnvelopeMinY is not double south || filter.EnvelopeMaxY is not double north ||
+            !double.IsFinite(east - west) || !double.IsFinite(north - south) || west >= east || south >= north)
+        {
+            return null;
+        }
+
+        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(_storageSrid);
+        var polygon = factory.ToGeometry(new NetTopologySuite.Geometries.Envelope(west, east, south, north));
+        var writer = new NetTopologySuite.IO.WKBWriter(NetTopologySuite.IO.ByteOrder.LittleEndian, handleSRID: true);
+        return new ViewportParameter(Convert.ToHexString(writer.Write(polygon)));
+    }
 
     private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
     {
@@ -1498,6 +1525,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             var bounds = BindEnvelope(filter, sql);
             return bounds.Intersects(geometryColumn, bounds.MakeEnvelope(_storageSrid), _storageSrid);
+        }
+
+        if (sql.IsFeaturePage && IsNativePointEnvelope(query, filter) &&
+            CreateViewportParameter(filter) is { } viewport)
+        {
+            return $"ST_Intersects({geometryColumn}, {sql.AddParameter(viewport)}::geometry)";
         }
 
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
@@ -2146,18 +2179,11 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             throw new InvalidOperationException("A smallint query requires its type-verification batch.");
         }
 
-        var parameters = sql.Parameters;
         return new CachedPlanReadRequest
         {
             Connection = lease.Connection,
             Sql = sql.ToString(),
-            ConfigureParameters = cmd =>
-            {
-                foreach (var parameter in parameters)
-                {
-                    cmd.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
-                }
-            },
+            ConfigureParameters = cmd => sql.BindTo(cmd.Parameters),
             Transaction = lease.Transaction,
             Operation = operation
         };
@@ -2203,10 +2229,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         }
 
         var command = PostgresSqlSafety.CreateReadCommand(connection, sql.ToString());
-        foreach (var parameter in sql.Parameters)
-        {
-            command.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
-        }
+        sql.BindTo(command.Parameters);
 
         return command;
     }
@@ -2460,7 +2483,24 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         private readonly StringBuilder _text = new();
         private readonly List<object?> _parameters = [];
 
-        public IReadOnlyList<object?> Parameters => _parameters;
+        public bool IsFeaturePage { get; init; }
+
+        public void BindTo(NpgsqlParameterCollection parameters)
+        {
+            foreach (var value in _parameters)
+            {
+                if (value is ViewportParameter viewport)
+                {
+                    // Send the EWKB as hex in text format. The explicit ::geometry cast
+                    // resolves its type at parse time without a driver type mapping.
+                    parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Unknown, viewport.Hex);
+                }
+                else
+                {
+                    parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(value));
+                }
+            }
+        }
 
         public bool HasOuterFilter { get; set; }
 
