@@ -62,11 +62,17 @@ public sealed class AuditWaveAnalyzersTests
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
+        var analyzer = typeof(ReviewBaselineSuppressor).Assembly
+            .GetTypes()
+            .Where(t => !t.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(t))
+            .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!)
+            .Single(a => a.SupportedDiagnostics.Any(d => d.Id == "HN0001"));
+
         var diagnostics = await compilation
-            .WithAnalyzers([new CommitAsyncWithLiveTokenAnalyzer()])
+            .WithAnalyzers([analyzer])
             .GetAnalyzerDiagnosticsAsync();
 
-        var hn0001 = diagnostics.Where(d => d.Id == CommitAsyncWithLiveTokenAnalyzer.DiagnosticId).ToArray();
+        var hn0001 = diagnostics.Where(d => d.Id == "HN0001").ToArray();
         Assert.Equal(2, hn0001.Length);
     }
 

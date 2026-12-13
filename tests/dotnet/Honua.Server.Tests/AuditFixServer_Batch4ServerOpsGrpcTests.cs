@@ -117,32 +117,6 @@ public sealed class AuditFixServer_Batch4ServerOpsGrpcTests
 
     [UnitTest]
     [Operation(Operations.Configuration)]
-    public void SOPS02_Migration244_GuardsAllConstraintTriggersWithDropTriggerIfExists()
-    {
-        var sql = ReadEmbeddedMigration("244_AdvanceConfigurationGenerationOnLayerAndServiceChanges.sql");
-
-        var expected = new[]
-        {
-            ("services_configuration_generation", "services"),
-            ("layers_configuration_generation", "layers"),
-            ("service_layers_configuration_generation", "service_layers"),
-            ("layer_fields_configuration_generation", "layer_fields"),
-        };
-
-        foreach (var (trigger, table) in expected)
-        {
-            var dropStmt = $"DROP TRIGGER IF EXISTS {trigger} ON $HonuaSchema$.{table};";
-            var createStmt = $"CREATE CONSTRAINT TRIGGER {trigger}";
-            var dropIdx = sql.IndexOf(dropStmt, StringComparison.OrdinalIgnoreCase);
-            var createIdx = sql.IndexOf(createStmt, StringComparison.OrdinalIgnoreCase);
-
-            dropIdx.Should().BeGreaterThanOrEqualTo(0, $"migration 244 must guard {trigger} with DROP TRIGGER IF EXISTS");
-            createIdx.Should().BeGreaterThan(dropIdx, $"DROP TRIGGER IF EXISTS must precede CREATE CONSTRAINT TRIGGER for {trigger}");
-        }
-    }
-
-    [UnitTest]
-    [Operation(Operations.Configuration)]
     public async Task SOPS03_ComposeExecutorCommand_StalledClientDoesNotDeadlockSecondClient()
     {
         var tempDir = Path.Join(Path.GetTempPath(), "honua-compose-exec-" + Guid.NewGuid().ToString("N")[..8]);

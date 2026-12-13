@@ -89,7 +89,7 @@ internal sealed class AdminConnectImportOperationExecutor(
         var current = dependencies.HttpContextAccessor.HttpContext ?? throw new InvalidOperationException("Admin operations require an active authenticated request.");
         var template = request.DryRun && definition.SupportsDryRun ? definition.DryRunPath! : definition.Path;
         var routeNames = RouteNames(template);
-        var path = BindPath(request, template);
+        var path = AdminOperationRequestValidator.BindPath(request, template);
         var queryNames = AdminConnectImportOperationCatalog.QueryParametersFor(OperationId);
         var query = request.Parameters
             .Where(pair => !routeNames.Contains(pair.Key)
@@ -285,22 +285,6 @@ internal sealed class AdminConnectImportOperationExecutor(
             ResourceIds = handle.ResourceIds,
             EvidenceRefs = handle.EvidenceRefs,
         };
-    }
-
-    private static string BindPath(OperationRequest request, string path)
-    {
-        foreach (var name in RouteNames(path))
-        {
-            var value = request.Parameters.GetValueOrDefault(name);
-            if (AdminOperationRequestValidator.RouteError(name, value) is { } routeError)
-            {
-                throw new ArgumentException(routeError);
-            }
-
-            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(value!), StringComparison.Ordinal);
-        }
-
-        return path;
     }
 
     private static HashSet<string> RouteNames(string path) => path.Split('/').Where(static segment => segment.StartsWith('{') && segment.EndsWith('}')).Select(static segment => segment[1..^1]).ToHashSet(StringComparer.Ordinal);

@@ -315,7 +315,7 @@ public sealed class AuditFixPlatform_JobsCloudTests
             [],
             logStore: null,
             NullLogger<JobReconciliationService>.Instance,
-            backends: [backend]);
+            new JobReconciliationContext(Backends: [backend]));
 
         await service.SweepActiveJobsAsync(CancellationToken.None);
 

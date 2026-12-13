@@ -17,6 +17,7 @@ using Honua.Infrastructure.Scene;
 using Honua.Scene.Assets;
 using Honua.Scene.Grpc;
 using Honua.Server.Tests.Features.Infrastructure.Scene;
+using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -48,7 +49,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         }
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND01_SceneGlbAssetReader_AliasedStructuralMetadataStringBomb_ThrowsInvalidData()
     {
         var glb = BuildStructuralMetadataGlb(propertyCount: 300, scalarTruncated: false);
@@ -63,7 +64,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         act.Should().Throw<InvalidDataException>();
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND02_GltfModelNormalizer_TruncatedStructuralScalar_ThrowsValidationException()
     {
         var glb = BuildStructuralMetadataGlb(propertyCount: 1, scalarTruncated: true);
@@ -73,7 +74,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         act.Should().Throw<ValidationException>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SCND03_HostedScenePublishPipeline_ConflictingPublish_DoesNotOverwriteWinnerObjectStoreAssets()
     {
         var storage = new InMemoryCloudFileStorage();
@@ -137,7 +138,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         Encoding.UTF8.GetString(afterBytes!).Should().Be("{\"owner\":\"A\"}");
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND04_ResolveSceneAccess_DisjointAllowedRoles_FailsClosed()
     {
         var layerPolicy = new AccessPolicy { AllowAnonymous = false, AllowedRoles = ["roleA"] };
@@ -148,7 +149,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
             .WithMessage("*disjoint AllowedRoles*");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SCND04_SceneTilesPublishExecutor_HonorsParentServiceAccessPolicy()
     {
         var resource = new MetadataV2Object
@@ -246,7 +247,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         record.AllowedRoles.Should().BeEquivalentTo(["analyst"]);
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND05_I3sGeometryTranscoder_TriangulatesMultiPolygonPartsIndependently()
     {
         var partA = new List<SceneVertex>
@@ -279,7 +280,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         transcoded.VertexCount.Should().Be(12);
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND06_TileStyleSpecWriter_EmitsTerminatingShowBranchForFirstMatchWins()
     {
         var symbology = new Symbology3D
@@ -315,7 +316,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         spec.Style.Show.Conditions[2].Should().Equal("true", "true");
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND07_I3sToTilesetConverter_FallsBackToLatestWkidWhenWkidIsZero()
     {
         var layer = new I3sSceneLayerDocument
@@ -341,7 +342,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         tileset.Root.BoundingVolume.Region.Should().NotBeNull();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SCND08_SceneTilesPublishExecutor_WillProduceVertices_RejectsDegenerateMultiPartLineWithValidationException()
     {
         var resource = new MetadataV2Object
@@ -412,7 +413,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         await act.Should().ThrowAsync<ValidationException>();
     }
 
-    [Fact]
+    [UnitTest]
     public async Task SCND09_SceneTilesetArchiveImporter_MalformedTransform_ThrowsValidationException()
     {
         using var zipStream = new MemoryStream();
@@ -447,7 +448,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         await act.Should().ThrowAsync<ValidationException>();
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND10_GltfModelNormalizer_RejectsB3dmRenamedToGlb()
     {
         var innerGlb = BuildMinimalValidGlb();
@@ -474,7 +475,7 @@ public sealed class AuditFixPlatform_SceneTests : IDisposable
         act.Should().Throw<ValidationException>();
     }
 
-    [Fact]
+    [UnitTest]
     public void SCND11_SceneGrpcMapping_ToExtent3D_PreservesZMinAndZMax()
     {
         var extent = new SceneExtent(-122.5, 37.7, -122.4, 37.8, ZMin: 120.5, ZMax: 450.25);

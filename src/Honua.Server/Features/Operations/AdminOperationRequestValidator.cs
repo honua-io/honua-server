@@ -55,6 +55,22 @@ internal static class AdminOperationRequestValidator
         return null;
     }
 
+    internal static string BindPath(OperationRequest request, string path)
+    {
+        foreach (var name in RouteNames(path))
+        {
+            var value = request.Parameters.GetValueOrDefault(name);
+            if (RouteError(name, value) is { } routeError)
+            {
+                throw new ArgumentException(routeError);
+            }
+
+            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(value!), StringComparison.Ordinal);
+        }
+
+        return path;
+    }
+
     internal static void EnsureNormalizedLoopbackPathMatchesTemplate(string expectedFullTemplate, Uri uri)
     {
         var templateSegments = expectedFullTemplate.Split('/', StringSplitOptions.RemoveEmptyEntries);

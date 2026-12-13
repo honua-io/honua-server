@@ -24,14 +24,12 @@ internal sealed partial class JobReconciliationService(
     IEnumerable<IJobTerminalCallback> terminalCallbacks,
     IExecutionLogStore? logStore,
     ILogger<JobReconciliationService> logger,
-    IJobStoreClock? storeClock = null,
-    IReconcilableJobSource? reconcilableJobs = null,
-    IEnumerable<IBatchComputeBackend>? backends = null) : BackgroundService
+    JobReconciliationContext? context = null) : BackgroundService
 {
-    private readonly IJobStoreClock _storeClock = storeClock ?? NodeJobStoreClock.Instance;
-    private readonly IReconcilableJobSource _reconcilableJobs = reconcilableJobs ?? new ActiveJobsReconcilableJobSource(jobStore);
+    private readonly IJobStoreClock _storeClock = context?.StoreClock ?? jobStore as IJobStoreClock ?? NodeJobStoreClock.Instance;
+    private readonly IReconcilableJobSource _reconcilableJobs = context?.ReconcilableJobs ?? jobStore as IReconcilableJobSource ?? new ActiveJobsReconcilableJobSource(jobStore);
     private readonly Dictionary<string, IBatchComputeBackend> _backends =
-        (backends ?? []).GroupBy(b => b.BackendName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        (context?.Backends ?? []).GroupBy(b => b.BackendName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
     private long? _lastStoreInterruptionTimestamp;
 
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);

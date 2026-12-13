@@ -225,7 +225,7 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
         }
         var dryRun = request.DryRun && _definition.SupportsDryRun;
         var template = dryRun ? _definition.DryRunPath! : _definition.Path;
-        var path = BindPath(request, template);
+        var path = AdminOperationRequestValidator.BindPath(request, template);
         var method = dryRun ? _definition.DryRunMethod ?? _definition.Method : _definition.Method;
         var uri = BuildLocalUri(current, $"/api/v1/admin{path}", BuildQuery(request));
         AdminOperationRequestValidator.EnsureNormalizedLoopbackPathMatchesTemplate($"/api/v1/admin{template}", uri);
@@ -526,22 +526,6 @@ internal sealed class AdminOperateOperationExecutor : IOperationExecutor, IOpera
             ResourceIds = handle.ResourceIds,
             EvidenceRefs = handle.EvidenceRefs,
         });
-    }
-
-    private static string BindPath(OperationRequest request, string path)
-    {
-        foreach (var name in RouteNames(path))
-        {
-            var value = request.Parameters.GetValueOrDefault(name);
-            if (AdminOperationRequestValidator.RouteError(name, value) is { } routeError)
-            {
-                throw new ArgumentException(routeError);
-            }
-
-            path = path.Replace($"{{{name}}}", Uri.EscapeDataString(value!), StringComparison.Ordinal);
-        }
-
-        return path;
     }
 
     private string BuildQuery(OperationRequest request)

@@ -4,12 +4,13 @@
 using System.Text;
 using Honua.Routing.Features.Routing.Domain;
 using Honua.Routing.Features.Routing.Providers;
+using Honua.TestKit.Attributes;
 
 namespace Honua.Routing.UnitTests;
 
 public sealed class AuditFixPlatform_RoutingTests
 {
-    [Fact]
+    [UnitTest]
     public void JOB01_ReversedEdgesSql_SwapsCostsWithoutDoubleInvertingSourceAndTarget()
     {
         var profile = new RoutingTravelProfile("driving", "cost_min", "reverse_cost_min");
@@ -30,7 +31,7 @@ public sealed class AuditFixPlatform_RoutingTests
         Assert.DoesNotContain("source AS target", sql, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
+    [UnitTest]
     public void JOB02_ComputeShadowTableNames_AvoidsSanitizationCollisionsAndEnforcesPostgresIdentifierLimit()
     {
         var (hyphenEdges, hyphenVertices) = NetworkTopologyShadowTopologyBuilder.ComputeShadowTableNames("city-roads", 1, 1);

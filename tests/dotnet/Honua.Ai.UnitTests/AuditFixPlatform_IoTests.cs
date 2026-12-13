@@ -18,6 +18,7 @@ using Honua.FileStorage;
 using Honua.Infrastructure.Progress;
 using Honua.Io.Export;
 using Honua.Io.Export.Writers;
+using Honua.TestKit.Attributes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -49,7 +50,7 @@ public sealed class AuditFixPlatform_IoTests : IDisposable
         }
     }
 
-    [Fact]
+    [UnitTest]
     public async Task IMP13_LocalFileStorage_RejectsDotMetadataFolderAndOverride()
     {
         var storage = new LocalFileStorage(
@@ -78,7 +79,7 @@ public sealed class AuditFixPlatform_IoTests : IDisposable
         overrideResult.Success.Should().BeFalse("ObjectKeyOverride targeting reserved .metadata must be rejected");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task IMP13_LocalFileStorage_DistinctSlashAndUnderscoreKeys_DoNotCollideInMetadataOnReload()
     {
         var options = Options.Create(new LocalStorageOptions { BasePath = _basePath });
@@ -118,7 +119,7 @@ public sealed class AuditFixPlatform_IoTests : IDisposable
         metaUnderscore!.FileId.Should().Be("a_b");
     }
 
-    [Fact]
+    [UnitTest]
     public async Task IMP09_RIMP02_ExportJobExecutor_WhenUploadReturnsFailure_FailsJobAndDoesNotMarkCompleted()
     {
         var jobId = "imp09-export-job";
