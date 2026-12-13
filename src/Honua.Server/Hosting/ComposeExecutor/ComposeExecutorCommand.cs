@@ -136,7 +136,8 @@ internal static class ComposeExecutorCommand
         }
 
         using var concurrencyGate = new SemaphoreSlim(MaxConcurrentConnections, MaxConcurrentConnections);
-        var activeConnections = new ConcurrentDictionary<Task, byte>();
+        var activeConnections = new ConcurrentDictionary<long, Task>();
+        long nextConnectionId = 0;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -161,9 +162,12 @@ internal static class ComposeExecutorCommand
                 }
 
                 // Dispatch each connection concurrently so a stalled or slow client cannot
-                // deadlock the accept loop for healthy callers.
-                Task connectionTask = null!;
-                connectionTask = Task.Run(async () =>
+                // deadlock the accept loop for healthy callers. Register the tracking entry
+                // before Task.Run so fast disconnects can never race with TryRemove.
+                var connectionId = Interlocked.Increment(ref nextConnectionId);
+                var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                activeConnections[connectionId] = completed.Task;
+                _ = Task.Run(async () =>
                 {
                     try
                     {
@@ -184,10 +188,10 @@ internal static class ComposeExecutorCommand
                     finally
                     {
                         concurrencyGate.Release();
-                        activeConnections.TryRemove(connectionTask, out _);
+                        activeConnections.TryRemove(connectionId, out _);
+                        completed.TrySetResult();
                     }
                 }, CancellationToken.None);
-                activeConnections[connectionTask] = 0;
             }
         }
         finally
@@ -196,7 +200,7 @@ internal static class ComposeExecutorCommand
             {
                 try
                 {
-                    await Task.WhenAll(activeConnections.Keys).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+                    await Task.WhenAll(activeConnections.Values).WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (TimeoutException)
                 {
