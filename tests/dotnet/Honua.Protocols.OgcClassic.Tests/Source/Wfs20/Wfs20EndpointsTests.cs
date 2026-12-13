@@ -878,6 +878,37 @@ public sealed partial class Wfs20EndpointsTests
         document.RootElement.GetProperty("numberReturned").GetInt32().Should().BeLessOrEqualTo(1);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_BlankTypeNamesAndCount_FallsBackToMixedCaseAliases()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TyPeNaMeS=%20&TyPeNaMe=Test_Layer&CoUnT=&MaXfEaTuReS=1&OUTPUTFORMAT=application/geo%2Bjson");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+        document.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_ExplicitBlankResolveDepth_ReturnsExceptionReport()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&resolveDepth=");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+        content.Should().Contain("locator=\"resolveDepth\"");
+    }
+
     [Theory]
     [InlineData("1.0.0")]
     [InlineData("1.1.0")]
