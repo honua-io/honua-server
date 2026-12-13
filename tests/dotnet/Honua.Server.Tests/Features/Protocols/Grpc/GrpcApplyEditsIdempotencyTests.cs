@@ -66,7 +66,8 @@ public sealed class GrpcApplyEditsIdempotencyTests
     [Endpoint("POST /grpc/geospatial.v1.FeatureService/ApplyEdits")]
     public async Task ApplyEdits_SameKeyWithDifferentEdits_IsRefusedWithoutWriting()
     {
-        var harness = new ServiceHarness(new GrpcApplyEditsReceipts());
+        using var store = new GrpcApplyEditsReceipts();
+        var harness = new ServiceHarness(store);
         var user = Subject("editor", issuer: "https://issuer-a.example");
         await harness.Service.ApplyEdits(AddRequest(name: "a"), harness.Context(user, tenantId: "tenant-a"));
 
@@ -386,10 +387,11 @@ public sealed class GrpcApplyEditsIdempotencyTests
         var receipts = new SharedEditReceipts();
         using var storeA = new GrpcApplyEditsReceipts(receipts);
         using var storeB = new GrpcApplyEditsReceipts(receipts);
+        using var transaction = new RecordingEditTransaction();
         var nodeA = new ServiceHarness(
             storeA,
             commitReceipt: (receipt, result, cancellationToken) => CommitThroughWriterAsync(
-                new ReceiptCommit(new RecordingEditTransaction(), receipts), receipt, result, cancellationToken));
+                new ReceiptCommit(transaction, receipts), receipt, result, cancellationToken));
         var nodeB = new ServiceHarness(storeB);
         var user = Subject("editor", issuer: "https://issuer-a.example");
         await nodeA.Service.ApplyEdits(AddRequest(name: "a"), nodeA.Context(user, tenantId: "tenant-a"));
@@ -409,11 +411,12 @@ public sealed class GrpcApplyEditsIdempotencyTests
         var user = Subject("editor", issuer: "https://issuer-a.example");
         using var storeA = new GrpcApplyEditsReceipts(receipts);
         using var storeB = new GrpcApplyEditsReceipts(receipts);
+        using var winningTransaction = new RecordingEditTransaction();
         var nodeA = new ServiceHarness(
             storeA,
             commitReceipt: (receipt, result, cancellationToken) => CommitThroughWriterAsync(
-                new ReceiptCommit(new RecordingEditTransaction(), receipts), receipt, result, cancellationToken));
-        var losingTransaction = new RecordingEditTransaction();
+                new ReceiptCommit(winningTransaction, receipts), receipt, result, cancellationToken));
+        using var losingTransaction = new RecordingEditTransaction();
         var nodeB = new ServiceHarness(
             storeB,
             commitReceipt: async (receipt, result, cancellationToken) =>
