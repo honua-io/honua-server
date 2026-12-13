@@ -155,6 +155,25 @@ public sealed class HeavyWorkAdmissionGateTests
     }
 
     [UnitTest]
+    public async Task TryAcquireAsync_QueueSmallerThanActiveLimit_ShedsExcessImmediately()
+    {
+        var options = new HeavyWorkAdmissionOptions { MaxConcurrentOperations = 2, MaxQueuedOperations = 1, AcquireTimeoutMs = 5_000 };
+        using var gate = new HeavyWorkAdmissionGate(options, new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB));
+        using var first = await gate.TryAcquireAsync("mapserver.export");
+        using var second = await gate.TryAcquireAsync("wms.getmap");
+        var pending = gate.TryAcquireAsync("wms.getmap").AsTask();
+        var excess = gate.TryAcquireAsync("staticmap.render").AsTask();
+        excess.IsCompletedSuccessfully.Should().BeTrue();
+        using var shed = await excess;
+        shed.ShedReason.Should().Be(HeavyWorkShedReason.ConcurrencyLimit);
+
+        second.Dispose();
+        using var admitted = await pending;
+        admitted.IsAdmitted.Should().BeTrue();
+        gate.ActiveOperations.Should().Be(2);
+    }
+
+    [UnitTest]
     public async Task TryAcquireAsync_WhenWaitIsCancelled_FreesQueuePositionForNextRequest()
     {
         var probe = new FakeMemoryPressureProbe(TwoGiB / 2, TwoGiB);
@@ -355,12 +374,15 @@ public sealed class HeavyWorkAdmissionGateTests
         options.ResolveAcquireTimeoutMs(250).Should().Be(expectedTimeoutMs);
     }
 
-    [UnitTest]
-    public void OptionsValidate_OutOfRangeValues_ReportsFailures()
+    [UnitTheory]
+    [InlineData(-1)]
+    [InlineData(257)]
+    public void OptionsValidate_OutOfRangeValues_ReportsFailures(int queueLimit)
     {
         var options = new HeavyWorkAdmissionOptions
         {
             MaxConcurrentOperations = -1,
+            MaxQueuedOperations = queueLimit,
             MemoryHighWaterMarkRatio = 1.05,
             AcquireTimeoutMs = -5,
             RetryAfterSeconds = 0,
@@ -370,7 +392,7 @@ public sealed class HeavyWorkAdmissionGateTests
 
         options.Validate(failures);
 
-        failures.Should().HaveCount(5);
+        failures.Should().HaveCount(6).And.Contain("HeavyWork.MaxQueuedOperations must be between 0 and 256.");
     }
 
     private static HeavyWorkAdmissionGate CreateWaitingGate(FakeMemoryPressureProbe probe)

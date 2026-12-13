@@ -197,12 +197,12 @@ internal sealed class HeavyWorkAdmissionGate : IDisposable
         CancellationToken cancellationToken)
     {
         var (operation, timeoutMs) = work;
-        // Bound retained request state to one waiter per active slot, even with long timeouts.
+        var queueLimit = options.MaxQueuedOperations > 0 ? options.MaxQueuedOperations : _maxConcurrency;
         bool acquired;
         var waiting = Interlocked.Increment(ref _waitingOperations);
         try
         {
-            acquired = waiting <= _maxConcurrency &&
+            acquired = waiting <= queueLimit &&
                 await _concurrencyGate.WaitAsync(timeoutMs, cancellationToken).ConfigureAwait(false);
         }
         finally
