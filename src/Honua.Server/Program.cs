@@ -1473,6 +1473,7 @@ _ = grpcSurfaceEnabled;
 
 if (mcpSurfaceEnabled)
 {
+    Honua.Ai.Protocols.Mcp.McpModernHttp.UseMethodNotAllowedError(app);
     Honua.Ai.Protocols.Mcp.McpModernHttp.UseOriginValidation(app);
 }
 
@@ -1498,6 +1499,8 @@ if (runtimeEnabledProtocols.Contains("geoservices"))
     app.UseRestErrorEnvelope();
 }
 #endif
+
+app.UseMethodNotAllowedEnvelope();
 
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
