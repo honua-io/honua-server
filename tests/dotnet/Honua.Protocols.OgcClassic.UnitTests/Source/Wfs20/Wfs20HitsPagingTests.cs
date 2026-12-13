@@ -137,6 +137,34 @@ public sealed class Wfs20HitsPagingTests
         capabilities.OperationsMetadata!.Constraints!.Single(c => c.Name == "CountMax").DefaultValue.Should().Be("10000");
     }
 
+    [UnitTest]
+    public async Task HandleGetFeatureAsync_CanceledAfterPageRead_PropagatesCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();
+        ((IPagedFeatureReader)reader).QueryPageAsync(1, Arg.Any<FeatureQuery>(), cancellation.Token)
+            .Returns(_ =>
+            {
+                cancellation.Cancel();
+                return Task.FromResult(PagedQueryResult<Feature>.Create([Feature.Create(1, null)]));
+            });
+        var handler = CreateHandler(reader, new Wfs20Options
+        {
+            NumberMatchedPolicy = Wfs20NumberMatchedPolicy.UnknownWhenExpensive
+        });
+        using var services = CreateServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services, RequestAborted = cancellation.Token };
+        context.Request.Scheme = "http";
+        context.Request.Host = new HostString("localhost", 8080);
+
+        var request = () => handler.HandleGetFeatureAsync(
+            context, FeatureTypeName, Wfs20Utilities.OutputFormats.GeoJson, "1", "0",
+            null, null, null, null, null, null, null, cancellation.Token);
+
+        await request.Should().ThrowAsync<OperationCanceledException>()
+            .Where(ex => ex.CancellationToken == cancellation.Token);
+    }
+
     private static async Task<JsonDocument> ExecuteGetFeatureJsonAsync(
         Wfs20Handler handler,
         IServiceProvider services,
@@ -207,8 +235,10 @@ public sealed class Wfs20HitsPagingTests
             .BuildServiceProvider();
 
     private static Wfs20Handler CreateHandler(long totalMatched, int pageSize)
+        => CreateHandler(CreateFeatureReader(totalMatched, pageSize), new Wfs20Options());
+
+    private static Wfs20Handler CreateHandler(IFeatureReader reader, Wfs20Options options)
     {
-        var reader = CreateFeatureReader(totalMatched, pageSize);
         var queryServices = new Wfs20QueryServices(
             reader,
             Substitute.For<IGmlFeatureStore>(),
@@ -216,7 +246,7 @@ public sealed class Wfs20HitsPagingTests
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
             CreateQueryProcessor(),
-            Options.Create(new Wfs20Options()),
+            Options.Create(options),
             Substitute.For<IConfiguration>());
 
         return Wfs20HandlerTestFactory.Create(queryServices, Substitute.For<IFeatureWriter>());

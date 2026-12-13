@@ -340,7 +340,8 @@ internal sealed partial class Wfs20Handler
         {
             return CreateRefusedTypeResult(context);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException &&
+                                   (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested))
         {
             // Intentional catch-all: outermost GetFeature request boundary. Already
             // logged (with exception) and mapped to a WFS ExceptionReport.

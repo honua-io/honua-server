@@ -14,14 +14,27 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs);
+    private const int MaxBufferedPageBytes = 256 * 1024;
+    private const int MaxBufferedFeatures = 1024;
+
+    private readonly record struct GeoJsonPageFormat(string ContentType, string IdPrefix, GeoJsonNamedCrs? Crs)
+    {
+        public required GeoJsonFeatureBuildOptions Options { get; init; }
+    }
 
     // Unknown totals carry neither numberMatched nor paging links.
-    private PooledUtf8ContentResult WriteUnknownCountJsonPage(
+    private PooledUtf8ContentResult? TryBufferUnknownCountJsonPage(
         ImmutableArray<Feature> features,
-        GeoJsonFeatureBuildOptions options,
-        GeoJsonPageFormat format)
+        GeoJsonPageFormat format,
+        CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (features.Length > MaxBufferedFeatures)
+        {
+            return null;
+        }
+
+        var options = format.Options;
         var properties = new GeoJsonFeatureBaseBuilder.PropertyWritePlan(options.Schema!, options);
         var members = new OgcGeoJsonMemberWriter
         {
@@ -33,13 +46,19 @@ internal sealed partial class Wfs20Handler
         PooledByteBuffer? buffer = new PooledByteBuffer();
         try
         {
-            using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
+            using (var writer = new Utf8JsonWriter(new PageWriter(buffer, cancellationToken)))
             {
                 writer.WriteStartObject();
                 writer.WriteString("type", "FeatureCollection");
                 writer.WriteStartArray("features");
                 foreach (var feature in features)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (feature.Geometry?.Length > MaxBufferedPageBytes)
+                    {
+                        return null;
+                    }
+
                     writer.WriteStartObject();
                     writer.WriteString("type", "Feature");
                     writer.WriteString("id", BuildFeatureId(format.IdPrefix, feature.Id));
@@ -49,13 +68,42 @@ internal sealed partial class Wfs20Handler
                 WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             var result = new PooledUtf8ContentResult(buffer, format.ContentType);
             buffer = null; // The result owns the buffer until the response is sent.
             return result;
         }
+        catch (PageBufferFullException)
+        {
+            // No response bytes have been sent. Serialize the same page asynchronously instead.
+            return null;
+        }
         finally
         {
             buffer?.Dispose();
+        }
+    }
+
+    private sealed class PageBufferFullException : Exception;
+
+    // Limit each requested segment before the pool can grow, even for a single wide value.
+    private sealed class PageWriter(PooledByteBuffer buffer, CancellationToken cancellationToken) : IBufferWriter<byte>
+    {
+        public void Advance(int count) => buffer.Advance(count);
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var remaining = MaxBufferedPageBytes - (int)buffer.Length;
+            if (Math.Max(sizeHint, 1) > remaining)
+            {
+                throw new PageBufferFullException();
+            }
+
+            var memory = buffer.GetMemory(sizeHint);
+            return memory[..Math.Min(memory.Length, remaining)];
         }
     }
 
