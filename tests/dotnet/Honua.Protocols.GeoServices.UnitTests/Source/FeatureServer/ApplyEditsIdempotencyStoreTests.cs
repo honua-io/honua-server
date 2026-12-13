@@ -146,6 +146,20 @@ public sealed class ApplyEditsIdempotencyStoreTests
             .Should().NotBe(ApplyEditsRequestFingerprint.Of(options, [layerA, layerC]));
     }
 
+    [UnitTest]
+    [Operation(Operations.ApplyEdits)]
+    public void ParameterFingerprint_IgnoresARefreshedToken()
+    {
+        static Dictionary<string, Microsoft.Extensions.Primitives.StringValues> Calculate(string token, string where)
+            => new() { ["where"] = where, ["calcExpression"] = "[]", ["token"] = token };
+
+        var first = ApplyEditsRequestFingerprint.Of("calculate", Calculate("t1", "a = 1"));
+
+        ApplyEditsRequestFingerprint.Of("calculate", Calculate("t2", "a = 1")).Should().Be(first);
+        ApplyEditsRequestFingerprint.Of("calculate", Calculate("t1", "a = 2")).Should().NotBe(first);
+        ApplyEditsRequestFingerprint.Of("append", Calculate("t1", "a = 1")).Should().NotBe(first);
+    }
+
     private static ApplyEditsRequest AddRequest(string name)
         => new()
         {

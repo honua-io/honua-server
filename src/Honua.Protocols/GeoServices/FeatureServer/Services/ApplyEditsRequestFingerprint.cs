@@ -22,6 +22,9 @@ internal static class ApplyEditsRequestFingerprint
             NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
         });
 
+    // Credentials and the output format do not change the write, and a client may refresh its token between retries.
+    private static readonly HashSet<string> ParametersOutsideTheWrite = new(StringComparer.OrdinalIgnoreCase) { "token", "f" };
+
     public static string Of(ApplyEditsRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -68,6 +71,7 @@ internal static class ApplyEditsRequestFingerprint
             writer.WriteString("operation", operation);
             writer.WriteStartObject("parameters");
             foreach (var (name, values) in parameters
+                .Where(static pair => !ParametersOutsideTheWrite.Contains(pair.Key))
                 .Select(static pair => (Name: pair.Key.ToUpperInvariant(), pair.Value))
                 .OrderBy(static pair => pair.Name, StringComparer.Ordinal))
             {
