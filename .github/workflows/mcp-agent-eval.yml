@@ -2,7 +2,7 @@ name: MCP Agent Eval
 
 # Golden replay scores every task's golden trace through the rubric on each change to the tasks, the
 # scorer or the MCP tools: a rubric or task edit that breaks a golden arc fails the PR. Weekly, Opus and
-# Sol each drive the tasks against a live stack's MCP endpoint with an agent key, and the scorer's live
+# Sol each drive the tasks against a live stack's MCP endpoint with an admin eval key, and the scorer's live
 # minimum completion rate gates the run; the scorecards are the pass-rate record.
 on:
   pull_request:
@@ -35,7 +35,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mcp-agent-eval-${{ github.event.pull_request.number || github.ref }}
+  group: mcp-agent-eval-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -97,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "$MCP_URL" && -n "$HONUA_API_KEY" ]] \
-            || { echo "::error::Set HONUA_EVAL_MCP_URL and HONUA_EVAL_MCP_API_KEY (an AI Agent Key preset key)"; exit 1; }
+            || { echo "::error::Set HONUA_EVAL_MCP_URL and HONUA_EVAL_MCP_API_KEY (an admin key that may publish without approval)"; exit 1; }
           python3 scripts/evals/run_mcp_agent_eval.py --mode live-model --mcp-url "$MCP_URL" --model "$MODEL" \
             --timeout 60 --scorecard "artifacts/mcp-agent-eval/live-$ARM.json" > /dev/null
       - name: Record the pass rate

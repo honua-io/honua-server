@@ -33,6 +33,19 @@ def _tool_result_text(turn: DriverTurn) -> str:
     return json.dumps(turn.history[-1].response)[:MAX_TOOL_RESULT_CHARS]
 
 
+def _tool_failed(turn: DriverTurn) -> bool:
+    return turn.history[-1].response.get("isError") is True
+
+
+def _arguments(raw: str | None) -> dict[str, Any]:
+    """Model-written arguments; text that is not a JSON object becomes no arguments, which the tool refuses."""
+    try:
+        parsed = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _input_schema(tool: dict[str, Any]) -> dict[str, Any]:
     return tool.get("inputSchema") or {"type": "object", "properties": {}}
 
@@ -62,7 +75,8 @@ class AnthropicDriver(ModelDriver):
             self._messages = [{"role": "user", "content": turn.task.prompt}]
         else:
             self._messages.append({"role": "user", "content": [{
-                "type": "tool_result", "tool_use_id": self._pending_tool_use_id, "content": _tool_result_text(turn)}]})
+                "type": "tool_result", "tool_use_id": self._pending_tool_use_id, "content": _tool_result_text(turn),
+                "is_error": _tool_failed(turn)}]})
         response = self._client.messages.create(
             model=self._model,
             max_tokens=MAX_OUTPUT_TOKENS,
@@ -75,6 +89,8 @@ class AnthropicDriver(ModelDriver):
         self._messages.append({"role": "assistant", "content": response.content})
         if response.stop_reason == "refusal":
             return DriverAction(refused=True, done=True)
+        if response.stop_reason != "tool_use":
+            return DriverAction(done=True)
         tool_use = next((block for block in response.content if block.type == "tool_use"), None)
         if tool_use is None:
             return DriverAction(done=True)
@@ -115,15 +131,16 @@ class OpenAiDriver(ModelDriver):
             tools=self._tools(turn.available_tools),
             parallel_tool_calls=False,
         )
-        message = response.choices[0].message
+        choice = response.choices[0]
+        message = choice.message
         self._messages.append(message.model_dump(exclude_none=True))
-        if getattr(message, "refusal", None):
+        if getattr(message, "refusal", None) or choice.finish_reason == "content_filter":
             return DriverAction(refused=True, done=True)
-        if not message.tool_calls:
+        if choice.finish_reason != "tool_calls" or not message.tool_calls:
             return DriverAction(done=True)
         call = message.tool_calls[0]
         self._pending_call_id = call.id
-        return _action(call.function.name, json.loads(call.function.arguments or "{}"))
+        return _action(call.function.name, _arguments(call.function.arguments))
 
     @staticmethod
     def _tools(available: list[dict[str, Any]]) -> list[dict[str, Any]]:

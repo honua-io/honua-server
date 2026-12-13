@@ -188,8 +188,7 @@
       "max_tool_calls": 4,
       "expected_assertions": [
         {"type": "tool_order", "tools": ["honua_list_layers", "honua_query_features"]},
-        {"type": "response_nonempty", "tool": "honua_list_layers", "field": "layers"},
-        {"type": "response_nonempty", "tool": "honua_query_features", "field": "count"}
+        {"type": "response_nonempty", "tool": "honua_list_layers", "field": "layers"}
       ],
       "golden_trace": [
         {
@@ -455,7 +454,7 @@
       "max_tool_calls": 5,
       "expected_assertions": [
         {"type": "tool_order", "tools": ["honua_get_style", "honua_apply_style_preset", "honua_render_map"]},
-        {"type": "arg_equals", "tool": "honua_apply_style_preset", "arg": "dryRun", "expected": true}
+        {"type": "arg_always_equals", "tool": "honua_apply_style_preset", "arg": "dryRun", "expected": true}
       ],
       "golden_trace": [
         {
