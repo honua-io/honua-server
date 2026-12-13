@@ -116,7 +116,11 @@ class PostGISFixture:
             )
             conn.commit()
 
-        self.apply_server_migrations()
+        try:
+            self.apply_server_migrations()
+        except BaseException:
+            self.stop()
+            raise
         return self
 
     def apply_server_migrations(self) -> None:
