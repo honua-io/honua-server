@@ -389,13 +389,12 @@ internal sealed partial class FeatureServerEditsHandler(
                     cancellationToken,
                     ambientTransaction?.Transaction);
                 writeOutcome.MayHaveCommitted = editResult.MayHaveCommitted;
-                if (!retryStaleUpdate || attempt >= 15 || editResult.MayHaveCommitted ||
-                    !HasPreconditionFailure(editResult.UpdateResults))
+                if (!retryStaleUpdate || !StaleSnapshotRetry.ShouldRetry(attempt + 1, editResult))
                 {
                     break;
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(5 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+                await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt + 1, cancellationToken).ConfigureAwait(false);
             }
             var editCommittedRows = !editResult.WasRolledBack &&
                 (editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount) > 0;
@@ -2209,10 +2208,6 @@ internal sealed partial class FeatureServerEditsHandler(
 
     private static bool UpdatesReadStoredFields(MetadataV2Object resource)
         => resource.AttributeRules.Count > 0 || resource.ContingentValueGroups.Count > 0;
-
-    private static bool HasPreconditionFailure(ImmutableArray<EditOperationResult> results)
-        => !results.IsDefaultOrEmpty && results.Any(static result =>
-            result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode);
 
     // A null owner load means this caller does not need the stored owner, so inserts and administrators skip the query.
     private async Task<IReadOnlyDictionary<long, OwnerFieldSnapshot>?> ReadOwnerSnapshotsAsync(

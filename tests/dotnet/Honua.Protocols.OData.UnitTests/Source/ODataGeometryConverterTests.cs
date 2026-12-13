@@ -52,4 +52,20 @@ public sealed class ODataGeometryConverterTests
         parsed.Coordinate.X.Should().Be(10);
         parsed.Coordinate.Y.Should().Be(20);
     }
+
+    [Fact]
+    public void ConvertGeometryToWkb_WithTooManyVertices_NamesTheCountAndTheLimit()
+    {
+        var points = string.Join(",", Enumerable.Range(0, 50_001).Select(index => $"[{index % 180},0]"));
+        var geometry = new ODataSpatialGeometry { Type = "MultiPoint", CoordinatesJson = $"[{points}]" };
+
+        var result = ODataGeometryConverter.ConvertGeometryToWkb(
+            _geometryService,
+            geometry,
+            defaultSrid: 4326,
+            crsDefinition: null);
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be("Geometry has 50,001 vertices, exceeds maximum allowed (50,000)");
+    }
 }

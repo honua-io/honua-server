@@ -9,6 +9,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
@@ -269,7 +270,6 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         // Geometry and attributes go through FeatureMutationValidator before the write.
 
         var prepared = await PrepareGrpcEditAsync(new EditCall(request, layer, context)).ConfigureAwait(false);
-        var editBatch = prepared.Batch;
         var globalIds = prepared.GlobalIds;
 
         var idempotencyKey = request.IdempotencyKey?.Trim();
@@ -298,35 +298,20 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             return FilterResultGlobalIds(globalIds, keyedEdit.Response);
         }
 
-        prepared = await PrepareGrpcTargetsAsync(prepared, CallerEditStamp(context)).ConfigureAwait(false);
-        editBatch = prepared.Batch;
+        var untargeted = prepared;
+        var editStamp = CallerEditStamp(context);
+        prepared = await PrepareGrpcTargetsAsync(untargeted, editStamp).ConfigureAwait(false);
         globalIds = prepared.GlobalIds;
         var requestBatch = prepared.RequestBatch;
         var gate = prepared.Gate!;
-        var perOperationGeometryChanged = BuildPerOperationGeometryChanged(gate.Without(requestBatch));
-        var grpcHttpContext = context.GetHttpContext()
-            ?? throw new InvalidOperationException("HttpContext is required for gRPC outbox dispatch.");
-        var outboxScopeData = await _mutationEventService.ResolveOutboxScopeAsync(
-            grpcHttpContext,
-            layer.StorageLayerId,
-            HonuaTelemetry.Protocols.Grpc,
-            serviceId: request.ServiceId,
-            serviceProtocol: GrpcProtocolName,
-            // Use ToSrid() (LatestWkid ?? Wkid) so the outbox enrichment fallback
-            // emits the same SRID as the inline-publish path on layers like
-            // Wkid=102100/LatestWkid=3857. Passing Wkid alone would publish the
-            // deprecated WKID on outbox-active backends only.
-            layerSrid: layer.SpatialReference.ToSrid(),
-            perOperationGeometryChanged: perOperationGeometryChanged,
-            cancellationToken: context.CancellationToken).ConfigureAwait(false);
-        using var outboxScope = Honua.Core.Features.Infrastructure.Events.Outbox.FeatureMutationOutboxScope.BeginIfNotNull(outboxScopeData);
-
         FeatureEditResult result;
         FeatureEditApplication? keyedApplication = null;
         try
         {
             if (keyedEdit is not null)
             {
+                using var outboxScope = FeatureMutationOutboxScope.BeginIfNotNull(
+                    await ResolveEditOutboxAsync(prepared).ConfigureAwait(false));
                 keyedApplication = await _featureWriter.ApplyEditsAsync(
                     layer.StorageLayerId,
                     gate.Written,
@@ -342,10 +327,10 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
             }
             else
             {
-                result = await _featureWriter.ApplyEditsAsync(
-                    layer.StorageLayerId,
-                    gate.Written,
-                    context.CancellationToken).ConfigureAwait(false);
+                (prepared, result) = await WriteUnkeyedEditAsync(untargeted, prepared, editStamp).ConfigureAwait(false);
+                globalIds = prepared.GlobalIds;
+                requestBatch = prepared.RequestBatch;
+                gate = prepared.Gate!;
             }
         }
         catch (OperationCanceledException) when (keyedEdit is not null)

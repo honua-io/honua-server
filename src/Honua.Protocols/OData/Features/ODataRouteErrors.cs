@@ -6,8 +6,6 @@ using System.Text.RegularExpressions;
 using Honua.Infrastructure.Helpers;
 using Honua.Protocols.OData.Services;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing.Patterns;
-using Microsoft.AspNetCore.Routing.Template;
 
 namespace Honua.Protocols.OData;
 
@@ -23,8 +21,8 @@ internal static partial class ODataRouteErrors
     internal static IResult HandleUnmatchedRoute(HttpContext context)
     {
         var request = context.Request;
-        var allowedMethods = FindAllowedMethods(context);
-        if (allowedMethods.Count > 0 && !allowedMethods.Contains(request.Method, StringComparer.OrdinalIgnoreCase))
+        var allowedMethods = UnmatchedProtocolRoutes.AllowedMethods(context, "/odata");
+        if (allowedMethods.Count > 0)
         {
             context.Response.Headers.Allow = string.Join(", ", allowedMethods);
             return ODataUtilityService.CreateODataError(
@@ -77,52 +75,6 @@ internal static partial class ODataRouteErrors
         var value = path.Value ?? string.Empty;
         var lastSegment = value[(value.LastIndexOf('/') + 1)..];
         return NonJsonSegments.Contains(lastSegment, StringComparer.Ordinal);
-    }
-
-    private static List<string> FindAllowedMethods(HttpContext context)
-    {
-        var dataSource = context.RequestServices.GetRequiredService<EndpointDataSource>();
-        var constraintResolver = context.RequestServices.GetRequiredService<IInlineConstraintResolver>();
-        var allowed = new List<string>();
-        foreach (var endpoint in dataSource.Endpoints.OfType<RouteEndpoint>())
-        {
-            var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods;
-            if (methods is not { Count: > 0 }
-                || endpoint.RoutePattern.RawText is not { } rawText
-                || !rawText.StartsWith("/odata", StringComparison.OrdinalIgnoreCase)
-                || !Matches(context, endpoint.RoutePattern, constraintResolver))
-            {
-                continue;
-            }
-
-            allowed.AddRange(methods.Where(method => !allowed.Contains(method, StringComparer.OrdinalIgnoreCase)));
-        }
-
-        return allowed;
-    }
-
-    private static bool Matches(HttpContext context, RoutePattern pattern, IInlineConstraintResolver constraintResolver)
-    {
-        var values = new RouteValueDictionary();
-        if (!new TemplateMatcher(new RouteTemplate(pattern), new RouteValueDictionary()).TryMatch(context.Request.Path, values))
-        {
-            return false;
-        }
-
-        foreach (var (parameter, policies) in pattern.ParameterPolicies)
-        {
-            foreach (var policy in policies)
-            {
-                if (policy.Content is { } content
-                    && constraintResolver.ResolveConstraint(content) is { } constraint
-                    && !constraint.Match(context, null, parameter, values, RouteDirection.IncomingRequest))
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
     }
 
     private static string? FindMalformedKeySegment(PathString path)

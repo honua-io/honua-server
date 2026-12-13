@@ -522,7 +522,18 @@ internal static partial class GrpcConversionHelpers
             GlobalId = result.GlobalId is { Length: > 0 } globalId ? GrpcGlobalIds.Normalize(globalId) : string.Empty
         };
 
-        if (!result.IsSuccess)
+        // gRPC edits carry no caller precondition, so a failed precondition is always the server's
+        // own snapshot guard losing a race with another writer: report it as a concurrent change.
+        if (result.IsPreconditionFailure)
+        {
+            proto.Error = new Proto.ErrorDetail
+            {
+                Code = EditOperationResult.ConcurrentChangeErrorCode,
+                Message = EditOperationResult.ConcurrentChangeMessage,
+                Category = Proto.ErrorCategory.Execution
+            };
+        }
+        else if (!result.IsSuccess)
         {
             proto.Error = new Proto.ErrorDetail
             {
