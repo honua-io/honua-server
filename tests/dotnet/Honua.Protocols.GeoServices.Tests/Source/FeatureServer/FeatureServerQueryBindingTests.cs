@@ -25,6 +25,7 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/query")]
     [InlineData("count")]
     [InlineData("ids")]
+    [InlineData("extent")]
     [InlineData("features")]
     public async Task HandleServiceQueryLayerAsync_ValidatedStorageLayer_DoesNotReloadBinding(string mode)
     {
@@ -44,6 +45,7 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
             Where = "1=1",
             ReturnCountOnly = mode == "count",
             ReturnIdsOnly = mode == "ids",
+            ReturnExtentOnly = mode == "extent",
             ResultRecordCount = 100
         };
 
@@ -64,7 +66,7 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
 
             error.Should().BeNull();
             response.Should().NotBeNull();
-            response!.Count.HasValue.Should().Be(query.ReturnCountOnly);
+            response!.Count.HasValue.Should().Be(query.ReturnCountOnly || query.ReturnExtentOnly);
             (response.ObjectIds is not null).Should().Be(query.ReturnIdsOnly);
             (response.Features is not null).Should().Be(mode == "features");
             services.GraphReads.Should().Be(0);
