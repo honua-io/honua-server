@@ -1197,14 +1197,20 @@ internal sealed partial class Wfs20Handler
             totalCount = result.TotalCount;
             if (!totalCount.HasValue)
             {
-                var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)));
-                var body = WriteUnknownCountJsonPage(result.Items, buildOptions, format);
-                return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null));
+                var format = new GeoJsonPageFormat(contentType, idPrefix, GeoJsonCrsMember(GeoJsonOutputSrid(query)))
+                {
+                    Options = buildOptions
+                };
+                if (TryBufferUnknownCountJsonPage(result.Items, format, cancellationToken) is { } body)
+                {
+                    return new PagedGetFeatureResult(body, result.Items.Length, FormatNumberMatched(null));
+                }
             }
 
             features = new GeoJsonFeature[result.Items.Length];
             for (var i = 0; i < features.Length; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 features[i] = CreateGeoJsonFeature(result.Items[i], descriptor.Resource, AxisOrder.EastNorth, buildOptions);
             }
         }

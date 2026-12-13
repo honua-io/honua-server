@@ -114,6 +114,72 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
     }
 
     [IntegrationTheory]
+    [InlineData(1, 300_000)]
+    [InlineData(200, 2_000)]
+    [InlineData(1_025, 1)]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_LargeSourceJson_SendsCompletePageWithoutPrebuffering(int count, int width)
+    {
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(_fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            DELETE FROM {SourceTable};
+            INSERT INTO {SourceTable} (objectid, name, geom)
+            SELECT i, repeat('x', {width}), ST_SetSRID(ST_MakePoint(10, 20), 4326)
+            FROM generate_series(1, {count}) i;
+            """;
+        await command.ExecuteNonQueryAsync();
+        var features = await ReadUnbufferedPageAsync(count);
+        features[count - 1].GetProperty("properties").GetProperty("name").GetString()
+            .Should().Be(new string('x', width));
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_LargeSourceGeometry_PreservesEveryVertexWithoutPrebuffering()
+    {
+        const int vertices = 20_000;
+        var schema = _fixture.CurrentSchema!;
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            DELETE FROM {SourceTable};
+            ALTER TABLE {SourceTable} ALTER COLUMN geom TYPE geometry;
+            INSERT INTO {SourceTable} (objectid, name, geom)
+            SELECT 1, 'line', ST_SetSRID(ST_MakeLine(ST_MakePoint(10 + i * 0.00001, 20) ORDER BY i), 4326)
+            FROM generate_series(1, {vertices}) i;
+            """;
+        await command.ExecuteNonQueryAsync();
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(BuildSourceTableGraph(schema, MetadataV2GeometryType.LineString), schema: schema);
+
+        var features = await ReadUnbufferedPageAsync(1);
+        features[0].GetProperty("geometry").GetProperty("coordinates").GetArrayLength().Should().Be(vertices);
+    }
+
+    private async Task<JsonElement> ReadUnbufferedPageAsync(int count)
+    {
+        _fixture.Services.GetRequiredService<IOptions<Wfs20Options>>().Value.NumberMatchedPolicy =
+            Wfs20NumberMatchedPolicy.UnknownWhenExpensive;
+
+        var query = $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES={QualifiedLayerName}" +
+            $"&COUNT={count}&BBOX=19,9,21,11&OUTPUTFORMAT=application/json";
+        using var response = await _fixture.Client.GetAsync(query, HttpCompletionOption.ResponseHeadersRead);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var length = response.Content.Headers.ContentLength;
+        using var page = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+        var root = page.RootElement;
+        root.TryGetProperty("numberMatched", out _).Should().BeFalse();
+        root.GetProperty("numberReturned").GetInt32().Should().Be(count);
+        length.Should().BeNull("large pages should use the original asynchronous JSON result");
+        return root.GetProperty("features").Clone();
+    }
+
+    [IntegrationTheory]
     [InlineData(1)]
     [InlineData(10000)]
     [Protocol(TestProtocols.MapServer)]
@@ -332,7 +398,8 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
         return body;
     }
 
-    private static MetadataV2Graph BuildSourceTableGraph(string schema)
+    private static MetadataV2Graph BuildSourceTableGraph(
+        string schema, MetadataV2GeometryType geometryType = MetadataV2GeometryType.Point)
     {
         const string resourceId = "res-source-places";
         const string bindingId = "binding-source-places";
@@ -365,7 +432,7 @@ public sealed class WfsWmsStorageBoundReadTests : IAsyncLifetime
                 spatial: new MetadataV2ObjectSpatial
                 {
                     SpatialReference = MetadataV2SpatialReference.Wgs84,
-                    GeometryType = MetadataV2GeometryType.Point,
+                    GeometryType = geometryType,
                     PrimaryGeometryField = "geom",
                     SupportedCrs = [MetadataV2SpatialReference.Wgs84]
                 })
