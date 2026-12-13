@@ -171,10 +171,12 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
     [InlineData("16BUI", "0", "ARRAY[ARRAY[1, 1024], ARRAY[2047, 0]]")]
     [InlineData("16BUI", "65535", "ARRAY[ARRAY[0, 1023], ARRAY[2046, 65535]]")]
     [InlineData("16BSI", "-32768", "ARRAY[ARRAY[-1000, 0], ARRAY[1000, -32768]]")]
+    [InlineData("16BSI", "-32768", "ARRAY[ARRAY[-2047, -1024], ARRAY[-1, -32768]]")]
+    [InlineData("16BUI", "65535", "ARRAY[ARRAY[0, 1023], ARRAY[2046, 65535]]", true)]
     [InlineData("32BF", "-9999", "ARRAY[ARRAY[-10.5, 500], ARRAY[1010.5, -9999]]")]
     [InlineData("16BUI", "NULL", "ARRAY[ARRAY[0, 1023], ARRAY[2046, 0]]")]
     public async Task ExportImageAsync_FramedPng_PreservesValidBlackAndTransparentPadding(
-        string pixelType, string noData, string valuesSql)
+        string pixelType, string noData, string valuesSql, bool emptyBands = false)
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
@@ -183,6 +185,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 ($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
             var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
             {
+                Bands = emptyBands ? [] : null,
                 OutputFormat = RasterFormat.PNG,
                 ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((-1, 0, 2, 2)), Srid = 4326 },
                 CoverClipExtent = true,
@@ -203,14 +206,20 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         }
     }
 
-    [IntegrationTest]
-    public async Task ExportImageAsync_BilinearFramedPngWithoutNoData_ResamplesZeroesButNotPadding()
+    [IntegrationTheory]
+    [InlineData("16BUI", "NULL", "ARRAY[ARRAY[0, 500], ARRAY[1000, 0]]")]
+    [InlineData("8BUI", "NULL", "ARRAY[ARRAY[0, 127], ARRAY[255, 0]]")]
+    [InlineData("16BUI", "NULL", "ARRAY[ARRAY[0, 127], ARRAY[255, 0]]")]
+    [InlineData("16BUI", "65535", "ARRAY[ARRAY[1000, 1001], ARRAY[1002, 1000]]")]
+    [InlineData("16BUI", "65535", "ARRAY[ARRAY[1000, 1001], ARRAY[1002, 65535]]", true)]
+    public async Task ExportImageAsync_BilinearFramedPng_ResamplesValidBlackButNotPadding(
+        string pixelType, string noData, string valuesSql, bool bottomRightIsNoData = false)
     {
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
         {
             var id = await InsertGridRasterAsync(schemaName, "bilinear",
-                ("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0, 500], ARRAY[1000, 0]]::double precision[][]"));
+                ($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
             var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
             {
                 OutputFormat = RasterFormat.PNG,
@@ -229,7 +238,8 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             gray[23].Should().Be(0);
             for (var row = 0; row < 4; row++)
             {
-                alpha.Skip(row * 6).Take(6).Should().Equal(0, 0, 255, 255, 255, 255);
+                var rightAlpha = bottomRightIsNoData && row >= 2 ? 0 : 255;
+                alpha.Skip(row * 6).Take(6).Should().Equal(0, 0, 255, 255, rightAlpha, rightAlpha);
             }
         }
         finally
