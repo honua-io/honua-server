@@ -107,16 +107,19 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         }
         catch (TimeoutException)
         {
-            if (TryCancelWaiter(waiter, timedOut: true, CancellationToken.None))
+            if (TryExpireWaiter(waiter))
             {
                 return false;
             }
         }
         catch (OperationCanceledException)
         {
-            if (TryCancelWaiter(waiter, timedOut: false, cancellationToken))
+            lock (_sync)
             {
-                throw new OperationCanceledException(cancellationToken);
+                if (TryCancelWaiterLocked(waiter, cancellationToken))
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
             }
         }
 
@@ -208,27 +211,33 @@ internal sealed class QueryConcurrencyGate : IDisposable, IRuntimeTunableAdmissi
         }
     }
 
-    private bool TryCancelWaiter(LinkedListNode<QueuedWaiter> waiter, bool timedOut, CancellationToken cancellationToken)
+    private bool TryExpireWaiter(LinkedListNode<QueuedWaiter> waiter)
     {
         lock (_sync)
         {
-            // Removing the node under this lock gives one path exclusive ownership of completion.
-            if (waiter.List is null)
+            if (!TryCancelWaiterLocked(waiter, CancellationToken.None))
             {
                 return false;
             }
 
-            // Adaptive decisions use the queue depth before the next release drains it.
-            _waiters.Remove(waiter);
-            waiter.Value.Completion.SetCanceled(cancellationToken);
-            if (timedOut)
-            {
-                _acquisitionTimeouts.Enqueue(_timeProvider.GetTimestamp());
-                _ = CountAcquisitionTimeoutsInWindowLocked();
-            }
-
+            _acquisitionTimeouts.Enqueue(_timeProvider.GetTimestamp());
+            _ = CountAcquisitionTimeoutsInWindowLocked();
             return true;
         }
+    }
+
+    private bool TryCancelWaiterLocked(LinkedListNode<QueuedWaiter> waiter, CancellationToken cancellationToken)
+    {
+        // Removing the node under this lock gives one path exclusive ownership of completion.
+        if (waiter.List is null)
+        {
+            return false;
+        }
+
+        // Adaptive decisions use the queue depth before the next release drains it.
+        _waiters.Remove(waiter);
+        waiter.Value.Completion.SetCanceled(cancellationToken);
+        return true;
     }
 
     private long CountAcquisitionTimeoutsInWindowLocked()
