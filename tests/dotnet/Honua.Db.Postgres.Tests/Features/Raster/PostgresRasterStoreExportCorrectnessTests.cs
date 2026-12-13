@@ -296,6 +296,43 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         }
     }
 
+    [IntegrationTest]
+    public async Task ExportImageAsync_WhenStatisticsCannotPersist_UsesSingleBackfillForBilinearPng()
+    {
+        var schemaName = await CreateIsolatedRasterSchemaAsync();
+        try
+        {
+            var id = await InsertGridRasterAsync(schemaName, "readonly",
+                ("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 500], ARRAY[1000, -1]]::double precision[][]"));
+            await fixture.ExecuteAsync("ALTER TABLE raster_statistics ADD CONSTRAINT reject_insert CHECK (false)", schemaName);
+            var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
+            {
+                OutputFormat = RasterFormat.PNG,
+                ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((0, 0, 2, 2)), Srid = 4326 },
+                CoverClipExtent = true,
+                OutputWidth = 2,
+                OutputHeight = 2,
+                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
+            });
+
+            var (gray, alpha) = await ReadFramedPixelsAsync(schemaName, exported.Data);
+            gray[0].Should().Be(0);
+            gray[1].Should().BeInRange(127, 128);
+            gray[2].Should().Be(255);
+            alpha.Should().Equal(255, 255, 255, 0);
+
+            // BIGSERIAL sequences advance even on a rejected insert.
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT last_value FROM raster_statistics_id_seq WHERE is_called";
+            (await command.ExecuteScalarAsync()).Should().Be(1L);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private async Task<(int[] Gray, int[] Alpha)> ReadFramedPixelsAsync(string schemaName, byte[] data)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);

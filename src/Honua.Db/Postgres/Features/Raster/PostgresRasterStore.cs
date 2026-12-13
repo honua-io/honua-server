@@ -733,7 +733,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         var export = new SingleRasterExport(layerId, rasterId, query);
-        if (await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false) is { } copied)
+        var native = await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false);
+        if (native.Image is { } copied)
         {
             return copied;
         }
@@ -765,6 +766,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
                 cancellationToken).ConfigureAwait(false)
             : [];
+        // Older imports can acquire their display range during this request. Retry once to
+        // keep the first and later frames on the same sampler. If persistence failed,
+        // the SQL renderer can still use the computed statistics without a second backfill.
+        if (native.NeedsStatistics && displayStats.Length > 0
+            && (await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false)).Image is { } afterBackfill)
+        {
+            return afterBackfill;
+        }
+
         var displayBounds = BuildAutoTileStretchBounds(displayStats);
         // Byte-range pixels need the same explicit alpha mask as stretched pixels.
         var grayRange = displayBounds?[0] ?? new StretchBounds(0, byte.MaxValue);
