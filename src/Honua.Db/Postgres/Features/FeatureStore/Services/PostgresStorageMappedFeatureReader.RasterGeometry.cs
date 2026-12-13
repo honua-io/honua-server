@@ -40,6 +40,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         // The largest EWKB point includes an SRID and four ordinates. One extra byte
         // distinguishes larger geometries without allocating a buffer for each row.
         var buffer = new byte[1 + 4 + 4 + (4 * sizeof(double)) + 1];
+        var project = (query.OutputSrid ?? _advertisedSrid) == 3857;
         var rows = new RasterRows(batch.Capacity, FeatureSelectProjection.RasterPoints, AddPoint);
         await foreach (var count in StreamRasterRowsAsync(query, rows, cancellationToken).ConfigureAwait(false))
         {
@@ -58,7 +59,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
             }
             else if (!reader.IsDBNull(2))
             {
-                AddWebMercatorPoint(reader.GetFieldValue<NpgsqlPoint>(2), batch);
+                var point = reader.GetFieldValue<NpgsqlPoint>(2);
+                if (project)
+                {
+                    AddWebMercatorPoint(point, batch);
+                }
+                else
+                {
+                    batch.AddPoint(point.X, point.Y);
+                }
             }
         }
     }
@@ -135,7 +144,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
     {
         var fallback = BuildGeometryExpression(query);
         var outputSrid = query.OutputSrid ?? _advertisedSrid;
-        if (projection != FeatureSelectProjection.RasterGeometry || !CanProjectRasterPointsDirectly(query, outputSrid))
+        if (projection != FeatureSelectProjection.RasterGeometry ||
+            !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid) ||
+            !CanReadGeographicPoints(query, SpatialConstants.WebMercatorMaxLatitude))
         {
             return fallback;
         }
@@ -151,31 +162,31 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
 
     private string BuildRasterPointColumns(FeatureQuery query, string geometrySelect)
     {
+        var outputSrid = query.OutputSrid ?? _advertisedSrid;
         if (query.ExcludeGeometry || _geometryColumn is null || _storageSrid != 4326 ||
-            (query.OutputSrid ?? _advertisedSrid) != 3857 || !CanProjectRasterPointsDirectly(query, 3857))
+            outputSrid is not (4326 or 3857) ||
+            !CanReadGeographicPoints(query, outputSrid == 4326 ? 90 : SpatialConstants.WebMercatorMaxLatitude))
         {
             return $"{geometrySelect} AS geometry, NULL::pg_catalog.point AS __honua_wgs84_point";
         }
 
         // Preserve the normal encoded geometry for mixed rows. Only XY points in the exact
-        // viewport can bypass PostGIS projection and be sent as a native pair of doubles.
+        // viewport can bypass WKB serialization and be sent as a native pair of doubles.
         var column = $"{_geometryColumn}::geometry";
         var direct = IsOrdinaryRasterPoint(column);
         return $"CASE WHEN {direct} THEN NULL ELSE {geometrySelect} END AS geometry, " +
                $"CASE WHEN {direct} THEN ({column})::pg_catalog.point END AS __honua_wgs84_point";
     }
 
-    private bool CanProjectRasterPointsDirectly(FeatureQuery query, int outputSrid) =>
+    private bool CanReadGeographicPoints(FeatureQuery query, double maxLatitude) =>
         query.OutputDatumTransformation is null &&
-        SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid) &&
         GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
         query.SpatialFilter is
         {
             EnvelopeMinX: >= -180,
-            EnvelopeMaxX: <= 180,
-            EnvelopeMinY: >= -SpatialConstants.WebMercatorMaxLatitude,
-            EnvelopeMaxY: <= SpatialConstants.WebMercatorMaxLatitude
+            EnvelopeMaxX: <= 180
         } filter &&
+        filter.EnvelopeMinY >= -maxLatitude && filter.EnvelopeMaxY <= maxLatitude &&
         filter.EnvelopeMinX < filter.EnvelopeMaxX && filter.EnvelopeMinY < filter.EnvelopeMaxY &&
         IsNativePointEnvelope(query, filter);
 }

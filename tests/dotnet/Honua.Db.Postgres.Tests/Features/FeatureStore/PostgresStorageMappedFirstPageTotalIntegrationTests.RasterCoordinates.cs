@@ -10,8 +10,10 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
-    [IntegrationTest]
-    public async Task RasterPoints_ExactViewport_SeparatesOnlyPlainWgs84PointsForProjection()
+    [IntegrationTheory]
+    [InlineData(4326)]
+    [InlineData(3857)]
+    public async Task RasterPoints_ExactViewport_SeparatesOnlyPlainWgs84Points(int srid)
     {
         await fixture.ExecuteAsync($$"""
             CREATE TABLE {{_schema}}.mixed_coordinates (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
@@ -26,7 +28,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var query = viewport with
         {
             SpatialFilter = viewport.SpatialFilter!.Value with { EnvelopeMinX = -1, EnvelopeMinY = -1 },
-            OutputSrid = 3857,
+            OutputSrid = srid,
             ExcludeAttributes = true,
             IncludeZ = true,
             IncludeM = true
@@ -38,16 +40,27 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         {
             count.Should().Be(3);
         }
+        AssertViewportCoordinates(srid, coordinates);
+        var measured = new WKBReader().Read(rows.Single()).Coordinate;
+        measured.X.Should().BeApproximately(srid == 4326 ? 1 : 111319.490793, 0.001);
+        measured.Z.Should().Be(33);
+        measured.M.Should().Be(44);
+        await AssertSessionRestoredAsync();
+    }
+
+    private static void AssertViewportCoordinates(int srid, List<(double X, double Y)> coordinates)
+    {
+        if (srid == 4326)
+        {
+            coordinates.Should().Equal((-1d, 1d), (2.5d, 2.5d));
+            return;
+        }
+
         coordinates.Should().HaveCount(2);
         coordinates[0].X.Should().BeApproximately(-111319.490793, 0.000001);
         coordinates[0].Y.Should().BeApproximately(111325.142866, 0.000001);
         coordinates[1].X.Should().BeApproximately(278298.726983, 0.000001);
         coordinates[1].Y.Should().BeApproximately(278387.075954, 0.000001);
-        var measured = new WKBReader().Read(rows.Single()).Coordinate;
-        measured.X.Should().BeApproximately(111319.491, 0.001);
-        measured.Z.Should().Be(33);
-        measured.M.Should().Be(44);
-        await AssertSessionRestoredAsync();
     }
 
     [IntegrationTest]
