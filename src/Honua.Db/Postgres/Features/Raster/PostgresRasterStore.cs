@@ -2938,18 +2938,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 command.CommandText = $"""
                     INSERT INTO {_rasterStatisticsTable}
                         (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-                    SELECT @rasterId, sub.band,
-                           (sub.stats).min, (sub.stats).max, (sub.stats).mean, (sub.stats).stddev,
-                           (sub.stats).count,
-                           GREATEST(sub.total_pixels - (sub.stats).count, 0)
-                    FROM (
-                        SELECT generate_series(1, ST_NumBands(pixels)) AS band,
-                               ST_SummaryStats(pixels, generate_series(1, ST_NumBands(pixels))) AS stats,
-                               (ST_Width(pixels)::bigint * ST_Height(pixels)::bigint) AS total_pixels
-                        FROM {_rasterDataTable} rd,
-                             LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS statistics_source
-                        WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                    ) sub
+                    SELECT @rasterId, sub.*
+                    FROM ({SingleRasterStatisticsSql()}) AS sub
                     ON CONFLICT (raster_data_id, band_number) DO NOTHING
                     """;
                 AddParameter(command, "@layerId", layerId);
@@ -3123,6 +3113,22 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
     }
 
+    // Materialize the aggregate once per band before expanding its fields. Missing native
+    // blocks yield no statistics, while a band made entirely of NoData has a count of zero.
+    private string SingleRasterStatisticsSql() => $"""
+        WITH per_band AS MATERIALIZED (
+            SELECT g.band_num, {_blocks.NativeBandStatistics("rd", "g.band_num")} AS stats,
+                   rd.width::bigint * rd.height::bigint AS total_pixels
+            FROM {_rasterDataTable} rd
+            CROSS JOIN generate_series(1, rd.band_count) AS g(band_num)
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+        )
+        SELECT band_num, (stats).min, (stats).max, (stats).mean, (stats).stddev,
+               (stats).count, GREATEST(total_pixels - (stats).count, 0)
+        FROM per_band
+        WHERE (stats).count IS NOT NULL
+        """;
+
     private async Task<List<RasterStatistics>> ComputeRasterStatisticsAsync(
         DbConnection connection,
         int layerId,
@@ -3131,27 +3137,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var command = connection.CreateCommand();
         command.CommandTimeout = StatisticsComputeTimeoutSeconds;
-        command.CommandText = $"""
-            SELECT band,
-                   (stats).min AS min_value,
-                   (stats).max AS max_value,
-                   (stats).mean AS mean_value,
-                   (stats).stddev AS std_dev,
-                   (stats).count AS valid_count
-            FROM (
-                SELECT generate_series(1, ST_NumBands(pixels)) AS band,
-                       ST_SummaryStats(pixels, generate_series(1, ST_NumBands(pixels))) AS stats
-                FROM {_rasterDataTable} rd,
-                     LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS statistics_source
-                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-            ) sub
-            ORDER BY band
-            """;
+        command.CommandText = $"{SingleRasterStatisticsSql()} ORDER BY band_num";
         AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@rasterId", rasterId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        return await ReadStatisticsRowsAsync(reader, cancellationToken, hasNoDataColumn: false).ConfigureAwait(false);
+        return await ReadStatisticsRowsAsync(reader, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<List<RasterStatistics>> ComputeMosaicStatisticsAsync(
@@ -3262,8 +3253,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     private static async Task<List<RasterStatistics>> ReadStatisticsRowsAsync(
         DbDataReader reader,
-        CancellationToken cancellationToken,
-        bool hasNoDataColumn = true)
+        CancellationToken cancellationToken)
     {
         var stats = new List<RasterStatistics>();
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -3276,7 +3266,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 MeanValue = reader.IsDBNull(3) ? null : reader.GetDouble(3),
                 StandardDeviation = reader.IsDBNull(4) ? null : reader.GetDouble(4),
                 ValidPixelCount = reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
-                NoDataPixelCount = hasNoDataColumn && !reader.IsDBNull(6) ? reader.GetInt64(6) : 0
+                NoDataPixelCount = !reader.IsDBNull(6) ? reader.GetInt64(6) : 0
             });
         }
 
