@@ -50,9 +50,45 @@ internal abstract class GrpcEditReceipts<TResponse> : IDisposable where TRespons
     internal int LocalResponseCount => _cache.LocalResponseCount;
     internal DateTimeOffset ResponseExpiresAt => _cache.ResponseExpiresAt;
 
+    private const int FingerprintLength = 32;
+    protected const int FingerprintedHeaderLength = FingerprintLength + 1;
+
     protected abstract DurableEditReceipt DecodeDurable(ReadOnlyMemory<byte> receipt);
     protected virtual DurableEditReceipt DecodeLocal(ReadOnlyMemory<byte> receipt) => DecodeDurable(receipt);
-    protected abstract byte[] EncodeLocal(TResponse response, string? fingerprint);
+    protected abstract byte[] EncodeLocal(TResponse response, string fingerprint);
+
+    // The idempotency key is excluded, so a retry of the same request matches and any other request does not.
+    protected static string FingerprintOf(IMessage canonicalRequest)
+    {
+        var bytes = new byte[canonicalRequest.CalculateSize()];
+        using var output = new CodedOutputStream(bytes) { Deterministic = true };
+        canonicalRequest.WriteTo(output);
+        output.CheckNoSpaceLeft();
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
+
+    protected static byte[] EncodeFingerprinted(byte format, string fingerprint, TResponse response)
+        => [format, .. Convert.FromHexString(fingerprint), .. response.ToByteArray()];
+
+    protected static DurableEditReceipt DecodeFingerprinted(
+        ReadOnlySpan<byte> receipt, byte format, MessageParser<TResponse> parser)
+    {
+        if (receipt.Length < FingerprintedHeaderLength || receipt[0] != format)
+        {
+            return new(null, ReceiptOutcome.Unknown);
+        }
+        try
+        {
+            return new(parser.ParseFrom(receipt[(FingerprintLength + 1)..].ToArray()), ReceiptOutcome.Recorded)
+            {
+                RequestFingerprint = Convert.ToHexStringLower(receipt.Slice(1, FingerprintLength))
+            };
+        }
+        catch (InvalidProtocolBufferException)
+        {
+            return new(null, ReceiptOutcome.Unknown);
+        }
+    }
 
     private DurableEditReceipt Decode(FeatureEditReceiptCache.Receipt receipt)
         => receipt.State switch
@@ -127,10 +163,10 @@ internal abstract class GrpcEditReceipts<TResponse> : IDisposable where TRespons
         public async Task<DurableEditReceipt> ReadCommittedAsync(CancellationToken cancellationToken)
             => _receipts.Decode(await _entry.ReadCommittedAsync(cancellationToken).ConfigureAwait(false));
 
-        public void Complete(TResponse response, string? fingerprint = null)
+        public void Complete(TResponse response, string fingerprint)
             => _entry.Complete(_receipts.EncodeLocal(response, fingerprint), response.CalculateSize());
 
-        public void CompleteUncommitted(TResponse response, string? fingerprint = null)
+        public void CompleteUncommitted(TResponse response, string fingerprint)
             => _entry.CompleteUncommitted(_receipts.EncodeLocal(response, fingerprint), response.CalculateSize());
 
         public void RetainAmbiguous() => _entry.RetainAmbiguous();

@@ -108,11 +108,16 @@ internal sealed partial class HonuaFeatureService
     }
 
     private static void EnsureServiceFingerprint(string? actual, string expected)
+        => EnsureSameRequest(actual, expected, "This idempotency key belongs to a different service edit request.");
+
+    private static void EnsureEditFingerprint(string? actual, string expected)
+        => EnsureSameRequest(actual, expected, "This idempotency key belongs to a different edit request.");
+
+    private static void EnsureSameRequest(string? actual, string expected, string refusal)
     {
         if (!string.Equals(actual, expected, StringComparison.Ordinal))
         {
-            throw new RpcException(new Status(StatusCode.InvalidArgument,
-                "This idempotency key belongs to a different service edit request."));
+            throw new RpcException(new Status(StatusCode.InvalidArgument, refusal));
         }
     }
 
