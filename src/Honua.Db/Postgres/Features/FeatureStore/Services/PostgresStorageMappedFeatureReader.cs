@@ -737,15 +737,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private string BuildGeometryExpression(FeatureQuery query)
-        => BuildGeometryExpression(query, FiniteGeometrySql.NullIfNonFinite, FiniteGeometrySql.NullIfNonFiniteOrOutsideGeographicRange);
+        => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
 
     private string BuildPointGeometryExpression(FeatureQuery query)
-        => BuildGeometryExpression(query, FiniteGeometrySql.NullIfNonFinitePoint, FiniteGeometrySql.NullIfNonFinitePointOrOutsideGeographicRange);
+        => BuildGeometryExpression(query, FiniteGeometrySql.IsFinitePoint);
 
-    private string BuildGeometryExpression(
-        FeatureQuery query,
-        Func<string, string> nullIfNonFinite,
-        Func<string, string> nullIfNonFiniteOrOutsideGeographicRange)
+    private string BuildGeometryExpression(FeatureQuery query, Func<string, string> isFinite)
     {
         if (_geometryColumn == null)
         {
@@ -757,16 +754,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         var projectsGeographicStorage = GeographicSridClassifier.IsGeographicSrid(_storageSrid)
             && !GeographicSridClassifier.IsGeographicSrid(outputSrid)
             && !SpatialReferenceExtensions.IsWebMercatorSrid(outputSrid);
-        var geometryExpression = projectsGeographicStorage
-            ? nullIfNonFiniteOrOutsideGeographicRange(column)
-            : nullIfNonFinite(column);
-        if (outputSrid != _storageSrid)
+        var condition = isFinite(column);
+        if (projectsGeographicStorage)
         {
-            geometryExpression = DatumTransformSql.BuildTransformExpression(
-                geometryExpression, outputSrid, query.OutputDatumTransformation, _storageSrid);
+            condition += " AND " + FiniteGeometrySql.IsInsideGeographicRange(column);
         }
 
-        return geometryExpression;
+        // The Mercator clamp reads its input for each ordinate and shape. Guard the whole projection once.
+        var geometryExpression = outputSrid == _storageSrid
+            ? column
+            : DatumTransformSql.BuildTransformExpression(column, outputSrid, query.OutputDatumTransformation, _storageSrid);
+        return FiniteGeometrySql.NullUnless(condition, geometryExpression);
     }
 
     private string BuildAttributesJsonbExpression(FeatureQuery query, SqlBuilder sql)
