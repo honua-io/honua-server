@@ -140,6 +140,10 @@ internal static partial class Wps20Endpoint
             return Exception("AccessDenied", ex.RequiresAuthentication ? "Authentication is required." : "The caller is not authorized.", null,
                 ex.RequiresAuthentication ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden);
         }
+        catch (GeoprocessingApprovalRequiredException ex)
+        {
+            return Exception("AccessDenied", ex.Message, null, StatusCodes.Status403Forbidden);
+        }
         catch (GeoprocessingNotFoundException)
         {
             return Exception("NoSuchJob", "The requested job does not exist.", "jobId", StatusCodes.Status404NotFound);
@@ -475,6 +479,11 @@ internal static partial class Wps20Endpoint
             return EchoStatusInfo(jobId);
         }
         var job = await jobs.GetJobAsync(jobId, context.User, context.RequestAborted).ConfigureAwait(false);
+        if (job.Spec.Kind != ExecutionJobKind.Geoprocessing)
+        {
+            return Exception("NoSuchJob", "The requested job does not exist.", "jobId", StatusCodes.Status404NotFound);
+        }
+
         return StatusInfo(job);
     }
 
@@ -488,6 +497,23 @@ internal static partial class Wps20Endpoint
         {
             return EchoResult(context, echo, stored.Value, stored.OutputId, stored.Transmission, jobId);
         }
+        var job = await jobs.GetJobAsync(jobId, context.User, context.RequestAborted).ConfigureAwait(false);
+        if (job is not null)
+        {
+            if (job.Spec.Kind != ExecutionJobKind.Geoprocessing)
+            {
+                return Exception("NoSuchJob", "The requested job does not exist.", "jobId", StatusCodes.Status404NotFound);
+            }
+
+            if (job.Status is ExecutionJobStatus.Failed or ExecutionJobStatus.Cancelled)
+            {
+                var reason = string.IsNullOrWhiteSpace(job.ErrorMessage)
+                    ? $"Job '{jobId}' did not succeed (status: {job.Status})."
+                    : job.ErrorMessage;
+                return Exception("NoApplicableCode", reason, "jobId", StatusCodes.Status409Conflict);
+            }
+        }
+
         var package = await jobs.GetJobResultsAsync(jobId, context.User, context.RequestAborted).ConfigureAwait(false);
         var routes = new FeatureStreamRouteContext(
             jobId,
@@ -617,10 +643,39 @@ internal static partial class Wps20Endpoint
         }
         if (context.Request.HasFormContentType)
         {
-            if (context.Request.ContentLength > MaxRequestBodyBytes)
+            var maxBytes = Math.Min(MaxRequestBodyBytes, RequestBodySizeGuard.ResolveMaxBodyBytes(context));
+            if (context.Request.ContentLength > maxBytes)
             {
                 throw new WpsRequestException("InvalidParameterValue", "The request payload exceeds the maximum allowed size.", "request", StatusCodes.Status413PayloadTooLarge);
             }
+
+            var bodyRead = await RequestBodySizeGuard
+                .ReadBytesAsync(context, maxBytes, context.RequestAborted)
+                .ConfigureAwait(false);
+            if (bodyRead.TooLarge)
+            {
+                throw new WpsRequestException("InvalidParameterValue", "The request payload exceeds the maximum allowed size.", "request", StatusCodes.Status413PayloadTooLarge);
+            }
+
+            if (bodyRead.Body is { Length: > 0 } bodyBytes)
+            {
+                using var boundedStream = new MemoryStream(bodyBytes, writable: false);
+                var originalBody = context.Request.Body;
+                var originalLength = context.Request.ContentLength;
+                try
+                {
+                    context.Request.Body = boundedStream;
+                    context.Request.ContentLength = boundedStream.Length;
+                    var boundedForm = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
+                    return FromValues(boundedForm.ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.OrdinalIgnoreCase));
+                }
+                finally
+                {
+                    context.Request.Body = originalBody;
+                    context.Request.ContentLength = originalLength;
+                }
+            }
+
             var form = await context.Request.ReadFormAsync(context.RequestAborted).ConfigureAwait(false);
             return FromValues(form.ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.OrdinalIgnoreCase));
         }

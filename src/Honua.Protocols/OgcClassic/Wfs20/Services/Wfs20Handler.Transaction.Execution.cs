@@ -2,14 +2,17 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Infrastructure.Collaboration;
 using Honua.Protocols.Ogc.Classic.Wfs20.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.DependencyInjection;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -46,6 +49,79 @@ internal sealed partial class Wfs20Handler
         CancellationToken cancellationToken)
     {
         var editBatch = await BuildValidatedEditBatchAsync(request, cancellationToken).ConfigureAwait(false);
+        var lockRejections = await EvaluateWfsFeatureLocksAsync(context, request, editBatch, cancellationToken)
+            .ConfigureAwait(false);
+        if (lockRejections.Count > 0)
+        {
+            if (request.RollbackOnFailure)
+            {
+                return (FeatureEditGate.RejectedResult(editBatch, lockRejections), null);
+            }
+
+            var remainingAfterLocks = FeatureEditGate.WithoutRejected(editBatch, lockRejections);
+            if (FeatureEditRows.Enumerate(remainingAfterLocks).Count == 0)
+            {
+                return (FeatureEditGate.RejectedResult(editBatch, lockRejections), null);
+            }
+
+            var unlockedRequest = request;
+            var (partialResult, partialAfterHook) = await ExecuteUnlockedEditCoreAsync(
+                context, unlockedRequest, remainingAfterLocks, cancellationToken).ConfigureAwait(false);
+            return (FeatureEditGate.WithRejectedRows(partialResult, editBatch, lockRejections), partialAfterHook);
+        }
+
+        return await ExecuteUnlockedEditCoreAsync(context, request, editBatch, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<FeatureEditHookRejection>> EvaluateWfsFeatureLocksAsync(
+        HttpContext context,
+        WfsPreparedEditRequest request,
+        FeatureEditBatch editBatch,
+        CancellationToken cancellationToken)
+    {
+        var locks = context.RequestServices.GetService<IFeatureLockService>();
+        if (!await FeatureEditLockEnforcement.IsEvaluationRequiredAsync(locks, cancellationToken).ConfigureAwait(false))
+        {
+            return Array.Empty<FeatureEditHookRejection>();
+        }
+
+        var effectiveLayerId = request.PublicLayerId ?? request.LayerId;
+        var rejections = new List<FeatureEditHookRejection>();
+        foreach (var row in FeatureEditRows.Enumerate(editBatch))
+        {
+            if (row.Kind is not (FeatureEditOperationKind.Update or FeatureEditOperationKind.Delete)
+                || row.ObjectId is not { } objectId)
+            {
+                continue;
+            }
+
+            var operation = row.Kind == FeatureEditOperationKind.Delete ? "delete" : "update";
+            var conflict = await FeatureEditLockEnforcement.EvaluateRequestAsync(
+                context,
+                request.ServiceName,
+                effectiveLayerId,
+                objectId,
+                operation,
+                cancellationToken).ConfigureAwait(false);
+            if (conflict is not null)
+            {
+                rejections.Add(new FeatureEditHookRejection(
+                    row.Kind,
+                    row.Index,
+                    FeatureEditLockEnforcement.Describe(conflict)));
+            }
+        }
+
+        return rejections;
+    }
+
+    private async Task<(FeatureEditResult Result, (ProtocolEditGate.Target Target, FeatureEditBatch Batch, FeatureEditResult Result)? DeferredAfterHook)> ExecuteUnlockedEditCoreAsync(
+        HttpContext context,
+        WfsPreparedEditRequest request,
+        FeatureEditBatch editBatch,
+        CancellationToken cancellationToken)
+    {
         var gateTarget = new ProtocolEditGate.Target(context, request.Resource)
         {
             LayerId = request.LayerId,
