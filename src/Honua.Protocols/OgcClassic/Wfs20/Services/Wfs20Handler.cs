@@ -2136,7 +2136,7 @@ internal sealed partial class Wfs20Handler
     {
         public PublicationEditStore? EditStore { get; set; }
 
-        public string FeatureIdPrefix => $"{NamespacePrefix}.{LocalName}.";
+        public string FeatureIdPrefix { get; } = $"{NamespacePrefix}.{LocalName}.";
 
         // Feature id prefixes of other types that extend this one, such as "roads.a.b." for "roads.a.";
         // an id under one of them belongs to that type.

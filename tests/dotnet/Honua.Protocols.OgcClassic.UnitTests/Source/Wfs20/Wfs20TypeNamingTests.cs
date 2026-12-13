@@ -4,12 +4,15 @@
 using System.Collections;
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
@@ -25,6 +28,61 @@ namespace Honua.Protocols.OgcClassic.UnitTests.Wfs20;
 public sealed class Wfs20TypeNamingTests
 {
     private static readonly AccessPolicy Anonymous = new() { AllowAnonymous = true, AllowAnonymousWrite = true };
+
+    [UnitTest]
+    public async Task GetPublishedFeatureTypesAsync_SameSnapshot_ReusesNamesAndFiltersEachTenant()
+    {
+        var graph = TwoServicesPublishingRoads().Build();
+        var provider = new TestMetadataV2GraphProvider(graph with
+        {
+            Services = graph.Services.Select(service => service.Metadata.Id == "svc-south"
+                ? service with { Metadata = service.Metadata with { Tenant = "south" } }
+                : service).ToArray()
+        });
+
+        var south = await GetPublishedFeatureTypesAsync(provider, "south");
+        var north = await GetPublishedFeatureTypesAsync(provider, "north");
+        south.Select(type => Read<string>(type, "QualifiedName")).Should().BeEquivalentTo("north:roads", "south:roads");
+        var visible = north.Should().ContainSingle().Subject;
+        Read<string>(visible, "QualifiedName").Should().Be("north:roads");
+        var shared = south.Single(type => Read<string>(type, "QualifiedName") == "north:roads");
+        visible.Should().NotBeSameAs(shared, "a descriptor may acquire a request-specific edit store");
+        Read<object>(visible, "LocalName").Should().BeSameAs(Read<object>(shared, "LocalName"),
+            "service-wide disambiguation is fixed for a snapshot");
+    }
+
+    [UnitTest]
+    public async Task GetPublishedFeatureTypesAsync_ReplacementSnapshotWithSameRevision_RefreshesLayerNames()
+    {
+        var provider = TwoServicesPublishingRoads().BuildProvider();
+        var original = await provider.GetCurrentAsync();
+        _ = await GetPublishedFeatureTypesAsync(provider);
+        var renamed = new TestMetadataV2GraphBuilder().WithRevision(original.Revision)
+            .AddService("svc-north", "north", protocols: [MetadataV2ServiceProtocols.Wfs20], accessPolicy: Anonymous);
+        provider.SetGraph(AddDataset(renamed, "svc-north", ("res-roads", "lanes", 1)).Build(), original.Etag);
+
+        var current = (await GetPublishedFeatureTypesAsync(provider)).Should().ContainSingle().Subject;
+        Read<string>(current, "QualifiedName").Should().Be("north:lanes");
+    }
+
+    [UnitTest]
+    public async Task GetPublishedFeatureTypesAsync_ReleasedSnapshot_DoesNotRetainSnapshotOrNames()
+    {
+        var (snapshot, name) = await ReadRetiredSnapshotAsync();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        snapshot.IsAlive.Should().BeFalse();
+        name.IsAlive.Should().BeFalse();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<(WeakReference Snapshot, WeakReference Name)> ReadRetiredSnapshotAsync()
+    {
+        var provider = TwoServicesPublishingRoads().BuildProvider();
+        var types = await GetPublishedFeatureTypesAsync(provider);
+        return (new WeakReference(await provider.GetCurrentAsync()), new WeakReference(Read<object>(types[0], "LocalName")));
+    }
 
     [UnitTest]
     public async Task GetPublishedFeatureTypesAsync_LayerNamesCollidingInOneService_NamesEachTypeUniquely()
@@ -83,8 +141,12 @@ public sealed class Wfs20TypeNamingTests
             .AddStorageBinding("binding-visible", "res-visible", "test.layers.2", storageLayerId: 2)
             .AddPublication("pub-visible", "svc-south", "res-visible", layerIndex: 2, storageBindingId: "binding-visible");
 
-        var visible = (await GetPublishedFeatureTypesAsync(builder.BuildProvider())).Should().ContainSingle().Subject;
+        var provider = builder.BuildProvider();
+        var authenticated = new ClaimsPrincipal(new ClaimsIdentity("test"));
+        var all = await GetPublishedFeatureTypesAsync(provider, user: authenticated);
+        all.Select(type => Read<string>(type, "QualifiedName")).Should().BeEquivalentTo("cdf:points", "south:points");
 
+        var visible = (await GetPublishedFeatureTypesAsync(provider)).Should().ContainSingle().Subject;
         Read<string>(visible, "QualifiedName").Should().Be("south:points");
     }
 
@@ -174,14 +236,19 @@ public sealed class Wfs20TypeNamingTests
             new MetadataV2Field { Name = "name", Type = MetadataV2FieldType.String, Nullable = true, Editable = true }
         ];
 
-    private static async Task<object[]> GetPublishedFeatureTypesAsync(IMetadataV2GraphProvider provider)
+    private static async Task<object[]> GetPublishedFeatureTypesAsync(
+        IMetadataV2GraphProvider provider, string? tenant = null, ClaimsPrincipal? user = null)
     {
         var handler = Wfs20WriteTestHandler.Create(provider, Substitute.For<IFeatureWriter>(), Substitute.For<IFeatureReader>());
+        var tenantContext = Substitute.For<ITenantContext>();
+        tenantContext.TenantId.Returns(tenant);
         using var services = new ServiceCollection()
+            .AddSingleton(tenantContext)
             .AddSingleton<IAccessPolicyEvaluator, AccessPolicyEvaluator>()
             .BuildServiceProvider();
         var method = typeof(Wfs20Handler).GetMethod("GetPublishedFeatureTypesAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var task = (Task)method.Invoke(handler, [new DefaultHttpContext { RequestServices = services }, CancellationToken.None])!;
+        var context = new DefaultHttpContext { RequestServices = services, User = user ?? new ClaimsPrincipal() };
+        var task = (Task)method.Invoke(handler, [context, CancellationToken.None])!;
         await task;
         return ((IEnumerable)task.GetType().GetProperty("Result")!.GetValue(task)!).Cast<object>().ToArray();
     }
