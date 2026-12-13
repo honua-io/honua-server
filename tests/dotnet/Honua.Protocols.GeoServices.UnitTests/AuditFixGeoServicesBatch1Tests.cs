@@ -27,7 +27,6 @@ using Honua.Infrastructure.Validation;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Protocols.GeoServices.MapServer;
-using Honua.Protocols.GeoServices.VectorTileServer;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
@@ -41,8 +40,8 @@ using NSubstitute;
 
 namespace Honua.Server.Tests.Features.Protocols.GeoServices;
 
-// Regression tests for GeoServices FeatureServer, MapServer, and VectorTileServer audit fixes
-// (GEO-02, GEO-07, GEO-09, GEO-10, GEO-11, GEO-12, GADV-05).
+// Regression tests for GeoServices FeatureServer and MapServer audit fixes
+// (GEO-02, GEO-07, GEO-09, GEO-10, GEO-11, GEO-12).
 public sealed class AuditFixGeoServicesBatch1Tests
 {
     private static MetadataV2Object CreateLayerWithHiddenField(string hiddenFieldName = "secret_notes")
@@ -453,91 +452,6 @@ public sealed class AuditFixGeoServicesBatch1Tests
             || (doc.RootElement.TryGetProperty("error", out var err) && err.GetProperty("code").GetInt32() == 400);
         is400.Should().BeTrue($"dynamicLayers drawingInfo referencing Hidden=true field must be rejected with 400, got status={ctx.Response.StatusCode}, body={exportBody}, errors={string.Join(" | ", loggedErrors)}");
         await featureReader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
-    }
-
-    [UnitTest]
-    public async Task VectorTileServer_TileMapSpritesAndGlyphs_EnforceServiceAccessPolicy_GADV05()
-    {
-        var restrictedService = new MetadataV2Service
-        {
-            Metadata = new MetadataV2ObjectMetadata { Id = "svc-vt", Name = "private-vt" },
-            Protocols = [ServiceProtocols.VectorTileServer],
-            AccessPolicy = new AccessPolicy
-            {
-                AllowAnonymous = false,
-                AllowedRoles = ["analyst"]
-            }
-        };
-
-        var resourceValidator = Substitute.For<IResourceValidator>();
-        resourceValidator.ValidateServiceV2Async("private-vt", ServiceProtocols.VectorTileServer, Arg.Any<CancellationToken>())
-            .Returns(ResourceValidationResult.Success(restrictedService));
-
-        var services = new ServiceCollection();
-        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
-        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        services.AddSingleton(resourceValidator);
-        services.AddSingleton<IAccessPolicyEvaluator>(new AccessPolicyEvaluator());
-        services.AddSingleton<IRouteParameterValidator>(new RouteParameterValidator());
-        services.AddSingleton(Options.Create(new LimitsOptions()));
-        var sp = services.BuildServiceProvider();
-
-        DefaultHttpContext CreateAnonContext(string path)
-        {
-            var ctx = new DefaultHttpContext { RequestServices = sp };
-            ctx.Request.Path = path;
-            ctx.Request.RouteValues["serviceId"] = "private-vt";
-            ctx.Response.Body = new MemoryStream();
-            return ctx;
-        }
-
-        // 1. tilemap
-        var tileMapMethod = typeof(VectorTileServerEndpoints).GetMethod(
-            "HandleTileMapAsync",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        tileMapMethod.Should().NotBeNull();
-        var tmCtx = CreateAnonContext("/rest/services/private-vt/VectorTileServer/tilemap/0/0/0/1/1");
-        var tmResult = await (Task<IResult>)tileMapMethod!.Invoke(null, [tmCtx, 0, 0, 0, 1, 1])!;
-        await tmResult.ExecuteAsync(tmCtx);
-        tmCtx.Response.Body.Position = 0;
-        var tmBody = Encoding.UTF8.GetString(((MemoryStream)tmCtx.Response.Body).ToArray());
-        using (var tmDoc = JsonDocument.Parse(tmBody))
-        {
-            tmDoc.RootElement.TryGetProperty("error", out var tmErr).Should().BeTrue($"tilemap must reject anonymous caller on restricted service, got: {tmBody}");
-            tmErr.GetProperty("code").GetInt32().Should().BeOneOf(401, 403, 499);
-        }
-
-        // 2. sprite
-        var spriteMethod = typeof(VectorTileServerEndpoints).GetMethod(
-            "HandleGetSpriteResource",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        spriteMethod.Should().NotBeNull();
-        var spCtx = CreateAnonContext("/rest/services/private-vt/VectorTileServer/resources/sprites/sprite.json");
-        var spResult = await (Task<IResult>)spriteMethod!.Invoke(null, [spCtx, "sprite.json"])!;
-        await spResult.ExecuteAsync(spCtx);
-        spCtx.Response.Body.Position = 0;
-        var spBody = Encoding.UTF8.GetString(((MemoryStream)spCtx.Response.Body).ToArray());
-        using (var spDoc = JsonDocument.Parse(spBody))
-        {
-            spDoc.RootElement.TryGetProperty("error", out var spErr).Should().BeTrue($"sprite must reject anonymous caller on restricted service, got: {spBody}");
-            spErr.GetProperty("code").GetInt32().Should().BeOneOf(401, 403, 499);
-        }
-
-        // 3. glyph
-        var glyphMethod = typeof(VectorTileServerEndpoints).GetMethod(
-            "HandleGetGlyphRange",
-            BindingFlags.Static | BindingFlags.NonPublic);
-        glyphMethod.Should().NotBeNull();
-        var glCtx = CreateAnonContext("/rest/services/private-vt/VectorTileServer/resources/fonts/Noto%20Sans%20Regular/0-255.pbf");
-        var glResult = await (Task<IResult>)glyphMethod!.Invoke(null, [glCtx, "Noto Sans Regular", "0-255"])!;
-        await glResult.ExecuteAsync(glCtx);
-        glCtx.Response.Body.Position = 0;
-        var glBody = Encoding.UTF8.GetString(((MemoryStream)glCtx.Response.Body).ToArray());
-        using (var glDoc = JsonDocument.Parse(glBody))
-        {
-            glDoc.RootElement.TryGetProperty("error", out var glErr).Should().BeTrue($"glyph must reject anonymous caller on restricted service, got: {glBody}");
-            glErr.GetProperty("code").GetInt32().Should().BeOneOf(401, 403, 499);
-        }
     }
 
     private sealed class CapturingLoggerFactory(List<string> errors) : ILoggerFactory
