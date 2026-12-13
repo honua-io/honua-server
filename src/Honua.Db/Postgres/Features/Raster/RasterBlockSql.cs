@@ -43,6 +43,15 @@ internal sealed class RasterBlockSql
              WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
             """;
 
+    // The unpadded native tiles partition the source and retain each band's NoData flag.
+    // Aggregate all valid cells together so the variance includes differences between blocks.
+    public string NativeBandStatistics(string row, string band)
+        => $"""
+            (SELECT ST_SummaryStatsAgg(b.rast, {band}, TRUE)
+             FROM {_blocksTable} b
+             WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
+            """;
+
     // One block of the coarsest level: the raster's band layout without reading its pixels.
     public string Coarsest(string row)
         => $"""
