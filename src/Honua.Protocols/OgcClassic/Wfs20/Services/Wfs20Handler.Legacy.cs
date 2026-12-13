@@ -854,31 +854,31 @@ internal sealed partial class Wfs20Handler
 
     private static void WriteGml31Geometry(XmlWriter writer, Geometry geometry, Gml3Format format)
     {
-        var (_, axisOrder, gmlNamespace) = format;
+        var gmlNamespace = format.Namespace;
         switch (geometry)
         {
             case Point point:
                 format.WriteStart(writer, "Point");
-                WriteGml3Positions(writer, new GmlPositions("pos", [point.Coordinate], axisOrder), gmlNamespace);
+                WriteGml3Position(writer, point.Coordinate, format);
                 writer.WriteEndElement();
                 break;
             case LineString line:
                 format.WriteStart(writer, "LineString");
-                WriteGml3Positions(writer, new GmlPositions("posList", line.Coordinates, axisOrder), gmlNamespace);
+                WriteGml3PositionList(writer, line.Coordinates, format);
                 writer.WriteEndElement();
                 break;
             case Polygon polygon:
                 format.WriteStart(writer, "Polygon");
                 writer.WriteStartElement("gml", "exterior", gmlNamespace);
                 writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
-                WriteGml3Positions(writer, new GmlPositions("posList", polygon.ExteriorRing.Coordinates, axisOrder), gmlNamespace);
+                WriteGml3PositionList(writer, polygon.ExteriorRing.Coordinates, format);
                 writer.WriteEndElement();
                 writer.WriteEndElement();
                 foreach (var interior in Enumerable.Range(0, polygon.NumInteriorRings).Select(polygon.GetInteriorRingN))
                 {
                     writer.WriteStartElement("gml", "interior", gmlNamespace);
                     writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
-                    WriteGml3Positions(writer, new GmlPositions("posList", interior.Coordinates, axisOrder), gmlNamespace);
+                    WriteGml3PositionList(writer, interior.Coordinates, format);
                     writer.WriteEndElement();
                     writer.WriteEndElement();
                 }
@@ -1493,15 +1493,28 @@ internal sealed partial class Wfs20Handler
     private static string FormatCoordinates(IEnumerable<Coordinate> coordinates, AxisOrder axisOrder)
         => string.Join(" ", coordinates.Select(coordinate => FormatCoordinatePair(coordinate, axisOrder, separator: ",")));
 
+    private static void WriteGml3Position(XmlWriter writer, Coordinate coordinate, Gml3Format format)
+    {
+        writer.WriteStartElement("gml", "pos", format.Namespace);
+        var position = FormatCoordinatePair(coordinate, format.AxisOrder, separator: " ");
+        var height = coordinate.Z;
+        if (!double.IsNaN(height))
+        {
+            writer.WriteAttributeString("srsDimension", "3");
+            position += " " + FormatOrdinate(height);
+        }
+
+        writer.WriteString(position);
+        writer.WriteEndElement();
+    }
+
     // A geometry with heights writes them as the third ordinate of every position and says so with
     // srsDimension, as GML 3 requires for positions longer than two ordinates.
-    private sealed record GmlPositions(string ElementName, Coordinate[] Coordinates, AxisOrder AxisOrder);
-
-    private static void WriteGml3Positions(XmlWriter writer, GmlPositions positions, string gmlNamespace)
+    private static void WriteGml3PositionList(XmlWriter writer, Coordinate[] coordinates, Gml3Format format)
     {
-        var (elementName, coordinates, axisOrder) = positions;
+        var axisOrder = format.AxisOrder;
         var hasZ = Array.Exists(coordinates, static coordinate => !double.IsNaN(coordinate.Z));
-        writer.WriteStartElement("gml", elementName, gmlNamespace);
+        writer.WriteStartElement("gml", "posList", format.Namespace);
         if (hasZ)
         {
             writer.WriteAttributeString("srsDimension", "3");
