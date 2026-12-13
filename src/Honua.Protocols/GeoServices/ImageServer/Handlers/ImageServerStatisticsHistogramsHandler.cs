@@ -535,6 +535,13 @@ internal sealed class ImageServerStatisticsHistogramsHandler
             return false;
         }
 
+        if (mapping.Terrain is not null)
+        {
+            error = "renderingRule Terrain is not implemented for computeStatisticsHistograms.";
+            notImplemented = true;
+            return false;
+        }
+
         // An Identity-only / StretchType=0 chain is an executable no-op: leave rendering null so
         // the persisted raw-source statistics contract is preserved.
         var resolved = new RasterIdentifyRendering(mapping.Stretch, mapping.Colormap, mapping.ClipRegion);
