@@ -37,7 +37,9 @@ internal sealed class GrpcApplyEditsReceipts : GrpcEditReceipts<Proto.ApplyEdits
 
     // A durable receipt always carries a response body; only a local result may record an empty one.
     internal static DurableEditReceipt DecodeReceipt(ReadOnlySpan<byte> receipt)
-        => DecodeFingerprinted(receipt, ReceiptFormat, Proto.ApplyEditsResponse.Parser, minimumResponseBytes: 1);
+        => receipt.Length > FingerprintedHeaderLength
+            ? DecodeFingerprinted(receipt, ReceiptFormat, Proto.ApplyEditsResponse.Parser)
+            : new(null, ReceiptOutcome.Unknown);
 
     protected override byte[] EncodeLocal(Proto.ApplyEditsResponse response, string fingerprint)
         => EncodeReceipt(response, fingerprint);

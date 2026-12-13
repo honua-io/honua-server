@@ -51,6 +51,7 @@ internal abstract class GrpcEditReceipts<TResponse> : IDisposable where TRespons
     internal DateTimeOffset ResponseExpiresAt => _cache.ResponseExpiresAt;
 
     private const int FingerprintLength = 32;
+    protected const int FingerprintedHeaderLength = FingerprintLength + 1;
 
     protected abstract DurableEditReceipt DecodeDurable(ReadOnlyMemory<byte> receipt);
     protected virtual DurableEditReceipt DecodeLocal(ReadOnlyMemory<byte> receipt) => DecodeDurable(receipt);
@@ -70,9 +71,9 @@ internal abstract class GrpcEditReceipts<TResponse> : IDisposable where TRespons
         => [format, .. Convert.FromHexString(fingerprint), .. response.ToByteArray()];
 
     protected static DurableEditReceipt DecodeFingerprinted(
-        ReadOnlySpan<byte> receipt, byte format, MessageParser<TResponse> parser, int minimumResponseBytes = 0)
+        ReadOnlySpan<byte> receipt, byte format, MessageParser<TResponse> parser)
     {
-        if (receipt.Length < FingerprintLength + 1 + minimumResponseBytes || receipt[0] != format)
+        if (receipt.Length < FingerprintedHeaderLength || receipt[0] != format)
         {
             return new(null, ReceiptOutcome.Unknown);
         }

@@ -352,7 +352,8 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         // events are published for an attempt that did not commit.
         if (keyedEdit is not null
             && await RecordKeyedOutcomeAsync(
-                    new KeyedEditOutcome(keyedEdit, keyedApplication!.Value, response, fingerprint), context.CancellationToken)
+                    new KeyedEditOutcome(keyedEdit, keyedApplication!.Value, response) { Fingerprint = fingerprint },
+                    context.CancellationToken)
                 .ConfigureAwait(false) is { } committed)
         {
             return FilterResultGlobalIds(globalIds, committed);
@@ -383,7 +384,8 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         KeyedEditOutcome outcome,
         CancellationToken cancellationToken)
     {
-        var (keyedEdit, application, response, fingerprint) = outcome;
+        var (keyedEdit, application, response) = outcome;
+        var fingerprint = outcome.Fingerprint;
         // Another node's receipt already owned this scope, so this attempt was rolled back.
         if (application.SupersededByExistingReceipt)
         {
@@ -465,8 +467,10 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     private readonly record struct KeyedEditOutcome(
         GrpcApplyEditsReceipts.Entry KeyedEdit,
         FeatureEditApplication Application,
-        Proto.ApplyEditsResponse Response,
-        string Fingerprint);
+        Proto.ApplyEditsResponse Response)
+    {
+        internal required string Fingerprint { get; init; }
+    }
 
     private static RpcException OutcomeMayHaveCommitted() => new(new Status(
         StatusCode.Aborted,
