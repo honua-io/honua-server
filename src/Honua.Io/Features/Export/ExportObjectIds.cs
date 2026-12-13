@@ -7,12 +7,12 @@ using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Io.Export;
 
-// A store can return the object id only as the feature id, leaving its attribute out. The export writers
-// read attributes by field name, so the object id is written back under its field before they see the row.
+// A store returns a declared integer primary key as the feature id, leaving its attribute out. The export
+// writers read attributes by field name, so the key is written back under its field before they see the row.
 internal static class ExportObjectIds
 {
     public static string? ResolveExportedFieldName(MetadataV2Object resource, IEnumerable<ExportField> fields)
-        => MetadataV2ObjectIdField.Resolve(resource)?.Name is { } name
+        => resource.FindDeclaredIntegerPrimaryIdField()?.Name is { } name
            && fields.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
             ? name
             : null;

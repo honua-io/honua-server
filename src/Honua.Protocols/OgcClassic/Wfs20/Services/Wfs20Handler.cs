@@ -1272,8 +1272,8 @@ internal sealed partial class Wfs20Handler
     {
         public bool IncludeGeometry { get; init; }
 
-        // A store can return the object id only as the feature id, so its column is filled from there.
-        public string? ObjectIdFieldName { get; } = MetadataV2ObjectIdField.Resolve(Descriptor.Resource)?.Name;
+        // A store returns its declared integer primary key as the feature id, so that column is filled from there.
+        public string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
     }
 
     private WfsCsvRow BuildCsvRow(WfsCsvShape shape, Feature feature)
