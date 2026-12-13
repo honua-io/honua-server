@@ -10,7 +10,9 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Protocols.Ogc.Classic.Wfs20;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
+using Honua.TestKit.Helpers;
 using Honua.TestKit.Infrastructure;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -31,7 +33,8 @@ public sealed partial class WfsWmsStorageBoundReadTests
     public async Task GetFeature_RegisteredSource_BatchesSchemaAndRegistrationAndRechecksMasks(string connectionId)
     {
         BindConnection(connectionId);
-        using var original = JsonDocument.Parse(await ReadAsync(WindowQuery));
+        using var client = _fixture.CreateClient();
+        using var original = JsonDocument.Parse(await ReadAsync(WindowQuery, client));
         var feature = original.RootElement.GetProperty("features")[0];
         feature.GetProperty("properties").GetProperty("name").GetString().Should().Be(Marker);
 
@@ -44,7 +47,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
         try
         {
             using var listener = CaptureCommands();
-            var body = await ReadAsync(WindowQuery);
+            var body = await ReadAsync(WindowQuery, client);
             body.Should().NotContain(Marker);
             using var masked = JsonDocument.Parse(body);
             var result = masked.RootElement.GetProperty("features")[0];
@@ -52,6 +55,10 @@ public sealed partial class WfsWmsStorageBoundReadTests
             result.GetProperty("id").GetRawText().Should().Be(feature.GetProperty("id").GetRawText());
             result.GetProperty("geometry").GetRawText().Should().Be(feature.GetProperty("geometry").GetRawText());
             AssertLiveLookups();
+            if (connectionId == "unregistered")
+            {
+                _commands.Should().Contain(sql => sql.Contains(SourceTable, StringComparison.Ordinal));
+            }
         }
         finally
         {
@@ -65,7 +72,8 @@ public sealed partial class WfsWmsStorageBoundReadTests
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task GetFeature_RegisteredSourceWithMaskedIdentifier_RefusesBeforeReadingRows()
     {
-        BindConnection("test");
+        BindConnection("unregistered");
+        using var client = _fixture.CreateClient();
         await using var scope = _fixture.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
         var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
@@ -75,7 +83,7 @@ public sealed partial class WfsWmsStorageBoundReadTests
         try
         {
             using var listener = CaptureCommands();
-            using var response = await _fixture.Client.GetAsync(WindowQuery);
+            using var response = await client.GetAsync(WindowQuery);
             var body = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
             body.Should().NotContain(Marker).And.NotContain("objectid");
@@ -87,11 +95,43 @@ public sealed partial class WfsWmsStorageBoundReadTests
         }
     }
 
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [Operation(Operations.Query)]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task GetFeature_CallerWithReaderRole_ResolvesMasksSeparatelyFromRegistration()
+    {
+        BindConnection("test");
+        using var client = _fixture.CreateClient();
+        client.DefaultRequestHeaders.Add(TestAuthHandler.UserHeader, "wfs-reader");
+        client.DefaultRequestHeaders.Add(TestAuthHandler.RolesHeader, "reader");
+        using var listener = CaptureCommands();
+        var body = await ReadAsync(WindowQuery, client);
+        body.Should().Contain(Marker);
+        _commands.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+        _batches.Should().NotContain(sql => sql.Contains("data_connections", StringComparison.Ordinal));
+    }
+
+    private void ConfigureCallerAuthentication()
+    {
+        _fixture.ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false")
+            .UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false"))
+            .ConfigureServices(services =>
+            {
+                services.AddAuthentication()
+                    .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
+                services.PostConfigureAll<AuthenticationOptions>(options =>
+                    options.DefaultAuthenticateScheme = TestAuthHandler.SchemeName);
+            });
+    }
+
     private void AssertLiveLookups()
     {
         var masks = _batches.Where(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal));
         masks.Should().ContainSingle(sql => sql.Contains("data_connections", StringComparison.Ordinal));
         masks.Should().ContainSingle(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal));
+        _commands.Count(sql => sql.Contains("rbac_field_mask_policies", StringComparison.Ordinal)).Should().Be(2);
+        _commands.Count(sql => sql.Contains("rbac_rls_policies", StringComparison.Ordinal)).Should().Be(1);
         _commands.Count(sql => sql.Contains("data_connections", StringComparison.Ordinal)).Should().Be(1);
     }
 

@@ -38,6 +38,7 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        ConfigureCallerAuthentication();
         _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ =>
         {
             var builder = new NpgsqlDataSourceBuilder(_fixture.Postgres.ConnectionString);
@@ -429,9 +430,9 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
         return listener;
     }
 
-    private async Task<string> ReadAsync(string url)
+    private async Task<string> ReadAsync(string url, HttpClient? client = null)
     {
-        var response = await _fixture.Client.GetAsync(url);
+        using var response = await (client ?? _fixture.Client).GetAsync(url);
         var body = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, body);
         return body;
