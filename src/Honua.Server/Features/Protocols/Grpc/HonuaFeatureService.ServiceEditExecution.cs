@@ -124,7 +124,7 @@ internal sealed partial class HonuaFeatureService
         for (var index = 0; index < results.Length; index++)
         {
             var edit = execution.Edits[index];
-            await PublishFeatureChangeEventsAsync(execution.Call.Request.ServiceId, edit.Call.Request.LayerId,
+            await PublishFeatureChangeEventsAsync(execution.Call.Request.ServiceId, edit.Call.Layer.StorageLayerId,
                 edit.Call.Layer, edit.RequestBatch, results[index], execution.Call.Context).ConfigureAwait(false);
         }
     }

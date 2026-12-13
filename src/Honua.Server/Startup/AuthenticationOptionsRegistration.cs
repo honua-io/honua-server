@@ -36,8 +36,8 @@ internal static class AuthenticationOptionsRegistration
                 configuration.GetValue("Authentication:BasicCompatibility:Enabled",
                     configuration.GetValue("HONUA_ENABLE_BASIC_AUTH_COMPAT", false));
 
-            // SECURITY: Always enforce HTTPS for basic auth in production - cannot be overridden
-            if (environment.IsProduction())
+            // SECURITY: Always enforce HTTPS for basic auth outside Development and Test - cannot be overridden
+            if (!options.IsDevelopmentMode && !options.IsTestMode)
             {
                 options.RequireHttpsForBasicAuth = true;
             }
