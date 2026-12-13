@@ -847,7 +847,7 @@ internal sealed partial class ODataBatchHandler
         string operation,
         CancellationToken cancellationToken)
     {
-        var locks = context.RequestServices.GetService<IFeatureLockService>();
+        var locks = context.RequestServices?.GetService<IFeatureLockService>();
         if (!await FeatureEditLockEnforcement.IsEvaluationRequiredAsync(locks, cancellationToken).ConfigureAwait(false))
         {
             return null;
