@@ -8,7 +8,7 @@
   "matrixSource": "docs/gis/data/client-certification-matrix.v1.json",
   "proseContract": "docs/gis/CLIENT_CERTIFICATION_FIXTURE_CONTRACT.md",
   "evidenceSchema": "docs/gis/CROSS_CLIENT_CERTIFICATION_EVIDENCE.md",
-  "fixtureRevision": "sha256:677a6c1e381a644c64a26859e32edbf9a3b0f3171883c98cfde63588ff1d668b",
+  "fixtureRevision": "sha256:4cad9960b4eaff9e83776d82b53c7515737add047db17e79ec4b829b9fd4302a",
   "serverConfigRevision": "sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf",
   "authPolicyRevision": "sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212",
   "digestAlgorithms": {
@@ -41,8 +41,8 @@
     {
       "path": "tests/seed/client-compat-v1.sql",
       "role": "fixture",
-      "sha256": "sha256:2dedbbe19f96ee6b8e457c500ea01891944988397aeb0f8f511085460b113530",
-      "purpose": "Canonical vector and raster seed: base schema, honua.seed_metadata_v2_compat_snapshot, service test_service, canonical Point layer 0 with a deterministic 64x64 single-band raster and statistics, ten read fixtures, and isolated WFS-T mutation layers 10-12. Additive cert_relations service with attachment parents and bidirectional asset/inspection relationships."
+      "sha256": "sha256:a6b9f5c5d6b4d827c57242a70bdc367202e16098d65c997dc8f629d4c8936c83",
+      "purpose": "Canonical vector and raster seed applied to a server-migrated database: honua.seed_metadata_v2_compat_snapshot, service test_service, canonical Point layer 0 with a deterministic 64x64 single-band raster and statistics, ten read fixtures, and isolated WFS-T mutation layers 10-12. Additive cert_relations service with attachment parents and bidirectional asset/inspection relationships."
     },
     {
       "path": "tests/seed/browser-compat.yaml",
@@ -71,7 +71,7 @@
     {
       "path": "docker/client-compat/seed/run.sh",
       "role": "fixture",
-      "sha256": "sha256:1601a1a8b9913d5bc25cdea6f3756be52302aadc78751f26802219160bdffb5b",
+      "sha256": "sha256:196ea49faf12a129221bfcc5df598fbf94cdd602bd4754fb2ecc79c54f5c5633",
       "purpose": "Definition of which seed files are applied, and in which order, for the client-compat matrix. Adding or removing a fixture input changes this file and therefore fixtureRevision."
     },
     {
@@ -4088,7 +4088,7 @@
     "producer": "tests/python/shared/cert_envelope.py::build_lane_runtime",
     "currentValues": {
       "fixture_revision": {
-        "value": "sha256:2dedbbe19f96ee6b8e457c500ea01891944988397aeb0f8f511085460b113530",
+        "value": "sha256:a6b9f5c5d6b4d827c57242a70bdc367202e16098d65c997dc8f629d4c8936c83",
         "boundTo": "inputs[tests/seed/client-compat-v1.sql].sha256",
         "convergenceTarget": "fixtureRevision",
         "gapId": "receipt-binding-uses-per-file-digests"

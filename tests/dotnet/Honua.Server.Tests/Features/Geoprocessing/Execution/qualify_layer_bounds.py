@@ -194,7 +194,6 @@ def main():
             # The third layer deliberately has 1001 vertices in ONE geometry.
             seed = """
 INSERT INTO honua.services(service_name) VALUES ('gp-bounds');
-CREATE TABLE honua.features(objectid BIGSERIAL PRIMARY KEY, layer_id int NOT NULL, geometry geometry(Polygon,4326), attributes jsonb);
 INSERT INTO honua.layers(layer_id,layer_name,table_schema,table_name,geometry_type,srid)
 VALUES (946290,'boxes','honua','features','Polygon',4326),
        (946291,'large-ring','honua','features','Polygon',4326),

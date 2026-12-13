@@ -9,11 +9,13 @@ on:
     paths:
       - 'tests/mcp-certification/**'
       - '.github/workflows/mcp-certification-focused.yml'
+      - '.github/actions/migrate-honua-database/**'
   push:
     branches: [trunk]
     paths:
       - 'tests/mcp-certification/**'
       - '.github/workflows/mcp-certification-focused.yml'
+      - '.github/actions/migrate-honua-database/**'
   workflow_dispatch:
     inputs:
       sdk_ref:
@@ -35,7 +37,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Public Inspector UI cancellation controls
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     services:
       postgres:
         image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
@@ -52,6 +54,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Migrate the observer template database
+        uses: ./.github/actions/migrate-honua-database
+        with:
+          connection-string: Host=127.0.0.1;Port=5432;Database=honua_test;Username=honua;Password=honua
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: honua-io/geospatial-mcp
@@ -77,6 +83,7 @@ jobs:
           HONUA_MCP_OBSERVER_PGUSER: honua
           HONUA_MCP_OBSERVER_PGPASSWORD: honua
           HONUA_MCP_OBSERVER_PGSERVER_APP_NAME: honua-inspector-control
+          HONUA_MCP_OBSERVER_PGTEMPLATE: honua_test
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${EXPECTED_SERVER_SOURCE}"
@@ -110,7 +117,7 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Installed SDK cancellation harness controls
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     services:
       postgres:
         image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
@@ -127,6 +134,10 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+      - name: Migrate the observer template database
+        uses: ./.github/actions/migrate-honua-database
+        with:
+          connection-string: Host=127.0.0.1;Port=5432;Database=honua_test;Username=honua;Password=honua
       - name: Fetch the reviewed canonical-client dependency lock
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -153,6 +164,7 @@ jobs:
           HONUA_MCP_OBSERVER_PGUSER: honua
           HONUA_MCP_OBSERVER_PGPASSWORD: honua
           HONUA_MCP_OBSERVER_PGSERVER_APP_NAME: honua-observer-control
+          HONUA_MCP_OBSERVER_PGTEMPLATE: honua_test
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${EXPECTED_SERVER_SOURCE}"

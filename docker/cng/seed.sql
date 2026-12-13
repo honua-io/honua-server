@@ -12,8 +12,7 @@
 -- are exercisable end to end.
 --
 -- Schema note: this targets the MIGRATED `honua.*` schema (the DbUp-managed
--- production schema the docker image runs), which differs from the
--- `tests/seed/base-schema.sql` test-harness schema.
+-- production schema the docker image runs), like every other seed.
 
 BEGIN;
 
