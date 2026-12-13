@@ -387,7 +387,7 @@ class WorkflowTests(unittest.TestCase):
         ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(ci["concurrency"]["group"],
                          "ci-${{ github.event.pull_request.number || github.ref }}"
-                         "${{ inputs.inherit_verdict_from && '-routed' || inputs.selective_base && '-affected' || '' }}")
+                         "${{ inputs.inherit_verdict_from && '-routed' || inputs.deferred_shards && format('-deferred-{0}', inputs.merge_train_nonce) || inputs.selective_base && '-affected' || '' }}")
         self.assertEqual(ci["concurrency"]["cancel-in-progress"], "${{ github.ref != 'refs/heads/trunk' }}")
         # The 13:23 UTC run catches up merges held by the 12:00-13:15 UTC quiet window.
         self.assertEqual(ci["on"]["schedule"], [{"cron": "23 7 * * *"}, {"cron": "23 13 * * *"}])

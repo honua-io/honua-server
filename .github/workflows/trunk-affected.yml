@@ -120,3 +120,35 @@ jobs:
             echo
             echo "Dispatched \`CI ${run_title}\`: ${run_url:-see the CI workflow runs on trunk}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # PR Gate names every affected shard its cap or time budget left out under
+      # deferred_to_trunk. Each push's merges owe exactly those shards, so this
+      # runs for every push, superseded or not, in a run of its own.
+      - name: Run the shards PR Gate deferred to trunk
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          PUSHED_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          shards="$(python3 scripts/ci/pr_gate_deferrals.py "${BEFORE}" "${PUSHED_HEAD}")"
+          if [ "${shards}" = "[]" ]; then
+            echo "PR Gate deferred no shards for the merges up to ${PUSHED_HEAD}." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          run_url="$(gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/dispatches" \
+            -f ref=trunk \
+            -F return_run_details=true \
+            -f "inputs[deferred_shards]=${shards}" \
+            -f "inputs[merge_train_nonce]=${PUSHED_HEAD:0:12}" \
+            --jq '.html_url // empty' </dev/null)"
+
+          {
+            echo
+            echo "Shards PR Gate deferred to trunk for the merges up to ${PUSHED_HEAD}:"
+            jq -r '.[] | "- \(.)"' <<<"${shards}"
+            echo "Dispatched \`CI affected deferred ${PUSHED_HEAD:0:12}\`: ${run_url:-see the CI workflow runs on trunk}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
