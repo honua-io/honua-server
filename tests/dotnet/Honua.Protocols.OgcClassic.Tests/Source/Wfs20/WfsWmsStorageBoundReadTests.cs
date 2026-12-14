@@ -429,17 +429,17 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
         ((string?)collection.Attribute("numberReturned")).Should().Be("6");
         XNamespace ns = $"http://honua.io/wfs/{ServiceName}";
         collection.Descendants(ns + "geom").Should().HaveCount(5);
-        body.Should().Contain(PointProperty(firstPosition)).And.Contain(PointProperty(secondPosition));
-        body.Should().Contain(PointProperty(firstPosition, "7.125"))
-            .And.Contain(PointProperty("10.123456789 10.123456789"))
-            .And.Contain(PointProperty(secondPosition, "-0.375"));
+        body.Should().Contain(PointProperty(1, firstPosition)).And.Contain(PointProperty(2, secondPosition));
+        body.Should().Contain(PointProperty(4, firstPosition, "7.125"))
+            .And.Contain(PointProperty(5, "10.123456789 10.123456789"))
+            .And.Contain(PointProperty(6, secondPosition, "-0.375"));
 
-        string PointProperty(string position, string? height = null)
+        string PointProperty(int featureId, string position, string? height = null)
         {
             var pos = height is null
                 ? $"<gml:pos>{position}</gml:pos>"
                 : $"""<gml:pos srsDimension="3">{position} {height}</gml:pos>""";
-            return $"""<{ServiceName}:geom><gml:Point srsName="{crs}" xmlns:gml="http://www.opengis.net/gml/3.2">{pos}</gml:Point></{ServiceName}:geom>""";
+            return $"""<{ServiceName}:geom><gml:Point gml:id="{ServiceName}.{TypeName}.{featureId}-geom" srsName="{crs}" xmlns:gml="http://www.opengis.net/gml/3.2">{pos}</gml:Point></{ServiceName}:geom>""";
         }
     }
 
