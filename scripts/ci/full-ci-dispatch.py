@@ -235,6 +235,13 @@ def wait_for_new_run(target: Target, known: set) -> dict | None:
     return None
 
 
+def describe_dispatch(routing, head: str, reason: str) -> tuple[str, str]:
+    if not routing:
+        return "full", reason
+    return (f"routed over {routing.base[:12]}..{head[:12]}, inheriting run {routing.run_id},",
+            f"trunk head {head[:12]} has no full or routed result; a routed run has its own concurrency group")
+
+
 def full_run_started(target: Target) -> bool:
     """Routing reads take seconds, and a scheduled run can start meanwhile; look again just before dispatching."""
     started = [run for run in RunHistory(gh_json, target).active() if is_full_run(run, target.branch)]
@@ -274,10 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::notice::no dispatch: {reason}")
         return 0
     routing = routing_for(target, head)
-    scope = (f"routed over {routing.base[:12]}..{head[:12]}, inheriting run {routing.run_id},"
-             if routing else "full")
-    if routing:
-        reason = f"trunk head {head[:12]} has no full or routed result; a routed run has its own concurrency group"
+    scope, reason = describe_dispatch(routing, head, reason)
     if args.dry_run:
         print(f"::notice::dry run, would dispatch {scope} {target.workflow} on {target.branch}: {reason}")
         return 0
