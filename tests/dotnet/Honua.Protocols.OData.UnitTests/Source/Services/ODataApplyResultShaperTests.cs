@@ -77,7 +77,7 @@ public sealed class ODataApplyResultShaperTests
     {
         var result = new ODataAggregationResult
         {
-            Value = [Amount("10"), Amount("2"), Amount("2.50")]
+            Value = [Amount("1" + new string('0', 40)), Amount("10"), Amount("2"), Amount("2.50")]
         };
         var groupByAmount = new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ImmutableArray.Create("amount") };
         var decimals = new HashSet<string>(["amount"], StringComparer.OrdinalIgnoreCase);
@@ -85,7 +85,7 @@ public sealed class ODataApplyResultShaperTests
         var shaped = ODataApplyResultShaper.Shape(
             result, new ODataApplyResultSchema(groupByAmount, decimals), new ODataApplyResultOptions("amount", new ODataResultPage(null, null), IncludeCount: false));
 
-        shaped.Value.Cast<Dictionary<string, object?>>().Select(row => row["amount"]).Should().Equal("2", "2.50", "10");
+        shaped.Value.Cast<Dictionary<string, object?>>().Select(row => row["amount"]).Should().Equal("2", "2.50", "10", "1" + new string('0', 40));
     }
 
     [UnitTest]
@@ -95,7 +95,18 @@ public sealed class ODataApplyResultShaperTests
             .Should().NotBe(ODataAggregationHandler.GetDistinctKey(9223372036854774784L));
     }
 
+    [UnitTest]
+    public void GetDistinctKey_TinyJsonNumbers_StayDistinctFromZeroAndEachOther()
+    {
+        var keys = TinyNumbers
+            .Select(text => ODataAggregationHandler.GetDistinctKey(System.Text.Json.JsonElement.Parse(text)));
+
+        keys.Should().OnlyHaveUniqueItems();
+    }
+
     private static readonly HashSet<string> NoDecimals = [];
+
+    private static readonly string[] TinyNumbers = ["0", "1e-29", "2e-29"];
 
     private static Dictionary<string, object?> Amount(string amount) => new() { ["amount"] = amount };
 

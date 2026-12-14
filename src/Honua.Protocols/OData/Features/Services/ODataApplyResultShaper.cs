@@ -126,10 +126,21 @@ internal static class ODataApplyResultShaper
     private static bool IsPropertyName(string name)
         => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
+    // A value beyond System.Decimal's range still orders as a number, through double.
     private static object? OrderingValue(object? value, bool isDecimal)
-        => isDecimal && value is string text && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var exact)
-            ? exact
-            : value;
+    {
+        if (!isDecimal || value is not string text)
+        {
+            return value;
+        }
+
+        if (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact))
+        {
+            return exact;
+        }
+
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var approximate) ? approximate : value;
+    }
 
     private sealed record OrderingColumns(HashSet<string>? Names, IReadOnlySet<string> DecimalFields);
 

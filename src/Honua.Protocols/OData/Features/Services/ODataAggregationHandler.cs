@@ -463,11 +463,18 @@ internal sealed partial class ODataAggregationHandler
         System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } element
             when element.TryGetInt64(out var whole) => WholeNumberKey(whole),
         System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } element
-            when element.TryGetDecimal(out var exact) => DecimalKey(exact),
+            when IsExactDecimalLiteral(element) && element.TryGetDecimal(out var exact) => DecimalKey(exact),
         decimal exact => DecimalKey(exact),
         _ when TryGetNumericValue(value, out var number) => NumberKey(number),
         _ => GetValueKey(value)
     };
+
+    // A plain literal of at most 28 digits parses into System.Decimal without rounding.
+    private static bool IsExactDecimalLiteral(System.Text.Json.JsonElement element)
+    {
+        var text = element.GetRawText();
+        return text.Length <= 28 && !text.Contains('e', StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string NumberKey(double number)
         => double.IsInteger(number) && number >= long.MinValue && number < long.MaxValue
