@@ -998,6 +998,9 @@ queued or running `CI affected ...` runs at that head or an earlier one; a
 selective run cancels itself when a started scheduled run has a head that
 contains its own. Dispatched runs never cancel a selective run, because the
 runs API does not expose the inputs that decide their scope.
+A `CI affected deferred ...` run of the shards PR Gate deferred to trunk is
+never cancelled, by a full run or by itself: it owes those shards' verdict
+for its merges, and each one has a concurrency group of its own.
 Ancestry comes from the compare API. A full run held by the concurrency group
 never cancels anything, and unreadable run history cancels nothing. On
 11 Nov a 164-job affected run and a manual full run tested the same head

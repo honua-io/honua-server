@@ -334,7 +334,7 @@ jobs:
       - name: Cancel runs a full run covers
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_SCOPE: ${{ ((inputs.selective_base || inputs.deferred_shards) && !inputs.full_ci) && 'selective' || 'full' }}
+          RUN_SCOPE: ${{ inputs.deferred_shards && 'deferred' || (inputs.selective_base && !inputs.full_ci) && 'selective' || 'full' }}
         run: python3 scripts/ci/supersede_trailing_runs.py "${RUN_SCOPE}"
 
       - name: Name the commit range this full run covers
