@@ -927,7 +927,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
         // Every feature collection now publishes a style, so the list is not just the
         // seeded one: resolve the seeded layer's own style id and prove it is listed.
         var styleId = _fixture.GetCurrentV2GraphSnapshot()
-            .Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
+            .Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Id;
 
         var response = await adminClient.GetAsync("/ogc/styles");
         response.Be200Ok();

@@ -214,7 +214,7 @@ public sealed class OgcStyleProjectionGraphSyncTests
         var summaries = await projection.ListStylesAsync();
         var update = await projection.UpdateStyleAsync(styleId, mapLibreStyle, new OgcStyleWriteOptions());
 
-        summaries.Should().ContainSingle()
+        summaries.Where(summary => summary.StyleId == styleId).Should().ContainSingle()
             .Which.Should().Be(new OgcStyleSummary(styleId, "Standalone owner"));
         update.Status.Should().Be(OgcStyleUpdateStatus.Updated);
         await catalog.Received(1).UpdateStyleAsync(

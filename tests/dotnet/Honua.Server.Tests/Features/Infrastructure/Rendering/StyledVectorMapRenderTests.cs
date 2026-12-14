@@ -236,8 +236,8 @@ public sealed class StyledVectorMapRenderTests : IAsyncLifetime
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
         snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource).Should().BeTrue();
         resource.Should().NotBeNull();
-        resource!.Metadata.Name.Should().NotBeNullOrWhiteSpace();
-        return resource.Metadata.Name!;
+        resource!.Metadata.Id.Should().NotBeNullOrWhiteSpace();
+        return resource.Metadata.Id;
     }
 
     private static bool HasPngSignature(byte[] data) =>

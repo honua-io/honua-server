@@ -985,7 +985,7 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
         foreach (var (_, stylesheet) in advertised)
         {
             var styleId = Uri.UnescapeDataString(stylesheet.AbsolutePath["/ogc/styles/".Length..]);
-            var resource = snapshot.Graph.Resources.Single(candidate => candidate.Metadata.Name == styleId);
+            var resource = snapshot.Index.ResourcesById[styleId];
             var stored = await styleCatalog.GetLayerStyleAsync(snapshot.ResolveStorageLayerId(resource)!.Value);
             if (string.IsNullOrWhiteSpace(stored?.MapLibreStyleJson))
             {
@@ -1053,7 +1053,7 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
             WebAppFixture.TestLayerId,
             accessPolicy: new AccessPolicy { AllowAnonymous = false, AllowedRoles = [entitledRole] });
         var resource = fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId];
-        var stylesheetPath = $"/ogc/styles/{Uri.EscapeDataString(resource.Metadata.Name)}?f=mapbox";
+        var stylesheetPath = $"/ogc/styles/{Uri.EscapeDataString(resource.Metadata.Id)}?f=mapbox";
 
         var token = (await fixture.GetService<IPortalTokenIssuer>().IssueAsync(
             new PortalTokenIssueRequest(
@@ -1105,7 +1105,7 @@ public sealed partial class OgcStylesEndpointTests : IAsyncLifetime
         // Every feature collection now publishes a style, so the list is not just the
         // seeded one: resolve the seeded layer's own style id and prove it is listed.
         var styleId = _fixture.GetCurrentV2GraphSnapshot()
-            .Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
+            .Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Id;
 
         var response = await adminClient.GetAsync("/ogc/styles");
         response.Be200Ok();
