@@ -84,15 +84,24 @@ internal static class ExportAdminEndpoints
             return accessError;
         }
 
-        var start = resolved.Start!;
         var catalog = services.GetRequiredService<ExportCatalog>();
         var isVisible = await ExportAdminTenantAuthorization.CreateVisibilityFilterAsync(context, cancellationToken)
             .ConfigureAwait(false);
-        if (isVisible is not null &&
-            await ExportCatalogVisibility.ExistsForAnotherTenantAsync(
-                catalog,
-                new ExportCatalogLookupRequest(start.ExportId!, new ExportCatalogReadOptions(string.Empty, isVisible)),
-                cancellationToken).ConfigureAwait(false))
+        var requestedId = resolved.Start!.ExportId!;
+        if (await ExistsForAnotherTenantAsync(catalog, requestedId, isVisible, cancellationToken).ConfigureAwait(false))
+        {
+            return Failure($"Export '{requestedId}' is not available.", StatusCodes.Status409Conflict);
+        }
+
+        resolved = await ClaimExportIdAsync(catalog, request, resolved, cancellationToken).ConfigureAwait(false);
+        if (resolved.Problem is { } claimProblem)
+        {
+            return Failure(claimProblem, resolved.StatusCode);
+        }
+
+        var start = resolved.Start!;
+        if (start.ExportId != requestedId
+            && await ExistsForAnotherTenantAsync(catalog, start.ExportId!, isVisible, cancellationToken).ConfigureAwait(false))
         {
             return Failure($"Export '{start.ExportId}' is not available.", StatusCodes.Status409Conflict);
         }
@@ -103,6 +112,47 @@ internal static class ExportAdminEndpoints
         }
 
         return await SubmitCreateJobAsync(context, resolved, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<bool> ExistsForAnotherTenantAsync(
+        ExportCatalog catalog,
+        string exportId,
+        Func<ExportVisibilitySubject, CancellationToken, ValueTask<bool>>? isVisible,
+        CancellationToken cancellationToken)
+        => isVisible is not null
+            && await ExportCatalogVisibility.ExistsForAnotherTenantAsync(
+                catalog,
+                new ExportCatalogLookupRequest(exportId, new ExportCatalogReadOptions(string.Empty, isVisible)),
+                cancellationToken).ConfigureAwait(false);
+
+    // An Export id belongs to the Layer its Versions were made from. A default id another Layer already holds
+    // (a same-named Layer in another Service) takes the Service-qualified slug; an explicit one is refused.
+    private static async Task<ExportCreatePlan> ClaimExportIdAsync(
+        ExportCatalog catalog, ExportCreateRequest request, ExportCreatePlan resolved, CancellationToken cancellationToken)
+    {
+        var source = resolved.Source!;
+        var exportId = resolved.Start!.ExportId!;
+        if (!await catalog.IsHeldByAnotherLayerAsync(exportId, source, cancellationToken).ConfigureAwait(false))
+        {
+            return resolved;
+        }
+
+        if (request.ExportId is null)
+        {
+            var qualified = ExportCreateDefaults.ServiceQualifiedId(source);
+            if (!await catalog.IsHeldByAnotherLayerAsync(qualified, source, cancellationToken).ConfigureAwait(false))
+            {
+                return resolved with { Start = resolved.Start with { ExportId = qualified } };
+            }
+
+            exportId = qualified;
+        }
+
+        return new ExportCreatePlan
+        {
+            Problem = $"Export '{exportId}' already exports a different layer; choose another export id.",
+            StatusCode = StatusCodes.Status409Conflict
+        };
     }
 
     private static async Task<Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApiResponse<ExportResponse>>> SubmitCreateJobAsync(

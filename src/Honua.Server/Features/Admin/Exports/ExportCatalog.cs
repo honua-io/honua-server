@@ -8,6 +8,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Infrastructure.Progress;
 using Honua.Server.Features.Admin.TileOperations;
+using Honua.Server.Features.Protocols.Tiles.PMTilesProxy;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -66,6 +67,8 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         public required List<string> VersionIds { get; init; }
 
         public TileOperationProgress? Job { get; init; }
+
+        public TileOperationProgress? SourceJob { get; init; }
 
         public PublicExportDeliveryStatus? PublicDelivery { get; init; }
     }
@@ -174,6 +177,15 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         return await storage.DeleteAsync(store.PointerKey, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<bool> IsHeldByAnotherLayerAsync(
+        string exportId, PMTilesPublishedSource source, CancellationToken cancellationToken)
+    {
+        var store = ExportStore.Create(storage, options.Value, exportId);
+        var (serviceId, layerId) = await ResolveSourceIdentityAsync(store, exportId, cancellationToken).ConfigureAwait(false);
+        return !string.IsNullOrEmpty(serviceId)
+            && (serviceId != source.Service.Metadata.Id || layerId != source.Resource.Metadata.Id);
+    }
+
     internal async Task<(string ServiceId, string LayerId)> ResolveSourceIdentityAsync(
         ExportStore store, string exportId, CancellationToken cancellationToken)
     {
@@ -233,14 +245,35 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
         var versionIds = snapshot.Files.Select(Match).Where(match => match.ExportId == exportId && match.Version is not null)
             .Select(match => match.Version!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .TakeLast(MaxVersionsReturned).ToList();
-        var job = snapshot.ExportJobs.Where(candidate => candidate.ExportId == exportId).MaxBy(candidate => candidate.StartedAt);
+        var exportJobs = snapshot.ExportJobs.Where(candidate => candidate.ExportId == exportId).ToList();
+        var job = exportJobs.MaxBy(candidate => candidate.StartedAt);
         if (current is null && versionIds.Count == 0 && job is null)
         {
             return null;
         }
 
         var publicDelivery = await CurrentPublicDeliveryAsync(current, job, cancellationToken).ConfigureAwait(false);
-        return new ExportState { ExportId = exportId, Store = store, Current = current, VersionIds = versionIds, Job = job, PublicDelivery = publicDelivery };
+        return new ExportState
+        {
+            ExportId = exportId,
+            Store = store,
+            Current = current,
+            VersionIds = versionIds,
+            Job = job,
+            SourceJob = SourceJob(exportJobs, current, versionIds.Count > 0),
+            PublicDelivery = publicDelivery
+        };
+    }
+
+    // The source is the Layer the Versions were made from: the job that published the current Version, else the
+    // newest job that published one. Only an Export without Versions takes its source from the newest job.
+    private static TileOperationProgress? SourceJob(
+        IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current, bool hasVersions)
+    {
+        var publishing = exportJobs.Where(candidate => candidate.PublishedExportVersion is not null).ToList();
+        return publishing.FirstOrDefault(candidate => candidate.PublishedExportVersion!.Version == current?.Version)
+            ?? publishing.MaxBy(candidate => candidate.StartedAt)
+            ?? (current is null && !hasVersions ? exportJobs.MaxBy(candidate => candidate.StartedAt) : null);
     }
 
     private async Task<ExportVersion?> ReadCurrentAsync(
@@ -286,7 +319,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             Id = exportId,
             Title = state.Current?.Title ?? exportId,
             Status = Status(state.Current, state.VersionIds, state.Job),
-            Source = Source(state.Current, state.Job),
+            Source = Source(state.Current, state.SourceJob),
             CurrentVersion = state.Current?.Version,
             UpdatedAt = state.Current?.PublishedAt,
             CollectionUrl = state.Current is null

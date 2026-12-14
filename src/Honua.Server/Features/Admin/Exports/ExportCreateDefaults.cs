@@ -107,6 +107,9 @@ internal static class ExportCreateDefaults
         };
     }
 
+    internal static string ServiceQualifiedId(PMTilesPublishedSource source)
+        => Slug($"{source.Service.Metadata.Name ?? source.Service.Metadata.Id} {source.Resource.Metadata.Name}", source.Resource.Metadata.Id);
+
     // A requested zoom outside the server's tile ceiling is clamped. Clients overzoom past the archive.
     internal static (int? MinZoom, int? MaxZoom) ClampZoom(int? minZoom, int? maxZoom, ExportZoomBounds bounds)
     {

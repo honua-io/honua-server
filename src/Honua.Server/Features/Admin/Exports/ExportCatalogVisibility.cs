@@ -142,7 +142,7 @@ internal static class ExportCatalogVisibility
                 ExportId = state.ExportId,
                 ServiceId = state.Current.SourceLayer.Service,
                 ResourceId = state.Current.SourceLayer.Layer,
-                LayerId = state.Job?.LayerId,
+                LayerId = state.SourceJob?.LayerId,
                 JobId = state.Job?.JobId
             };
         }
@@ -153,9 +153,9 @@ internal static class ExportCatalogVisibility
         return new ExportVisibilitySubject
         {
             ExportId = state.ExportId,
-            ServiceId = string.IsNullOrWhiteSpace(serviceId) ? state.Job?.ServiceId : serviceId,
+            ServiceId = string.IsNullOrWhiteSpace(serviceId) ? state.SourceJob?.ServiceId : serviceId,
             ResourceId = string.IsNullOrWhiteSpace(resourceId) ? null : resourceId,
-            LayerId = state.Job?.LayerId,
+            LayerId = state.SourceJob?.LayerId,
             JobId = state.Job?.JobId
         };
     }
