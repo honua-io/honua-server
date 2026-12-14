@@ -1,9 +1,6 @@
 name: Review Gate Attestation
 
 on:
-  pull_request_target:
-    branches: [trunk]
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, closed]
   issue_comment:
     types: [created, edited, deleted]
   # Trusted operator/automation recovery after resolving a review thread. Unlike
@@ -12,9 +9,10 @@ on:
   repository_dispatch:
     types: [review-gate-reattest]
   workflow_run:
-    # Review events execute PR merge-branch workflow code, so the unprivileged
-    # bridge converts them into a trusted default-branch workflow_run event.
-    workflows: ["PR Gate", "Review Event Bridge"]
+    # Review and pull request events execute PR merge-branch workflow code, so
+    # the unprivileged bridges convert them into a trusted default-branch
+    # workflow_run event.
+    workflows: ["PR Gate", "Review Event Bridge", "Pull Request Event Bridge"]
     types: [completed]
 
 permissions:
@@ -31,10 +29,9 @@ env:
 jobs:
   resolve:
     if: >-
-      (!github.event.pull_request || !github.event.pull_request.draft || github.event.action == 'converted_to_draft') &&
       (github.event_name != 'issue_comment' || github.event.issue.pull_request) &&
       (github.event_name != 'workflow_run' ||
-       github.event.workflow_run.name != 'Review Event Bridge' ||
+       github.event.workflow_run.name == 'PR Gate' ||
        github.event.workflow_run.conclusion == 'success')
     name: Resolve pull request identity
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
@@ -45,7 +42,7 @@ jobs:
       # below ends a closed subject green with a notice; an open one reconciles
       # to the live head and queues one attestation. Unidentified completions
       # stay isolated until resolution.
-      group: review-resolve-pr-${{ github.event.pull_request.number || github.event.issue.number || github.event.client_payload.pr || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) || github.run_id }}
+      group: review-resolve-pr-${{ github.event.issue.number || github.event.client_payload.pr || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) || github.run_id }}
       cancel-in-progress: false
       queue: max
     permissions:
@@ -79,13 +76,11 @@ jobs:
             };
 
             let prNumber = Number(
-              context.payload.pull_request?.number ||
               context.payload.issue?.number ||
               context.payload.workflow_run?.pull_requests?.[0]?.number ||
               context.payload.client_payload?.pr
             );
             const eventHead = context.payload.workflow_run?.head_sha ||
-              context.payload.pull_request?.head?.sha ||
               context.payload.client_payload?.head_sha;
             // Only the workflow_run association fallback needs a subject SHA. An
             // issue_comment carries no SHA but does name its pull request, so it
@@ -112,6 +107,12 @@ jobs:
             // re-fires this workflow with the pull request open again.
             if (pull.state !== 'open') {
               return shed(`PR #${prNumber} is ${pull.state}; no admission can consume its Review Gate status`);
+            }
+            // The pull request bridge also wakes on a retarget away from trunk, which
+            // only auto-merge revocation needs; Review Gate attests trunk PRs.
+            if (context.payload.workflow_run?.name === 'Pull Request Event Bridge'
+                && pull.base.ref !== 'trunk') {
+              return shed(`PR #${prNumber} targets ${pull.base.ref}, not trunk`);
             }
             // Attempt 1 of PR Gate is the event review-first uses to observe or
             // release a completed admission run, so it always continues. A later
@@ -143,7 +144,6 @@ jobs:
           result-encoding: string
           script: |
             let prNumber = Number(
-              context.payload.pull_request?.number ||
               context.payload.issue?.number ||
               context.payload.workflow_run?.pull_requests?.[0]?.number ||
               context.payload.client_payload?.pr
