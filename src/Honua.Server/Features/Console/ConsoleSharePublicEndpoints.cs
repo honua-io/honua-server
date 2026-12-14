@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
+using Honua.Core.Features.Metadata.Caching;
 using Honua.Server.Features.Console.Models;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -35,7 +36,10 @@ internal static class ConsoleSharePublicEndpoints
             // token is the bearer of authorization and its tier, expiry and revocation
             // are mutable, so a stored 200 would keep a revoked or downgraded link
             // resolving for the cache TTL. Every request must re-resolve the token.
-            .CacheOutput(static policy => policy.NoCache());
+            .CacheOutput(static policy => policy.NoCache())
+            // A link, item or embed revoked on another task is refused on the next request, not after this
+            // task's next configuration poll.
+            .WithMetadata(CurrentConfigurationRequiredMetadata.Instance);
 
         group.MapGet("/link/{token}", HandleResolvePublicLink)
             .WithDisplayName("Resolve Console Public-Link Token")

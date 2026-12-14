@@ -9,6 +9,7 @@ using FluentAssertions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Server.Features.Console.Models;
+using Honua.Server.Features.Infrastructure.Configuration;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -74,6 +75,8 @@ public sealed class ConsoleStateTwoTaskEndpointTests : IAsyncLifetime
         }
         using var minted = await adminA.PostAsJsonAsync($"/api/v1/console/content/{item.Id}/share/link", new MintPublicLinkRequest(), JsonOptions);
         var link = await ReadDataAsync<ConsolePublicLinkToken>(minted, HttpStatusCode.OK);
+        // Task B's poll lands after the mint, so its cached share snapshot matches the generation it last observed.
+        await _taskB.Services.GetRequiredService<ConfigurationRuntimeRefresh>().RefreshAsync(CancellationToken.None);
 
         using var resolved = await anonymousB.GetAsync($"/api/v1/console/share/link/{link.Token}");
         (await ReadDataAsync<ConsolePublicLinkResolutionResponse>(resolved, HttpStatusCode.OK)).ItemId.Should().Be(item.Id);
@@ -114,6 +117,9 @@ public sealed class ConsoleStateTwoTaskEndpointTests : IAsyncLifetime
                 builder.UseEnvironment("Test");
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                // The longest poll interval keeps a background poll from landing mid-test, so each read on a
+                // task sees another task's change only if the request itself reads the current generation.
+                builder.UseSetting("ConfigurationGeneration:PollInterval", "00:01:00");
             })
             .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(
                 _ => DataProtectionProvider.Create(keyRing, builder => builder.SetApplicationName("Honua.Server")))));
