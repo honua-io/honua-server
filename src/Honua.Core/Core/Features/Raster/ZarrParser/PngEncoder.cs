@@ -10,7 +10,7 @@ internal static class PngEncoder
 {
     private static readonly byte[] Signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
-    internal static byte[] EncodeSamples(byte[] samples, int width, int height, int bands,
+    internal static byte[] EncodeSamples(ReadOnlySpan<byte> samples, int width, int height, int bands,
         int bits, byte[]? transparency)
     {
         var stride = checked(width * bands * (bits / 8));
@@ -46,7 +46,7 @@ internal static class PngEncoder
             for (var y = 0; y < height; y++)
             {
                 zlib.WriteByte(0);
-                zlib.Write(samples.AsSpan(y * stride, stride));
+                zlib.Write(samples.Slice(y * stride, stride));
             }
         }
         WriteChunk(output, "IDAT", compressed.GetBuffer().AsSpan(0, (int)compressed.Length));
