@@ -148,26 +148,32 @@ internal sealed class BilinearRasterWindow
 
     private byte[] Render<T>(ReadOnlySpan<byte> source, long noData, CancellationToken cancellationToken)
         where T : unmanaged, INumber<T>
+        => _kernel == Kernel.Native
+            ? RenderNative<T>(source, noData, cancellationToken)
+            : RenderInterpolated<T>(source, noData, cancellationToken);
+
+    private byte[] RenderNative<T>(ReadOnlySpan<byte> source, long noData, CancellationToken cancellationToken)
+        where T : unmanaged, INumber<T>
     {
         var values = MemoryMarshal.Cast<byte, T>(source);
         var count = _x.Length * _y.Length;
         var buffer = ArrayPool<ushort>.Shared.Rent(count);
         try
         {
+            // TryCreate requires little-endian storage. Each ushort holds a gray byte and its alpha.
             var samples = buffer.AsSpan(0, count);
-            var stretch = new DisplayStretch(_bounds.Lo, 255.0 / (_bounds.Hi - _bounds.Lo), noData);
-            for (var y = 0; y < _y.Length; y++)
+            var scale = 255.0 / (_bounds.Hi - _bounds.Lo);
+            for (var start = 0; start < count; start += _x.Length)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var output = samples.Slice(y * _x.Length, _x.Length);
-                var sourceRow = values[(_y[y].Offset * Columns.Length)..];
-                if (_kernel == Kernel.Native)
+                var row = values.Slice(start, _x.Length);
+                var output = samples.Slice(start, _x.Length);
+                for (var x = 0; x < row.Length; x++)
                 {
-                    RenderNativeRow(sourceRow, output, stretch);
-                }
-                else
-                {
-                    RenderBilinearRow(sourceRow, output, (_y[y].Fraction, stretch));
+                    var value = long.CreateChecked(row[x]);
+                    output[x] = value == noData
+                        ? (ushort)0
+                        : (ushort)(0xff00 | (byte)Math.Clamp(Math.Round((value - _bounds.Lo) * scale), 0, 255));
                 }
             }
 
@@ -179,53 +185,38 @@ internal sealed class BilinearRasterWindow
         }
     }
 
-    // TryCreate requires little-endian storage. Store the gray byte and its alpha together.
-    private readonly record struct DisplayStretch(double Low, double Scale, long NoData)
-    {
-        public ushort Opaque(double value)
-            => (ushort)(0xff00 | (byte)Math.Clamp(Math.Round((value - Low) * Scale), 0, 255));
-    }
-
-    private static void RenderNativeRow<T>(ReadOnlySpan<T> source, Span<ushort> output, DisplayStretch stretch)
+    private byte[] RenderInterpolated<T>(ReadOnlySpan<byte> source, long noData, CancellationToken cancellationToken)
         where T : unmanaged, INumber<T>
     {
-        for (var x = 0; x < output.Length; x++)
+        var values = MemoryMarshal.Cast<byte, T>(source);
+        var samples = new byte[_x.Length * _y.Length * 2];
+        var scale = 255.0 / (_bounds.Hi - _bounds.Lo);
+        var output = 0;
+        foreach (var row in _y)
         {
-            var value = long.CreateChecked(source[x]);
-            output[x] = value == stretch.NoData ? (ushort)0 : stretch.Opaque(value);
-        }
-    }
-
-    private void RenderBilinearRow<T>(
-        ReadOnlySpan<T> source, Span<ushort> output, (double Fraction, DisplayStretch Stretch) row)
-        where T : unmanaged, INumber<T>
-    {
-        var (y, stretch) = row;
-        var top = source[..Columns.Length];
-        var bottom = source.Slice(Columns.Length, Columns.Length);
-        var nearest = y < 0.5 ? top : bottom;
-        for (var x = 0; x < _x.Length; x++)
-        {
-            var col = _x[x];
-            var i = col.Offset;
-            if (long.CreateChecked(nearest[col.Fraction < 0.5 ? i : i + 1]) == stretch.NoData)
+            cancellationToken.ThrowIfCancellationRequested();
+            var top = values.Slice(row.Offset * Columns.Length, Columns.Length);
+            var bottom = values.Slice((row.Offset + 1) * Columns.Length, Columns.Length);
+            var nearest = row.Fraction < 0.5 ? top : bottom;
+            foreach (var col in _x)
             {
-                output[x] = 0;
-                continue;
-            }
+                var i = col.Offset;
+                if (long.CreateChecked(nearest[col.Fraction < 0.5 ? i : i + 1]) != noData)
+                {
+                    var a = long.CreateChecked(top[i]);
+                    var b = long.CreateChecked(top[i + 1]);
+                    var c = long.CreateChecked(bottom[i]);
+                    var d = long.CreateChecked(bottom[i + 1]);
+                    var value = Interpolate((a, b, c, d), (col.Fraction, row.Fraction), noData);
+                    samples[output] = (byte)Math.Clamp(Math.Round((value - _bounds.Lo) * scale), 0, 255);
+                    samples[output + 1] = byte.MaxValue;
+                }
 
-            var a = long.CreateChecked(top[i]);
-            if (y == 0 && col.Fraction == 0)
-            {
-                output[x] = stretch.Opaque(a);
-                continue;
+                output += 2;
             }
-
-            var b = long.CreateChecked(top[i + 1]);
-            var c = long.CreateChecked(bottom[i]);
-            var d = long.CreateChecked(bottom[i + 1]);
-            output[x] = stretch.Opaque(Interpolate((a, b, c, d), (col.Fraction, y), stretch.NoData));
         }
+
+        return PngEncoder.EncodeSamples(samples, _x.Length, _y.Length, bands: 2, bits: 8, transparency: null);
     }
 
     // A valid centre remains opaque even when a neighbour is missing or the stretched intensity is zero.
