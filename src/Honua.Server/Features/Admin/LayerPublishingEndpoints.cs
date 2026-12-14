@@ -707,7 +707,7 @@ internal static class LayerPublishingEndpoints
             var result = await publishingService.SetLayerEnabledAsync(
                 connectionString,
                 storageLayerId,
-                serviceName ?? "default",
+                serviceName,
                 request.Enabled,
                 connectionId,
                 context.RequestAborted);

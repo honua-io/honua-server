@@ -982,15 +982,16 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
         string connectionString,
         int layerId,
-        string serviceName,
+        string? serviceName,
         bool enabled,
         CancellationToken cancellationToken = default)
         => SetLayerEnabledAsync(connectionString, layerId, serviceName, enabled, null, cancellationToken);
 
+    // Without a service name the layer is changed in the one service that publishes it.
     public async Task<PublishedLayerSummary?> SetLayerEnabledAsync(
         string connectionString,
         int layerId,
-        string serviceName,
+        string? serviceName,
         bool enabled,
         Guid? connectionId,
         CancellationToken cancellationToken = default)
@@ -1001,13 +1002,27 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             return null;
         }
 
-        var normalizedService = NormalizeServiceName(serviceName);
-        await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
+        var requestedService = string.IsNullOrWhiteSpace(serviceName) ? null : NormalizeServiceName(serviceName);
+        if (requestedService is not null)
+        {
+            await ValidateTenantAccessAsync(requestedService, null, null, cancellationToken).ConfigureAwait(false);
+        }
 
         await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
             .ConfigureAwait(false);
         var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var normalizedService = requestedService
+            ?? await FindOnlyPublishingServiceAsync(connection, transaction, layerId, cancellationToken).ConfigureAwait(false);
+        if (normalizedService is null)
+        {
+            return null;
+        }
+
+        if (requestedService is null)
+        {
+            await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
+        }
 
         await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, [layerId]), cancellationToken)
             .ConfigureAwait(false);
@@ -1039,6 +1054,40 @@ internal sealed partial class PostgreSqlLayerPublishingService(
         await FeatureDataAccess.CommitEditTransactionAsync(transaction, cancellationToken).ConfigureAwait(false);
         await NotifyMetadataTransactionCommittedAsync(metadataMutation, cancellationToken).ConfigureAwait(false);
         return layer;
+    }
+
+    private async Task<string?> FindOnlyPublishingServiceAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int layerId,
+        CancellationToken cancellationToken)
+    {
+        var sql = $"""
+            SELECT DISTINCT service_name
+            FROM {ServiceLayersTable}
+            WHERE layer_id = @layerId
+            ORDER BY service_name;
+            """;
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("@layerId", layerId);
+        var services = new List<string>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                services.Add(reader.GetString(0));
+            }
+        }
+
+        return services.Count switch
+        {
+            0 => null,
+            1 => services[0],
+            _ => throw new LayerPublishingException(
+                LayerPublishingErrorKind.Validation,
+                $"Layer {layerId} is published in more than one service ({string.Join(", ", services)}); pass serviceName to choose one.",
+                layerId),
+        };
     }
 
     public Task<IReadOnlyList<PublishedLayerSummary>> SetServiceLayersEnabledAsync(

@@ -553,7 +553,7 @@ public sealed class GeoservicesImportReconciliationGateTests(PostgresFixture fix
             });
 
         public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
-            string connectionString, int layerId, string serviceName, bool enabled, CancellationToken cancellationToken = default)
+            string connectionString, int layerId, string? serviceName, bool enabled, CancellationToken cancellationToken = default)
             => Task.FromResult<PublishedLayerSummary?>(null);
 
         public Task<IReadOnlyList<PublishedLayerSummary>> SetServiceLayersEnabledAsync(
