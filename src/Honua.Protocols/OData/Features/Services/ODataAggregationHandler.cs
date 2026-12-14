@@ -455,6 +455,24 @@ internal sealed partial class ODataAggregationHandler
         return feature.Attributes.TryGetValue(field, out var value) ? value : null;
     }
 
+    // Equal numbers count once whatever their CLR type, so a long 1 and a double 1.0 are one distinct value.
+    internal static string GetDistinctKey(object value) => value switch
+    {
+        string => GetValueKey(value),
+        int or long or short => WholeNumberKey(Convert.ToInt64(value, CultureInfo.InvariantCulture)),
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } element
+            when element.TryGetInt64(out var whole) => WholeNumberKey(whole),
+        _ when TryGetNumericValue(value, out var number) => NumberKey(number),
+        _ => GetValueKey(value)
+    };
+
+    private static string NumberKey(double number)
+        => double.IsInteger(number) && Math.Abs(number) < 9.2e18
+            ? WholeNumberKey((long)number)
+            : "n:" + number.ToString("R", CultureInfo.InvariantCulture);
+
+    private static string WholeNumberKey(long number) => "n:" + number.ToString(CultureInfo.InvariantCulture);
+
     private static bool TryGetNumericValue(object value, out double number)
     {
         number = value switch
@@ -561,7 +579,7 @@ internal sealed partial class ODataAggregationHandler
                     return;
                 case "countdistinct":
                     _distinct ??= new HashSet<string>(StringComparer.Ordinal);
-                    _distinct.Add(GetValueKey(value));
+                    _distinct.Add(GetDistinctKey(value));
                     return;
             }
 

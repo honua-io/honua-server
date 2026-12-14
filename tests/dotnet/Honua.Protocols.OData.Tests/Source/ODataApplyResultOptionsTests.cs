@@ -22,6 +22,7 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
 
     [IntegrationTest]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_WithTop_ReturnsOnlyTheFirstAggregatedRows()
     {
@@ -35,6 +36,7 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
 
     [IntegrationTest]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_WithSkip_SkipsAggregatedRows()
     {
@@ -47,6 +49,7 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
 
     [IntegrationTest]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_WithOrderbyDescending_SortsAggregatedRows()
     {
@@ -59,6 +62,7 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
 
     [IntegrationTest]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_WithOrderbyOnAggregateAlias_SortsByTheAggregate()
     {
@@ -75,6 +79,7 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
 
     [IntegrationTest]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_WithCount_ReportsTheAggregatedRowCountBeforePaging()
     {
@@ -88,6 +93,7 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
 
     [IntegrationTest]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     public async Task Apply_WithCountDistinctOnText_CountsDistinctValues()
     {
@@ -99,8 +105,25 @@ public sealed class ODataApplyResultOptionsTests : IClassFixture<ODataProHost>
         rows.Should().ContainSingle().Which.GetProperty("states").GetInt32().Should().Be(distinctStates);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task Apply_FilterMatchingNothing_WithOrderbyAndCount_ReturnsAnEmptyCountedPage()
+    {
+        var response = await _client.GetAsync(
+            $"{Features}?$apply=filter(population lt 0)&$orderby=population&$count=true");
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+
+        var root = JsonElement.Parse(text);
+        root.GetProperty("value").GetArrayLength().Should().Be(0);
+        root.GetProperty("@odata.count").GetInt64().Should().Be(0);
+    }
+
     [IntegrationTheory]
     [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
     [Endpoint("GET /odata/Layers({layerId})/Features")]
     [InlineData("$apply=aggregate(name with sum as s)", "'sum' on 'name': it is not a numeric field")]
     [InlineData("$apply=aggregate(name with average as s)", "'average' on 'name': it is not a numeric field")]

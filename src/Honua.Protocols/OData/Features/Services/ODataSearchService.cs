@@ -296,17 +296,7 @@ internal sealed partial class ODataSearchService
         // Validate the terminal transform of the $apply pipeline (e.g. the groupby in
         // filter(...)/groupby(...)); leading filter segments are field-validated when their
         // OData filter is translated to SQL during processing.
-        var segments = ODataAggregationHandler.SplitApplyTransforms(applyExpression);
-        var parsedSegments = segments.Select(ODataAggregationHandler.ParseApplyExpression).ToArray();
-        for (var i = 0; i < parsedSegments.Length - 1; i++)
-        {
-            if (parsedSegments[i].Type != AggregationType.Filter)
-            {
-                throw new ArgumentException(
-                    $"Unsupported $apply transformation pipeline: only leading filter(...) transforms may precede '{segments[^1]}'.");
-            }
-        }
-
+        var parsedSegments = ParseApplyPipeline(applyExpression);
         var aggregation = parsedSegments[^1];
         ODataApplyFieldRules.Validate(aggregation, resource);
         var applyFilters = parsedSegments
@@ -330,6 +320,19 @@ internal sealed partial class ODataSearchService
             resolvedLayer.PublicLayerId,
             cancellationToken);
         return ODataApplyResultShaper.Shape(result, aggregation, request.ResultOptions);
+    }
+
+    private static ParsedAggregation[] ParseApplyPipeline(string applyExpression)
+    {
+        var segments = ODataAggregationHandler.SplitApplyTransforms(applyExpression);
+        var parsedSegments = segments.Select(ODataAggregationHandler.ParseApplyExpression).ToArray();
+        if (parsedSegments[..^1].Any(parsed => parsed.Type != AggregationType.Filter))
+        {
+            throw new ArgumentException(
+                $"Unsupported $apply transformation pipeline: only leading filter(...) transforms may precede '{segments[^1]}'.");
+        }
+
+        return parsedSegments;
     }
 
     private async Task ThrowOnUnsupportedSridAsync(IEnumerable<string?> odataFilters, CancellationToken cancellationToken)

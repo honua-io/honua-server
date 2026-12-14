@@ -46,6 +46,21 @@ public sealed class StacSearchBodyErrorTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.StacSearch)]
     [Endpoint("POST /stac/search")]
+    public async Task SearchPost_BindsWithTheWebJsonDefaults()
+    {
+        const string body = """{"Collections":["no-such-collection"],"limit":"1"}""";
+        using var content = new StringContent(body, Encoding.UTF8, "application/json");
+
+        var response = await _fixture.Client.PostAsync("/stac/search", content);
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        JsonElement.Parse(text).GetProperty("features").GetArrayLength().Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.StacSearch)]
+    [Endpoint("POST /stac/search")]
     public async Task SearchPost_WithNonJsonContentType_ReturnsUnsupportedMediaTypeProblem()
     {
         using var content = new StringContent("collections=141", Encoding.UTF8, "text/plain");

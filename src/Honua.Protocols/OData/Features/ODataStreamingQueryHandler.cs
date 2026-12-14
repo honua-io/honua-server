@@ -271,7 +271,7 @@ internal sealed partial class ODataStreamingQueryHandler(
                 var result = await _querySearchService.HandleApplyAsync(
                     new(resolvedLayerId.Value, apply, filter, baseUrl, context)
                     {
-                        ResultOptions = new ODataApplyResultOptions(orderby, skipValue, topValue, countValue == true)
+                        ResultOptions = new ODataApplyResultOptions(orderby, new ODataResultPage(skipValue, topValue), countValue == true)
                     },
                     effectiveToken);
                 if (!ODataUtilityService.ShouldIncludeContext(context.Request, format))
@@ -954,7 +954,7 @@ internal sealed partial class ODataStreamingQueryHandler(
             // Intentional exact check: doubleValue is a literal parsed directly from the
             // $filter text (e.g. LayerId eq 5.0), not the result of floating-point
             // arithmetic, so testing for an exact whole number is well-defined here.
-            if (!double.IsFinite(doubleValue) || !doubleValue.Equals(Math.Truncate(doubleValue)))
+            if (!double.IsInteger(doubleValue))
             {
                 return false;
             }

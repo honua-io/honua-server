@@ -3,8 +3,12 @@
 
 using System.Collections.Frozen;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.Stac.Models;
+using Microsoft.AspNetCore.Http.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.Stac;
 
@@ -12,7 +16,7 @@ internal static partial class SearchEndpoints
 {
     private const string InvalidSearchBody = "The search request body is not valid JSON.";
 
-    private static readonly FrozenDictionary<string, string> _searchMemberShapes = new Dictionary<string, string>(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> _searchMemberShapes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["bbox"] = "an array of 4 or 6 numbers",
         ["intersects"] = "a GeoJSON geometry object",
@@ -26,14 +30,14 @@ internal static partial class SearchEndpoints
         ["filter-crs"] = "a string",
         ["filter-lang"] = "a string",
         ["token"] = "a string",
-    }.ToFrozenDictionary(StringComparer.Ordinal);
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     private static async Task<(StacSearchRequest? Request, IResult? Error)> ReadSearchBodyAsync(HttpContext context)
     {
         try
         {
             var request = await context.Request.ReadFromJsonAsync(
-                StacJsonContext.Default.StacSearchRequest,
+                SearchRequestTypeInfo(context),
                 context.RequestAborted).ConfigureAwait(false);
             return request is null
                 ? (null, StandardErrorHelpers.CreateBadRequest(context, "The search request body must be a JSON object."))
@@ -44,6 +48,12 @@ internal static partial class SearchEndpoints
             return (null, StandardErrorHelpers.CreateBadRequest(context, DescribeSearchBodyError(ex.Path)));
         }
     }
+
+    // The HTTP JSON options carry the web defaults (case-insensitive names, numbers in strings) that body binding used.
+    private static JsonTypeInfo<StacSearchRequest> SearchRequestTypeInfo(HttpContext context)
+        => context.RequestServices
+            .GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions
+            .GetTypeInfo<StacSearchRequest>();
 
     private static string DescribeSearchBodyError(string? path)
     {

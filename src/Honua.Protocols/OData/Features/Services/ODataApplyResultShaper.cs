@@ -8,7 +8,9 @@ using Honua.Protocols.OData.Models;
 
 namespace Honua.Protocols.OData.Services;
 
-internal sealed record ODataApplyResultOptions(string? OrderBy, int? Skip, int? Top, bool IncludeCount);
+internal readonly record struct ODataResultPage(int? Skip, int? Top);
+
+internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, bool IncludeCount);
 
 // OData Data Aggregation evaluates $orderby, $skip, $top and $count on the result of $apply, so
 // they shape the aggregated rows rather than the features read from the store.
@@ -26,14 +28,14 @@ internal static class ODataApplyResultShaper
 
         var rows = result.Value.Cast<Dictionary<string, object?>>().ToList();
         IEnumerable<Dictionary<string, object?>> shaped = Order(rows, ResultProperties(terminal, rows), options.OrderBy);
-        if (options.Skip is > 0)
+        if (options.Page.Skip is > 0)
         {
-            shaped = shaped.Skip(options.Skip.Value);
+            shaped = shaped.Skip(options.Page.Skip.Value);
         }
 
-        if (options.Top.HasValue)
+        if (options.Page.Top.HasValue)
         {
-            shaped = shaped.Take(options.Top.Value);
+            shaped = shaped.Take(options.Page.Top.Value);
         }
 
         return new ODataAggregationResult
@@ -44,7 +46,8 @@ internal static class ODataApplyResultShaper
         };
     }
 
-    private static HashSet<string> ResultProperties(
+    // Filter and compute results take their properties from the rows; an empty result has nothing to order.
+    private static HashSet<string>? ResultProperties(
         ParsedAggregation terminal,
         List<Dictionary<string, object?>> rows)
     {
@@ -55,15 +58,15 @@ internal static class ODataApplyResultShaper
                 .ToHashSet(StringComparer.Ordinal);
         }
 
-        return rows.SelectMany(row => row.Keys).ToHashSet(StringComparer.Ordinal);
+        return rows.Count == 0 ? null : rows.SelectMany(row => row.Keys).ToHashSet(StringComparer.Ordinal);
     }
 
     private static IEnumerable<Dictionary<string, object?>> Order(
         List<Dictionary<string, object?>> rows,
-        HashSet<string> properties,
+        HashSet<string>? properties,
         string? orderBy)
     {
-        if (string.IsNullOrWhiteSpace(orderBy))
+        if (string.IsNullOrWhiteSpace(orderBy) || properties is null)
         {
             return rows;
         }
@@ -116,6 +119,11 @@ internal static class ODataApplyResultShaper
                 return (x is null ? 0 : 1) - (y is null ? 0 : 1);
             }
 
+            if (TryGetWholeNumber(x, out var leftWhole) && TryGetWholeNumber(y, out var rightWhole))
+            {
+                return leftWhole.CompareTo(rightWhole);
+            }
+
             if (TryGetNumber(x, out var left) && TryGetNumber(y, out var right))
             {
                 return left.CompareTo(right);
@@ -134,6 +142,21 @@ internal static class ODataApplyResultShaper
             return string.CompareOrdinal(
                 Convert.ToString(x, CultureInfo.InvariantCulture),
                 Convert.ToString(y, CultureInfo.InvariantCulture));
+        }
+
+        private static bool TryGetWholeNumber(object value, out long number)
+        {
+            switch (value)
+            {
+                case int or long or short:
+                    number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                    return true;
+                case JsonElement { ValueKind: JsonValueKind.Number } element:
+                    return element.TryGetInt64(out number);
+                default:
+                    number = 0;
+                    return false;
+            }
         }
 
         private static bool TryGetNumber(object value, out double number)
