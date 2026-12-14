@@ -21,6 +21,9 @@ internal static partial class WfsTypeNameBinding
     private const string NamespacesParameter = "NAMESPACES";
     private const string LegacyNamespaceParameter = "NAMESPACE";
 
+    public static bool HasNamespaceParameters(IQueryCollection query)
+        => query.ContainsKey(NamespacesParameter) || query.ContainsKey(LegacyNamespaceParameter);
+
     public static string ServiceNamespaceUri(string servicePrefix)
         => ServiceNamespaceUriPrefix + Uri.EscapeDataString(servicePrefix);
 

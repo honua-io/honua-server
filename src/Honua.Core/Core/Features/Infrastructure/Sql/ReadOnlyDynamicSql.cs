@@ -27,9 +27,9 @@ internal static class ReadOnlyDynamicSql
     private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> MutatingTokenLookup =
         MutatingTokens.GetAlternateLookup<ReadOnlySpan<char>>();
 
-    public static void ValidateReadOnlySingleStatement(string sql)
+    public static void ValidateReadOnlySingleStatement(ReadOnlySpan<char> sql)
     {
-        if (string.IsNullOrWhiteSpace(sql))
+        if (sql.IsWhiteSpace())
         {
             throw new ArgumentException("SQL command text is required.", nameof(sql));
         }
@@ -54,7 +54,7 @@ internal static class ReadOnlyDynamicSql
                 throw new ArgumentException("SQL comments are not allowed in dynamic command text.", nameof(sql));
             }
 
-            if (token.Kind == SqlTokenKind.Word && MutatingTokenLookup.Contains(sql.AsSpan(token.Start, token.Length)))
+            if (token.Kind == SqlTokenKind.Word && MutatingTokenLookup.Contains(sql.Slice(token.Start, token.Length)))
             {
                 throw new ArgumentException("Mutating SQL statements are not allowed in dynamic read command text.", nameof(sql));
             }
@@ -62,14 +62,14 @@ internal static class ReadOnlyDynamicSql
     }
 
     // The first word, scanning (and validating literals) only up to it.
-    private static ReadOnlySpan<char> GetFirstToken(string sql)
+    private static ReadOnlySpan<char> GetFirstToken(ReadOnlySpan<char> sql)
     {
         var tokens = new SqlTokenizer(sql);
         for (var token = tokens.Next(); token.Kind != SqlTokenKind.End; token = tokens.Next())
         {
             if (token.Kind == SqlTokenKind.Word)
             {
-                return sql.AsSpan(token.Start, token.Length);
+                return sql.Slice(token.Start, token.Length);
             }
         }
 
@@ -77,22 +77,23 @@ internal static class ReadOnlyDynamicSql
     }
 
     // Tokens outside quoted literals and identifiers, as offsets into the statement, so a scan allocates nothing.
-    private struct SqlTokenizer(string sql)
+    private ref struct SqlTokenizer(ReadOnlySpan<char> sql)
     {
+        private readonly ReadOnlySpan<char> _sql = sql;
         private int _index;
 
         public SqlToken Next()
         {
-            while (_index < sql.Length)
+            while (_index < _sql.Length)
             {
-                var current = sql[_index];
+                var current = _sql[_index];
                 if (current == '\'')
                 {
-                    _index = SkipSingleQuotedLiteral(sql, _index + 1);
+                    _index = SkipSingleQuotedLiteral(_sql, _index + 1);
                 }
                 else if (current == '"')
                 {
-                    _index = SkipDoubleQuotedIdentifier(sql, _index + 1);
+                    _index = SkipDoubleQuotedIdentifier(_sql, _index + 1);
                 }
                 else if (ReadPunctuation(current) is { } punctuation)
                 {
@@ -114,7 +115,7 @@ internal static class ReadOnlyDynamicSql
         private SqlToken? ReadPunctuation(char current)
         {
             var start = _index;
-            var next = _index + 1 < sql.Length ? sql[_index + 1] : '\0';
+            var next = _index + 1 < _sql.Length ? _sql[_index + 1] : '\0';
             if (current == ';')
             {
                 _index++;
@@ -133,7 +134,7 @@ internal static class ReadOnlyDynamicSql
         private SqlToken ReadWord()
         {
             var start = _index++;
-            while (_index < sql.Length && (char.IsLetterOrDigit(sql[_index]) || sql[_index] == '_'))
+            while (_index < _sql.Length && (char.IsLetterOrDigit(_sql[_index]) || _sql[_index] == '_'))
             {
                 _index++;
             }
@@ -142,7 +143,7 @@ internal static class ReadOnlyDynamicSql
         }
     }
 
-    private static int SkipSingleQuotedLiteral(string sql, int index)
+    private static int SkipSingleQuotedLiteral(ReadOnlySpan<char> sql, int index)
     {
         while (index < sql.Length)
         {
@@ -163,7 +164,7 @@ internal static class ReadOnlyDynamicSql
         throw new ArgumentException("SQL command text contains an unterminated string literal.", nameof(sql));
     }
 
-    private static int SkipDoubleQuotedIdentifier(string sql, int index)
+    private static int SkipDoubleQuotedIdentifier(ReadOnlySpan<char> sql, int index)
     {
         while (index < sql.Length)
         {

@@ -679,12 +679,15 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
 
         public FixtureConnectionProvider(string connectionString) => _connectionString = connectionString;
 
+        public NpgsqlConnection? LastOpenedConnection { get; private set; }
+
         public string GetConnectionString() => _connectionString;
 
         public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
         {
             var connection = new NpgsqlConnection(_connectionString);
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            LastOpenedConnection = connection;
             return connection;
         }
 

@@ -1,8 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Immutable;
 using System.Buffers;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -11,6 +11,7 @@ using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Helpers;
 using Honua.Plugins.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 
@@ -160,89 +161,84 @@ internal sealed partial class FeatureServerQueryExecutor
         }
     }
 
-    private static async Task<(ReadOnlyMemory<byte> Payload, int Count)> QueryRawGeoServicesPointJsonWithValidationAsync(
-        IFeatureReader reader,
-        int layerId,
-        FeatureQuery query,
-        MetadataV2Object resource,
-        bool returnGeometry,
-        int? outputSrid,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            if (reader is not IPagedRawGeoServicesFeatureStore rawGeoServicesFeatureStore)
-            {
-                throw new InvalidOperationException("Raw GeoServices output is not supported by the configured feature store.");
-            }
-
-            var result = await rawGeoServicesFeatureStore.QueryGeoServicesRawPointPageAsync(
-                layerId,
-                query,
-                cancellationToken).ConfigureAwait(false);
-
-            return (CreateRawGeoServicesPointPayload(result, resource, returnGeometry, outputSrid), result.Items.Length);
-        }
-        catch (ArgumentException ex)
-        {
-            throw new InvalidOperationException("Invalid query.", ex);
-        }
-        catch (FormatException ex)
-        {
-            throw new InvalidOperationException("Invalid query format.", ex);
-        }
-    }
-
-    internal static ReadOnlyMemory<byte> CreateRawGeoServicesPointPayload(
+    internal static PooledByteBuffer CreateRawGeoServicesPointPayload(
         PagedQueryResult<RawGeoServicesFeature> result,
         MetadataV2Object resource,
-        bool returnGeometry,
-        int? outputSrid)
+        in FeatureQuery query)
     {
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var queryFields = QueryFormatter.BuildQueryFields(resource, outFields: null, objectIdFieldName);
         var selection = new RawAttributeSelection(
             queryFields.Select(field => field.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
             GeoServicesFieldConventions.ResolveTemporalFieldTypes(resource),
-            objectIdFieldName);
+            objectIdFieldName)
+        {
+            PageSize = result.Items.Length
+        };
         var displayFieldName = QueryFormatter.ResolveDisplayFieldName(resource, queryFields, objectIdFieldName);
-        var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
-        var buffer = new ArrayBufferWriter<byte>(EstimateRawGeoServicesPointPayloadCapacity(result, queryFields));
-        using var writer = new Utf8JsonWriter(buffer);
+        var srid = query.OutputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+        PooledByteBuffer? buffer = new PooledByteBuffer(EstimateRawGeoServicesPointPayloadCapacity(result, queryFields));
+        try
+        {
+            using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
+            {
+                WriteRawPointHeader(writer, queryFields, new RawPointHeader(objectIdFieldName, displayFieldName, srid));
+                WriteRawPointFeatures(writer, result.Items, selection, !query.ExcludeGeometry);
+                // The GeoServices paginator requires the flag even on the last page.
+                writer.WriteBoolean("exceededTransferLimit", result.HasMoreResults);
+                writer.WriteEndObject();
+            }
 
+            var payload = buffer;
+            buffer = null; // Transfer ownership only after the writer has flushed and disposed.
+            return payload;
+        }
+        finally
+        {
+            buffer?.Dispose();
+        }
+    }
+
+    private readonly record struct RawPointHeader(string ObjectIdFieldName, string DisplayFieldName, int Srid);
+
+    private static void WriteRawPointHeader(Utf8JsonWriter writer, GeoServicesFieldInfo[] queryFields, RawPointHeader header)
+    {
         writer.WriteStartObject();
         writer.WriteString("geometryType", "esriGeometryPoint");
         writer.WritePropertyName("spatialReference");
         JsonSerializer.Serialize(
             writer,
-            new GeoServicesSpatialReference { Wkid = srid, LatestWkid = srid },
+            new GeoServicesSpatialReference { Wkid = header.Srid, LatestWkid = header.Srid },
             FeatureServerJsonContext.Default.GeoServicesSpatialReference);
-        writer.WriteString("displayFieldName", displayFieldName);
+        writer.WriteString("displayFieldName", header.DisplayFieldName);
         writer.WritePropertyName("fields");
         JsonSerializer.Serialize(writer, queryFields, FeatureServerJsonContext.Default.GeoServicesFieldInfoArray);
-        writer.WriteString("objectIdFieldName", objectIdFieldName);
-        writer.WriteStartArray("features");
+        writer.WriteString("objectIdFieldName", header.ObjectIdFieldName);
+    }
 
-        foreach (var feature in result.Items)
+    private static void WriteRawPointFeatures(
+        Utf8JsonWriter writer, ImmutableArray<RawGeoServicesFeature> items, RawAttributeSelection selection, bool returnGeometry)
+    {
+        writer.WriteStartArray("features");
+        using var attributes = new RawPointAttributeWriter(writer, selection);
+        foreach (var feature in items)
         {
             writer.WriteStartObject();
-            writer.WritePropertyName("attributes");
-            WriteRawGeoServicesAttributes(writer, feature, selection);
+            attributes.Write(feature);
 
             if (returnGeometry)
             {
-                writer.WritePropertyName("geometry");
                 if (feature.X.HasValue && feature.Y.HasValue &&
                     double.IsFinite(feature.X.Value) && double.IsFinite(feature.Y.Value))
                 {
-                    writer.WriteStartObject();
-                    writer.WriteNumber("x", feature.X.Value);
-                    writer.WriteNumber("y", feature.Y.Value);
+                    writer.WriteStartObject("geometry"u8);
+                    writer.WriteNumber("x"u8, feature.X.Value);
+                    writer.WriteNumber("y"u8, feature.Y.Value);
                     writer.WriteEndObject();
                 }
                 else
                 {
-                    writer.WriteNullValue();
+                    writer.WriteNull("geometry"u8);
                 }
             }
 
@@ -250,100 +246,13 @@ internal sealed partial class FeatureServerQueryExecutor
         }
 
         writer.WriteEndArray();
-
-        // Always emit exceededTransferLimit (including false). the GSR GeoServices query
-        // contract always returns this field; omitting the false case made the GSR API
-        // for Python paginator dereference a missing value (fetched >= None -> TypeError).
-        writer.WriteBoolean("exceededTransferLimit", result.HasMoreResults);
-
-        writer.WriteEndObject();
-        writer.Flush();
-        return buffer.WrittenMemory;
-    }
-
-    private static void WriteRawGeoServicesAttributes(
-        Utf8JsonWriter writer,
-        RawGeoServicesFeature feature,
-        RawAttributeSelection selection)
-    {
-        writer.WriteStartObject();
-        if (!string.IsNullOrWhiteSpace(feature.AttributesJson))
-        {
-            WriteDeclaredRawAttributes(writer, feature.AttributesJson, selection);
-        }
-
-        writer.WritePropertyName(selection.ObjectIdFieldName);
-        WriteRawGeoServicesObjectIdValue(writer, feature);
-        writer.WriteEndObject();
-    }
-
-    private static void WriteDeclaredRawAttributes(Utf8JsonWriter writer, string attributesJson, RawAttributeSelection selection)
-    {
-        using var document = JsonDocument.Parse(attributesJson);
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
-        {
-            return;
-        }
-
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            if (selection.Choose(property) is { } choice)
-            {
-                RawAttributeSelection.WriteName(writer, property, choice);
-                WriteDeclaredRawAttributeValue(writer, property.Value, choice.TemporalType);
-            }
-        }
-    }
-
-    private static void WriteDeclaredRawAttributeValue(Utf8JsonWriter writer, JsonElement value, MetadataV2FieldType? temporalType)
-    {
-        // Match the materialized path: booleans are small integers, while JSON
-        // arrays and objects are strings as required by the advertised field type.
-        if (value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            or JsonValueKind.Array or JsonValueKind.Object)
-        {
-            JsonSerializer.Serialize(writer, GeoServicesAttributeProjection.ToEsriValue(value),
-                FeatureServerJsonContext.Default.Object);
-            return;
-        }
-
-        // Match the other JSON paths: timestamp epochs and ISO calendar dates.
-        // Null and unconvertible values retain their stored representation.
-        if (value.ValueKind is not JsonValueKind.Null
-            && temporalType is { } fieldType
-            && GeoServicesFieldConventions.TryConvertTemporalValue(value, fieldType, out var converted))
-        {
-            JsonSerializer.Serialize(writer, converted, FeatureServerJsonContext.Default.Object);
-            return;
-        }
-
-        value.WriteTo(writer);
-    }
-
-    private static void WriteRawGeoServicesObjectIdValue(Utf8JsonWriter writer, RawGeoServicesFeature feature)
-    {
-        if (string.IsNullOrWhiteSpace(feature.PublicIdJson))
-        {
-            writer.WriteNumberValue(feature.Id);
-            return;
-        }
-
-        using var document = JsonDocument.Parse(feature.PublicIdJson);
-        var root = document.RootElement;
-        if (root.ValueKind is JsonValueKind.Number or JsonValueKind.String)
-        {
-            root.WriteTo(writer);
-            return;
-        }
-
-        writer.WriteNumberValue(feature.Id);
     }
 
     private static int EstimateRawGeoServicesPointPayloadCapacity(
         PagedQueryResult<RawGeoServicesFeature> result,
         GeoServicesFieldInfo[] queryFields)
     {
-        const int MinimumCapacity = 16 * 1024;
+        const int MinimumCapacity = PooledByteBuffer.DefaultInitialCapacity;
         const int FixedPayloadOverhead = 512;
         const int FieldOverhead = 128;
         const int FeatureOverhead = 96;
@@ -351,7 +260,8 @@ internal sealed partial class FeatureServerQueryExecutor
         long estimated = FixedPayloadOverhead + (queryFields.Length * FieldOverhead);
         foreach (var feature in result.Items)
         {
-            estimated += (feature.AttributesJson?.Length ?? 32) + FeatureOverhead;
+            var length = feature.Utf8Attributes.IsEmpty ? feature.AttributesJson?.Length ?? 32 : feature.Utf8Attributes.Length;
+            estimated += length + FeatureOverhead;
         }
 
         return estimated >= int.MaxValue

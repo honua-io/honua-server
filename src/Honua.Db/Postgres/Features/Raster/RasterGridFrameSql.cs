@@ -90,6 +90,12 @@ internal static class RasterGridFrameSql
                     WHEN i.rast IS NULL THEN NULL
                     WHEN ST_SameAlignment(i.rast, i.grid) AND {MatchesGridExtentPredicate("i.rast", "i.grid")}
                     THEN i.rast
+                    WHEN ST_NumBands(i.rast) = 1 AND ST_BandNoDataValue(i.rast, 1) IS NOT NULL
+                        AND ST_ScaleX(i.rast) > 0 AND ST_ScaleY(i.rast) < 0
+                        AND ST_SkewX(i.rast) = 0 AND ST_SkewY(i.rast) = 0
+                        AND ST_SameAlignment(i.rast, i.grid)
+                        AND ST_Covers(ST_ConvexHull(i.rast), ST_ConvexHull(i.grid))
+                    THEN ST_Clip(i.rast, ST_Envelope(i.grid), TRUE)
                     ELSE ({BuildCanvasFramedRasterSql()})
                 END
                 FROM frame_input i

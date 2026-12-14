@@ -1,7 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using SkiaSharp;
@@ -11,8 +10,6 @@ namespace Honua.Infrastructure.Rendering;
 internal static class Png8Encoder
 {
     private const int MaxPaletteEntries = 256;
-    private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    private static readonly uint[] CrcTable = BuildCrcTable();
 
     internal static byte[] Encode(SKSurface surface)
     {
@@ -23,11 +20,10 @@ internal static class Png8Encoder
         var (palette, indices) = BuildPaletteAndIndices(pixelBytes, width, height);
 
         using var output = new MemoryStream(checked(width * height + 1024));
-        output.Write(PngSignature);
-        WriteIhdrChunk(output, width, height);
+        PngChunks.WriteHeader(output, new SKSizeI(width, height), PngChunks.Indexed);
         WritePaletteChunks(output, palette);
         WriteIdatChunk(output, indices, width);
-        WriteChunk(output, "IEND"u8, ReadOnlySpan<byte>.Empty);
+        PngChunks.WriteChunk(output, "IEND"u8, ReadOnlySpan<byte>.Empty);
         return output.ToArray();
     }
 
@@ -52,19 +48,6 @@ internal static class Png8Encoder
         return (width, height, pixelBytes);
     }
 
-    private static void WriteIhdrChunk(Stream output, int width, int height)
-    {
-        Span<byte> ihdr = stackalloc byte[13];
-        BinaryPrimitives.WriteUInt32BigEndian(ihdr[0..4], (uint)width);
-        BinaryPrimitives.WriteUInt32BigEndian(ihdr[4..8], (uint)height);
-        ihdr[8] = 8;
-        ihdr[9] = 3;
-        ihdr[10] = 0;
-        ihdr[11] = 0;
-        ihdr[12] = 0;
-        WriteChunk(output, "IHDR"u8, ihdr);
-    }
-
     private static void WritePaletteChunks(Stream output, uint[] palette)
     {
         var plte = new byte[palette.Length * 3];
@@ -81,7 +64,7 @@ internal static class Png8Encoder
             }
         }
 
-        WriteChunk(output, "PLTE"u8, plte);
+        PngChunks.WriteChunk(output, "PLTE"u8, plte);
         if (lastNonOpaqueIndex < 0)
         {
             return;
@@ -93,7 +76,7 @@ internal static class Png8Encoder
             trns[i] = (byte)((palette[i] >> 24) & 0xFF);
         }
 
-        WriteChunk(output, "tRNS"u8, trns);
+        PngChunks.WriteChunk(output, "tRNS"u8, trns);
     }
 
     private static void WriteIdatChunk(Stream output, byte[] indices, int width)
@@ -111,7 +94,7 @@ internal static class Png8Encoder
             }
         }
 
-        WriteChunk(output, "IDAT"u8, idatBuffer.ToArray());
+        PngChunks.WriteChunk(output, "IDAT"u8, idatBuffer.ToArray());
     }
 
     private static (uint[] Palette, byte[] Indices) BuildPaletteAndIndices(byte[] rgba, int width, int height)
@@ -153,53 +136,5 @@ internal static class Png8Encoder
         return !overflow
             ? (exactPalette.ToArray(), indices)
             : Png8PopularityQuantizer.Quantize(rgba, indices);
-    }
-
-    private static void WriteChunk(Stream output, ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
-    {
-        Span<byte> lengthBytes = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(lengthBytes, (uint)data.Length);
-        output.Write(lengthBytes);
-        output.Write(type);
-        if (!data.IsEmpty)
-        {
-            output.Write(data);
-        }
-
-        var crc = ComputeCrc32(type, data);
-        Span<byte> crcBytes = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(crcBytes, crc);
-        output.Write(crcBytes);
-    }
-
-    private static uint ComputeCrc32(ReadOnlySpan<byte> type, ReadOnlySpan<byte> data)
-    {
-        var crc = 0xFFFFFFFFu;
-        foreach (var b in type)
-        {
-            crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
-        }
-
-        foreach (var b in data)
-        {
-            crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
-        }
-
-        return crc ^ 0xFFFFFFFFu;
-    }
-
-    private static uint[] BuildCrcTable()
-    {
-        var table = new uint[256];
-        for (uint i = 0; i < 256; i++)
-        {
-            var c = i;
-            for (var k = 0; k < 8; k++)
-            {
-                c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            }
-            table[i] = c;
-        }
-        return table;
     }
 }

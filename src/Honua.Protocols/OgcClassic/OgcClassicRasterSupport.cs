@@ -138,7 +138,7 @@ internal static partial class OgcClassicRasterSupport
                 input.Extent.MinX, input.Extent.MaxX, input.Extent.MinY, input.Extent.MaxY));
             var selectedRasters = await rasterStore.QueryRastersAsync(
                 input.StorageLayerId,
-                new RasterSelectionQuery { Geometry = envelopeWkb, GeometrySrid = input.RequestSrid },
+                new RasterSelectionQuery { Geometry = envelopeWkb, GeometrySrid = input.RequestSrid, OmitBandNoData = true },
                 cancellationToken).ConfigureAwait(false);
 
             if (selectedRasters.Length > 0)

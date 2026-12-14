@@ -101,6 +101,9 @@ internal sealed class SecureConnectionAwareDatabaseProvider : IAdoNetDatabaseCon
         }
     }
 
+    internal bool UsesDefaultProvider(IAdoNetDatabaseConnectionProvider provider)
+        => string.IsNullOrWhiteSpace(_namedConnectionToUse) && ReferenceEquals(_defaultProvider, provider);
+
     public async Task<DbConnection> OpenConnectionAsync(CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(_namedConnectionToUse))

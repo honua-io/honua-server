@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -79,23 +80,18 @@ internal sealed partial class PbfQueryFormatter
     // returnIdsOnly with f=pbf emits FeatureCollectionPBuffer idsResult, not JSON.
     public static (byte[] response, string contentType) FormatIdsAsPbf(
         string objectIdFieldName,
-        IReadOnlyList<long> objectIds)
+        ReadOnlySpan<long> objectIds)
     {
         // Schema (github.com/Esri/arcgis-pbf FeatureCollection.proto):
         //   QueryResult { oneof Results { ... ObjectIdsResult idsResult = 3; ... } }
         //   ObjectIdsResult { string objectIdFieldName = 1; ServerGens serverGens = 2;
         //                     repeated uint64 objectIds = 3 [packed = true]; }
-        var packedIds = new ulong[objectIds.Count];
-        for (int i = 0; i < objectIds.Count; i++)
-        {
-            packedIds[i] = (ulong)objectIds[i];
-        }
-
-        var idsMsg = new ProtobufWriter(objectIds.Count * 4 + 32);
+        var idsMsg = new ProtobufWriter(objectIds.Length * 4 + 32);
         try
         {
             idsMsg.WriteString(1, objectIdFieldName);
-            idsMsg.WritePackedUInt64(3, packedIds);
+            // Packed uint64 uses the same bits as an unchecked cast of each signed ID.
+            idsMsg.WritePackedUInt64(3, MemoryMarshal.Cast<long, ulong>(objectIds));
 
             var queryResult = new ProtobufWriter(idsMsg.Position + 8);
             try

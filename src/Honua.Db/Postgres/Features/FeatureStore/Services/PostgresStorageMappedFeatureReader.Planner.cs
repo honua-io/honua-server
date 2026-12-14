@@ -5,7 +5,6 @@ using System.Transactions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -13,7 +12,7 @@ namespace Honua.Db.Postgres.Features.FeatureStore.Services;
 internal sealed partial class PostgresStorageMappedFeatureReader
 {
     private bool ShouldDisableJitForSpatialCount(FeatureQuery query) =>
-        _disableJitForSourceSpatialCounts && CanUseScopedSourceSpatialCount(query);
+        _disableJitForSourceSpatialCounts && CanUseScopedPointViewportPlan(query);
 
     private bool ShouldUseSerialSpatialPlan(FeatureQuery query) =>
         _preferSerialBoundedSpatialReads is not false && CanUseBoundedSpatialPlan(query);
@@ -26,14 +25,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     internal const int MaxBoundedSpatialPlanOffset = 1000;
 
     private bool CanUseBoundedSpatialPlan(FeatureQuery query) =>
-        _mapping.IsSourceBacked &&
-        _geometryColumn != null &&
-        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
+        CanUseScopedPointViewportPlan(query) &&
         query.Limit is > 0 and <= MaxBoundedSpatialPlanLimit &&
         query.Offset.GetValueOrDefault() is >= 0 and <= MaxBoundedSpatialPlanOffset &&
         HasDefaultPlannerOrder(query) &&
+        !query.IncludeNullGeometry;
+
+    private bool CanUseScopedPointViewportPlan(FeatureQuery query) =>
+        _mapping.IsSourceBacked &&
+        _geometryColumn != null &&
+        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
         !query.Distinct &&
-        !query.IncludeNullGeometry &&
         query.VersionContext is not { IsDefault: false } &&
         query.SpatialFilter is
         {
@@ -64,6 +66,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                    StringComparison.OrdinalIgnoreCase);
     }
 
+    private const string DisableJitSettings = "SELECT pg_catalog.set_config('jit', 'off', true)";
+
     private const string SerialSpatialPlanSettings =
         "SELECT pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)";
 
@@ -76,35 +80,72 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         SerialSpatialPlanSettings + ", pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)",
         "SELECT ALL /* honua:custom-point-viewport */");
 
-    private static NpgsqlBatch CreateSerialSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql) =>
-        CreateScopedPlannerReadBatch(connection, sql, SerialSpatialPlan);
+    private static readonly ScopedPlannerStatement ReusablePointPagePlan = new(
+        SerialSpatialPlanSettings + ", CASE WHEN pg_catalog.current_setting('plan_cache_mode') = 'auto' " +
+        "THEN pg_catalog.set_config('plan_cache_mode', 'force_generic_plan', true) END",
+        "SELECT ALL /* honua:tiny-point-page */");
+
+    private static readonly ScopedPlannerStatement ProjectedPointPlan = new(
+        DisableJitSettings, "SELECT ALL /* honua:projected-point-viewport */");
+
+    private ScopedPlannerStatement? ResolveFeatureReadPlan(FeatureQuery query, FeatureReadOpenOptions options, SqlBuilder sql)
+    {
+        if (options.PlanMode == FeatureReadPlanMode.AllowSerial && ShouldUseSerialSpatialPlan(query))
+        {
+            if (options.PagingMode == FeatureReadPagingMode.ProbeNextPage &&
+                options.Projection == FeatureSelectProjection.Default)
+            {
+                if (ShouldReplanPointPage(query))
+                {
+                    return CustomPointViewportPlan;
+                }
+
+                if (CanReuseTinyPointPagePlan(query))
+                {
+                    return ReusablePointPagePlan;
+                }
+            }
+
+            return sql.CountsMatchedKeys ? FirstPageTotalPlan : SerialSpatialPlan;
+        }
+
+        // PostgreSQL prices every Mercator clamp branch, even though point layers only use the cheapest one.
+        return (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints) &&
+               query.StatementBudget is null &&
+               GeographicSridClassifier.IsGeographicSrid(_storageSrid) &&
+               SpatialReferenceExtensions.IsWebMercatorSrid(query.OutputSrid ?? _advertisedSrid) &&
+               CanUseScopedPointViewportPlan(query)
+            ? ProjectedPointPlan
+            : null;
+    }
+
+    // In tiny windows, planning can cost more than the indexed read. Wider windows can
+    // switch to a primary-key scan, so keep them out of the reusable statement.
+    private bool CanReuseTinyPointPagePlan(FeatureQuery query) =>
+        _layerDiscriminatorColumn is null &&
+        query.Offset.GetValueOrDefault() == 0 &&
+        query.StatementBudget is null && !query.IncludeReadStateToken && HasOnlySpatialPredicate(query) &&
+        query.SpatialFilter is { ReturnDistance: false } filter && CanUseExactPointEnvelope(query, filter, axisDivisor: 1024);
+
+    private static bool HasOnlySpatialPredicate(FeatureQuery query) =>
+        string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
+        query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
 
     // For a first 100-point viewport page the best access path depends on the actual
     // bounds. PostgreSQL can otherwise reuse a generic prepared plan for very
     // different extents on the same connection. Replanning costs CPU, so it is opt-in.
-    private NpgsqlBatch CreateRawPointSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql, FeatureQuery query)
-    {
-        var customPlan = ForceCustomPlanForPointViewports && query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
-            string.IsNullOrWhiteSpace(query.Where) && query.SqlFilter is null && query.EnforcedSqlFilter is null &&
-            query.TextSearch is null && query.TemporalFilter is null && query.ObjectIds is null && query.TopFilter is null;
-        return CreateScopedPlannerReadBatch(connection, sql, customPlan ? CustomPointViewportPlan : SerialSpatialPlan);
-    }
+    private bool ShouldReplanPointPage(FeatureQuery query) =>
+        ForceCustomPlanForPointViewports && query.Limit == 100 && query.Offset.GetValueOrDefault() == 0 &&
+        HasOnlySpatialPredicate(query);
+
+    private NpgsqlBatch CreateRawPointSpatialReadBatch(NpgsqlConnection connection, SqlBuilder sql, FeatureQuery query) =>
+        CreateScopedPlannerReadBatch(connection, sql, ShouldReplanPointPage(query) ? CustomPointViewportPlan : SerialSpatialPlan);
 
     private static NpgsqlBatch CreateScopedPlannerReadBatch(
         NpgsqlConnection connection, SqlBuilder sql, ScopedPlannerStatement plan)
     {
-        var commandText = sql.ToString();
-        PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
-        if (!commandText.StartsWith("SELECT ", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("The scoped planner query must begin with SELECT.");
-        }
-
-        var queryCommand = new NpgsqlBatchCommand(plan.SelectPrefix + commandText["SELECT".Length..]);
-        foreach (var parameter in sql.Parameters)
-        {
-            queryCommand.Parameters.AddWithValue(FeatureDataAccess.NormalizeParameterValue(parameter));
-        }
+        var queryCommand = new NpgsqlBatchCommand(sql.BuildScopedSelect(plan));
+        sql.BindTo(queryCommand.Parameters);
 
         // One Sync/implicit transaction keeps SET LOCAL scoped to this batch,
         // including cancellation, SQL errors and reader disposal. Error barriers

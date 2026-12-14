@@ -60,12 +60,39 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
     }
 
     [IntegrationTest]
+    public async Task GetStatisticsAsync_WhenPersistenceFails_StillCountsNoData()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
+        try
+        {
+            await CreateRasterTablesAsync(schemaName);
+            await ExecuteAsync(schemaName, "ALTER TABLE raster_statistics ADD CONSTRAINT reject_insert CHECK (false)");
+            var rasterId = await InsertConstantRasterAsync(schemaName, "partial", value: 7, upperLeftX: 0);
+            await ExecuteAsync(schemaName, RasterBlockStorage.ReplaceRasterSql(
+                "ST_SetValue(ST_SetBandNoDataValue(rd.raster, 1, -1), 1, 1, 1, -1)", $"rd.id = {rasterId}"));
+
+            var stats = await CreateStore(schemaName).GetStatisticsAsync(LayerId, rasterId);
+
+            stats.Should().ContainSingle();
+            stats[0].MeanValue.Should().Be(7);
+            stats[0].ValidPixelCount.Should().Be(3);
+            stats[0].NoDataPixelCount.Should().Be(1);
+            (await CountAsync(schemaName, "SELECT COUNT(*) FROM raster_statistics")).Should().Be(0);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
     public async Task GetStatisticsAsync_ConcurrentColdReads_PersistExactlyOneRowSetPerBand()
     {
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreStatisticsTests));
         try
         {
             await CreateRasterTablesAsync(schemaName);
+            await ExecuteAsync(schemaName, "ALTER TABLE raster_statistics ADD COLUMN computation text DEFAULT current_query()");
             var rasterId = await InsertTwoBandRasterAsync(schemaName);
             var store = CreateStore(schemaName);
 
@@ -81,6 +108,8 @@ public sealed class PostgresRasterStoreStatisticsTests(PostgresFixture fixture)
 
             (await CountAsync(schemaName, "SELECT COUNT(*) FROM raster_statistics WHERE raster_data_id = " + rasterId))
                 .Should().Be(2, "the advisory lock must guard against a thundering herd of writers");
+            (await CountAsync(schemaName, "SELECT COUNT(*) FROM raster_statistics WHERE computation ILIKE '%ST_Union(%'"))
+                .Should().Be(0, "cold reads should compute band statistics without stitching the source blocks together");
         }
         finally
         {

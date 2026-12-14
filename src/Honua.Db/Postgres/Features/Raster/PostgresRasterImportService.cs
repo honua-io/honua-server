@@ -757,23 +757,18 @@ internal sealed class PostgresRasterImportService : IRasterImportService
     }
 
     private string BuildComputeStatisticsSql() => $"""
-        WITH src AS MATERIALIZED (
-            SELECT {_blocks.All("r")} AS rast,
-                   (r.width::bigint * r.height::bigint) AS total_pixels
+        WITH per_band AS MATERIALIZED (
+            SELECT g.band_num, {_blocks.NativeBandStatistics("r", "g.band_num")} AS stats,
+                   r.width::bigint * r.height::bigint AS total_pixels
             FROM {_rasterDataTable} r
+            CROSS JOIN generate_series(1, @bandCount) AS g(band_num)
             WHERE r.id = @rasterId
         )
         INSERT INTO {_rasterStatisticsTable} (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-        SELECT @rasterId, sub.band_num,
-               (sub.stats).min, (sub.stats).max, (sub.stats).mean, (sub.stats).stddev,
-               (sub.stats).count,
-               (sub.total_pixels - (sub.stats).count)
-        FROM (
-            SELECT g.band_num, ST_SummaryStats(src.rast, g.band_num) AS stats,
-                   src.total_pixels
-            FROM src,
-                 generate_series(1, @bandCount) AS g(band_num)
-        ) sub
+        SELECT @rasterId, band_num,
+               (stats).min, (stats).max, (stats).mean, (stats).stddev,
+               (stats).count, total_pixels - (stats).count
+        FROM per_band
         """;
 
     private async Task<int> GenerateAndStoreTilesAsync(

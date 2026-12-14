@@ -197,7 +197,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private SqlBuilder BuildSessionSelect(FeatureQuery query, FeatureReadPagingMode paging) =>
         paging == FeatureReadPagingMode.FirstPageWithTotal
-            ? BuildFeatureSelectCore(query, probeLimit: false, comparison: null, FeatureSelectProjection.FirstPageWithTotal)
+            ? BuildFeatureSelectCore(query, (FeatureSelectProjection.FirstPageWithTotal, ProbeLimit: false), comparison: null)
             : BuildFeatureSelect(query, paging == FeatureReadPagingMode.ProbeNextPage);
 
     private readonly record struct PagedSourceColumns(IReadOnlyList<string> Columns, IReadOnlyList<string> OuterOrder);

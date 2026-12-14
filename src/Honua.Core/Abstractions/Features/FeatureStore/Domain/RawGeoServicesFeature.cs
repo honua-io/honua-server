@@ -11,6 +11,8 @@ public readonly record struct RawGeoServicesFeature
 
     public string? AttributesJson { get; init; }
 
+    internal ReadOnlyMemory<byte> Utf8Attributes { get; init; }
+
     public double? X { get; init; }
 
     public double? Y { get; init; }

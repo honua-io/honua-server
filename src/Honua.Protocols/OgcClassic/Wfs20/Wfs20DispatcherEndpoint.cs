@@ -30,37 +30,37 @@ internal static class Wfs20DispatcherEndpoint
 
     private sealed record WfsValidationError(string ExceptionCode, string? Locator, string Detail);
 
-    private sealed class WfsRequestParameters
+    private sealed class WfsRequestParameters(IQueryCollection query, Dictionary<string, string>? merged = null)
     {
-        private readonly Dictionary<string, string> _values;
-
-        public WfsRequestParameters(Dictionary<string, string> values)
+        public bool Contains(params ReadOnlySpan<string> names)
         {
-            _values = values;
-        }
-
-        public bool Contains(string primaryName, params string[] aliases)
-        {
-            if (_values.ContainsKey(primaryName))
+            foreach (var name in names)
             {
-                return true;
+                if (merged?.ContainsKey(name) ?? query.ContainsKey(name))
+                {
+                    return true;
+                }
             }
 
-            return aliases.Any(alias => _values.ContainsKey(alias));
+            return false;
         }
 
-        public string? Get(string primaryName, params string[] aliases)
+        public string? Get(params ReadOnlySpan<string> names)
         {
-            if (_values.TryGetValue(primaryName, out var primaryValue) &&
-                !string.IsNullOrWhiteSpace(primaryValue))
+            foreach (var name in names)
             {
-                return primaryValue;
+                var value = merged is null ? FirstValue(name) : merged.GetValueOrDefault(name);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value;
+                }
             }
 
-            return aliases
-                .Select(alias => _values.GetValueOrDefault(alias))
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            return null;
         }
+
+        private string? FirstValue(string name) =>
+            query.TryGetValue(name, out var values) && values.Count > 0 ? values[0]?.Trim() : null;
     }
 
     private static readonly Dictionary<string, WfsOperationHandler> _operationHandlers =
@@ -1170,18 +1170,25 @@ internal static class Wfs20DispatcherEndpoint
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in context.Request.Query.Keys)
+        var query = context.Request.Query;
+        var isPost = HttpMethods.IsPost(context.Request.Method);
+        if (!isPost && !WfsTypeNameBinding.HasNamespaceParameters(query))
         {
-            var value = context.Request.Query[key].FirstOrDefault();
-            values[key] = value?.Trim() ?? string.Empty;
+            return new WfsRequestParameters(query);
         }
 
-        if (!HttpMethods.IsPost(context.Request.Method))
+        // Only POST and namespace-bound GET requests need a mutable parameter map.
+        var values = new Dictionary<string, string>(query.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in query)
+        {
+            values[pair.Key] = pair.Value.FirstOrDefault()?.Trim() ?? string.Empty;
+        }
+
+        if (!isPost)
         {
             BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
-            return new WfsRequestParameters(values);
+            return new WfsRequestParameters(query, values);
         }
 
         if (context.Request.HasFormContentType)
@@ -1195,7 +1202,7 @@ internal static class Wfs20DispatcherEndpoint
 
             BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
-            return new WfsRequestParameters(values);
+            return new WfsRequestParameters(query, values);
         }
 
         context.Request.EnableBuffering();
@@ -1219,7 +1226,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
-            return new WfsRequestParameters(values);
+            return new WfsRequestParameters(query, values);
         }
 
         XDocument document;
@@ -1236,7 +1243,7 @@ internal static class Wfs20DispatcherEndpoint
         context.Items[ParsedXmlDocumentItemKey] = document;
         ApplyXmlParameters(context, root, values);
         context.Items[RequestParameterValuesItemKey] = values;
-        return new WfsRequestParameters(values);
+        return new WfsRequestParameters(query, values);
     }
 
     private static int ApplyXmlParameters(HttpContext context, XElement root, Dictionary<string, string> values)

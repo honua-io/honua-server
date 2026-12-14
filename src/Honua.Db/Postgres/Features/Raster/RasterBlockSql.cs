@@ -34,9 +34,20 @@ internal sealed class RasterBlockSql
 
     public string InsertRasterFunction => _insertRasterFunction;
 
+    private string NativePixels => $"{_restoreNoDataFunction}(ST_Union(b.rast), max(b.band_nodata))";
+
     public string All(string row)
         => $"""
-            (SELECT {_restoreNoDataFunction}(ST_Union(b.rast), max(b.band_nodata))
+            (SELECT {NativePixels}
+             FROM {_blocksTable} b
+             WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
+            """;
+
+    // The unpadded native tiles partition the source and retain each band's NoData flag.
+    // Aggregate all valid cells together so the variance includes differences between blocks.
+    public string NativeBandStatistics(string row, string band)
+        => $"""
+            (SELECT ST_SummaryStatsAgg(b.rast, {band}, TRUE)
              FROM {_blocksTable} b
              WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1)
             """;
@@ -53,6 +64,50 @@ internal sealed class RasterBlockSql
 
     public string NativeWindow(string row, string geometry)
         => Window(new WindowSource(row, geometry, UnclippedWindow), OverviewLevel("1"));
+
+    // Restrict direct reads to pixel interiors. On decimal grids, using a different tile
+    // origin than the scalar window can change rounding even at an internal pixel edge.
+    public string NativeBlockIds(string row, string? point = null)
+    {
+        var filter = point is null ? "" : $"AND b.extent && ST_SetSRID(ST_Expand({point}, {Margin} * {CellSize(row)}), 0)";
+        var window = $"""
+            ARRAY(SELECT b.id FROM {_blocksTable} b
+                  WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1 {filter}
+                  ORDER BY b.id)
+            """;
+        if (point is null)
+        {
+            return window;
+        }
+
+        var column = $"((ST_X({point}) - {row}.upper_left_x) / {row}.scale_x)";
+        var line = $"((ST_Y({point}) - {row}.upper_left_y) / {row}.scale_y)";
+        return $"""
+            COALESCE(
+                CASE WHEN {row}.scale_x > 0 AND {row}.scale_y < 0 AND {row}.skew_x = 0 AND {row}.skew_y = 0
+                     AND abs({column} - round({column})) > 0.25
+                     AND abs({line} - round({line})) > 0.25
+                     THEN (SELECT ARRAY[b.id] FROM {_blocksTable} b
+                           WHERE b.raster_data_id = {row}.id AND b.overview_factor = 1
+                             AND ST_ContainsProperly(b.extent, ST_Expand(ST_SetSRID({point}, 0),
+                                 {row}.scale_x / 4, -{row}.scale_y / 4))
+                           LIMIT 1) END,
+                {window})
+            """;
+    }
+
+    // Materialize once per set of blocks so ST_Value can reuse the pixels for every point and band.
+    public string SampleBlocks(string blockIds)
+        => $"""
+            WITH sampled AS MATERIALIZED (
+                SELECT CASE WHEN cardinality({blockIds}) = 1
+                            THEN (SELECT {_restoreNoDataFunction}(b.rast, b.band_nodata)
+                                  FROM {_blocksTable} b WHERE b.id = {blockIds}[1])
+                            ELSE (SELECT {NativePixels} FROM {_blocksTable} b WHERE b.id = ANY({blockIds}))
+                       END AS pixels
+            )
+            SELECT pixels FROM sampled
+            """;
 
     // A framed, nearest-neighbour native TIFF can discard surplus block pixels before union.
     public string NativeExportWindow(string row, string geometry)
@@ -120,6 +175,9 @@ internal sealed class RasterBlockSql
 
     private static string Margin => WindowMarginCells.ToString(CultureInfo.InvariantCulture);
 
+    private static string CellSize(string row)
+        => $"GREATEST(abs({row}.scale_x) + abs({row}.skew_x), abs({row}.scale_y) + abs({row}.skew_y))";
+
     private static WindowLevel OverviewLevel(string factor)
         => new(
             $"""
@@ -175,8 +233,7 @@ internal sealed class RasterBlockSql
                         ST_Envelope(CASE WHEN ST_SRID(d.geom) IN (0, {rasterSrid}) OR {rasterSrid} = 0
                                          THEN ST_SetSRID(d.geom, {rasterSrid})
                                          ELSE ST_Transform(d.geom, {rasterSrid}) END) AS geom,
-                        GREATEST(abs({row}.scale_x) + abs({row}.skew_x),
-                                 abs({row}.scale_y) + abs({row}.skew_y)) AS cell
+                        {CellSize(row)} AS cell
                  FROM window_densified d
              ),
              {level.Cte}

@@ -13,6 +13,24 @@ namespace Honua.Server.Tests.Features.Protocols.GeoServices.FeatureServer.Servic
 public sealed partial class PbfQueryFormatterTests
 {
     [Fact]
+    public void FormatIdsAsPbf_SignedBoundaries_PreservesPackedUInt64Values()
+    {
+        long[] ids = [0L, 127L, 128L, long.MaxValue, long.MinValue, -1L];
+
+        var (payload, _) = PbfQueryFormatter.FormatIdsAsPbf("id", ids);
+
+        var result = GetFirstLengthDelimitedField(GetFirstLengthDelimitedField(payload, 2), 3);
+        var packed = GetFirstLengthDelimitedField(result, 3);
+        var offset = 0;
+        foreach (var id in ids)
+        {
+            ReadVarint(packed, ref offset).Should().Be(unchecked((ulong)id));
+        }
+
+        offset.Should().Be(packed.Length);
+    }
+
+    [Fact]
     public void FormatAsPbf_BlobAttribute_EncodesBytesValueField8()
     {
         var layer = CreateLayer(

@@ -349,7 +349,7 @@ internal sealed class QueryFormatter
             {
                 if (ShouldIncludeGeoServicesAttribute(name, declaredAttributeFields, runtimeAttributeFields))
                 {
-                    all[name] = GeoServicesAttributeProjection.ToEsriValue(value);
+                    all[name] = GeoServicesAttributeProjection.ToWireValue(value);
                 }
             }
 
@@ -373,7 +373,7 @@ internal sealed class QueryFormatter
         if (!suppressObjectId)
         {
             filtered[objectIdFieldName] = attributes.TryGetValue(objectIdFieldName, out object? objectIdFromAttributes)
-                ? GeoServicesAttributeProjection.ToEsriValue(objectIdFromAttributes) ?? objectIdValue
+                ? GeoServicesAttributeProjection.ToWireValue(objectIdFromAttributes) ?? objectIdValue
                 : objectIdValue;
         }
 
@@ -386,7 +386,7 @@ internal sealed class QueryFormatter
 
             if (attributes.TryGetValue(field, out var exact))
             {
-                filtered[field] = GeoServicesAttributeProjection.ToEsriValue(exact);
+                filtered[field] = GeoServicesAttributeProjection.ToWireValue(exact);
                 continue;
             }
 
@@ -397,7 +397,7 @@ internal sealed class QueryFormatter
                     continue;
                 }
 
-                filtered[name] = GeoServicesAttributeProjection.ToEsriValue(value);
+                filtered[name] = GeoServicesAttributeProjection.ToWireValue(value);
                 break;
             }
         }

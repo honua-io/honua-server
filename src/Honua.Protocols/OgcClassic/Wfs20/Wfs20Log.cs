@@ -17,10 +17,10 @@ internal static partial class Wfs20Log
     [LoggerMessage(Level = LogLevel.Information, Message = "WFS 2.0 DescribeFeatureType response returned with {SchemaCount} schemas")]
     public static partial void DescribeFeatureTypeReturned(ILogger logger, int schemaCount);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "WFS 2.0 GetFeature request received for types: {TypeNames}, format: {OutputFormat}")]
+    [LoggerMessage(Level = LogLevel.Debug, Message = "WFS 2.0 GetFeature request received for types: {TypeNames}, format: {OutputFormat}")]
     public static partial void GetFeatureRequested(ILogger logger, string typeNames, string outputFormat);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "WFS 2.0 GetFeature response returned with {FeatureCount} features, matched: {NumberMatched}")]
+    [LoggerMessage(Level = LogLevel.Debug, Message = "WFS 2.0 GetFeature response returned with {FeatureCount} features, matched: {NumberMatched}")]
     public static partial void GetFeatureReturned(ILogger logger, int featureCount, string numberMatched);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "WFS 2.0 GetPropertyValue request received for property: {PropertyName}, type: {TypeName}")]

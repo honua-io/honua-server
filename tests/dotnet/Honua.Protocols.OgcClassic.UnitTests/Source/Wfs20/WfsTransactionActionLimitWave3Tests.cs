@@ -55,7 +55,6 @@ public sealed class WfsTransactionActionLimitWave3Tests
 
         var queryServices = new Wfs20QueryServices(
             reader,
-            Substitute.For<IGmlFeatureStore>(),
             metadata,
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
@@ -77,7 +76,7 @@ public sealed class WfsTransactionActionLimitWave3Tests
                 Options.Create(limits)),
             coordinateTransform,
             Substitute.For<ICrsRegistry>());
-        var handler = new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, editServices, spatialServices);
+        var handler = new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
 
         await using var services = new ServiceCollection().AddLogging().BuildServiceProvider();
         var xml = BuildZeroMatchDeleteTransaction(4);

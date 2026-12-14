@@ -6,6 +6,7 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.ServiceDefaults;
@@ -171,7 +172,7 @@ internal static partial class FeatureServerEndpoints
             ["Layer metadata is authored through the Honua Admin API; the FeatureServer metadata/update operation is read-through only."]);
     }
 
-    private static async Task<(FeatureServerResourceValidationHelpers.ServiceLayerValidationV2Result Validation, IResult? Error)>
+    private static async Task<(ServiceResourceValidationHelpers.ServiceLayerValidationV2Result Validation, IResult? Error)>
         ResolveLayerForReadAsync(
             string serviceId,
             int layerId,

@@ -15,7 +15,7 @@ using NSubstitute;
 namespace Honua.Db.Postgres.Tests.Features.Raster;
 
 [Collection("Database")]
-public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
+public sealed partial class PostgresRasterImportServiceTests(PostgresFixture fixture)
 {
     private const int LayerId = 522;
     private const string WorldFileContent = """

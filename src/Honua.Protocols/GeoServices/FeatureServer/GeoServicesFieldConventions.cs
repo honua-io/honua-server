@@ -132,9 +132,9 @@ internal static class GeoServicesFieldConventions
         return false;
     }
 
-    private static bool TryParseDateStringToEpochMilliseconds(string? text, out long epochMilliseconds)
+    internal static bool TryParseDateStringToEpochMilliseconds(ReadOnlySpan<char> text, out long epochMilliseconds)
     {
-        if (!string.IsNullOrWhiteSpace(text))
+        if (!text.IsWhiteSpace())
         {
             // Already an epoch-ms integer encoded as a string.
             if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
