@@ -270,10 +270,12 @@ internal static class ConsoleContentEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure("itemType is immutable on update."));
             }
 
-            if (!ConsoleContentPreconditions.TryBindWrite(context.Request, existing, out var expectedGeneration))
+            if (ConsoleContentPreconditions.BindWrite(context.Request, existing) is not { } binding)
             {
                 return ConsoleContentPreconditions.PreconditionFailed();
             }
+
+            var expectedGeneration = binding.ExpectedGeneration;
 
             var projected = ConsoleContentMapper.FromUpdateRequest(id, request, existing, context.User);
             if (expectedGeneration is not null && projected.Generation is { } authorized && authorized != expectedGeneration)
@@ -351,10 +353,12 @@ internal static class ConsoleContentEndpoints
                     "visibility 'team' requires a non-empty teamScopeId; use PUT to set the team scope before patching visibility."));
             }
 
-            if (!ConsoleContentPreconditions.TryBindWrite(context.Request, stored, out var expectedGeneration))
+            if (ConsoleContentPreconditions.BindWrite(context.Request, stored) is not { } binding)
             {
                 return ConsoleContentPreconditions.PreconditionFailed();
             }
+
+            var expectedGeneration = binding.ExpectedGeneration;
 
             var patch = ConsoleContentMapper.FromPatchRequest(request, context.User) with { ExpectedGeneration = expectedGeneration };
             ConsoleContentItem? updated;
@@ -432,7 +436,7 @@ internal static class ConsoleContentEndpoints
         try
         {
             var stored = await store.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
-            if (stored is not null && !ConsoleContentPreconditions.TryBindWrite(context.Request, stored, out _))
+            if (stored is not null && ConsoleContentPreconditions.BindWrite(context.Request, stored) is null)
             {
                 return ConsoleContentPreconditions.PreconditionFailed();
             }

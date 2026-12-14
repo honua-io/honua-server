@@ -15,33 +15,29 @@ internal static class ConsoleContentPreconditions
     public static void WriteETag(HttpContext context, ConsoleContentItem item)
         => context.Response.Headers.ETag = ETagFor(item).ToString();
 
-    // The expected generation is null without If-Match, or for If-Match: *, which only requires the item to exist.
-    public static bool TryBindWrite(HttpRequest request, ConsoleContentItem current, out long? expectedGeneration)
+    // Null when If-Match refuses the write. The expected generation is null without If-Match, or for If-Match: *,
+    // which only requires the item to exist.
+    public static ConsoleWriteBinding? BindWrite(HttpRequest request, ConsoleContentItem current)
     {
-        expectedGeneration = null;
         if (request.Headers.IfMatch.Count == 0)
         {
-            return true;
+            return ConsoleWriteBinding.Unbound;
         }
 
         if (!EntityTagHeaderValue.TryParseList([request.Headers.IfMatch.ToString()], out var tags) || tags is null)
         {
-            return false;
+            return null;
         }
 
         if (tags.Any(tag => tag.Tag == "*"))
         {
-            return true;
+            return ConsoleWriteBinding.Unbound;
         }
 
         var currentTag = ETagFor(current);
-        if (!tags.Any(tag => tag.Compare(currentTag, useStrongComparison: true)))
-        {
-            return false;
-        }
-
-        expectedGeneration = current.Generation ?? 0;
-        return true;
+        return tags.Any(tag => tag.Compare(currentTag, useStrongComparison: true))
+            ? new ConsoleWriteBinding(current.Generation ?? 0)
+            : null;
     }
 
     public static ProblemHttpResult PreconditionFailed()
@@ -52,4 +48,9 @@ internal static class ConsoleContentPreconditions
 
     private static EntityTagHeaderValue ETagFor(ConsoleContentItem item)
         => new($"\"{(item.Generation ?? 0).ToString(CultureInfo.InvariantCulture)}\"");
+}
+
+internal sealed record ConsoleWriteBinding(long? ExpectedGeneration)
+{
+    public static ConsoleWriteBinding Unbound { get; } = new(ExpectedGeneration: null);
 }

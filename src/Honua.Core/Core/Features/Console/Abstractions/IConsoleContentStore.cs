@@ -17,7 +17,7 @@ public interface IConsoleContentStore
     Task<ConsoleContentItem?> UpdateAsync(ConsoleContentItem item, CancellationToken cancellationToken = default);
 
     // A patch that would leave team visibility without a team scope, that was authorized for an item kept personal
-    // by one owner and has since changed, or that names a generation no longer stored, is rejected inside the write:
+    // by one owner and has since changed, or that names a generation other than the stored one, is rejected inside the write:
     // the patch cannot set the scope, and the item may change after it was read. A patch advances the generation.
     Task<ConsoleContentItem?> PatchAsync(string id, ConsoleContentItemPatch patch, CancellationToken cancellationToken = default);
 

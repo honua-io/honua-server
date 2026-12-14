@@ -3,6 +3,6 @@
 
 namespace Honua.Core.Features.Console.Abstractions;
 
-// The write named a generation that is no longer the stored one, so applying it would overwrite a newer edit.
+// The write named a generation other than the stored one, so applying it would overwrite a newer edit.
 public sealed class ConsoleContentStaleGenerationException()
     : InvalidOperationException("Stale generation; refresh and retry.");
