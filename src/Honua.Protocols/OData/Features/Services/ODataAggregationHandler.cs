@@ -462,6 +462,9 @@ internal sealed partial class ODataAggregationHandler
         int or long or short => WholeNumberKey(Convert.ToInt64(value, CultureInfo.InvariantCulture)),
         System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } element
             when element.TryGetInt64(out var whole) => WholeNumberKey(whole),
+        System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } element
+            when element.TryGetDecimal(out var exact) => DecimalKey(exact),
+        decimal exact => DecimalKey(exact),
         _ when TryGetNumericValue(value, out var number) => NumberKey(number),
         _ => GetValueKey(value)
     };
@@ -470,6 +473,11 @@ internal sealed partial class ODataAggregationHandler
         => double.IsInteger(number) && number >= long.MinValue && number < long.MaxValue
             ? WholeNumberKey((long)number)
             : "n:" + number.ToString("R", CultureInfo.InvariantCulture);
+
+    private static string DecimalKey(decimal number)
+        => number == decimal.Truncate(number) && number >= long.MinValue && number <= long.MaxValue
+            ? WholeNumberKey((long)number)
+            : "n:" + number.ToString("G29", CultureInfo.InvariantCulture);
 
     private static string WholeNumberKey(long number) => "n:" + number.ToString(CultureInfo.InvariantCulture);
 

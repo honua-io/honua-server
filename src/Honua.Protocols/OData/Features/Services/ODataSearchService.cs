@@ -319,7 +319,11 @@ internal sealed partial class ODataSearchService
             baseUrl,
             resolvedLayer.PublicLayerId,
             cancellationToken);
-        return ODataApplyResultShaper.Shape(result, aggregation, request.ResultOptions);
+        var decimalFields = resource.VisibleSchemaFields()
+            .Where(field => field.Type == MetadataV2FieldType.Decimal)
+            .Select(field => field.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return ODataApplyResultShaper.Shape(result, new(aggregation, decimalFields), request.ResultOptions);
     }
 
     private static ParsedAggregation[] ParseApplyPipeline(string applyExpression)

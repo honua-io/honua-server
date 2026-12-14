@@ -25,7 +25,7 @@ public sealed class ODataApplyResultShaperTests
         };
 
         var shaped = ODataApplyResultShaper.Shape(
-            result, groupByObjectId, new ODataApplyResultOptions("objectid desc", new ODataResultPage(null, 1), IncludeCount: false));
+            result, new ODataApplyResultSchema(groupByObjectId, NoDecimals), new ODataApplyResultOptions("objectid desc", new ODataResultPage(null, 1), IncludeCount: false));
 
         shaped.Value.Cast<Dictionary<string, object?>>().Single()["objectid"].Should().Be(9007199254740993L);
     }
@@ -48,7 +48,7 @@ public sealed class ODataApplyResultShaperTests
         var filter = new ParsedAggregation { Type = AggregationType.Filter, FilterExpression = "population lt 0" };
 
         var shape = () => ODataApplyResultShaper.Shape(
-            empty, filter, new ODataApplyResultOptions("population sideways", new ODataResultPage(null, null), IncludeCount: true));
+            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions("population sideways", new ODataResultPage(null, null), IncludeCount: true));
 
         shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*must be a property name followed by optional asc or desc.");
     }
@@ -59,6 +59,45 @@ public sealed class ODataApplyResultShaperTests
         ODataAggregationHandler.GetDistinctKey(9223372036854774784d)
             .Should().Be(ODataAggregationHandler.GetDistinctKey(9223372036854774784L));
     }
+
+    [UnitTest]
+    public void Shape_EmptyFilterResult_RefusesAnOrderbyThatIsNotAPropertyName()
+    {
+        var empty = new ODataAggregationResult { Value = [] };
+        var filter = new ParsedAggregation { Type = AggregationType.Filter, FilterExpression = "population lt 0" };
+
+        var shape = () => ODataApplyResultShaper.Shape(
+            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions("population(", new ODataResultPage(null, null), IncludeCount: false));
+
+        shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*'population(', which is not a property name.");
+    }
+
+    [UnitTest]
+    public void Shape_OrderingByADecimalField_ComparesTheExactValues()
+    {
+        var result = new ODataAggregationResult
+        {
+            Value = [Amount("10"), Amount("2"), Amount("2.50")]
+        };
+        var groupByAmount = new ParsedAggregation { Type = AggregationType.GroupBy, GroupByFields = ImmutableArray.Create("amount") };
+        var decimals = new HashSet<string>(["amount"], StringComparer.OrdinalIgnoreCase);
+
+        var shaped = ODataApplyResultShaper.Shape(
+            result, new ODataApplyResultSchema(groupByAmount, decimals), new ODataApplyResultOptions("amount", new ODataResultPage(null, null), IncludeCount: false));
+
+        shaped.Value.Cast<Dictionary<string, object?>>().Select(row => row["amount"]).Should().Equal("2", "2.50", "10");
+    }
+
+    [UnitTest]
+    public void GetDistinctKey_FractionalJsonNumberNearTheInt64Limit_StaysDistinctFromTheWholeNumber()
+    {
+        ODataAggregationHandler.GetDistinctKey(System.Text.Json.JsonElement.Parse("9223372036854774784.1"))
+            .Should().NotBe(ODataAggregationHandler.GetDistinctKey(9223372036854774784L));
+    }
+
+    private static readonly HashSet<string> NoDecimals = [];
+
+    private static Dictionary<string, object?> Amount(string amount) => new() { ["amount"] = amount };
 
     private static Dictionary<string, object?> Row(long objectId) => new() { ["objectid"] = objectId };
 }

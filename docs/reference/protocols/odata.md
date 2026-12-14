@@ -109,7 +109,8 @@ later pages. `@odata.count` is reported on the first page. A request with an exp
 `$orderby` continues with `$skip` and is bounded by `Limits:Query:MaxOffset`
 (default 1,000,000).
 
-This applies to the `Layers` and feature collections. Change-tracking baselines
+This applies to the `Layers` and feature collections, except `$apply` results, which are
+answered in one response (see [$apply aggregation](#apply-aggregation)). Change-tracking baselines
 (`Prefer: odata.track-changes` and `$deltatoken` continuations) use `$top` as their page
 size and page through the whole tracked snapshot.
 
@@ -165,7 +166,8 @@ pipeline (it is `AND`-ed with any `filter(...)` transforms).
 
 On a feature query, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
 as OData Data Aggregation specifies: `$orderby` names a group-key field or an aggregate alias,
-and `@odata.count` is the number of result rows before `$skip` and `$top`.
+and `@odata.count` is the number of result rows before `$skip` and `$top`. The result is not
+paged: `$top` is applied as given, and there is no `@odata.nextLink`.
 
 ### Transforms
 

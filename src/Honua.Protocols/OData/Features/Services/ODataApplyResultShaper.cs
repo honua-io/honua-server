@@ -12,13 +12,16 @@ internal readonly record struct ODataResultPage(int? Skip, int? Top);
 
 internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, bool IncludeCount);
 
+// Exact decimals arrive as canonical text, so ordering needs to know which properties hold them.
+internal sealed record ODataApplyResultSchema(ParsedAggregation Terminal, IReadOnlySet<string> DecimalFields);
+
 // OData Data Aggregation evaluates $orderby, $skip, $top and $count on the result of $apply, so
 // they shape the aggregated rows rather than the features read from the store.
 internal static class ODataApplyResultShaper
 {
     public static ODataAggregationResult Shape(
         ODataAggregationResult result,
-        ParsedAggregation terminal,
+        ODataApplyResultSchema schema,
         ODataApplyResultOptions? options)
     {
         if (options is null)
@@ -27,7 +30,8 @@ internal static class ODataApplyResultShaper
         }
 
         var rows = result.Value.Cast<Dictionary<string, object?>>().ToList();
-        IEnumerable<Dictionary<string, object?>> shaped = Order(rows, ResultProperties(terminal, rows), options.OrderBy);
+        var columns = new OrderingColumns(ResultProperties(schema.Terminal, rows), schema.DecimalFields);
+        IEnumerable<Dictionary<string, object?>> shaped = Order(rows, columns, options.OrderBy);
         if (options.Page.Skip is > 0)
         {
             shaped = shaped.Skip(options.Page.Skip.Value);
@@ -63,7 +67,7 @@ internal static class ODataApplyResultShaper
 
     private static IEnumerable<Dictionary<string, object?>> Order(
         List<Dictionary<string, object?>> rows,
-        HashSet<string>? properties,
+        OrderingColumns columns,
         string? orderBy)
     {
         if (string.IsNullOrWhiteSpace(orderBy))
@@ -71,12 +75,13 @@ internal static class ODataApplyResultShaper
             return rows;
         }
 
-        var items = ParseOrderBy(orderBy, properties).ToList();
+        var items = ParseOrderBy(orderBy, columns.Names).ToList();
 
         IOrderedEnumerable<Dictionary<string, object?>>? ordered = null;
         foreach (var (property, descending) in items)
         {
-            Func<Dictionary<string, object?>, object?> key = row => row.GetValueOrDefault(property);
+            var isDecimal = columns.DecimalFields.Contains(property);
+            Func<Dictionary<string, object?>, object?> key = row => OrderingValue(row.GetValueOrDefault(property), isDecimal);
             ordered = (ordered, descending) switch
             {
                 (null, false) => rows.OrderBy(key, ResultValueComparer.Instance),
@@ -105,7 +110,9 @@ internal static class ODataApplyResultShaper
 
             if (properties is null)
             {
-                yield return (parts[0], descending);
+                yield return IsPropertyName(parts[0])
+                    ? (parts[0], descending)
+                    : throw new ValidationException($"$orderby names '{parts[0]}', which is not a property name.");
                 continue;
             }
 
@@ -116,6 +123,16 @@ internal static class ODataApplyResultShaper
         }
     }
 
+    private static bool IsPropertyName(string name)
+        => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
+
+    private static object? OrderingValue(object? value, bool isDecimal)
+        => isDecimal && value is string text && decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var exact)
+            ? exact
+            : value;
+
+    private sealed record OrderingColumns(HashSet<string>? Names, IReadOnlySet<string> DecimalFields);
+
     private sealed class ResultValueComparer : IComparer<object?>
     {
         public static readonly ResultValueComparer Instance = new();
@@ -125,6 +142,11 @@ internal static class ODataApplyResultShaper
             if (x is null || y is null)
             {
                 return (x is null ? 0 : 1) - (y is null ? 0 : 1);
+            }
+
+            if (x is decimal leftExact && y is decimal rightExact)
+            {
+                return leftExact.CompareTo(rightExact);
             }
 
             if (TryGetWholeNumber(x, out var leftWhole) && TryGetWholeNumber(y, out var rightWhole))
