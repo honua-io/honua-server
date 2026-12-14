@@ -15,7 +15,12 @@ using NpgsqlTypes;
 
 namespace Honua.Server.Features.Infrastructure.Configuration;
 
-internal sealed record ConfigurationCollection<T>(string Kind, JsonTypeInfo<T> Type);
+// Documents of the dependent kinds stored under a document's key are deleted with it.
+internal sealed record ConfigurationCollection<T>(string Kind, JsonTypeInfo<T> Type)
+{
+    public IReadOnlyList<string> DependentKinds { get; init; } = [];
+}
+
 internal sealed record ConfigurationDocument<T>(string Key, long Revision, T Value);
 internal sealed record ConfigurationSnapshot<T>(long Generation, IReadOnlyList<ConfigurationDocument<T>> Documents);
 internal sealed record ConfigurationWrite<T>(string Key, long ExpectedRevision, T? Value);
@@ -126,6 +131,25 @@ internal sealed partial class PostgresConfigurationDocuments(
             await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
             return deleted;
         }, StatementRepeat.NotAfterSend, cancellationToken), static deleted => deleted.Count > 0);
+
+    // Deletes the document at the revision its caller verified and, in the same transaction, its dependents.
+    // Returns false, deleting nothing, when the document has moved past that revision.
+    public Task<bool> DeleteWithDependentsAsync<T>(ConfigurationCollection<T> collection, ConfigurationDocument<T> verified, CancellationToken cancellationToken)
+        => CountCommittedAsync(database.ExecuteAsync(async (connection, _, token) =>
+        {
+            await using var transaction = await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+            await LockGenerationAsync(connection, token).ConfigureAwait(false);
+            await using (var document = CreateWriteCommand(connection, new(collection.Kind, verified.Key, verified.Revision, Payload: null)))
+            {
+                if (await document.ExecuteNonQueryAsync(token).ConfigureAwait(false) != 1) { return false; }
+            }
+            await using var dependents = new NpgsqlCommand($"DELETE FROM {_documents} WHERE key = @key AND kind = ANY(@kinds)", connection);
+            dependents.Parameters.AddWithValue("key", verified.Key);
+            dependents.Parameters.AddWithValue("kinds", collection.DependentKinds.ToArray());
+            await dependents.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            await transaction.CommitSafelyAsync(token).ConfigureAwait(false);
+            return true;
+        }, StatementRepeat.NotAfterSend, cancellationToken), static deleted => deleted);
 
     public Task<bool> WriteAsync<T>(ConfigurationCollection<T> collection, ConfigurationWrite<T> write, CancellationToken cancellationToken)
         => CountCommittedAsync(database.ExecuteAsync(async (connection, _, token) =>

@@ -18,7 +18,9 @@ internal sealed class PostgresConsoleContentStore(ConsoleStateStorage storage) :
         [PostgresConsoleShareStore.Kind, PostgresConsoleOpenDataStore.PageKind, PostgresConsoleOpenDataStore.PublicationKind];
 
     private readonly ConfigurationCollectionStore<ConsoleContentItem> _items = new(
-        storage.Documents, new("console-content", ConsoleJsonContext.Default.ConsoleContentItem), storage.Requests);
+        storage.Documents,
+        new("console-content", ConsoleJsonContext.Default.ConsoleContentItem) { DependentKinds = _dependentKinds },
+        storage.Requests);
 
     public async Task<ConsoleContentListResult> ListAsync(ConsoleContentQuery query, CancellationToken cancellationToken = default)
         => ConsoleContentSelection.Page(await SnapshotItemsAsync(cancellationToken).ConfigureAwait(false), query);
@@ -106,18 +108,11 @@ internal sealed class PostgresConsoleContentStore(ConsoleStateStorage storage) :
     }
 
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
-        => _items.DeleteWithDependentsAsync(id, _dependentKinds, cancellationToken);
+        => _items.DeleteWithDependentsAsync(id, cancellationToken);
 
-    public async Task<bool> DeleteAsync(string id, long expectedGeneration, CancellationToken cancellationToken = default)
-    {
-        var deleted = await _items.DeleteVerifiedAsync(
-            id, existing => ConsoleContentStaleGenerationException.ThrowIfStale(existing, expectedGeneration), cancellationToken).ConfigureAwait(false);
-        if (deleted)
-        {
-            await _items.DeleteWithDependentsAsync(id, _dependentKinds, cancellationToken).ConfigureAwait(false);
-        }
-        return deleted;
-    }
+    public Task<bool> DeleteAsync(string id, long expectedGeneration, CancellationToken cancellationToken = default)
+        => _items.DeleteVerifiedAsync(
+            id, existing => ConsoleContentStaleGenerationException.ThrowIfStale(existing, expectedGeneration), cancellationToken);
 
     public async Task<IReadOnlyList<ConsoleContentItem>> GetProvenanceChainAsync(
         string id, int maxDepth, CancellationToken cancellationToken = default)
