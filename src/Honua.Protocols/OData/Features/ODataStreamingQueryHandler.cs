@@ -241,6 +241,11 @@ internal sealed partial class ODataStreamingQueryHandler(
                         "$compute cannot be combined with $apply.");
                 }
 
+                if (ODataRequestValidation.RefuseApplyTopAbovePageSize(context, _validationService, topValue) is { } applyTopError)
+                {
+                    return applyTopError;
+                }
+
                 var resolvedLayerId = layerId;
                 if (!resolvedLayerId.HasValue)
                 {
