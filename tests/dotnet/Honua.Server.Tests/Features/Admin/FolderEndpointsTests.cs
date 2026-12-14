@@ -135,7 +135,7 @@ public sealed class FolderEndpointsTests : IAsyncLifetime
         SetEtag(moved);
         var nonempty = await _client.DeleteAsync($"/api/v1/admin/folders/{id}");
         (await ProblemDetailAsync(nonempty, HttpStatusCode.Conflict))
-            .Should().Be("Folder 'Survey' still holds services: test. Move them out of the folder, then delete it.");
+            .Should().Be("Folder 'Survey' still holds 1 service. Move them out of the folder, then delete it.");
     }
 
     private static async Task<string?> ProblemDetailAsync(HttpResponseMessage response, HttpStatusCode expected)

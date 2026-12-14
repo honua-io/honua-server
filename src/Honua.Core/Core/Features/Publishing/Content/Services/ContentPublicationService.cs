@@ -244,7 +244,6 @@ public sealed class ContentPublicationService : IContentPublicationService
 
         await ValidateDependenciesAsync(request.Dependencies, cancellationToken).ConfigureAwait(false);
 
-        var title = request.Title ?? await ActiveTitleAsync(route, cancellationToken).ConfigureAwait(false);
         var now = _timeProvider.GetUtcNow();
         var maxRevision = await _store.GetMaxRevisionAsync(publicationId, cancellationToken).ConfigureAwait(false);
         var newRevision = maxRevision + 1;
@@ -259,7 +258,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             Kind = route.Kind,
             RouteSlug = route.RouteSlug,
             RoutePath = route.RoutePath,
-            Title = title,
+            Title = request.Title ?? await ActiveTitleAsync(route, cancellationToken).ConfigureAwait(false),
             SourceContentId = request.SourceContentId,
             SourcePackageId = request.SourcePackageId,
             ContentHash = contentHash,
@@ -561,7 +560,7 @@ public sealed class ContentPublicationService : IContentPublicationService
     // A slug the caller chose is used exactly as given or refused, so the route never lands on a URL nobody asked for.
     private static string ResolveRouteSlug(PublishContentRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.RouteSlug))
+        if (request.RouteSlug is null)
         {
             return ContentPublicationSlug.Normalize(null, request.Title);
         }

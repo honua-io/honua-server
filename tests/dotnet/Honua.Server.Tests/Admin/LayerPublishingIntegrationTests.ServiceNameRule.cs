@@ -18,6 +18,7 @@ public sealed partial class LayerPublishingIntegrationTests
     [InlineData("svc_słúżba")]
     [InlineData("svc_東京_0123456789012345678901234567890123456789012345678901")]
     [InlineData("FeatureServer")]
+    [InlineData("password-é")]
     public async Task PublishLayer_ServiceNameOutsideTheRule_IsRefusedNamingTheRule(string serviceName)
     {
         var refused = await PostPublishLayerAsync(new PublishLayerRequest
@@ -33,7 +34,7 @@ public sealed partial class LayerPublishingIntegrationTests
         });
 
         refused.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"response: {refused.Payload}");
-        refused.Payload.Should().Contain($"Service name '{serviceName}' is not allowed: use ASCII letters, digits, '_' and '-' (at most 64)");
+        refused.Payload.Should().Contain("This service name is not allowed: use ASCII letters, digits, '_' and '-' (at most 64)");
         (await GetPublishedLayerRowCountAsync()).Should().Be(0);
     }
 }

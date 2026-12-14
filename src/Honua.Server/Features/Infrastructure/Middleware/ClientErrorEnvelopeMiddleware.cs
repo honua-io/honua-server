@@ -70,7 +70,17 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
         => !ProtocolRequestClassifier.IsGeoServices(request.Path)
             && !request.Path.StartsWithSegments("/rest/admin")
             && !request.Path.StartsWithSegments("/mcp")
-            && request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) != true;
+            && (IsHttpApiSurface(request.Path) || !IsGrpcRequest(request));
+
+    private static bool IsHttpApiSurface(PathString path)
+        => ProtocolRequestClassifier.IsWfs(path)
+            || path.StartsWithSegments("/api")
+            || path.StartsWithSegments("/ogc")
+            || path.StartsWithSegments("/rest")
+            || path.StartsWithSegments("/stac");
+
+    private static bool IsGrpcRequest(HttpRequest request)
+        => request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true;
 }
 
 internal static class ClientErrorEnvelopeMiddlewareExtensions

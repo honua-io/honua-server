@@ -214,6 +214,7 @@ public sealed class ContentPublicationServiceTests
     [UnitTheory]
     [Operation(Operations.Create)]
     [InlineData("../admin", "routeSlug cannot be used. A route slug is 1 to 200 characters")]
+    [InlineData(" ", "routeSlug cannot be used. A route slug is 1 to 200 characters")]
     [InlineData("R11R6-Upper", "routeSlug 'R11R6-Upper' cannot be used as given. A route slug is 1 to 200 characters of lowercase a-z, 0-9 and '-', in segments separated by '/', with no '..'. Use 'r11r6-upper' instead.")]
     [InlineData("r11r6-東京", "Use 'r11r6' instead.")]
     [InlineData("maps/Quarterly Report", "Use 'maps/quarterly-report' instead.")]

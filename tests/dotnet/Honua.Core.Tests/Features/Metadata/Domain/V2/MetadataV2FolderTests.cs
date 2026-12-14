@@ -90,7 +90,7 @@ public sealed class MetadataV2FolderTests
         var graph = MetadataV2FolderMutations.Move(Graph(), "Parcels", "folder");
         var delete = () => MetadataV2FolderMutations.Delete(graph, "folder");
         delete.Should().Throw<MetadataV2FolderConflictException>()
-            .WithMessage("Folder 'Survey' still holds services: Parcels. Move them out of the folder, then delete it.");
+            .WithMessage("Folder 'Survey' still holds 1 service. Move them out of the folder, then delete it.");
     }
 
     [UnitTheory]

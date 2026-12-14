@@ -15,12 +15,15 @@ internal static class ConsoleContentPreconditions
     public static void WriteETag(HttpContext context, ConsoleContentItem item)
         => context.Response.Headers.ETag = ETagFor(item).ToString();
 
-    public static bool HasIfMatch(HttpRequest request) => request.Headers.IfMatch.Count > 0;
-
-    // The expected generation is null for If-Match: *, which only requires the item to exist.
-    public static bool TryBindIfMatch(HttpRequest request, ConsoleContentItem current, out long? expectedGeneration)
+    // The expected generation is null without If-Match, or for If-Match: *, which only requires the item to exist.
+    public static bool TryBindWrite(HttpRequest request, ConsoleContentItem current, out long? expectedGeneration)
     {
         expectedGeneration = null;
+        if (request.Headers.IfMatch.Count == 0)
+        {
+            return true;
+        }
+
         if (!EntityTagHeaderValue.TryParseList([request.Headers.IfMatch.ToString()], out var tags) || tags is null)
         {
             return false;

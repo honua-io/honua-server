@@ -50,11 +50,11 @@ internal sealed record FolderMutation(MetadataV2Graph Graph, MetadataV2Folder? F
 
     internal static FolderMutation Move(MetadataV2Graph graph, FolderMutationCommand.Move command, string? tenant)
     {
+        if (!command.FolderId.IsSpecified) throw new ArgumentException("folderId is required; null selects root.");
+        if (command.FolderId.Value is not null) FindFolder(graph, command.FolderId.Value, tenant);
         var services = graph.Services.Where(service => string.Equals(service.Metadata.Name, command.ServiceName, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (services.Length == 0 || services.Any(service => !MetadataV2ServicePaths.SameTenant(service.Metadata.Tenant, tenant)))
             throw FolderTargetNotFoundException.Service(command.ServiceName);
-        if (!command.FolderId.IsSpecified) throw new ArgumentException("folderId is required; null selects root.");
-        if (command.FolderId.Value is not null) FindFolder(graph, command.FolderId.Value, tenant);
         var prior = services.Select(service => new ServiceFolderAssignment(service.Metadata.Id, service.FolderId)).ToArray();
         return new(MetadataV2FolderMutations.Move(graph, command.ServiceName, command.FolderId.Value), null, StatusCodes.Status204NoContent)
         {

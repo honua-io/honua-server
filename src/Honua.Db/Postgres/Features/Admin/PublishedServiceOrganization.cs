@@ -25,7 +25,7 @@ internal static class PublishedServiceOrganization
         var leaf = publicName ?? serviceName;
         return IsExistingService(graph, serviceName) || MetadataV2ServicePaths.IsPublicName(leaf, folderId: string.Empty)
             ? null
-            : InvalidPublicNameMessage(leaf);
+            : InvalidPublicNameMessage;
     }
 
     public static MetadataV2Service Apply(MetadataV2Graph graph, MetadataV2Service service, LayerPublishRequest request)
@@ -84,8 +84,9 @@ internal static class PublishedServiceOrganization
     private static void RequirePublicName(string leaf, string? folderId)
     {
         if (!MetadataV2ServicePaths.IsPublicName(leaf, folderId))
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, InvalidPublicNameMessage(leaf));
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, InvalidPublicNameMessage);
     }
 
-    private static string InvalidPublicNameMessage(string leaf) => $"Service name '{leaf}' is not allowed: {PublicNameRule}";
+    // The rejected name is not echoed: the response sanitizer drops any message that contains certain words.
+    private const string InvalidPublicNameMessage = $"This service name is not allowed: {PublicNameRule}";
 }

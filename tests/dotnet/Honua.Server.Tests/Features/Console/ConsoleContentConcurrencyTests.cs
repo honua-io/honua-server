@@ -96,6 +96,25 @@ public sealed class ConsoleContentConcurrencyTests : IAsyncLifetime
         (await TitleAsync(id)).Should().Be("Replaced");
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/console/content")]
+    [Endpoint("DELETE /api/v1/console/content/{id}")]
+    public async Task Delete_WithStaleIfMatch_Returns412AndKeepsTheItem()
+    {
+        var (id, createdTag) = await CreateMapAsync("etag-delete-map");
+        var patched = await PatchAsync(id, "Changed", ifMatch: null);
+        patched.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var staleDelete = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/console/content/{id}");
+        staleDelete.Headers.TryAddWithoutValidation("If-Match", createdTag);
+        await AssertPreconditionFailedAsync(await _client.SendAsync(staleDelete));
+        (await TitleAsync(id)).Should().Be("Changed");
+
+        using var currentDelete = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/console/content/{id}");
+        currentDelete.Headers.TryAddWithoutValidation("If-Match", patched.Headers.ETag!.Tag);
+        (await _client.SendAsync(currentDelete)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
     private async Task<(string Id, string ETag)> CreateMapAsync(string name)
     {
         var request = new CreateConsoleContentItemRequest
