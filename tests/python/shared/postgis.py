@@ -1017,6 +1017,12 @@ class PostGISFixture:
 
     def seed_test_features(self, schema: str | None = None, layer_id: int = 0) -> None:
         """Seed features with varied attributes and geometry types."""
+        with self.get_connection(schema) as conn:
+            self._insert_test_features(conn, layer_id)
+            conn.commit()
+
+    @staticmethod
+    def _insert_test_features(conn: psycopg.Connection, layer_id: int) -> None:
         from .geometry import GeometryGenerator
 
         generator = GeometryGenerator()
@@ -1046,61 +1052,55 @@ class PostGISFixture:
             "lambda",
         ]
 
-        with self.get_connection(schema) as conn:
-            for index, geom in enumerate(geometries):
-                attrs = {
-                    "name": name_values[index],
-                    "status": "active" if index % 2 == 0 else "inactive",
-                    "count": index + 1,
-                    "ratio": round((index + 1) * 1.25, 2),
-                    "active": index % 2 == 0,
-                    "created_at": f"2024-01-{index + 1:02d}T12:00:00Z",
-                    "event_date": f"2024-02-{index + 1:02d}",
-                    "event_time": "12:34:56",
-                    "uid": str(uuid.uuid4()),
-                    "tags": ["red", "blue"] if index % 2 == 0 else ["green"],
-                    "numbers": [index, index + 1, index + 2],
-                    "eo:cloud_cover": 6.5 + index,
-                    "description": None if index % 3 == 0 else f"description_{index}",
-                }
+        for index, geom in enumerate(geometries):
+            attrs = {
+                "name": name_values[index],
+                "status": "active" if index % 2 == 0 else "inactive",
+                "count": index + 1,
+                "ratio": round((index + 1) * 1.25, 2),
+                "active": index % 2 == 0,
+                "created_at": f"2024-01-{index + 1:02d}T12:00:00Z",
+                "event_date": f"2024-02-{index + 1:02d}",
+                "event_time": "12:34:56",
+                "uid": str(uuid.uuid4()),
+                "tags": ["red", "blue"] if index % 2 == 0 else ["green"],
+                "numbers": [index, index + 1, index + 2],
+                "eo:cloud_cover": 6.5 + index,
+                "description": None if index % 3 == 0 else f"description_{index}",
+            }
 
-                if geom.is_null:
-                    conn.execute(
-                        """
-                        INSERT INTO honua.features (layer_id, geometry, attributes)
-                        VALUES (%s, NULL, %s::jsonb)
-                        """,
-                        (layer_id, json.dumps(attrs)),
-                    )
-                else:
-                    conn.execute(
-                        """
-                        INSERT INTO honua.features (layer_id, geometry, attributes)
-                        VALUES (%s, ST_SetSRID(ST_GeomFromText(%s), 4326), %s::jsonb)
-                        """,
-                        (layer_id, geom.wkt, json.dumps(attrs)),
-                    )
-
-            conn.commit()
+            if geom.is_null:
+                conn.execute(
+                    """
+                    INSERT INTO honua.features (layer_id, geometry, attributes)
+                    VALUES (%s, NULL, %s::jsonb)
+                    """,
+                    (layer_id, json.dumps(attrs)),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO honua.features (layer_id, geometry, attributes)
+                    VALUES (%s, ST_SetSRID(ST_GeomFromText(%s), 4326), %s::jsonb)
+                    """,
+                    (layer_id, geom.wkt, json.dumps(attrs)),
+                )
 
     def reset_worker_data(self, schema: str, layer_id: int = 0) -> None:
-        """Reset feature and attachment data for a worker schema."""
+        """Replace a worker layer's features, attachments and relationships in one transaction.
+
+        The server's edited-extent refresh recomputes a layer's extent from its rows. Deleting and
+        reseeding in separate transactions let a refresh pass see the layer empty and drop its extent.
+        """
         with self.get_connection(schema) as conn:
             conn.execute("DELETE FROM honua.features WHERE layer_id = %s;", (layer_id,))
-            conn.commit()
-
-        with self.get_connection() as conn:
-            conn.execute(
-                "DELETE FROM honua.attachments WHERE layer_id = %s;",
-                (layer_id,),
-            )
+            conn.execute("DELETE FROM honua.attachments WHERE layer_id = %s;", (layer_id,))
             conn.execute(
                 "DELETE FROM honua.relationships WHERE layer_id = %s OR related_layer_id = %s;",
                 (layer_id, layer_id),
             )
+            self._insert_test_features(conn, layer_id)
             conn.commit()
-
-        self.seed_test_features(schema=schema, layer_id=layer_id)
 
     def apply_seed(
         self, seed_path: str, schema: str | None = None, profile: str | None = None
