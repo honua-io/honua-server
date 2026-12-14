@@ -19,28 +19,25 @@ internal static class RoleGrantVocabulary
 {
     private const string LegacyWorkspaceMembershipOperation = "workspace-membership";
 
-    // Data-plane and operator grants match their operation ignoring case; Console grants match exactly.
-    private static readonly FrozenSet<string> OperationsIgnoringCase = Enum.GetValues<AuthorizationOperation>()
+    // Each operation in any letter case, mapped to the spelling every evaluator matches: the Console
+    // evaluator compares exactly, while data-plane and operator evaluators ignore case.
+    private static readonly FrozenDictionary<string, string> CanonicalOperations = Enum.GetValues<AuthorizationOperation>()
         .Select(static operation => operation.ToWireName())
+        .Concat(ConsoleActionEvaluator.GrantOperations)
+        .Append(ConsoleAccessEndpoints.EnvironmentMembershipOperation)
+        .Append(LegacyWorkspaceMembershipOperation)
         .Concat(Enum.GetNames<OperatorOperation>())
-        .Append(AuthorizationOperationExtensions.Wildcard)
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    private static readonly FrozenSet<string> ConsoleOperations =
-        ConsoleActionEvaluator.GrantOperations.ToFrozenSet(StringComparer.Ordinal);
-
-    private static readonly FrozenSet<string> ConsoleAccessOperations =
-        new[] { ConsoleAccessEndpoints.EnvironmentMembershipOperation, LegacyWorkspaceMembershipOperation }
-            .ToFrozenSet(StringComparer.Ordinal);
+        .DistinctBy(static operation => operation, StringComparer.OrdinalIgnoreCase)
+        .ToFrozenDictionary(static operation => operation, static operation => operation, StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> ReservedServices = Enum.GetNames<OperatorResourceType>()
         .Append(AuthorizationOperationExtensions.Wildcard)
+        .Append(ConsoleAccessEndpoints.ConsoleAccessService)
         .Append(OperationApprovalAuthorization.ApprovalScope)
         .Append(OperatorAuthorizationEvaluator.OperatorWildcardService)
         .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
-    private static readonly string ValidOperations = string.Join(", ",
-        OperationsIgnoringCase.Concat(ConsoleOperations).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal));
+    private static readonly string ValidOperations = string.Join(", ", CanonicalOperations.Values.Order(StringComparer.Ordinal));
 
     public static RoleGrantCheck Check(IReadOnlyList<PermissionGrantRequest> requested, MetadataV2GraphSnapshot snapshot)
     {
@@ -49,33 +46,19 @@ internal static class RoleGrantVocabulary
         {
             var service = grant?.Service?.Trim() ?? string.Empty;
             var operation = grant?.Operation?.Trim() ?? string.Empty;
-            if (Refusal(service, operation, snapshot) is { } refusal)
+            if (!CanonicalOperations.TryGetValue(operation, out var canonicalOperation))
             {
-                return new RoleGrantCheck([], refusal);
+                return new RoleGrantCheck([], $"Validation failed: operation '{operation}' is not known. Valid operations: {ValidOperations}");
             }
 
-            grants.Add(new PermissionGrant { Service = service, Layer = grant!.Layer, Operation = operation });
+            if (!ReservedServices.Contains(service) && snapshot.FindService(service) is null)
+            {
+                return new RoleGrantCheck([], $"Validation failed: service '{service}' does not exist (name the service by its name, or use '*')");
+            }
+
+            grants.Add(new PermissionGrant { Service = service, Layer = grant!.Layer, Operation = canonicalOperation });
         }
 
         return new RoleGrantCheck(grants, null);
-    }
-
-    private static string? Refusal(string service, string operation, MetadataV2GraphSnapshot snapshot)
-    {
-        if (string.Equals(service, ConsoleAccessEndpoints.ConsoleAccessService, StringComparison.OrdinalIgnoreCase))
-        {
-            return ConsoleAccessOperations.Contains(operation)
-                ? null
-                : $"Validation failed: operation '{operation}' is not a {ConsoleAccessEndpoints.ConsoleAccessService} operation. Valid operations: {string.Join(", ", ConsoleAccessOperations)}";
-        }
-
-        if (!OperationsIgnoringCase.Contains(operation) && !ConsoleOperations.Contains(operation))
-        {
-            return $"Validation failed: operation '{operation}' is not known. Valid operations: {ValidOperations}";
-        }
-
-        return ReservedServices.Contains(service) || snapshot.FindService(service) is not null
-            ? null
-            : $"Validation failed: service '{service}' does not exist (name the service by its name, or use '*')";
     }
 }

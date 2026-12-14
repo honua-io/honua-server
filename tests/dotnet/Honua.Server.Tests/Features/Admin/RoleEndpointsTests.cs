@@ -255,8 +255,6 @@ public class RoleEndpointsTests : IAsyncLifetime
     [Endpoint("PUT /api/v1/admin/roles/{id}/permissions")]
     [InlineData(WebAppFixture.TestServiceId, "teleport", "operation 'teleport' is not known")]
     [InlineData("no_such_service", "read", "service 'no_such_service' does not exist")]
-    [InlineData(WebAppFixture.TestServiceId, " WRITE ", "operation 'WRITE' is not known")]
-    [InlineData("console-access", "read", "is not a console-access operation")]
     public async Task SetPermissions_UnknownOperationOrService_ReturnsBadRequestAndStoresNothing(
         string service, string operation, string expectedMessage)
     {
@@ -289,7 +287,8 @@ public class RoleEndpointsTests : IAsyncLifetime
                 new PermissionGrantRequest { Service = "operator:*", Layer = "*", Operation = "Discover" },
                 new PermissionGrantRequest { Service = "Catalog", Layer = "*", Operation = "read" },
                 new PermissionGrantRequest { Service = "console-access", Layer = "*", Operation = "workspace-membership" },
-                new PermissionGrantRequest { Service = $" {WebAppFixture.TestServiceId} ", Layer = "*", Operation = " write " },
+                new PermissionGrantRequest { Service = "console-access", Layer = "alpha", Operation = "query" },
+                new PermissionGrantRequest { Service = $" {WebAppFixture.TestServiceId} ", Layer = "*", Operation = " READ " },
             ],
         };
 
@@ -298,7 +297,7 @@ public class RoleEndpointsTests : IAsyncLifetime
             await response.Content.ReadAsStringAsync(), _jsonOptions);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains(stored!.Data!, grant => grant.Service == WebAppFixture.TestServiceId && grant.Operation == "write");
+        Assert.Contains(stored!.Data!, grant => grant.Service == WebAppFixture.TestServiceId && grant.Operation == "read");
     }
 
     [IntegrationTest]
