@@ -268,7 +268,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     // The source is the Layer the Versions were made from: the job that published the current Version, else the
     // newest job that published one. Only an Export without Versions takes its source from the newest job.
     private static TileOperationProgress? SourceJob(
-        IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current, IReadOnlyCollection<string> versionIds)
+        IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current, List<string> versionIds)
     {
         var publishing = exportJobs.Where(candidate => candidate.PublishedExportVersion is not null).ToList();
         return publishing.FirstOrDefault(candidate => candidate.PublishedExportVersion!.Version == current?.Version)
