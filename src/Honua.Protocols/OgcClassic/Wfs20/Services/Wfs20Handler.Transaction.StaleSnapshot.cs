@@ -9,10 +9,10 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private readonly record struct StaleSnapshotReplay(
-        XElement Root,
-        TransactionPreparationResult Prepared,
-        bool RollbackOnFailure);
+    private readonly record struct StaleSnapshotReplay(XElement Root, TransactionPreparationResult Prepared)
+    {
+        public bool RollbackOnFailure { get; init; }
+    }
 
     private readonly record struct StaleSnapshotOutcome(
         TransactionPreparationResult Prepared,
@@ -27,7 +27,8 @@ internal sealed partial class Wfs20Handler
         StaleSnapshotReplay replay,
         CancellationToken cancellationToken)
     {
-        var (root, prepared, rollbackOnFailure) = replay;
+        var (root, prepared) = replay;
+        var rollbackOnFailure = replay.RollbackOnFailure;
         var editResult = await ApplyPreparedTransactionAsync(context, prepared, rollbackOnFailure, cancellationToken)
             .ConfigureAwait(false);
         for (var attempt = 1; ReplaysStaleSnapshot(prepared) && StaleSnapshotRetry.ShouldRetry(attempt, editResult); attempt++)

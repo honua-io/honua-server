@@ -127,7 +127,7 @@ internal sealed partial class Wfs20Handler
 
             var applied = await ApplyReplayingStaleSnapshotsAsync(
                 context,
-                new StaleSnapshotReplay(root, prepared, rollbackOnFailure),
+                new StaleSnapshotReplay(root, prepared) { RollbackOnFailure = rollbackOnFailure },
                 cancellationToken).ConfigureAwait(false);
             if (applied.Refusal is { } refusal)
             {
