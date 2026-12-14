@@ -48,7 +48,8 @@ internal static partial class MapLibreToGeoServicesConverter
                 Layer = layer,
                 Metadata = metadata
             };
-            return new DrawingInfoConversion(BuildDrawingInfo(target, downgrades), downgrades);
+            var drawingInfoJson = GeoServicesClassSymbology.Restore(BuildDrawingInfo(target, downgrades), metadata);
+            return new DrawingInfoConversion(drawingInfoJson, downgrades);
         }
         catch (JsonException)
         {
