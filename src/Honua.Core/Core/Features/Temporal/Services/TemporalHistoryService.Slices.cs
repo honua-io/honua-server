@@ -4,6 +4,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
 
@@ -60,50 +61,28 @@ public sealed partial class TemporalHistoryService
         var hasMore = grouped.Count > limit;
         var pageGroups = hasMore ? grouped.Take(limit).ToList() : grouped;
 
-        var changes = ImmutableArray.CreateBuilder<TemporalFeatureDiff>(pageGroups.Count);
-        int added = 0, removed = 0, attributeChanged = 0, geometryChanged = 0;
-
-        // Batch-fetch the current snapshots for the page's surviving features with a single
-        // ObjectIds query instead of one feature read per changed object (avoids up to
-        // NormalizeLimit round-trips per diff page).
-        var survivingIds = pageGroups
-            .Where(group => group.NetOperation != TemporalChangeKind.Delete)
+        // Added features show their current attributes, read in one batch for the page.
+        var addedIds = pageGroups
+            .Where(group => group.NetOperation == TemporalChangeKind.Insert)
             .Select(group => group.ObjectId)
             .ToHashSet();
+        var page = new DiffPage
+        {
+            ServiceId = serviceId,
+            LayerId = layerId,
+            AttributesById = await FetchAttributesByIdAsync(storageLayerId, addedIds, cancellationToken).ConfigureAwait(false),
+            UpdateImages = await LoadUpdateImagesAsync(UpdatedIn(storageLayerId, (from.Generation, to.Generation), pageGroups), cancellationToken)
+                .ConfigureAwait(false)
+        };
 
-        var attributesById = await FetchAttributesByIdAsync(storageLayerId, survivingIds, cancellationToken)
-            .ConfigureAwait(false);
-
+        var changes = ImmutableArray.CreateBuilder<TemporalFeatureDiff>(pageGroups.Count);
         foreach (var group in pageGroups)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            changes.Add(BuildFeatureDiff(serviceId, layerId, group, attributesById));
+            changes.Add(BuildFeatureDiff(page, group));
         }
 
-        // The class split covers this page only, without the look-ahead group; Total covers the whole window.
-        foreach (var group in pageGroups)
-        {
-            switch (group.NetOperation)
-            {
-                case TemporalChangeKind.Insert: added++; break;
-                case TemporalChangeKind.Delete: removed++; break;
-                default:
-                    attributeChanged++;
-                    if (group.GeometryChanged)
-                    {
-                        geometryChanged++;
-                    }
-
-                    break;
-            }
-        }
-
-        var summary = new TemporalDiffSummary(
-            Added: added,
-            Removed: removed,
-            AttributeChanged: attributeChanged,
-            GeometryChanged: geometryChanged,
-            Total: totalChanged);
+        var summary = Summarize(changes, totalChanged);
 
         var nextCursor = hasMore && pageGroups.Count > 0
             ? EncodeObjectIdCursor(pageGroups[^1].ObjectId)
@@ -303,57 +282,163 @@ public sealed partial class TemporalHistoryService
             RequiresApproval: requiresApproval);
     }
 
-    private TemporalFeatureDiff BuildFeatureDiff(
-        string serviceId,
-        int layerId,
-        ObjectChangeGroup group,
-        IReadOnlyDictionary<long, IReadOnlyDictionary<string, object?>> attributesById)
+    private static TemporalUpdateImageQuery UpdatedIn(
+        int storageLayerId, (long From, long To) window, IEnumerable<ObjectChangeGroup> pageGroups)
+        => new()
+        {
+            StorageLayerId = storageLayerId,
+            FromGeneration = window.From,
+            ToGeneration = window.To,
+            ObjectIds = pageGroups
+                .Where(group => group.NetOperation == TemporalChangeKind.Update)
+                .Select(group => group.ObjectId)
+                .ToArray()
+        };
+
+    private async Task<IReadOnlyDictionary<long, TemporalUpdateImages>> LoadUpdateImagesAsync(
+        TemporalUpdateImageQuery query, CancellationToken cancellationToken)
     {
-        var classes = ImmutableArray.CreateBuilder<TemporalDiffChangeClass>();
-        var fieldChanges = ImmutableArray<TemporalFieldChange>.Empty;
-        TemporalDiffChangeClass primary;
-        var geometryChanged = group.GeometryChanged;
+        var images = await _historyStore.GetUpdateImagesAsync(query, cancellationToken).ConfigureAwait(false);
+        return images.ToDictionary(image => image.ObjectId);
+    }
 
-        attributesById.TryGetValue(group.ObjectId, out var currentAttributes);
+    // The class split covers this page only, without the look-ahead group; Total covers the whole window.
+    private static TemporalDiffSummary Summarize(IReadOnlyCollection<TemporalFeatureDiff> changes, int totalChanged)
+        => new()
+        {
+            Added = changes.Count(change => change.PrimaryClass == TemporalDiffChangeClass.Added),
+            Removed = changes.Count(change => change.PrimaryClass == TemporalDiffChangeClass.Removed),
+            AttributeChanged = changes.Count(change => IsUpdate(change) && change.Classes.Contains(TemporalDiffChangeClass.AttributeChanged)),
+            GeometryChanged = changes.Count(change => IsUpdate(change) && change.GeometryChanged == true),
+            Updated = changes.Count(change => change.PrimaryClass == TemporalDiffChangeClass.Updated),
+            Total = totalChanged
+        };
 
+    private static bool IsUpdate(TemporalFeatureDiff change)
+        => change.PrimaryClass is TemporalDiffChangeClass.AttributeChanged or TemporalDiffChangeClass.GeometryChanged;
+
+    private TemporalFeatureDiff BuildFeatureDiff(DiffPage page, ObjectChangeGroup group)
+    {
         switch (group.NetOperation)
         {
             case TemporalChangeKind.Insert:
-                primary = TemporalDiffChangeClass.Added;
-                classes.Add(TemporalDiffChangeClass.Added);
-                fieldChanges = BuildCurrentSnapshotFieldChanges(serviceId, layerId, currentAttributes);
-                break;
+                page.AttributesById.TryGetValue(group.ObjectId, out var currentAttributes);
+                return new TemporalFeatureDiff(
+                    ObjectId: group.ObjectId,
+                    PrimaryClass: TemporalDiffChangeClass.Added,
+                    Classes: [TemporalDiffChangeClass.Added],
+                    GeometryChanged: false,
+                    FieldChanges: BuildCurrentSnapshotFieldChanges(page, currentAttributes),
+                    Attribution: group.Attribution);
             case TemporalChangeKind.Delete:
-                primary = TemporalDiffChangeClass.Removed;
-                classes.Add(TemporalDiffChangeClass.Removed);
-                break;
+                return new TemporalFeatureDiff(
+                    ObjectId: group.ObjectId,
+                    PrimaryClass: TemporalDiffChangeClass.Removed,
+                    Classes: [TemporalDiffChangeClass.Removed],
+                    GeometryChanged: false,
+                    FieldChanges: [],
+                    Attribution: group.Attribution);
             default:
-                primary = TemporalDiffChangeClass.AttributeChanged;
-                classes.Add(TemporalDiffChangeClass.AttributeChanged);
-                if (geometryChanged)
-                {
-                    classes.Add(TemporalDiffChangeClass.GeometryChanged);
-                }
+                return page.UpdateImages.TryGetValue(group.ObjectId, out var images) && images.IsCaptured
+                    ? BuildUpdateDiff(page, group, images)
+                    : UncapturedUpdateDiff(group);
+        }
+    }
 
-                fieldChanges = BuildCurrentSnapshotFieldChanges(serviceId, layerId, currentAttributes);
-                break;
+    // An update whose images the change log did not keep is reported as Updated with an unknown geometry change
+    // and no field list, rather than guessing which part changed.
+    private static TemporalFeatureDiff UncapturedUpdateDiff(ObjectChangeGroup group)
+        => new(
+            ObjectId: group.ObjectId,
+            PrimaryClass: TemporalDiffChangeClass.Updated,
+            Classes: [TemporalDiffChangeClass.Updated],
+            GeometryChanged: null,
+            FieldChanges: [],
+            Attribution: group.Attribution);
+
+    private TemporalFeatureDiff BuildUpdateDiff(DiffPage page, ObjectChangeGroup group, TemporalUpdateImages images)
+    {
+        var fieldChanges = BuildFieldChanges(page, images.AttributesBefore!.Value, images.AttributesAfter!.Value);
+        var geometryChanged = images.GeometryChanged!.Value;
+        var classes = ImmutableArray.CreateBuilder<TemporalDiffChangeClass>(2);
+        if (!fieldChanges.IsEmpty)
+        {
+            classes.Add(TemporalDiffChangeClass.AttributeChanged);
+        }
+
+        if (geometryChanged)
+        {
+            classes.Add(TemporalDiffChangeClass.GeometryChanged);
+        }
+
+        if (classes.Count == 0)
+        {
+            classes.Add(TemporalDiffChangeClass.Updated);
         }
 
         return new TemporalFeatureDiff(
             ObjectId: group.ObjectId,
-            PrimaryClass: primary,
+            PrimaryClass: classes[0],
             Classes: classes.ToImmutable(),
             GeometryChanged: geometryChanged,
             FieldChanges: fieldChanges,
             Attribution: group.Attribution);
     }
 
-    // Surfaces the CURRENT attribute snapshot (batch-prefetched per diff page) as the "new" side of a
-    // diff for surviving features, masked per policy. Prior-snapshot values are unavailable from the
-    // change log, so OldValue is null.
+    // Fields whose value differs between the before and after images, in the after image's order, then fields the
+    // update removed.
+    private ImmutableArray<TemporalFieldChange> BuildFieldChanges(DiffPage page, JsonElement before, JsonElement after)
+    {
+        var beforeFields = ReadFields(before);
+        var afterFields = ReadFields(after);
+        var builder = ImmutableArray.CreateBuilder<TemporalFieldChange>();
+        foreach (var (field, newValue) in afterFields)
+        {
+            var hadValue = beforeFields.TryGetValue(field, out var oldValue);
+            if (!hadValue || !JsonElement.DeepEquals(oldValue, newValue))
+            {
+                builder.Add(FieldChange(page, field, (hadValue ? oldValue : null, newValue)));
+            }
+        }
+
+        foreach (var (field, oldValue) in beforeFields)
+        {
+            if (!afterFields.ContainsKey(field))
+            {
+                builder.Add(FieldChange(page, field, (oldValue, null)));
+            }
+        }
+
+        return builder.ToImmutable();
+    }
+
+    private TemporalFieldChange FieldChange(DiffPage page, string field, (JsonElement? Old, JsonElement? New) values)
+    {
+        var masked = _maskingPolicy.IsFieldMasked(page.ServiceId, page.LayerId, field);
+        return new TemporalFieldChange(
+            Field: field,
+            OldValue: masked ? null : values.Old,
+            NewValue: masked ? null : values.New,
+            Masked: masked);
+    }
+
+    private static OrderedDictionary<string, JsonElement> ReadFields(JsonElement image)
+    {
+        var fields = new OrderedDictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (image.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var property in image.EnumerateObject())
+            {
+                fields[property.Name] = property.Value;
+            }
+        }
+
+        return fields;
+    }
+
+    // Surfaces an added feature's current attributes as the "new" side of the diff, masked per policy.
     private ImmutableArray<TemporalFieldChange> BuildCurrentSnapshotFieldChanges(
-        string serviceId,
-        int layerId,
+        DiffPage page,
         IReadOnlyDictionary<string, object?>? attributes)
     {
         if (attributes is null)
@@ -364,7 +449,7 @@ public sealed partial class TemporalHistoryService
         var builder = ImmutableArray.CreateBuilder<TemporalFieldChange>(attributes.Count);
         foreach (var (field, value) in attributes)
         {
-            var masked = _maskingPolicy.IsFieldMasked(serviceId, layerId, field);
+            var masked = _maskingPolicy.IsFieldMasked(page.ServiceId, page.LayerId, field);
             builder.Add(new TemporalFieldChange(
                 Field: field,
                 OldValue: null,
@@ -401,7 +486,6 @@ public sealed partial class TemporalHistoryService
         long? currentId = null;
         TemporalChangeKind firstOp = default;
         TemporalChangeKind lastOp = default;
-        var updateCount = 0;
         TemporalAttribution? lastAttribution = null;
 
         void Flush()
@@ -417,7 +501,6 @@ public sealed partial class TemporalHistoryService
                 groups.Add(new ObjectChangeGroup(
                     ObjectId: currentId.Value,
                     NetOperation: resolvedNet,
-                    GeometryChanged: false,
                     Attribution: lastAttribution));
             }
         }
@@ -429,19 +512,13 @@ public sealed partial class TemporalHistoryService
                 Flush();
                 currentId = row.ObjectId;
                 firstOp = row.Operation;
-                updateCount = 0;
             }
 
             lastOp = row.Operation;
             lastAttribution = row.Attribution;
-            if (row.Operation == TemporalChangeKind.Update)
-            {
-                updateCount++;
-            }
         }
 
         Flush();
-        _ = updateCount;
         return groups;
     }
 
@@ -518,9 +595,19 @@ public sealed partial class TemporalHistoryService
     private static string EncodeGenerationCursor(long generation)
         => generation.ToString(CultureInfo.InvariantCulture);
 
+    private sealed record DiffPage
+    {
+        public required string ServiceId { get; init; }
+
+        public required int LayerId { get; init; }
+
+        public required IReadOnlyDictionary<long, IReadOnlyDictionary<string, object?>> AttributesById { get; init; }
+
+        public required IReadOnlyDictionary<long, TemporalUpdateImages> UpdateImages { get; init; }
+    }
+
     private sealed record ObjectChangeGroup(
         long ObjectId,
         TemporalChangeKind NetOperation,
-        bool GeometryChanged,
         TemporalAttribution? Attribution);
 }

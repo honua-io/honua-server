@@ -180,6 +180,32 @@ public sealed partial class ExportEndpointTests
         export.GetProperty("versions").EnumerateArray().Select(version => Text(version, "version")).Should().Equal(published.Version);
         using var current = await _client.GetAsync($"/api/v1/exports/{_exportId}/current.json");
         current.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        current.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        (await ProblemDetailAsync(current)).Should().Be($"Export '{_exportId}' was not found or is not published.");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
+    public async Task ReadExportFile_UnknownVersionOrFile_AnswersProblemNamingWhatIsMissing()
+    {
+        var published = await PublishAsync(IdentityField);
+
+        using var missingVersion = await _client.GetAsync($"/api/v1/exports/{_exportId}/v-missing/collection.json");
+        using var missingFile = await _client.GetAsync($"/api/v1/exports/{_exportId}/{published.Version}/missing.parquet");
+
+        missingVersion.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        missingVersion.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        (await ProblemDetailAsync(missingVersion)).Should().Be($"Export '{_exportId}' has no Version 'v-missing'.");
+        missingFile.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        missingFile.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        (await ProblemDetailAsync(missingFile)).Should().Be(
+            $"Version '{published.Version}' of Export '{_exportId}' has no file 'missing.parquet'.");
+    }
+
+    private static async Task<string?> ProblemDetailAsync(HttpResponseMessage response)
+    {
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return problem.RootElement.GetProperty("detail").GetString();
     }
 
     [IntegrationTest]

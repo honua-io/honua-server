@@ -57,9 +57,14 @@ internal static class ExportReadEndpoints
             return error;
         }
         var target = await reader.ResolvePinnedAsync(current!, version, cancellationToken).ConfigureAwait(false);
-        if (target is null || !ExportReader.IsAllowedFile(target.Descriptor, fileName))
+        if (target is null)
         {
-            return Results.NotFound();
+            return StandardErrorHelpers.CreateNotFound(context, $"Export '{exportId}' has no Version '{version}'.");
+        }
+
+        if (!ExportReader.IsAllowedFile(target.Descriptor, fileName))
+        {
+            return StandardErrorHelpers.CreateNotFound(context, MissingFile(exportId, version, fileName));
         }
         // Each version carries the read scope it was captured with.
         var scopeRefusal = await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
@@ -69,7 +74,7 @@ internal static class ExportReadEndpoints
             return scopeRefusal;
         }
         var metadata = await reader.GetFileAsync(target, fileName, cancellationToken).ConfigureAwait(false);
-        return metadata is null ? Results.NotFound() :
+        return metadata is null ? StandardErrorHelpers.CreateNotFound(context, MissingFile(exportId, version, fileName)) :
             await ArtifactHttpResponse.ServeAsync(context, metadata, byteReader, cancellationToken).ConfigureAwait(false);
     }
 
@@ -84,13 +89,18 @@ internal static class ExportReadEndpoints
         return StandardErrorHelpers.CreateUnauthorized(context, AccessPolicyHelpers.AuthRequiredMessage);
     }
 
+    private static string MissingFile(string exportId, string version, string fileName)
+        => $"Version '{version}' of Export '{exportId}' has no file '{fileName}'.";
+
+    // An unpublished Export and one the caller cannot see answer alike, so the answer does not reveal which.
     private static async Task<IResult?> RequireAccessAsync(
         HttpContext context, ExportReadTarget? target, CancellationToken cancellationToken)
     {
         if (target is null || !TenantScopeHelpers.IsPublicationVisible(
             context, target.Source.Publication, target.Source.Resource, target.Source.Service))
         {
-            return Results.NotFound();
+            var exportId = context.GetRouteValue("exportId");
+            return StandardErrorHelpers.CreateNotFound(context, $"Export '{exportId}' was not found or is not published.");
         }
         return await AccessPolicyHelpers.RequireResourceAccessAsync(
             context, target.Source.Resource, AuthorizationOperation.Export, target.Source.Service, cancellationToken).ConfigureAwait(false);
