@@ -29,7 +29,7 @@ public sealed class ContentPublicationServiceTests
         var request = new PublishContentRequest
         {
             Kind = ContentPublicationKind.Map,
-            RouteSlug = "Quarterly Map",
+            RouteSlug = "quarterly-map",
             Title = "Quarterly Map",
             ContentPayload = "payload",
         };
@@ -194,6 +194,51 @@ public sealed class ContentPublicationServiceTests
         v1.Should().NotBeNull();
         v1!.VersionId.Should().Be(v1Id);
         v1.ContentHash.Should().Be(ContentPublicationCrypto.Sha256Hex("v1"));
+    }
+
+    [UnitTest]
+    [Operation(Operations.Update)]
+    public async Task Republish_WithoutTitle_KeepsTheActiveTitle()
+    {
+        var (service, _) = CreateService();
+        var published = await service.PublishAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = "titled-map", Title = "Parcel map", ContentPayload = "v1" }, Actor, null);
+
+        var republished = await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { ContentPayload = "v2" }, Actor, null);
+        var renamed = await service.RepublishAsync(published.Route.PublicationId, new RepublishContentRequest { Title = "Parcels 2027" }, Actor, null);
+
+        republished.Versions.Single(version => version.Revision == 2).Title.Should().Be("Parcel map");
+        renamed.Versions.Single(version => version.Revision == 3).Title.Should().Be("Parcels 2027");
+    }
+
+    [UnitTheory]
+    [Operation(Operations.Create)]
+    [InlineData("../admin", "routeSlug cannot be used. A route slug is 1 to 200 characters")]
+    [InlineData("R11R6-Upper", "routeSlug 'R11R6-Upper' cannot be used as given. A route slug is 1 to 200 characters of lowercase a-z, 0-9 and '-', in segments separated by '/', with no '..'. Use 'r11r6-upper' instead.")]
+    [InlineData("r11r6-東京", "Use 'r11r6' instead.")]
+    [InlineData("maps/Quarterly Report", "Use 'maps/quarterly-report' instead.")]
+    public async Task Publish_WithUnusableRouteSlug_IsRefusedNamingTheRule(string routeSlug, string expectedMessage)
+    {
+        var (service, _) = CreateService();
+
+        var act = () => service.PublishAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = routeSlug, ContentPayload = "v1" }, Actor, null);
+
+        var refusal = await act.Should().ThrowAsync<ContentPublicationValidationException>();
+        refusal.Which.Message.Should().Contain(expectedMessage);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Create)]
+    public async Task Publish_WithOverlongRouteSlug_IsRefused()
+    {
+        var (service, _) = CreateService();
+
+        var act = () => service.PublishAsync(
+            new PublishContentRequest { Kind = ContentPublicationKind.Map, RouteSlug = new string('a', ContentPublicationSlug.MaxLength + 1) }, Actor, null);
+
+        await act.Should().ThrowAsync<ContentPublicationValidationException>()
+            .WithMessage("routeSlug cannot be used.*");
     }
 
     [UnitTest]
