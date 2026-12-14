@@ -3,7 +3,6 @@
 
 using System.Buffers;
 using System.Collections.Immutable;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -58,12 +57,8 @@ internal sealed partial class OgcFeaturesQueryHandler
             : MediaTypes.Json;
         if (target.CacheKey is not null && ResponseCacheUtilities.ShouldCache(context, _cacheOptions))
         {
-            var bytes = MemoryMarshal.TryGetArray(payload.Bytes, out var seg)
-                && seg.Array is not null
-                && seg.Offset == 0
-                && seg.Count == seg.Array.Length
-                ? seg.Array
-                : payload.Bytes.ToArray();
+            // Cached pages outlive the response, even when a page exactly fills its rented array.
+            var bytes = payload.Bytes.ToArray();
             var cachedResponse = new CachedResponse(bytes, contentType, payload.ETag);
             await _responseCache.SetAsync(target.CacheKey, cachedResponse, target.CacheTtl, context.RequestAborted);
             return ResponseCacheUtilities.CreateResultFromCachedResponse(context, cachedResponse, _etagService);
@@ -155,7 +150,8 @@ internal sealed partial class OgcFeaturesQueryHandler
             writer.WriteEndObject();
         }
 
-        return CompleteCollectionPayload(writer, buffer, new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+        var stableHashLength = WriteCollectionFooter(writer, new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+        return new OgcCollectionPayload(buffer.WrittenMemory, stableHashLength);
     }
 
     internal static OgcCollectionPayload CreateRawPointFeatureCollectionPayload(
@@ -191,7 +187,8 @@ internal sealed partial class OgcFeaturesQueryHandler
             writer.WriteEndObject();
         }
 
-        return CompleteCollectionPayload(writer, buffer, new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+        var stableHashLength = WriteCollectionFooter(writer, new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+        return new OgcCollectionPayload(buffer.WrittenMemory, stableHashLength);
     }
 
     private static JsonEncodedText[] EncodePropertyNames(string[] propertyFields)
@@ -233,10 +230,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         writer.WriteStartArray("features");
     }
 
-    private static OgcCollectionPayload CompleteCollectionPayload(
-        Utf8JsonWriter writer,
-        ArrayBufferWriter<byte> buffer,
-        CollectionFooter footer)
+    private static int WriteCollectionFooter(Utf8JsonWriter writer, CollectionFooter footer)
     {
         writer.WriteEndArray();
 
@@ -249,11 +243,11 @@ internal sealed partial class OgcFeaturesQueryHandler
         writer.WritePropertyName("links");
         JsonSerializer.Serialize(writer, footer.Links, OgcJsonContext.Default.ImmutableArrayLink);
         writer.Flush();
-        var stableHashLength = buffer.WrittenCount;
+        var stableHashLength = checked((int)writer.BytesCommitted);
         writer.WriteString("timeStamp", OgcTimestampFormatter.Format(DateTimeOffset.UtcNow));
         writer.WriteEndObject();
         writer.Flush();
 
-        return new OgcCollectionPayload(buffer.WrittenMemory, stableHashLength);
+        return stableHashLength;
     }
 }

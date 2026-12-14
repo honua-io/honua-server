@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.GeoJson;
+using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Api.Features;
@@ -20,7 +21,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         StringOrInteger
     }
 
-    private sealed class DirectFeaturePayloadContext
+    internal sealed class DirectFeaturePayloadContext
     {
         public required MetadataV2Object Resource { get; init; }
         public required AxisOrder AxisOrder { get; init; }
@@ -69,25 +70,38 @@ internal sealed partial class OgcFeaturesQueryHandler
         return result;
     }
 
-    private static OgcCollectionPayload CreateDirectFeatureCollectionPayload(
+    internal static OgcCollectionPayload CreateDirectFeatureCollectionPayload(
         ImmutableArray<Feature> features,
-        DirectFeaturePayloadContext context)
+        DirectFeaturePayloadContext context,
+        HttpResponse response)
     {
         var plan = BuildDirectFeatureWritePlan(context);
-        var estimatedCapacity = Math.Max(4096, (features.Length * 320) + 512);
-        var buffer = new ArrayBufferWriter<byte>(estimatedCapacity);
-        using var writer = new Utf8JsonWriter(buffer);
-
-        WriteCollectionHeader(writer);
-        foreach (var feature in features)
+        var estimatedCapacity = Math.Clamp(features.Length, 8, 256) * 512;
+        PooledByteBuffer? buffer = new PooledByteBuffer(estimatedCapacity);
+        try
         {
-            WriteDirectFeature(writer, feature, plan);
-        }
+            int stableHashLength;
+            using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
+            {
+                WriteCollectionHeader(writer);
+                foreach (var feature in features)
+                {
+                    WriteDirectFeature(writer, feature, plan);
+                }
 
-        return CompleteCollectionPayload(
-            writer,
-            buffer,
-            new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+                stableHashLength = WriteCollectionFooter(writer, new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+            }
+
+            // Results.Bytes writes the page after this method and its caller have returned.
+            var payload = new OgcCollectionPayload(buffer.WrittenMemory, stableHashLength);
+            response.RegisterForDispose(buffer);
+            buffer = null;
+            return payload;
+        }
+        finally
+        {
+            buffer?.Dispose();
+        }
     }
 
     private static DirectFeatureWritePlan BuildDirectFeatureWritePlan(DirectFeaturePayloadContext context)
