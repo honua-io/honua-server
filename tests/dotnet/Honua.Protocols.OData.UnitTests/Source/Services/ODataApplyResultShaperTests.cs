@@ -25,7 +25,7 @@ public sealed class ODataApplyResultShaperTests
         };
 
         var shaped = ODataApplyResultShaper.Shape(
-            result, new ODataApplyResultSchema(groupByObjectId, NoDecimals), new ODataApplyResultOptions("objectid desc", new ODataResultPage(null, 1), IncludeCount: false));
+            result, new ODataApplyResultSchema(groupByObjectId, NoDecimals), new ODataApplyResultOptions("objectid desc", new ODataResultPage(null, 1), ODataResultCount.Omitted));
 
         shaped.Value.Cast<Dictionary<string, object?>>().Single()["objectid"].Should().Be(9007199254740993L);
     }
@@ -48,7 +48,7 @@ public sealed class ODataApplyResultShaperTests
         var filter = new ParsedAggregation { Type = AggregationType.Filter, FilterExpression = "population lt 0" };
 
         var shape = () => ODataApplyResultShaper.Shape(
-            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions("population sideways", new ODataResultPage(null, null), IncludeCount: true));
+            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions("population sideways", new ODataResultPage(null, null), ODataResultCount.Included));
 
         shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*must be a property name followed by optional asc or desc.");
     }
@@ -67,7 +67,7 @@ public sealed class ODataApplyResultShaperTests
         var filter = new ParsedAggregation { Type = AggregationType.Filter, FilterExpression = "population lt 0" };
 
         var shape = () => ODataApplyResultShaper.Shape(
-            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions("population(", new ODataResultPage(null, null), IncludeCount: false));
+            empty, new ODataApplyResultSchema(filter, NoDecimals), new ODataApplyResultOptions("population(", new ODataResultPage(null, null), ODataResultCount.Omitted));
 
         shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*'population(', which is not a property name.");
     }
@@ -83,7 +83,7 @@ public sealed class ODataApplyResultShaperTests
         var decimals = new HashSet<string>(["amount"], StringComparer.OrdinalIgnoreCase);
 
         var shaped = ODataApplyResultShaper.Shape(
-            result, new ODataApplyResultSchema(groupByAmount, decimals), new ODataApplyResultOptions("amount", new ODataResultPage(null, null), IncludeCount: false));
+            result, new ODataApplyResultSchema(groupByAmount, decimals), new ODataApplyResultOptions("amount", new ODataResultPage(null, null), ODataResultCount.Omitted));
 
         shaped.Value.Cast<Dictionary<string, object?>>().Select(row => row["amount"]).Should().Equal("2", "2.50", "10", "1" + new string('0', 40));
     }

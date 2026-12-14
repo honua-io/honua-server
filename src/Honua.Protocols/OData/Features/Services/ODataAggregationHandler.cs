@@ -465,7 +465,7 @@ internal sealed partial class ODataAggregationHandler
         System.Text.Json.JsonElement { ValueKind: System.Text.Json.JsonValueKind.Number } element
             when IsExactDecimalLiteral(element) && element.TryGetDecimal(out var exact) => DecimalKey(exact),
         decimal exact => DecimalKey(exact),
-        _ when TryGetNumericValue(value, out var number) => NumberKey(number),
+        _ when NumericValue(value) is { } number => NumberKey(number),
         _ => GetValueKey(value)
     };
 
@@ -488,9 +488,9 @@ internal sealed partial class ODataAggregationHandler
 
     private static string WholeNumberKey(long number) => "n:" + number.ToString(CultureInfo.InvariantCulture);
 
-    private static bool TryGetNumericValue(object value, out double number)
+    private static double? NumericValue(object value)
     {
-        number = value switch
+        var number = value switch
         {
             int i => i,
             long l => l,
@@ -502,7 +502,7 @@ internal sealed partial class ODataAggregationHandler
             System.Text.Json.JsonElement je when je.ValueKind == System.Text.Json.JsonValueKind.Number => je.GetDouble(),
             _ => double.NaN
         };
-        return double.IsFinite(number);
+        return double.IsFinite(number) ? number : null;
     }
 
     private static void AppendKeyPart(StringBuilder builder, object? value)
@@ -598,11 +598,14 @@ internal sealed partial class ODataAggregationHandler
                     return;
             }
 
-            if (!TryGetNumericValue(value, out var number))
+            if (NumericValue(value) is { } number)
             {
-                return;
+                AddNumber(number);
             }
+        }
 
+        private void AddNumber(double number)
+        {
             _count++;
             switch (Function)
             {

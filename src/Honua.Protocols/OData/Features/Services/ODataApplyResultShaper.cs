@@ -10,7 +10,13 @@ namespace Honua.Protocols.OData.Services;
 
 internal readonly record struct ODataResultPage(int? Skip, int? Top);
 
-internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, bool IncludeCount);
+internal enum ODataResultCount
+{
+    Omitted,
+    Included
+}
+
+internal sealed record ODataApplyResultOptions(string? OrderBy, ODataResultPage Page, ODataResultCount Count);
 
 // Exact decimals arrive as canonical text, so ordering needs to know which properties hold them.
 internal sealed record ODataApplyResultSchema(ParsedAggregation Terminal, IReadOnlySet<string> DecimalFields);
@@ -45,7 +51,7 @@ internal static class ODataApplyResultShaper
         return new ODataAggregationResult
         {
             Context = result.Context,
-            Count = options.IncludeCount ? rows.Count : null,
+            Count = options.Count == ODataResultCount.Included ? rows.Count : null,
             Value = shaped.Cast<object>().ToArray()
         };
     }
@@ -80,8 +86,9 @@ internal static class ODataApplyResultShaper
         IOrderedEnumerable<Dictionary<string, object?>>? ordered = null;
         foreach (var (property, descending) in items)
         {
-            var isDecimal = columns.DecimalFields.Contains(property);
-            Func<Dictionary<string, object?>, object?> key = row => OrderingValue(row.GetValueOrDefault(property), isDecimal);
+            Func<Dictionary<string, object?>, object?> key = columns.DecimalFields.Contains(property)
+                ? row => DecimalOrderingValue(row.GetValueOrDefault(property))
+                : row => row.GetValueOrDefault(property);
             ordered = (ordered, descending) switch
             {
                 (null, false) => rows.OrderBy(key, ResultValueComparer.Instance),
@@ -127,9 +134,9 @@ internal static class ODataApplyResultShaper
         => (char.IsLetter(name[0]) || name[0] == '_') && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
     // A value beyond System.Decimal's range still orders as a number, through double.
-    private static object? OrderingValue(object? value, bool isDecimal)
+    private static object? DecimalOrderingValue(object? value)
     {
-        if (!isDecimal || value is not string text)
+        if (value is not string text)
         {
             return value;
         }
@@ -160,12 +167,12 @@ internal static class ODataApplyResultShaper
                 return leftExact.CompareTo(rightExact);
             }
 
-            if (TryGetWholeNumber(x, out var leftWhole) && TryGetWholeNumber(y, out var rightWhole))
+            if (WholeNumber(x) is { } leftWhole && WholeNumber(y) is { } rightWhole)
             {
                 return leftWhole.CompareTo(rightWhole);
             }
 
-            if (TryGetNumber(x, out var left) && TryGetNumber(y, out var right))
+            if (Number(x) is { } left && Number(y) is { } right)
             {
                 return left.CompareTo(right);
             }
@@ -185,35 +192,18 @@ internal static class ODataApplyResultShaper
                 Convert.ToString(y, CultureInfo.InvariantCulture));
         }
 
-        private static bool TryGetWholeNumber(object value, out long number)
+        private static long? WholeNumber(object value) => value switch
         {
-            switch (value)
-            {
-                case int or long or short:
-                    number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
-                    return true;
-                case JsonElement { ValueKind: JsonValueKind.Number } element:
-                    return element.TryGetInt64(out number);
-                default:
-                    number = 0;
-                    return false;
-            }
-        }
+            int or long or short => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+            JsonElement { ValueKind: JsonValueKind.Number } element when element.TryGetInt64(out var whole) => whole,
+            _ => null
+        };
 
-        private static bool TryGetNumber(object value, out double number)
+        private static double? Number(object value) => value switch
         {
-            switch (value)
-            {
-                case int or long or short or float or double or decimal:
-                    number = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                    return true;
-                case JsonElement { ValueKind: JsonValueKind.Number } element:
-                    number = element.GetDouble();
-                    return true;
-                default:
-                    number = 0;
-                    return false;
-            }
-        }
+            int or long or short or float or double or decimal => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+            JsonElement { ValueKind: JsonValueKind.Number } element => element.GetDouble(),
+            _ => null
+        };
     }
 }
