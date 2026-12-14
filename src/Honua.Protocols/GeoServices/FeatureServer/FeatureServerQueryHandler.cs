@@ -2842,7 +2842,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // nothing about it prevents moving it there. Ordinary rows need it for the same
     // reason statistics rows do: see GeoServicesAttributeProjection.
     private static object? GeoServicesAttributeValue(object? value)
-        => GeoServicesAttributeProjection.ToEsriValue(value);
+        => GeoServicesAttributeProjection.ToWireValue(value);
 
     internal static bool TryParseStatisticsDefinitions(
         string outStatisticsJson,

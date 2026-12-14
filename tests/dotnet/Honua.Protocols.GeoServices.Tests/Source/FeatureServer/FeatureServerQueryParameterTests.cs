@@ -94,7 +94,7 @@ public sealed class FeatureServerQueryParameterTests : IClassFixture<WebAppFixtu
     [IntegrationTest]
     [Operation(Operations.Query)]
     [Endpoint("GET /rest/services/{id}/FeatureServer/{layerId}/query")]
-    public async Task Query_CompactPointWithNestedAttributes_ReturnsEsriScalars()
+    public async Task Query_CompactPointWithNestedAttributes_ReturnsScalarValues()
     {
         var id = await InsertFlatGeobufProbeAsync("""
             {"name":"A\nB","is_capital":true,"description":[1,{"key":"deck"}],"notes":{"value":false}}

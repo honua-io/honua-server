@@ -14,8 +14,8 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 internal sealed class RawPointAttributeWriter(Utf8JsonWriter writer, RawAttributeSelection selection) : IDisposable
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly int TrueValue = (int)GeoServicesAttributeProjection.ToEsriValue(true)!;
-    private static readonly int FalseValue = (int)GeoServicesAttributeProjection.ToEsriValue(false)!;
+    private static readonly int TrueValue = (int)GeoServicesAttributeProjection.ToWireValue(true)!;
+    private static readonly int FalseValue = (int)GeoServicesAttributeProjection.ToWireValue(false)!;
     private readonly JsonEncodedText _objectIdName = JsonEncodedText.Encode(selection.ObjectIdFieldName);
     private byte[]? _rowBuffer;
 

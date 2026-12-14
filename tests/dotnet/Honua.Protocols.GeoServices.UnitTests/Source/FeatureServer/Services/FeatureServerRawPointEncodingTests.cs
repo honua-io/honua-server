@@ -140,7 +140,7 @@ public sealed class FeatureServerRawPointEncodingTests
         var attributes = payload.RootElement.GetProperty("features")[999].GetProperty("attributes");
         foreach (var name in new[] { "label", "created_at" })
         {
-            var value = GeoServicesAttributeProjection.ToEsriValue(source.RootElement.GetProperty(name));
+            var value = GeoServicesAttributeProjection.ToWireValue(source.RootElement.GetProperty(name));
             var expected = JsonSerializer.Serialize(value, FeatureServerJsonContext.Default.Object);
             attributes.GetProperty(name).GetRawText().Should().Be(expected);
         }
