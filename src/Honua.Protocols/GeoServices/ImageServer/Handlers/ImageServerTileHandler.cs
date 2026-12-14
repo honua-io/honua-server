@@ -122,10 +122,22 @@ internal sealed class ImageServerTileHandler
                 return accessError;
             }
 
+            var rawMosaicRule = context.Request.Query["mosaicRule"].ToString();
+            _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
+            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                    context,
+                    resolvedLayer.Resource,
+                    (timestamp, timeStart, parsedMosaicRule),
+                    "Tile request references a masked catalog field.",
+                    cancellationToken).ConfigureAwait(false) is { } maskError)
+            {
+                return maskError;
+            }
+
             var tileCacheLayerId = resolvedLayer.Publication.LayerIndex ?? layerId;
             var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(
                 resolvedLayer.Resource,
-                context.Request.Query["mosaicRule"]);
+                rawMosaicRule);
 
             var tileGeometry = ImageServerMosaicHelpers.CreateTileEnvelope(level, row, col);
             var selectedRasters = await _rasterStore.QueryRastersAsync(
@@ -363,10 +375,22 @@ internal sealed class ImageServerTileHandler
                 return accessError;
             }
 
+            var rawMosaicRule = context.Request.Query["mosaicRule"].ToString();
+            _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
+            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                    context,
+                    resolvedLayer.Resource,
+                    (timestamp, timeStart, parsedMosaicRule),
+                    "Tile request references a masked catalog field.",
+                    cancellationToken).ConfigureAwait(false) is { } maskError)
+            {
+                return maskError;
+            }
+
             var tileCacheLayerId = resolvedLayer.Publication.LayerIndex ?? layerId;
             var mergeStrategy = ImageServerV2Lookups.ResolveMergeStrategy(
                 resolvedLayer.Resource,
-                context.Request.Query["mosaicRule"]);
+                rawMosaicRule);
 
             var tileGeometry = ImageServerMosaicHelpers.CreateEnvelopeGeometry(
                 bounds.XMin, bounds.YMin, bounds.XMax, bounds.YMax);

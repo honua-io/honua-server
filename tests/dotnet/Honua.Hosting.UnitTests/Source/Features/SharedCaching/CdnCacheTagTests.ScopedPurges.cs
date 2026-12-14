@@ -63,7 +63,7 @@ public sealed partial class CdnCacheTagTests
         await invalidation.InvalidateEditedStorageLayerAsync(741, CancellationToken.None);
 
         _cloudFront.Accepted.Should().ContainSingle().Which.Should().BeEquivalentTo(
-            "#honua-scope:ogc", "#honua-scope:stac", "#honua-scope:tiles/741", "#honua-scope:tiles/3", "#honua-scope:tiles/9",
+            "#honua-scope:ogc", "#honua-scope:stac", "#honua-scope:tiles/741",
             "#honua-scope:rest/services/parcels", "#honua-scope:rest/services/parcels-public",
             "#honua-scope:rest/services/zoning");
         _cloudFront.WildcardPathsInProgress.Should().Be(0);

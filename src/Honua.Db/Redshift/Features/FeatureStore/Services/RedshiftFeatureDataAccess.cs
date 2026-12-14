@@ -26,7 +26,7 @@ internal sealed class RedshiftFeatureDataAccess
         public required string Operation { get; init; }
         public required RedshiftLayerMapping Mapping { get; init; }
         public required ParameterizedQuery Query { get; init; }
-        public DataConnection? DataConnection { get; init; }
+        public RedshiftConnectionTarget ConnectionTarget { get; init; }
     }
 
     public RedshiftFeatureDataAccess(
@@ -45,8 +45,16 @@ internal sealed class RedshiftFeatureDataAccess
         IReadOnlyList<string> attributeColumns,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteSelectAsync(mapping, query, attributeColumns, new RedshiftConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<ImmutableArray<Feature>> ExecuteSelectAsync(
+        RedshiftLayerMapping mapping,
+        ParameterizedQuery query,
+        IReadOnlyList<string> attributeColumns,
+        RedshiftConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new RedshiftOperationContext { Operation = "select", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new RedshiftOperationContext { Operation = "select", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             (cmd, ct) => RelationalFeatureStoreHelpers.ReadFeaturesAsync(
                 cmd,
                 new FeatureReadOptions
@@ -64,8 +72,15 @@ internal sealed class RedshiftFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteCountAsync(mapping, query, new RedshiftConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<long> ExecuteCountAsync(
+        RedshiftLayerMapping mapping,
+        ParameterizedQuery query,
+        RedshiftConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new RedshiftOperationContext { Operation = "count", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new RedshiftOperationContext { Operation = "count", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadCountAsync,
             cancellationToken);
 
@@ -74,8 +89,15 @@ internal sealed class RedshiftFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteExtentAsync(mapping, query, new RedshiftConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<FeatureExtent?> ExecuteExtentAsync(
+        RedshiftLayerMapping mapping,
+        ParameterizedQuery query,
+        RedshiftConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new RedshiftOperationContext { Operation = "extent", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new RedshiftOperationContext { Operation = "extent", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
             cancellationToken);
 
@@ -84,8 +106,15 @@ internal sealed class RedshiftFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteStatisticsAsync(mapping, query, new RedshiftConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> ExecuteStatisticsAsync(
+        RedshiftLayerMapping mapping,
+        ParameterizedQuery query,
+        RedshiftConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new RedshiftOperationContext { Operation = "statistics", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new RedshiftOperationContext { Operation = "statistics", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadStatisticRowsAsync,
             cancellationToken);
 
@@ -94,8 +123,15 @@ internal sealed class RedshiftFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteObjectIdsAsync(mapping, query, new RedshiftConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
+        RedshiftLayerMapping mapping,
+        ParameterizedQuery query,
+        RedshiftConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new RedshiftOperationContext { Operation = "objectids", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new RedshiftOperationContext { Operation = "objectids", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
             cancellationToken);
 
@@ -109,7 +145,7 @@ internal sealed class RedshiftFeatureDataAccess
                 ActivitySource = _activitySource,
                 ActivityName = $"redshift.feature.{context.Operation}",
                 LayerId = context.Mapping.LayerId,
-                OpenConnection = ct => _connectionFactory.OpenAsync(context.DataConnection, ct),
+                OpenConnection = ct => _connectionFactory.OpenAsync(context.ConnectionTarget, ct),
                 CreateCommand = conn => CreateCommand(conn, context.Query),
                 Execute = execute,
                 LogFailure = ex => RedshiftFeatureLog.QueryFailed(_logger, context.Operation, context.Mapping.LayerId, ex),

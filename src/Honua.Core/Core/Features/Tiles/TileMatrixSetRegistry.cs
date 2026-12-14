@@ -137,8 +137,9 @@ public sealed class TileMatrixSetRegistry : ITileMatrixSetRegistry
 
         if (entry.IsBuiltIn)
         {
+            var clampedMaxLevel = Math.Clamp(maxLevel, 0, TileMath.MaxSupportedZoomLevel);
             geometry = _builtInGeometryCache.GetOrAdd(
-                (entry.Id, maxLevel),
+                (entry.Id, clampedMaxLevel),
                 key => string.Equals(key.Id, WorldCrs84QuadId, StringComparison.OrdinalIgnoreCase)
                     ? BuildWorldCrs84QuadGeometry(key.MaxLevel)
                     : BuildWebMercatorQuadGeometry(key.MaxLevel));
@@ -151,8 +152,9 @@ public sealed class TileMatrixSetRegistry : ITileMatrixSetRegistry
 
     private static GridGeometry BuildWebMercatorQuadGeometry(int maxLevel)
     {
-        var levels = ImmutableArray.CreateBuilder<GridLevel>();
-        for (var z = 0; z <= Math.Max(0, maxLevel); z++)
+        var clampedMaxLevel = Math.Clamp(maxLevel, 0, TileMath.MaxSupportedZoomLevel);
+        var levels = ImmutableArray.CreateBuilder<GridLevel>(clampedMaxLevel + 1);
+        for (var z = 0; z <= clampedMaxLevel; z++)
         {
             var matrixSize = 1L << z;
             var cellSize = (2.0 * WebMercatorExtent) / ((double)DefaultTileSize * matrixSize);
@@ -175,8 +177,9 @@ public sealed class TileMatrixSetRegistry : ITileMatrixSetRegistry
 
     private static GridGeometry BuildWorldCrs84QuadGeometry(int maxLevel)
     {
-        var levels = ImmutableArray.CreateBuilder<GridLevel>();
-        for (var z = 0; z <= Math.Max(0, maxLevel); z++)
+        var clampedMaxLevel = Math.Clamp(maxLevel, 0, TileMath.MaxSupportedZoomLevel);
+        var levels = ImmutableArray.CreateBuilder<GridLevel>(clampedMaxLevel + 1);
+        for (var z = 0; z <= clampedMaxLevel; z++)
         {
             // WorldCRS84Quad: at zoom 0, 2 cols x 1 row covering the full globe.
             var numRows = 1L << z;

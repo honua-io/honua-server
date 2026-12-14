@@ -16,6 +16,9 @@ internal static class ForwardingSecurityTokenStore
         tokens.StoreAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
             .Returns(call => inner.StoreAsync(
                 call.ArgAt<SecurityTokenKey>(0), call.ArgAt<ReadOnlyMemory<byte>>(1), call.ArgAt<TimeSpan>(2), call.ArgAt<CancellationToken>(3)));
+        tokens.TryUpdateAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>())
+            .Returns(call => inner.TryUpdateAsync(
+                call.ArgAt<SecurityTokenKey>(0), call.ArgAt<ReadOnlyMemory<byte>>(1), call.ArgAt<TimeSpan>(2), call.ArgAt<CancellationToken>(3)));
         tokens.FindAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<CancellationToken>())
             .Returns(call => inner.FindAsync(call.ArgAt<SecurityTokenKey>(0), call.ArgAt<CancellationToken>(1)));
         tokens.ConsumeAsync(Arg.Any<SecurityTokenKey>(), Arg.Any<CancellationToken>())

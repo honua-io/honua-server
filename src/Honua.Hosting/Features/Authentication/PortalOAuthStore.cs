@@ -180,16 +180,27 @@ internal sealed partial class PortalOAuthStore(
             PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken,
             cancellationToken);
 
-    // Updates an in-place non-rotating refresh token after IdP re-verification (e.g. rotated IdP refresh token and advanced source expiry).
-    public Task UpdateRefreshTokenAsync(
+    // Updates an in-place non-rotating refresh token only while it is still live, so a concurrent revocation is never undone.
+    public async Task<bool> UpdateRefreshTokenAsync(
         string tokenValue,
         PortalOAuthRefreshToken record,
         CancellationToken cancellationToken)
-        => SetAsync(
-            new SecurityTokenKey(SecurityTokenKind.PortalRefreshToken, tokenValue),
-            record,
-            PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken,
-            cancellationToken);
+    {
+        var key = new SecurityTokenKey(SecurityTokenKind.PortalRefreshToken, tokenValue);
+        try
+        {
+            return await tokens.TryUpdateAsync(
+                key,
+                JsonSerializer.SerializeToUtf8Bytes(record, PortalOAuthStoreJsonContext.Default.PortalOAuthRefreshToken),
+                record.ExpiresAt - _timeProvider.GetUtcNow(),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception storeFailure) when (storeFailure is not OutOfMemoryException and not OperationCanceledException)
+        {
+            PortalOAuthLog.StorePersistFailed(logger, LogValueRedactor.Hash(key.Value), storeFailure);
+            throw;
+        }
+    }
 
     // A credential another node will not see must not look issued, so a store failure reaches the caller.
     private async Task SetAsync<T>(

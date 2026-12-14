@@ -28,6 +28,35 @@ internal sealed class InMemorySecurityTokenStore(TimeProvider? timeProvider = nu
         return Task.CompletedTask;
     }
 
+    public Task<bool> TryUpdateAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        PruneExpiredIfDue(now);
+        var payloadCopy = payload.ToArray();
+        var expiresAt = now.Add(lifetime);
+
+        while (true)
+        {
+            if (!_tokens.TryGetValue(key, out var existing))
+            {
+                return Task.FromResult(false);
+            }
+
+            if (!IsLive(existing))
+            {
+                _tokens.TryRemove(new KeyValuePair<SecurityTokenKey, StoredSecurityToken>(key, existing));
+                return Task.FromResult(false);
+            }
+
+            var updated = new StoredSecurityToken(payloadCopy, expiresAt);
+            if (_tokens.TryUpdate(key, updated, existing))
+            {
+                RecordExpiry(expiresAt);
+                return Task.FromResult(true);
+            }
+        }
+    }
+
     public Task<StoredSecurityToken?> FindAsync(SecurityTokenKey key, CancellationToken cancellationToken)
     {
         if (!_tokens.TryGetValue(key, out var token))

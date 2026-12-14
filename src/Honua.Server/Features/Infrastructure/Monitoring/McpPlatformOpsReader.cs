@@ -549,6 +549,8 @@ internal sealed class McpPlatformOpsReader(
                 requiresAuthentication: false,
                 message: "Caller is not authorized to read platform operations.");
         }
+
+        EnsurePlatformDeployAuthority(principal, OperatorOperation.Read);
     }
 
     private async Task EnsureMutationAuthorizedAsync(

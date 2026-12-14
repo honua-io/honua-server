@@ -53,30 +53,57 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
 
     private async Task EvictStorageLayerAsync(int storageLayerId, CancellationToken cancellationToken)
     {
-        await EvictTagsAsync(LayerTags(storageLayerId), cancellationToken).ConfigureAwait(false);
         var snapshot = await ReadStorageInvalidationSnapshotAsync(storageLayerId, cancellationToken).ConfigureAwait(false);
         if (snapshot is null)
         {
+            await EvictTagsAsync(LayerTags(storageLayerId), cancellationToken).ConfigureAwait(false);
             await EvictQueryResponsesAsync(cancellationToken).ConfigureAwait(false);
             return;
         }
+
+        var tags = new List<string>(LayerTags(storageLayerId))
+        {
+            "ogc-metadata",
+            "ogc-tiles",
+            "ogc-maps",
+            "mvt-tiles",
+        };
+        var responsePatterns = new List<string>
+        {
+            ResponseCacheUtilities.BuildODataLayerPattern(storageLayerId),
+        };
+        var collectionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            storageLayerId.ToString(CultureInfo.InvariantCulture),
+        };
+
         var publications = PublicationsEditedWithStorageLayer(snapshot, storageLayerId).ToArray();
-        foreach (var publication in publications.DistinctBy(static publication => (publication.ServiceId, publication.LayerIndex)))
+        foreach (var publication in publications)
         {
             if (snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
             {
-                await EvictLayerAsync(service.Metadata.Name, publication.LayerIndex, cancellationToken).ConfigureAwait(false);
+                var normalizedServiceId = NormalizeServiceId(service.Metadata.Name);
+                tags.Add($"service:{normalizedServiceId}");
+                responsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerServicePattern(normalizedServiceId));
+                if (publication.LayerIndex.HasValue)
+                {
+                    responsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(
+                        normalizedServiceId, publication.LayerIndex.Value));
+                }
             }
+
+            AddPublicationCollectionAliases(collectionIds, snapshot, publication, snapshot.ResolveResource(publication));
         }
-        var collectionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var publication in publications)
+
+        foreach (var collectionId in collectionIds)
         {
-            AddPublicationCollectionAliases(collectionIds, publication, snapshot.ResolveResource(publication));
+            tags.Add($"collection:{collectionId.Trim().ToLowerInvariant()}");
+            responsePatterns.Add(ResponseCacheUtilities.BuildOgcCollectionPattern(collectionId));
         }
-        if (collectionIds.Count > 0)
-        {
-            await EvictResolvedCollectionsAsync(collectionIds, cancellationToken).ConfigureAwait(false);
-        }
+
+        await Task.WhenAll(
+            EvictTagsAsync(tags, cancellationToken),
+            EvictResponseCacheAsync(responsePatterns, cancellationToken)).ConfigureAwait(false);
     }
 
     // The in-process eviction and the CDN purge of a storage edit must reach the same publications, including those that name
@@ -86,8 +113,20 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
             snapshot.IsRoutable(publication)
             && snapshot.ResolveStorageLayerId(publication, snapshot.ResolveResource(publication)) == storageLayerId);
 
+    private static readonly string[] SharedLayerTags =
+    [
+        "service-metadata",
+        "stac-metadata",
+        "tiles",
+        "layer-metadata",
+        "layer-styles",
+        "terrain",
+        "ogc-maps",
+        "ogc-styles",
+    ];
+
     private static string[] LayerTags(int layerId)
-        => [$"layer:{layerId}", "service-metadata", "stac-metadata", "tiles", "layer-metadata", "layer-styles", "terrain", "ogc-maps", "ogc-styles"];
+        => [$"layer:{layerId}", .. SharedLayerTags];
 
     public async Task InvalidateLayerAsync(string? serviceId, int? serviceLayerIndex, CancellationToken cancellationToken)
     {
@@ -101,53 +140,139 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
 
     private async Task EvictLayerAsync(string? serviceId, int? serviceLayerIndex, CancellationToken cancellationToken)
     {
-        var normalizedServiceIds = await ResolveLayerServiceIdsAsync(serviceId, serviceLayerIndex, cancellationToken).ConfigureAwait(false);
-        var ogcCollectionIds = serviceLayerIndex.HasValue
-            ? await ResolveLayerCollectionIdsAsync(serviceId, serviceLayerIndex.Value, cancellationToken).ConfigureAwait(false)
-            : [];
-        var tags = new List<string>();
-        var responsePatterns = new List<string>();
+        var targets = new LayerEvictionTargets([], [], new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        var snapshot = serviceLayerIndex.HasValue
+            ? await TryReadLayerSnapshotAsync(serviceLayerIndex.Value, cancellationToken).ConfigureAwait(false)
+            : null;
 
-        foreach (var normalizedServiceId in normalizedServiceIds)
+        if (!string.IsNullOrWhiteSpace(serviceId))
         {
-            tags.Add($"service:{normalizedServiceId}");
+            CollectScopedLayerEvictions(serviceId, serviceLayerIndex, snapshot, targets);
+        }
+        else if (serviceLayerIndex.HasValue)
+        {
+            CollectUnscopedLayerEvictions(serviceLayerIndex.Value, snapshot, targets);
         }
 
-        if (serviceLayerIndex.HasValue)
+        foreach (var ogcCollectionId in targets.CollectionIds)
         {
-            tags.AddRange(LayerTags(serviceLayerIndex.Value));
-            responsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(serviceLayerIndex.Value));
-            responsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(serviceLayerIndex.Value));
-            foreach (var ogcCollectionId in ogcCollectionIds)
+            targets.Tags.Add($"collection:{ogcCollectionId.Trim().ToLowerInvariant()}");
+            targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildOgcCollectionPattern(ogcCollectionId));
+        }
+
+        targets.Tags.Add("ogc-metadata");
+        targets.Tags.Add("ogc-tiles");
+        targets.Tags.Add("ogc-maps");
+        targets.Tags.Add("mvt-tiles");
+
+        await Task.WhenAll(
+            EvictTagsAsync(targets.Tags, cancellationToken),
+            EvictResponseCacheAsync(targets.ResponsePatterns, cancellationToken)).ConfigureAwait(false);
+    }
+
+    private sealed record LayerEvictionTargets(
+        List<string> Tags,
+        List<string> ResponsePatterns,
+        HashSet<string> CollectionIds);
+
+    private async Task<MetadataV2GraphSnapshot?> TryReadLayerSnapshotAsync(int layerId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await ReadMetadataSnapshotAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            LogResolveLayerCollectionIdsFailed(_logger, layerId, ex);
+            return null;
+        }
+    }
+
+    private static void CollectScopedLayerEvictions(
+        string rawServiceId,
+        int? serviceLayerIndex,
+        MetadataV2GraphSnapshot? snapshot,
+        LayerEvictionTargets targets)
+    {
+        var normalizedServiceId = NormalizeServiceId(rawServiceId);
+        targets.Tags.Add($"service:{normalizedServiceId}");
+        if (!serviceLayerIndex.HasValue)
+        {
+            return;
+        }
+
+        var layerIndex = serviceLayerIndex.Value;
+        targets.Tags.AddRange(SharedLayerTags);
+        targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerServicePattern(normalizedServiceId));
+        targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(normalizedServiceId, layerIndex));
+
+        if (snapshot is null)
+        {
+            targets.Tags.Add($"layer:{layerIndex}");
+            targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(layerIndex));
+            targets.CollectionIds.Add(layerIndex.ToString(CultureInfo.InvariantCulture));
+            return;
+        }
+
+        var matchedPublications = ResolvePublicationsForScopedLayer(snapshot, rawServiceId, layerIndex);
+        foreach (var pub in matchedPublications)
+        {
+            var resource = snapshot.ResolveResource(pub);
+            AddPublicationCollectionAliases(targets.CollectionIds, snapshot, pub, resource);
+            if (snapshot.ResolveStorageLayerId(pub, resource) is int storageLayerId)
             {
-                tags.Add($"collection:{ogcCollectionId.Trim().ToLowerInvariant()}");
-                responsePatterns.Add(ResponseCacheUtilities.BuildOgcCollectionPattern(ogcCollectionId));
-                if (int.TryParse(ogcCollectionId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var odataLayerId)
-                    && odataLayerId != serviceLayerIndex.Value)
+                targets.Tags.Add($"layer:{storageLayerId}");
+                targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(storageLayerId));
+                targets.CollectionIds.Add(storageLayerId.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+    }
+
+    private static void CollectUnscopedLayerEvictions(
+        int layerId,
+        MetadataV2GraphSnapshot? snapshot,
+        LayerEvictionTargets targets)
+    {
+        targets.Tags.AddRange(LayerTags(layerId));
+        targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(layerId));
+        targets.CollectionIds.Add(layerId.ToString(CultureInfo.InvariantCulture));
+
+        if (snapshot is null)
+        {
+            targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(layerId));
+            return;
+        }
+
+        var matchedPublications = ResolvePublicationsForUnscopedLayerId(snapshot, layerId);
+        if (matchedPublications.Length == 0)
+        {
+            targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(layerId));
+            return;
+        }
+
+        foreach (var pub in matchedPublications)
+        {
+            if (snapshot.Index.ServicesById.TryGetValue(pub.ServiceId, out var service))
+            {
+                var normalizedServiceId = NormalizeServiceId(service.Metadata.Name);
+                targets.Tags.Add($"service:{normalizedServiceId}");
+                targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerServicePattern(normalizedServiceId));
+                targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(
+                    normalizedServiceId, pub.LayerIndex ?? layerId));
+            }
+
+            var resource = snapshot.ResolveResource(pub);
+            AddPublicationCollectionAliases(targets.CollectionIds, snapshot, pub, resource);
+            if (snapshot.ResolveStorageLayerId(pub, resource) is int storageLayerId)
+            {
+                targets.CollectionIds.Add(storageLayerId.ToString(CultureInfo.InvariantCulture));
+                if (storageLayerId != layerId)
                 {
-                    tags.Add($"layer:{odataLayerId}");
-                    responsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(odataLayerId));
+                    targets.Tags.Add($"layer:{storageLayerId}");
+                    targets.ResponsePatterns.Add(ResponseCacheUtilities.BuildODataLayerPattern(storageLayerId));
                 }
             }
         }
-
-        if (serviceLayerIndex.HasValue)
-        {
-            foreach (var normalizedServiceId in normalizedServiceIds)
-            {
-                responsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerServicePattern(normalizedServiceId));
-                responsePatterns.Add(ResponseCacheUtilities.BuildFeatureServerLayerPattern(normalizedServiceId, serviceLayerIndex.Value));
-            }
-        }
-
-        tags.Add("ogc-metadata");
-        tags.Add("ogc-tiles");
-        tags.Add("ogc-maps");
-        tags.Add("mvt-tiles");
-
-        await Task.WhenAll(
-            EvictTagsAsync(tags, cancellationToken),
-            EvictResponseCacheAsync(responsePatterns, cancellationToken)).ConfigureAwait(false);
     }
 
     public async Task InvalidateCollectionAsync(string collectionId, CancellationToken cancellationToken)
@@ -389,47 +514,6 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
         }
     }
 
-    private async Task<string[]> ResolveLayerCollectionIdsAsync(
-        string? serviceId,
-        int layerId,
-        CancellationToken cancellationToken)
-    {
-        var collectionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            layerId.ToString(CultureInfo.InvariantCulture)
-        };
-
-        try
-        {
-            var snapshot = await ReadMetadataSnapshotAsync(cancellationToken).ConfigureAwait(false);
-            if (snapshot is null)
-            {
-                return collectionIds.ToArray();
-            }
-
-            var matchedPublications = string.IsNullOrWhiteSpace(serviceId)
-                ? ResolvePublicationsForUnscopedLayerId(snapshot, layerId)
-                : ResolvePublicationsForScopedLayer(snapshot, serviceId, layerId);
-
-            foreach (var pub in matchedPublications)
-            {
-                var resource = snapshot.ResolveResource(pub);
-                AddPublicationCollectionAliases(collectionIds, pub, resource);
-                if (snapshot.ResolveStorageLayerId(pub, resource) is int storageLayerId)
-                {
-                    // STAC collections and OData layers advertise the storage layer id.
-                    collectionIds.Add(storageLayerId.ToString(CultureInfo.InvariantCulture));
-                }
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            LogResolveLayerCollectionIdsFailed(_logger, layerId, ex);
-        }
-
-        return collectionIds.ToArray();
-    }
-
     private static MetadataV2Layer[] ResolvePublicationsForUnscopedLayerId(
         MetadataV2GraphSnapshot snapshot,
         int layerId)
@@ -441,7 +525,10 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
         }
 
         return snapshot.Graph.Publications
-            .Where(publication => publication.LayerIndex == layerId && snapshot.IsRoutable(publication))
+            .Where(publication =>
+                publication.LayerIndex == layerId
+                && snapshot.IsRoutable(publication)
+                && snapshot.ResolveStorageLayerId(publication, snapshot.ResolveResource(publication)) is null)
             .ToArray();
     }
 
@@ -487,7 +574,7 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
                 {
                     foreach (var pub in numericMatches)
                     {
-                        AddPublicationCollectionAliases(collectionIds, pub, snapshot.ResolveResource(pub));
+                        AddPublicationCollectionAliases(collectionIds, snapshot, pub, snapshot.ResolveResource(pub));
                     }
 
                     return collectionIds.ToArray();
@@ -506,7 +593,7 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
 
             if (matchedPub is not null)
             {
-                AddPublicationCollectionAliases(collectionIds, matchedPub, matchedResource);
+                AddPublicationCollectionAliases(collectionIds, snapshot, matchedPub, matchedResource);
             }
             else if (matchedResource is not null)
             {
@@ -523,31 +610,46 @@ internal sealed partial class OutputCacheInvalidationService : IQueryResponseCac
 
     private static void AddPublicationCollectionAliases(
         HashSet<string> collectionIds,
+        MetadataV2GraphSnapshot snapshot,
         MetadataV2Layer publication,
         MetadataV2Object? resource)
     {
+        var resolvedStorageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
+        var divergentLayerIndex = resolvedStorageLayerId.HasValue
+            && publication.LayerIndex.HasValue
+            && resolvedStorageLayerId.Value != publication.LayerIndex.Value
+                ? publication.LayerIndex.Value.ToString(CultureInfo.InvariantCulture)
+                : null;
+
         if (!string.IsNullOrWhiteSpace(publication.Metadata.Id))
         {
             collectionIds.Add(publication.Metadata.Id);
         }
 
         var advertised = LayerValidationHelpers.AdvertisedCollectionId(publication, resource);
-        if (!string.IsNullOrWhiteSpace(advertised))
+        if (!string.IsNullOrWhiteSpace(advertised)
+            && !string.Equals(advertised, divergentLayerIndex, StringComparison.Ordinal))
         {
             collectionIds.Add(advertised);
         }
 
-        if (!string.IsNullOrWhiteSpace(publication.ServiceLocalId))
+        if (!string.IsNullOrWhiteSpace(publication.ServiceLocalId)
+            && !string.Equals(publication.ServiceLocalId, divergentLayerIndex, StringComparison.Ordinal))
         {
             collectionIds.Add(publication.ServiceLocalId);
         }
 
-        if (!string.IsNullOrWhiteSpace(publication.Path))
+        if (!string.IsNullOrWhiteSpace(publication.Path)
+            && !string.Equals(publication.Path, divergentLayerIndex, StringComparison.Ordinal))
         {
             collectionIds.Add(publication.Path);
         }
 
-        if (publication.LayerIndex.HasValue)
+        if (resolvedStorageLayerId.HasValue)
+        {
+            collectionIds.Add(resolvedStorageLayerId.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        else if (publication.LayerIndex.HasValue)
         {
             collectionIds.Add(publication.LayerIndex.Value.ToString(CultureInfo.InvariantCulture));
         }

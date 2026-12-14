@@ -71,6 +71,29 @@ public readonly record struct ImageServerMosaicRule
             ? new RasterMosaicAttributeSort(AttributeSortColumn, Ascending)
             : null;
 
+    public string? ResolveCanonicalSortField()
+    {
+        if (Method == MosaicMethod.ByDate)
+        {
+            return DefaultSortField;
+        }
+
+        if (Method == MosaicMethod.Attribute)
+        {
+            return AttributeSortColumn switch
+            {
+                "id" => "OBJECTID",
+                "band_count" => "BandCount",
+                "width" => "Width",
+                "height" => "Height",
+                "srid" => "SRID",
+                _ => SortField
+            };
+        }
+
+        return null;
+    }
+
     public RasterInfo[] RestrictToLockedRasters(IReadOnlyList<RasterInfo> rasters)
     {
         ArgumentNullException.ThrowIfNull(rasters);

@@ -9,10 +9,17 @@ using Microsoft.Extensions.Options;
 
 namespace Honua.Db.SqlServer.Features.FeatureStore.Services;
 
+internal readonly record struct SqlServerConnectionTarget(
+    DataConnection? Connection,
+    string? RequiredConnectionId = null);
+
 internal interface ISqlServerConnectionFactory
 {
     Task<SqlConnection> OpenForEditingAsync(DataConnection connection, CancellationToken cancellationToken);
     Task<SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken);
+
+    Task<SqlConnection> OpenAsync(SqlServerConnectionTarget target, CancellationToken cancellationToken)
+        => OpenAsync(target.Connection, cancellationToken);
 }
 
 internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
@@ -28,15 +35,20 @@ internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
         _connectionResolver = connectionResolver;
     }
 
-    public async Task<SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
+    public Task<SqlConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
+        => OpenAsync(new SqlServerConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<SqlConnection> OpenAsync(SqlServerConnectionTarget target, CancellationToken cancellationToken)
     {
-        if (_options.Value.EnableTransactionalEditing &&
-            string.Equals(dataConnection?.SecretType, "aws", StringComparison.OrdinalIgnoreCase))
+        var dataConnection = target.Connection;
+        if (dataConnection is { IsActive: true } &&
+            _options.Value.EnableTransactionalEditing &&
+            string.Equals(dataConnection.SecretType, "aws", StringComparison.OrdinalIgnoreCase))
         {
-            return await OpenForEditingAsync(dataConnection!, cancellationToken).ConfigureAwait(false);
+            return await OpenForEditingAsync(dataConnection, cancellationToken).ConfigureAwait(false);
         }
 
-        var connectionString = await ResolveConnectionStringAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        var connectionString = await ResolveConnectionStringAsync(target, cancellationToken).ConfigureAwait(false);
         return await OpenVerifiedAsync(connectionString, cancellationToken).ConfigureAwait(false);
     }
 
@@ -78,29 +90,46 @@ internal sealed class SqlServerConnectionFactory : ISqlServerConnectionFactory
         }
     }
 
-    private async Task<string?> ResolveConnectionStringAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
+    internal async Task<string?> ResolveConnectionStringAsync(
+        SqlServerConnectionTarget target,
+        CancellationToken cancellationToken)
     {
-        if (dataConnection is { IsActive: false } ||
-            (dataConnection?.SecretRef is not null && (_connectionResolver is null || dataConnection.ConnectionId == Guid.Empty)))
+        var dataConnection = target.Connection;
+        if (dataConnection is null)
+        {
+            if (!string.IsNullOrWhiteSpace(target.RequiredConnectionId))
+            {
+                throw new InvalidOperationException(
+                    $"The bound SQL Server connection '{target.RequiredConnectionId}' could not be resolved.");
+            }
+
+            return _options.Value.ConnectionString;
+        }
+
+        if (!dataConnection.IsActive ||
+            (dataConnection.SecretRef is not null && (_connectionResolver is null || dataConnection.ConnectionId == Guid.Empty)))
         {
             throw new InvalidOperationException("The bound SQL Server connection is unavailable.");
         }
 
-        if (dataConnection is { ConnectionId: var id } && id != Guid.Empty && _connectionResolver is not null)
+        if (dataConnection.ConnectionId != Guid.Empty && _connectionResolver is not null)
         {
-            return await _connectionResolver.ResolveConnectionStringAsync(id, cancellationToken).ConfigureAwait(false);
-        }
+            var resolved = await _connectionResolver
+                .ResolveConnectionStringAsync(dataConnection.ConnectionId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
 
-        if (dataConnection is { ConnectionString.Length: > 0 } provided && !provided.IsEncrypted)
-        {
-            return provided.ConnectionString;
-        }
-
-        if (dataConnection is not null)
-        {
             throw new InvalidOperationException("The bound SQL Server connection could not be resolved.");
         }
 
-        return _options.Value.ConnectionString;
+        if (!string.IsNullOrWhiteSpace(dataConnection.ConnectionString) && !dataConnection.IsEncrypted)
+        {
+            return dataConnection.ConnectionString;
+        }
+
+        throw new InvalidOperationException("The bound SQL Server connection could not be resolved.");
     }
 }

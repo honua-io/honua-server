@@ -14,6 +14,9 @@ internal sealed class SceneGlbAssetReader
     private const int MaxStructuralProperties = 256;
     private const long MaxStructuralCells = 1_000_000;
     private const long MaxStructuralStringBytes = 4 * 1024 * 1024;
+    private const int MaxTextureBytes = 8 * 1024 * 1024;
+    internal const long MaxTotalTextureBytes = 32 * 1024 * 1024;
+    private static ReadOnlySpan<byte> PngSignature => [137, 80, 78, 71, 13, 10, 26, 10];
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly JsonElement _document;
     private readonly byte[] _binary;
@@ -21,8 +24,11 @@ internal sealed class SceneGlbAssetReader
     private readonly Func<string, byte[]> _readRelativeAsset;
     private readonly List<SceneMeshTriangle> _triangles = [];
     private readonly HashSet<int> _activeNodes = [];
+    private readonly Dictionary<int, I3sTextureResource> _decodedImages = [];
+    private readonly Dictionary<(int Offset, int Length), I3sTextureResource> _decodedBufferViewImages = [];
     private readonly CancellationToken _cancellationToken;
     private int _visitedNodeCount;
+    private long _totalDecodedTextureBytes;
 
     private SceneGlbAssetReader(JsonElement document, byte[] binary, List<SceneCachedFeature> features, Func<string, byte[]> readRelativeAsset, CancellationToken cancellationToken)
     {
@@ -35,6 +41,7 @@ internal sealed class SceneGlbAssetReader
 
     public static IReadOnlyList<SceneDecodedMesh> Read(byte[] container, double[] tileTransform, string? upAxis, Func<string, byte[]> readRelativeAsset, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var glb = container.AsMemory();
         var batchCount = 0;
         JsonElement batch = default;
@@ -99,7 +106,7 @@ internal sealed class SceneGlbAssetReader
 
             // Binary batch properties are decoded alongside their JSON declarations below.
             var batchBinary = container.AsSpan(28 + featureJsonLength + featureBinaryLength + batchJsonLength, batchBinaryLength).ToArray();
-            var rows = ReadBatchTable(batch, batchBinary, batchCount);
+            var rows = ReadBatchTable(batch, batchBinary, batchCount, cancellationToken);
             glb = container.AsMemory(offset);
             return ReadGlb(glb, tileTransform, upAxis, rtc, rows, readRelativeAsset, cancellationToken);
         }
@@ -155,7 +162,7 @@ internal sealed class SceneGlbAssetReader
             }
         }
 
-        var reader = new SceneGlbAssetReader(root, binary, batchRows ?? ReadStructuralTable(root, binary), readRelativeAsset, cancellationToken);
+        var reader = new SceneGlbAssetReader(root, binary, batchRows ?? ReadStructuralTable(root, binary, cancellationToken), readRelativeAsset, cancellationToken);
         var hasStandardAxis = root.TryGetProperty("asset", out var asset)
             && asset.ValueKind == JsonValueKind.Object
             && asset.TryGetProperty("extras", out var assetExtras)
@@ -198,6 +205,7 @@ internal sealed class SceneGlbAssetReader
 
         return reader._triangles.GroupBy(triangle => triangle.Material).Select(group =>
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var material = group.Key >= 0 ? root.GetProperty("materials")[group.Key].Clone() : default;
             return new SceneDecodedMesh(group.ToArray(), reader._features, material, reader.ReadTextures(material));
         }).ToArray();
@@ -470,41 +478,7 @@ internal sealed class SceneGlbAssetReader
             }
 
             var source = encodedTexture.GetProperty("source").GetInt32();
-            var image = _document.GetProperty("images")[source];
-            byte[] data;
-            if (image.TryGetProperty("bufferView", out var view))
-            {
-                data = ReadView(_document, _binary, view.GetInt32()).ToArray();
-            }
-            else
-            {
-                var uri = image.GetProperty("uri").GetString() ?? throw new InvalidDataException("Missing texture URI.");
-                var comma = uri.IndexOf(',', StringComparison.Ordinal);
-                if (uri.StartsWith("data:image/", StringComparison.Ordinal) && comma > 0 && uri.AsSpan(0, comma).EndsWith(";base64", StringComparison.Ordinal))
-                {
-                    if (uri.Length - comma - 1 > 4 * ((8 * 1024 * 1024 + 2) / 3))
-                    {
-                        throw new InvalidDataException("Embedded texture exceeds the serving byte budget.");
-                    }
-
-                    data = Convert.FromBase64String(uri[(comma + 1)..]);
-                }
-                else
-                {
-                    data = _readRelativeAsset(uri);
-                }
-            }
-
-            var png = data.Length >= 33 && data.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
-            var jpeg = data.Length >= 4 && data[0] == 255 && data[1] == 216 && data[^2] == 255 && data[^1] == 217;
-            if ((!png && !jpeg) || data.Length > 8 * 1024 * 1024)
-            {
-                throw new InvalidDataException("Texture is not a bounded PNG or JPEG image.");
-            }
-
-            if (png) { ValidatePng(data); }
-            else { ValidateJpeg(data); }
-
+            var resource = ResolveTextureResource(source);
             var factor = texture.TryGetProperty("scale", out var scale) ? scale.GetDouble()
                 : texture.TryGetProperty("strength", out var strength) ? strength.GetDouble() : (double?)null;
             if (factor is { } actual && !double.IsFinite(actual))
@@ -512,15 +486,107 @@ internal sealed class SceneGlbAssetReader
                 throw new InvalidDataException("Invalid material texture factor.");
             }
 
-            result[key] = new(new(data, png ? "image/png" : "image/jpeg", png ? "png" : "jpg"), coordinate, factor);
+            result[key] = new(resource, coordinate, factor);
         }
     }
 
-    private static void ValidateJpeg(ReadOnlySpan<byte> bytes)
+    private I3sTextureResource ResolveTextureResource(int source)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        if (_decodedImages.TryGetValue(source, out var cached))
+        {
+            return cached;
+        }
+
+        var image = _document.GetProperty("images")[source];
+        if (image.TryGetProperty("bufferView", out var view))
+        {
+            ReadViewRange(_document, _binary, view.GetInt32(), out var viewOffset, out var viewLength);
+            if (_decodedBufferViewImages.TryGetValue((viewOffset, viewLength), out var cachedByView))
+            {
+                _decodedImages[source] = cachedByView;
+                return cachedByView;
+            }
+
+            if (viewLength > MaxTextureBytes)
+            {
+                throw new InvalidDataException("Texture is not a bounded PNG or JPEG image.");
+            }
+
+            if (_totalDecodedTextureBytes + viewLength > MaxTotalTextureBytes)
+            {
+                throw new InvalidDataException("Decoded textures exceed the serving byte budget.");
+            }
+
+            var viewData = _binary.AsSpan(viewOffset, viewLength).ToArray();
+            var viewResource = ValidateAndCreateTextureResource(viewData);
+            _totalDecodedTextureBytes += viewData.Length;
+            _decodedBufferViewImages[(viewOffset, viewLength)] = viewResource;
+            _decodedImages[source] = viewResource;
+            return viewResource;
+        }
+
+        var uriData = ReadUriTextureBytes(image);
+        if (uriData.Length > MaxTextureBytes)
+        {
+            throw new InvalidDataException("Texture is not a bounded PNG or JPEG image.");
+        }
+
+        if (_totalDecodedTextureBytes + uriData.Length > MaxTotalTextureBytes)
+        {
+            throw new InvalidDataException("Decoded textures exceed the serving byte budget.");
+        }
+
+        var uriResource = ValidateAndCreateTextureResource(uriData);
+        _totalDecodedTextureBytes += uriData.Length;
+        _decodedImages[source] = uriResource;
+        return uriResource;
+    }
+
+    private byte[] ReadUriTextureBytes(JsonElement image)
+    {
+        var uri = image.GetProperty("uri").GetString() ?? throw new InvalidDataException("Missing texture URI.");
+        var comma = uri.IndexOf(',', StringComparison.Ordinal);
+        if (uri.StartsWith("data:image/", StringComparison.Ordinal) && comma > 0 && uri.AsSpan(0, comma).EndsWith(";base64", StringComparison.Ordinal))
+        {
+            if (uri.Length - comma - 1 > 4 * ((MaxTextureBytes + 2) / 3))
+            {
+                throw new InvalidDataException("Embedded texture exceeds the serving byte budget.");
+            }
+
+            return Convert.FromBase64String(uri[(comma + 1)..]);
+        }
+
+        return _readRelativeAsset(uri);
+    }
+
+    private I3sTextureResource ValidateAndCreateTextureResource(byte[] data)
+    {
+        var png = data.Length >= 33 && data.AsSpan(0, 8).SequenceEqual(PngSignature);
+        var jpeg = data.Length >= 4 && data[0] == 255 && data[1] == 216 && data[^2] == 255 && data[^1] == 217;
+        if ((!png && !jpeg) || data.Length > MaxTextureBytes)
+        {
+            throw new InvalidDataException("Texture is not a bounded PNG or JPEG image.");
+        }
+
+        if (png)
+        {
+            ValidatePng(data, _cancellationToken);
+        }
+        else
+        {
+            ValidateJpeg(data, _cancellationToken);
+        }
+
+        return new(data, png ? "image/png" : "image/jpeg", png ? "png" : "jpg");
+    }
+
+    private static void ValidateJpeg(ReadOnlySpan<byte> bytes, CancellationToken cancellationToken)
     {
         var offset = 2;
         for (var scanned = 0; scanned < 4096 && offset < bytes.Length - 1; scanned++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (bytes[offset] != 255) { break; }
             var marker = bytes[offset + 1];
             if (marker == 255) { offset++; continue; }
@@ -545,7 +611,7 @@ internal sealed class SceneGlbAssetReader
         throw new InvalidDataException("JPEG texture has no bounded frame header.");
     }
 
-    private static void ValidatePng(byte[] bytes)
+    private static void ValidatePng(byte[] bytes, CancellationToken cancellationToken)
     {
         var offset = 8;
         var first = true;
@@ -553,6 +619,7 @@ internal sealed class SceneGlbAssetReader
         var ended = false;
         while (offset <= bytes.Length - 12)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var count = checked((int)BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(offset)));
             if (count < 0 || count > bytes.Length - offset - 12) { throw new InvalidDataException("Invalid PNG chunk range."); }
             var type = bytes.AsSpan(offset + 4, 4);
@@ -566,9 +633,15 @@ internal sealed class SceneGlbAssetReader
             }
 
             var crc = uint.MaxValue;
-            foreach (var value in bytes.AsSpan(offset + 4, count + 4))
+            var chunkSpan = bytes.AsSpan(offset + 4, count + 4);
+            for (var i = 0; i < chunkSpan.Length; i++)
             {
-                crc ^= value;
+                if ((i & 0xFFFF) == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                crc ^= chunkSpan[i];
                 for (var bit = 0; bit < 8; bit++) { crc = (crc >> 1) ^ ((crc & 1) == 1 ? 0xedb88320u : 0); }
             }
 
@@ -583,18 +656,52 @@ internal sealed class SceneGlbAssetReader
         if (!hasData || !ended || offset != bytes.Length) { throw new InvalidDataException("Incomplete PNG texture."); }
     }
 
-    private static List<SceneCachedFeature> ReadBatchTable(JsonElement batch, byte[] binary, int count)
+    private static List<SceneCachedFeature> ReadBatchTable(JsonElement batch, byte[] binary, int count, CancellationToken cancellationToken)
     {
         if (count == 0)
         {
             return [new(0, new Dictionary<string, object?>())];
         }
 
-        var rows = Enumerable.Range(0, count).Select(_ => new Dictionary<string, object?>(StringComparer.Ordinal)).ToArray();
+        if (batch.ValueKind == JsonValueKind.Object)
+        {
+            var propertyCount = 0;
+            long totalCells = 0;
+            foreach (var property in batch.EnumerateObject())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (property.Name is "extensions" or "extras")
+                {
+                    continue;
+                }
+
+                propertyCount++;
+                if (propertyCount > MaxStructuralProperties)
+                {
+                    throw new InvalidDataException("Batch table exceeds maximum property count.");
+                }
+
+                totalCells += count;
+                if (totalCells > MaxStructuralCells)
+                {
+                    throw new InvalidDataException("Batch table exceeds maximum attribute cell count.");
+                }
+            }
+        }
+
+        var rows = new Dictionary<string, object?>[count];
+        for (var i = 0; i < count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            rows[i] = new Dictionary<string, object?>(StringComparer.Ordinal);
+        }
+
+        long totalStringBytes = 0;
         if (batch.ValueKind == JsonValueKind.Object)
         {
             foreach (var property in batch.EnumerateObject())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (property.Name is "extensions" or "extras")
                 {
                     continue;
@@ -607,12 +714,24 @@ internal sealed class SceneGlbAssetReader
                         throw new InvalidDataException("Batch property count does not match geometry.");
                     }
 
-                    for (var i = 0; i < count; i++)
+                    var rowIndex = 0;
+                    foreach (var element in property.Value.EnumerateArray())
                     {
-                        rows[i][property.Name] = Scalar(property.Value[i]);
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var scalar = Scalar(element);
+                        if (scalar is string text)
+                        {
+                            totalStringBytes += (long)text.Length * sizeof(char);
+                            if (totalStringBytes > MaxStructuralStringBytes)
+                            {
+                                throw new InvalidDataException("Batch table string data exceeds maximum decoded byte budget.");
+                            }
+                        }
+
+                        rows[rowIndex++][property.Name] = scalar;
                     }
                 }
-                else
+                else if (property.Value.ValueKind == JsonValueKind.Object)
                 {
                     var value = property.Value;
                     if (value.GetProperty("type").GetString() != "SCALAR")
@@ -630,8 +749,13 @@ internal sealed class SceneGlbAssetReader
 
                     for (var i = 0; i < count; i++)
                     {
+                        cancellationToken.ThrowIfCancellationRequested();
                         rows[i][property.Name] = ReadComponent(binary, checked(start + i * componentWidth), component);
                     }
+                }
+                else
+                {
+                    throw new InvalidDataException("Batch attributes must be arrays or scalar binary declarations.");
                 }
             }
         }
@@ -639,7 +763,7 @@ internal sealed class SceneGlbAssetReader
         return Features(rows);
     }
 
-    private static List<SceneCachedFeature> ReadStructuralTable(JsonElement root, byte[] binary)
+    private static List<SceneCachedFeature> ReadStructuralTable(JsonElement root, byte[] binary, CancellationToken cancellationToken)
     {
         if (!root.TryGetProperty("extensions", out var extensions) || !extensions.TryGetProperty("EXT_structural_metadata", out var metadata))
         {
@@ -672,6 +796,7 @@ internal sealed class SceneGlbAssetReader
 
         foreach (var property in table.GetProperty("properties").EnumerateObject())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             propertyCount++;
             if (propertyCount > MaxStructuralProperties)
             {
@@ -705,6 +830,7 @@ internal sealed class SceneGlbAssetReader
 
                 for (var row = 0; row < count; row++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var start = checked((int)ReadUnsigned(offsets, row * width, width));
                     var end = checked((int)ReadUnsigned(offsets, (row + 1) * width, width));
                     if (start < 0 || end < start || end > values.Length)
@@ -806,20 +932,24 @@ internal sealed class SceneGlbAssetReader
 
     internal static ReadOnlySpan<byte> ReadView(JsonElement root, byte[] binary, int index)
     {
+        ReadViewRange(root, binary, index, out var offset, out var length);
+        return binary.AsSpan(offset, length);
+    }
+
+    private static void ReadViewRange(JsonElement root, byte[] binary, int index, out int offset, out int length)
+    {
         var view = root.GetProperty("bufferViews")[index];
         if (view.GetProperty("buffer").GetInt32() != 0)
         {
             throw new InvalidDataException("External mesh buffers require baking.");
         }
 
-        var offset = view.TryGetProperty("byteOffset", out var start) ? start.GetInt32() : 0;
-        var length = view.GetProperty("byteLength").GetInt32();
+        offset = view.TryGetProperty("byteOffset", out var start) ? start.GetInt32() : 0;
+        length = view.GetProperty("byteLength").GetInt32();
         if (offset < 0 || length < 0 || (long)offset + length > binary.Length)
         {
             throw new InvalidDataException("Buffer view exceeds the persisted asset.");
         }
-
-        return binary.AsSpan(offset, length);
     }
 
     private static object? Scalar(JsonElement value) => value.ValueKind switch

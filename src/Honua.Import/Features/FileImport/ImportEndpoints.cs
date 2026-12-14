@@ -149,10 +149,12 @@ internal static partial class ImportEndpoints
         var uploadObject = BindImportOperation(definitions, "admin.import.upload-object");
         _ = AdminHttpOperationBinding.ApplyOperationMetadata(
             group.MapMethods(uploadObject.RoutePattern, uploadObject.Methods, HandleIdempotentImportFileFromObjectStore), uploadObject.Definition)
-            .WithSummary("Import geospatial data from an allow-listed s3 object using the host identity");
+            .WithSummary("Import geospatial data from an allow-listed s3 object using the host identity")
+            .RequirePlatformAdminAuthorization();
         _ = group.MapMethods(uploadObject.RoutePattern, NonPostMethods, HandlePostMethodNotAllowed)
             .WithName("ImportFileFromObjectStoreV1MethodNotAllowed")
-            .WithSummary("Import geospatial data from an allow-listed s3 object method not allowed");
+            .WithSummary("Import geospatial data from an allow-listed s3 object method not allowed")
+            .RequirePlatformAdminAuthorization();
     }
 
     private static void MapImportJobAndStatusRoutes(
@@ -1021,12 +1023,22 @@ internal static partial class ImportEndpoints
         var reader = new MultipartReader(boundary, context.Request.Body);
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         StagedImportFile? stagedFile = null;
+        var sectionCount = 0;
+        var totalFormFieldBytes = 0;
 
         try
         {
             MultipartSection? section;
             while ((section = await reader.ReadNextSectionAsync(cancellationToken)) != null)
             {
+                if (++sectionCount > MultipartParsingHelpers.MaxMultipartSections)
+                {
+                    MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                    return MultipartImportParseResult.Failure(
+                        MultipartParsingHelpers.TooManySectionsMessage,
+                        StatusCodes.Status400BadRequest);
+                }
+
                 if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var contentDisposition))
                 {
                     continue;
@@ -1060,11 +1072,33 @@ internal static partial class ImportEndpoints
                 if (MultipartParsingHelpers.HasFormDataContentDisposition(contentDisposition))
                 {
                     var fieldName = HeaderUtilities.RemoveQuotes(contentDisposition.Name).Value;
-                    if (!string.IsNullOrWhiteSpace(fieldName)
-                        && !fields.TryAdd(fieldName, await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken)))
+                    if (!string.IsNullOrWhiteSpace(fieldName))
                     {
-                        MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
-                        return MultipartImportParseResult.Failure(ImportRequestFields.RepeatedFieldMessage(fieldName), StatusCodes.Status400BadRequest);
+                        if (fields.ContainsKey(fieldName))
+                        {
+                            MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                            return MultipartImportParseResult.Failure(ImportRequestFields.RepeatedFieldMessage(fieldName), StatusCodes.Status400BadRequest);
+                        }
+
+                        if (!IsKnownMultipartImportField(fieldName))
+                        {
+                            MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                            return MultipartImportParseResult.Failure(ImportRequestFields.UnknownFieldMessage(fieldName), StatusCodes.Status400BadRequest);
+                        }
+
+                        var remainingFormBytes = MultipartParsingHelpers.MaxTotalFormFieldBytes - totalFormFieldBytes;
+                        if (remainingFormBytes <= 0)
+                        {
+                            MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
+                            return MultipartImportParseResult.Failure(MultipartParsingHelpers.FormFieldsTooLargeMessage, StatusCodes.Status400BadRequest);
+                        }
+
+                        var (fieldValue, fieldBytes) = await MultipartParsingHelpers.ReadBoundedFormFieldAsync(
+                            section,
+                            remainingFormBytes,
+                            cancellationToken);
+                        totalFormFieldBytes += fieldBytes;
+                        fields.Add(fieldName, fieldValue);
                     }
                 }
             }
@@ -1148,6 +1182,15 @@ internal static partial class ImportEndpoints
             MultipartParsingHelpers.TryDeleteFile(stagedFile?.LocalFilePath);
             throw;
         }
+    }
+
+    private static bool IsKnownMultipartImportField(string fieldName)
+    {
+        var probe = new Dictionary<string, string>(1, StringComparer.OrdinalIgnoreCase) { [fieldName] = string.Empty };
+        return !string.Equals(
+            ImportRequestFields.FindMultipartProblem(probe),
+            ImportRequestFields.UnknownFieldMessage(fieldName),
+            StringComparison.Ordinal);
     }
 
     private static async Task<RemoteImportDownloadResult> DownloadRemoteImportSourceAsync(

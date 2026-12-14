@@ -23,6 +23,7 @@ internal static class WorkflowRollbackOperations
     public const string Reason = "reason";
     public const string ApprovedDataAffecting = "approvedDataAffecting";
     public const string ApprovedRequiresApproval = "approvedRequiresApproval";
+    internal const string PlatformAuthorityActorPin = "_platformAuthorityActor";
 
     public static IReadOnlyList<IOperationDescriptor> BuildDescriptors() =>
     [
@@ -99,11 +100,76 @@ internal static class WorkflowRollbackOperations
             && string.Equals(errorKind, "conflict", StringComparison.Ordinal);
 }
 
-internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider services, TimeProvider clock) : IOperationExecutor
+internal abstract class WorkflowRollbackOperationExecutor(IServiceProvider services, TimeProvider clock)
+    : IOperationExecutor, IOperationRequestPreparer
 {
     protected IServiceProvider Services { get; } = services;
     protected TimeProvider Clock { get; } = clock;
     public abstract string OperationId { get; }
+
+    public Task<OperationRequest> PrepareAsync(
+        OperationRequest request,
+        OperationPolicyContext context,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+        if (!string.Equals(request.OperationId, OperationId, StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Workflow rollback operation identity mismatch.", nameof(request));
+        }
+
+        var tenantOptions = Services.GetService<IOptions<TenantContextOptions>>()?.Value;
+        var principal = Services.GetService<IHttpContextAccessor>()?.HttpContext?.User;
+        if (string.IsNullOrWhiteSpace(context.ApprovedProposalId))
+        {
+            if (request.Parameters.ContainsKey(WorkflowRollbackOperations.PlatformAuthorityActorPin))
+            {
+                throw new ArgumentException("Caller-supplied rollback authority pins are forbidden.", nameof(request));
+            }
+
+            EnsurePlatformAuthority(principal, tenantOptions);
+            if (string.IsNullOrWhiteSpace(context.PrincipalId))
+            {
+                return Task.FromResult(request);
+            }
+
+            var parameters = new Dictionary<string, string?>(request.Parameters, StringComparer.Ordinal)
+            {
+                [WorkflowRollbackOperations.PlatformAuthorityActorPin] = context.PrincipalId,
+            };
+            return Task.FromResult(request with { Parameters = parameters });
+        }
+
+        if (principal is not null && !PlatformDeployAuthority.IsAuthorized(principal, tenantOptions))
+        {
+            throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
+        }
+
+        if (!request.Parameters.TryGetValue(WorkflowRollbackOperations.PlatformAuthorityActorPin, out var verifiedActor)
+            || string.IsNullOrWhiteSpace(verifiedActor)
+            || !string.Equals(verifiedActor, context.PrincipalId, StringComparison.Ordinal))
+        {
+            throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
+        }
+
+        return Task.FromResult(request);
+    }
+
+    private static void EnsurePlatformAuthority(System.Security.Claims.ClaimsPrincipal? principal, TenantContextOptions? tenantOptions)
+    {
+        if (principal is not null)
+        {
+            if (!PlatformDeployAuthority.IsAuthorized(principal, tenantOptions))
+            {
+                throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
+            }
+        }
+        else if (tenantOptions?.Enabled == true)
+        {
+            throw new UnauthorizedAccessException(PlatformDeployAuthority.DenialMessage);
+        }
+    }
 
     public Task<OperationValidation> ValidateAsync(OperationRequest request, CancellationToken cancellationToken = default)
     {

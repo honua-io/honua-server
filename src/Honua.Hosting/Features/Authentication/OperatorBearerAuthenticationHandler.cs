@@ -9,7 +9,6 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Microsoft.Net.Http.Headers;
 
 namespace Honua.Infrastructure.Authentication;
 
@@ -20,8 +19,6 @@ internal sealed class OperatorBearerAuthenticationHandler(
     UrlEncoder encoder,
     OperatorBearerTokenService tokenService) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
-    private const string BearerPrefix = "Bearer ";
-
     private readonly OperatorBearerTokenService _tokenService = tokenService
         ?? throw new ArgumentNullException(nameof(tokenService));
 
@@ -32,14 +29,20 @@ internal sealed class OperatorBearerAuthenticationHandler(
             return AuthenticateResult.NoResult();
         }
 
-        var header = Request.Headers[HeaderNames.Authorization].ToString();
-        if (string.IsNullOrWhiteSpace(header) ||
-            !header.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase))
+        var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(Request.Headers.Authorization);
+        if (!bearer.HasBearer)
         {
             return AuthenticateResult.NoResult();
         }
 
-        var token = header[BearerPrefix.Length..].Trim();
+        if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
+        {
+            return FailOperatorBearer(bearer.HasConflict
+                ? "Conflicting Authorization Bearer header values were supplied."
+                : "Malformed Authorization Bearer header.");
+        }
+
+        var token = bearer.Token;
         var validation = await _tokenService.TryValidateAsync(token).ConfigureAwait(false);
         if (validation is null)
         {

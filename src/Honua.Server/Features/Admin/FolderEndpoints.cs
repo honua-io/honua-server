@@ -32,7 +32,7 @@ internal static class FolderEndpoints
         group.MapMethods(move.Path, [move.Method.Method], Move).WithAdminOperation(move);
     }
 
-    private static async Task<IResult> List(HttpContext context)
+    internal static async Task<IResult> List(HttpContext context)
     {
         var scopeError = ValidateScope(context);
         if (scopeError is not null) return scopeError;
@@ -153,7 +153,19 @@ internal static class FolderEndpoints
             return Results.Problem(statusCode: 400, detail: "Invalid namespace. Use 1-128 ASCII letters, digits, '.', '_' or '-'.");
         if (selection.Count != 0 && Tenant(context) is null)
             return Results.Problem(statusCode: 400, detail: "Namespaced folder operations require a resolved tenant.");
+        if (selection.Count == 0 && !IsUnscopedAuthorized(context))
+            return Results.Problem(statusCode: StatusCodes.Status403Forbidden, detail: FolderMutationService.UnscopedFolderForbiddenDetail);
         return null;
+    }
+
+    private static bool IsUnscopedAuthorized(HttpContext context)
+    {
+        if (!FolderMutationService.IsUnscopedFolderAuthorized(context.RequestServices, context.User))
+            return false;
+        if (context.Features.Get<FolderReplayServicePrincipal>() is not { } replay)
+            return true;
+        return FolderMutationService.IsUnscopedFolderAuthorized(context.RequestServices, replay.Principal) &&
+            (replay.Admission is null || FolderMutationService.IsUnscopedFolderAuthorized(context.RequestServices, replay.Admission.Principal));
     }
 
     private static string? Tenant(HttpContext context)

@@ -28,6 +28,8 @@ internal static partial class MapServerEndpoints
     // Legend swatches are tiny by convention (GSR emits 20x20). A hard ceiling keeps
     // an anonymous GET from allocating arbitrarily large Skia surfaces per style layer.
     private const int MaxLegendSwatchDimension = 512;
+    internal const int MaxLegendEntriesPerLayer = 64;
+    internal const int MaxLegendEntriesPerRequest = 256;
 
     private sealed record LegendLayerDescriptor(
         int LayerId,
@@ -168,13 +170,40 @@ internal static partial class MapServerEndpoints
                 .ToArray();
         }
 
+        if (!TryValidateDynamicLayerLegendLimits(visibleLayers, out var legendLimitError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, legendLimitError!);
+        }
+
+        RasterAdmissionLeaseScope? renderLease = null;
+        if (visibleLayers.Length > 0)
+        {
+            var (lease, renderError) = await HeavyWorkAdmissionHttpResults
+                .TryAcquireCombinedRenderLeaseAsync(
+                    context,
+                    ("mapserver.legend", swatchWidth, swatchHeight),
+                    (null, cancellationToken))
+                .ConfigureAwait(false);
+            if (renderError is not null)
+            {
+                return renderError;
+            }
+
+            renderLease = lease;
+        }
+
+        await using var renderLeaseScope = renderLease;
+
         var geoServicesStyleConverter = context.RequestServices.GetRequiredService<IGeoServicesStyleConverter>();
         var styleSources = new RasterStyleSources(
             context.RequestServices.GetRequiredService<ILayerStyleCatalog>(), geoServicesStyleConverter);
         var legendLayers = new List<LegendLayerInfo>();
+        var remainingEntries = MaxLegendEntriesPerRequest;
 
         foreach (var layer in visibleLayers)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             MapLibreStyleLayer[] styleLayers;
             if (layer.DrawingInfoJson is { } dynamicDrawingInfoJson)
             {
@@ -204,17 +233,22 @@ internal static partial class MapServerEndpoints
 
             var withheldFields = await GeoServicesWithheldFields.WithheldFieldNamesAsync(context, layer.Resource, cancellationToken)
                 .ConfigureAwait(false);
+            var layerBudget = Math.Min(MaxLegendEntriesPerLayer, remainingEntries);
             var (entries, classifiedError) = BuildLayerLegendEntries(layer, styleLayers, new LegendRenderOptions
             {
                 WithheldFields = withheldFields,
                 StyleConverter = geoServicesStyleConverter,
                 SwatchWidth = swatchWidth,
                 SwatchHeight = swatchHeight,
+                MaxEntries = layerBudget,
+                CancellationToken = cancellationToken,
             });
             if (classifiedError is not null)
             {
                 return StandardErrorHelpers.CreateBadRequest(context, classifiedError);
             }
+
+            remainingEntries = Math.Max(0, remainingEntries - entries.Count);
 
             legendLayers.Add(new LegendLayerInfo
             {
@@ -332,9 +366,98 @@ internal static partial class MapServerEndpoints
         public required int SwatchWidth { get; init; }
 
         public required int SwatchHeight { get; init; }
+
+        public int MaxEntries { get; init; } = MaxLegendEntriesPerLayer;
+
+        public CancellationToken CancellationToken { get; init; }
     }
 
     private readonly record struct LayerLegendResult(List<LegendEntry> Entries, string? Error);
+
+    internal static bool TryValidateDynamicLayerLegendLimits(
+        string?[] dynamicDrawingInfoJsons,
+        out string? error)
+    {
+        error = null;
+        var totalEntries = 0;
+
+        foreach (var drawingInfoJson in dynamicDrawingInfoJsons)
+        {
+            if (string.IsNullOrWhiteSpace(drawingInfoJson))
+            {
+                continue;
+            }
+
+            var layerEntries = CountClassifiedRendererEntries(drawingInfoJson);
+            if (layerEntries > MaxLegendEntriesPerLayer)
+            {
+                error = $"dynamicLayers renderer contains {layerEntries.ToString(CultureInfo.InvariantCulture)} legend entries, exceeding the maximum of {MaxLegendEntriesPerLayer.ToString(CultureInfo.InvariantCulture)} per layer.";
+                return false;
+            }
+
+            totalEntries += Math.Max(1, layerEntries);
+            if (totalEntries > MaxLegendEntriesPerRequest)
+            {
+                error = $"Legend request exceeds the maximum of {MaxLegendEntriesPerRequest.ToString(CultureInfo.InvariantCulture)} total entries.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryValidateDynamicLayerLegendLimits(
+        LegendLayerDescriptor[] visibleLayers,
+        out string? error)
+    {
+        var drawingInfos = new string?[visibleLayers.Length];
+        for (var i = 0; i < visibleLayers.Length; i++)
+        {
+            drawingInfos[i] = visibleLayers[i].DrawingInfoJson;
+        }
+
+        return TryValidateDynamicLayerLegendLimits(drawingInfos, out error);
+    }
+
+    private static int CountClassifiedRendererEntries(string drawingInfoJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(drawingInfoJson);
+            if (!document.RootElement.TryGetProperty("renderer", out var renderer) ||
+                renderer.ValueKind != JsonValueKind.Object ||
+                !renderer.TryGetProperty("type", out var typeElement))
+            {
+                return 0;
+            }
+
+            var infosProperty = typeElement.GetString() switch
+            {
+                "uniqueValue" => "uniqueValueInfos",
+                "classBreaks" => "classBreakInfos",
+                _ => null
+            };
+            if (infosProperty is null ||
+                !renderer.TryGetProperty(infosProperty, out var infos) ||
+                infos.ValueKind != JsonValueKind.Array)
+            {
+                return 0;
+            }
+
+            var count = infos.GetArrayLength();
+            if (renderer.TryGetProperty("defaultSymbol", out var defaultSymbol) &&
+                defaultSymbol.ValueKind == JsonValueKind.Object)
+            {
+                count++;
+            }
+
+            return count;
+        }
+        catch (JsonException)
+        {
+            return 0;
+        }
+    }
 
     // A request's own dynamic renderer lists the classes the caller supplied; a saved renderer or style
     // keyed on a field withheld from this caller lists no class values of that field.
@@ -343,13 +466,16 @@ internal static partial class MapServerEndpoints
         MapLibreStyleLayer[] styleLayers,
         LegendRenderOptions options)
     {
+        if (options.MaxEntries <= 0)
+        {
+            return new LayerLegendResult([], null);
+        }
+
         if (layer.DrawingInfoJson is { } drawingInfoJson &&
             TryBuildClassifiedRendererEntries(
                 drawingInfoJson,
                 layer,
-                options.StyleConverter,
-                options.SwatchWidth,
-                options.SwatchHeight,
+                options,
                 out var classifiedEntries,
                 out var error))
         {
@@ -367,9 +493,15 @@ internal static partial class MapServerEndpoints
         LegendRenderOptions options)
     {
         var entries = new List<LegendEntry>();
+        if (options.MaxEntries <= 0)
+        {
+            return entries;
+        }
 
         if (styleLayers.Length == 0)
         {
+            options.CancellationToken.ThrowIfCancellationRequested();
+
             // Generate default legend swatch
             var defaultSwatch = SkiaMapRenderer.RenderLegendSwatch(
                 new MapLibreStyleLayer { Type = "default" },
@@ -391,6 +523,12 @@ internal static partial class MapServerEndpoints
 
         foreach (var styleLayer in styleLayers)
         {
+            options.CancellationToken.ThrowIfCancellationRequested();
+            if (entries.Count >= options.MaxEntries)
+            {
+                break;
+            }
+
             if (styleLayer.Type == null || styleLayer.Type == "background")
             {
                 continue;
@@ -399,6 +537,12 @@ internal static partial class MapServerEndpoints
             var classes = LegendClassifier.Classify(styleLayer, options.WithheldFields);
             foreach (var legendClass in classes.Classes)
             {
+                options.CancellationToken.ThrowIfCancellationRequested();
+                if (entries.Count >= options.MaxEntries)
+                {
+                    break;
+                }
+
                 var swatchBytes = SkiaMapRenderer.RenderLegendSwatch(
                     styleLayer,
                     geometryType,
@@ -439,9 +583,7 @@ internal static partial class MapServerEndpoints
         return TryBuildClassifiedRendererEntries(
                 savedDrawingInfo.GetRawText(),
                 layer,
-                options.StyleConverter,
-                options.SwatchWidth,
-                options.SwatchHeight,
+                options,
                 out var entries,
                 out var error)
             && error is null
@@ -452,9 +594,7 @@ internal static partial class MapServerEndpoints
     private static bool TryBuildClassifiedRendererEntries(
         string drawingInfoJson,
         LegendLayerDescriptor layer,
-        IGeoServicesStyleConverter geoServicesStyleConverter,
-        int swatchWidth,
-        int swatchHeight,
+        LegendRenderOptions options,
         out List<LegendEntry>? entries,
         out string? error)
     {
@@ -486,6 +626,12 @@ internal static partial class MapServerEndpoints
         entries = [];
         foreach (var info in infos.EnumerateArray())
         {
+            options.CancellationToken.ThrowIfCancellationRequested();
+            if (entries.Count >= options.MaxEntries)
+            {
+                break;
+            }
+
             if (info.ValueKind != JsonValueKind.Object ||
                 !info.TryGetProperty("symbol", out var symbol) ||
                 symbol.ValueKind != JsonValueKind.Object)
@@ -500,7 +646,7 @@ internal static partial class MapServerEndpoints
                     layer.StyleLayerId,
                     layer.LayerName,
                     layer.GeometryType,
-                    geoServicesStyleConverter,
+                    options.StyleConverter,
                     out var simpleStyleJson,
                     out error))
             {
@@ -527,22 +673,24 @@ internal static partial class MapServerEndpoints
             var swatchBytes = SkiaMapRenderer.RenderLegendSwatch(
                 styleLayer,
                 layer.GeometryType,
-                swatchWidth,
-                swatchHeight);
+                options.SwatchWidth,
+                options.SwatchHeight);
             entries.Add(new LegendEntry
             {
                 Label = label,
                 Values = string.Equals(rendererType, "uniqueValue", StringComparison.Ordinal) ? [value] : null,
                 ImageData = Convert.ToBase64String(swatchBytes),
                 ContentType = "image/png",
-                Width = swatchWidth,
-                Height = swatchHeight
+                Width = options.SwatchWidth,
+                Height = options.SwatchHeight
             });
         }
 
-        if (renderer.TryGetProperty("defaultSymbol", out var defaultSymbol) &&
+        if (entries.Count < options.MaxEntries &&
+            renderer.TryGetProperty("defaultSymbol", out var defaultSymbol) &&
             defaultSymbol.ValueKind == JsonValueKind.Object)
         {
+            options.CancellationToken.ThrowIfCancellationRequested();
             var simpleDrawingInfo = BuildSimpleDrawingInfo(defaultSymbol);
             if (!TryConvertDynamicLayerDrawingInfo(
                     layer.LayerId,
@@ -550,7 +698,7 @@ internal static partial class MapServerEndpoints
                     layer.StyleLayerId,
                     layer.LayerName,
                     layer.GeometryType,
-                    geoServicesStyleConverter,
+                    options.StyleConverter,
                     out var simpleStyleJson,
                     out error))
             {
@@ -569,15 +717,15 @@ internal static partial class MapServerEndpoints
                 var swatchBytes = SkiaMapRenderer.RenderLegendSwatch(
                     styleLayer,
                     layer.GeometryType,
-                    swatchWidth,
-                    swatchHeight);
+                    options.SwatchWidth,
+                    options.SwatchHeight);
                 entries.Add(new LegendEntry
                 {
                     Label = defaultLabel,
                     ImageData = Convert.ToBase64String(swatchBytes),
                     ContentType = "image/png",
-                    Width = swatchWidth,
-                    Height = swatchHeight
+                    Width = options.SwatchWidth,
+                    Height = options.SwatchHeight
                 });
             }
         }

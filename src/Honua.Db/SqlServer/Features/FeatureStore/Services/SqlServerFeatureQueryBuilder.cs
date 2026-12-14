@@ -20,7 +20,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         ArgumentNullException.ThrowIfNull(mapping);
         ArgumentNullException.ThrowIfNull(attributeColumns);
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
         GuardUnsupportedOutputSrid(mapping, query);
 
         var sb = new StringBuilder();
@@ -77,7 +77,7 @@ internal static partial class SqlServerFeatureQueryBuilder
     {
         ArgumentNullException.ThrowIfNull(mapping);
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -127,7 +127,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         ArgumentNullException.ThrowIfNull(mapping);
         var declaredAttributes = attributeColumns ?? [];
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -177,7 +177,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         sb.Append(" WHERE ").Append(geometryColumn).Append(" IS NOT NULL");
 
         var effective = NormalizeConstraints(query ?? new FeatureQuery(), translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(effective);
+        GuardUnsupportedQueryFeatures(effective);
         GuardUnsupportedOutputSrid(mapping, effective);
         AppendWhereClause(new() { Sql = sb, Mapping = mapping, AttributeColumns = attributeColumns ?? [], Query = effective, Parameters = parameters });
         AppendObjectIdsFilter(sb, mapping, effective, parameters);
@@ -188,7 +188,7 @@ internal static partial class SqlServerFeatureQueryBuilder
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
 
-    private static void GuardUnsupportedTemporalFilter(FeatureQuery query)
+    private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {
         if (query.TemporalFilter.HasValue)
         {
@@ -196,11 +196,34 @@ internal static partial class SqlServerFeatureQueryBuilder
                 "Temporal filters are not supported by the SQL Server provider in this slice. " +
                 "Apply temporal filtering in the calling layer or use a PostGIS-backed layer.");
         }
+
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the SQL Server provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
     }
 
     private static void GuardUnsupportedOutputSrid(SqlServerLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid is > 0 && mapping.Srid is > 0 && query.OutputSrid.Value != mapping.Srid.Value)
+        if (query.OutputSrid is not > 0 || string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            return;
+        }
+
+        if (mapping.Srid is not > 0)
+        {
+            throw new NotSupportedException(
+                $"Output SRID transforms are not supported by the SQL Server provider " +
+                $"(layer {mapping.LayerId} has no configured storage SRID, requested {query.OutputSrid.Value}). " +
+                "Configure the layer's storage SRID or use a PostGIS-backed layer.");
+        }
+
+        if (query.OutputSrid.Value != mapping.Srid.Value)
         {
             throw new NotSupportedException(
                 $"Output SRID transforms are not supported by the SQL Server provider " +

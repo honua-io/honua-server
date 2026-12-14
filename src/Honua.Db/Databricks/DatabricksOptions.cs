@@ -27,6 +27,8 @@ public sealed class DatabricksOptions
 
     public int RetryBaseDelayMilliseconds { get; set; } = 500;
 
+    public bool AllowPrivateNetworkEndpoints { get; set; }
+
     public DatabricksLayerOptions[] Layers { get; set; } = [];
 }
 

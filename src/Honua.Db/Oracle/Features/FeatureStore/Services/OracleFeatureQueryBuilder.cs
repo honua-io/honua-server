@@ -21,7 +21,7 @@ internal static partial class OracleFeatureQueryBuilder
         ArgumentNullException.ThrowIfNull(mapping);
         ArgumentNullException.ThrowIfNull(attributeColumns);
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
         GuardUnsupportedOutputSrid(mapping, query);
 
         var sb = new StringBuilder();
@@ -75,7 +75,7 @@ internal static partial class OracleFeatureQueryBuilder
     {
         ArgumentNullException.ThrowIfNull(mapping);
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -124,7 +124,7 @@ internal static partial class OracleFeatureQueryBuilder
     {
         ArgumentNullException.ThrowIfNull(mapping);
         query = NormalizeConstraints(query, translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -171,7 +171,7 @@ internal static partial class OracleFeatureQueryBuilder
         sb.Append(" WHERE ").Append(geometryColumn).Append(" IS NOT NULL");
 
         var effective = NormalizeConstraints(query ?? new FeatureQuery(), translationOfWhere: null, translationProved: false, mapping.PrimaryKeyColumn);
-        GuardUnsupportedTemporalFilter(effective);
+        GuardUnsupportedQueryFeatures(effective);
         GuardUnsupportedOutputSrid(mapping, effective);
         AppendWhereClause(sb, effective, parameters, resolveColumnName);
         AppendObjectIdsFilter(sb, mapping, effective, parameters);
@@ -182,7 +182,7 @@ internal static partial class OracleFeatureQueryBuilder
         return new ParameterizedQuery(sb.ToString(), parameters);
     }
 
-    private static void GuardUnsupportedTemporalFilter(FeatureQuery query)
+    private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {
         if (query.TemporalFilter.HasValue)
         {
@@ -190,11 +190,34 @@ internal static partial class OracleFeatureQueryBuilder
                 "Temporal filters are not supported by the Oracle provider in this slice. " +
                 "Apply temporal filtering in the calling layer or use a PostGIS-backed layer.");
         }
+
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the Oracle provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
     }
 
     private static void GuardUnsupportedOutputSrid(OracleLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid is > 0 && mapping.Srid is > 0 && query.OutputSrid.Value != mapping.Srid.Value)
+        if (query.OutputSrid is not > 0 || string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            return;
+        }
+
+        if (mapping.Srid is not > 0)
+        {
+            throw new NotSupportedException(
+                $"Output SRID transforms are not supported by the Oracle provider " +
+                $"(layer {mapping.LayerId} has no configured storage SRID, requested {query.OutputSrid.Value}). " +
+                "Configure the layer's storage SRID or use a PostGIS-backed layer.");
+        }
+
+        if (query.OutputSrid.Value != mapping.Srid.Value)
         {
             throw new NotSupportedException(
                 $"Output SRID transforms are not supported by the Oracle provider " +
@@ -494,12 +517,23 @@ internal static partial class OracleFeatureQueryBuilder
         // Reject cross-SRID filters. This slice does not reproject, and comparing a filter in
         // one CRS with a layer in another returns wrong (usually empty or ORA-13xxx) results.
         // Requiring matching SRIDs matches the MySQL provider.
-        if (filter.Srid.HasValue && mapping.Srid.HasValue && filter.Srid.Value != mapping.Srid.Value)
+        if (filter.Srid is > 0)
         {
-            throw new NotSupportedException(
-                $"Oracle provider cannot apply a spatial filter in SRID {filter.Srid.Value} against " +
-                $"layer {mapping.LayerId} stored in SRID {mapping.Srid.Value}. " +
-                "Reproject the filter geometry to the layer CRS before querying.");
+            if (mapping.Srid is not > 0)
+            {
+                throw new NotSupportedException(
+                    $"Oracle provider cannot apply a spatial filter in SRID {filter.Srid.Value} against " +
+                    $"layer {mapping.LayerId} because the layer has no configured storage SRID. " +
+                    "Configure the layer's storage SRID before querying.");
+            }
+
+            if (filter.Srid.Value != mapping.Srid.Value)
+            {
+                throw new NotSupportedException(
+                    $"Oracle provider cannot apply a spatial filter in SRID {filter.Srid.Value} against " +
+                    $"layer {mapping.LayerId} stored in SRID {mapping.Srid.Value}. " +
+                    "Reproject the filter geometry to the layer CRS before querying.");
+            }
         }
 
         if (WkbSridNormalizer.HasZOrMOrdinates(filter.Geometry))

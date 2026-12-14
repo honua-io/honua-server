@@ -4,12 +4,15 @@
 using System.Globalization;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
-using Honua.Infrastructure.Models;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
 
@@ -109,6 +112,9 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                 return StandardErrorHelpers.CreateBadRequest(context, bandIdsError ?? "Invalid bandIds.");
             }
 
+            rasterIds = DeduplicatePreservingOrder(rasterIds);
+            bands = DeduplicatePreservingOrder(bands);
+
             if (!ImageServerMosaicHelpers.TryParseTime(ImageServerRequestValues.GetString(values, "time"), out var timestamp, out var timeStart, out var timeError))
             {
                 ImageServerLog.InvalidStatisticsHistogramsParameters(_logger, layerId, timeError ?? "Invalid time");
@@ -143,6 +149,7 @@ internal sealed class ImageServerStatisticsHistogramsHandler
             byte[]? selectionGeometry = null;
             byte[]? clipGeometry = null;
             int? selectionSrid = null;
+            ImageServerGeometryHelpers.GeometryEnvelope? aoiEnvelope = null;
             var rawGeometry = ImageServerRequestValues.GetString(values, "geometry");
             if (!string.IsNullOrWhiteSpace(rawGeometry))
             {
@@ -162,6 +169,7 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                     return StandardErrorHelpers.CreateBadRequest(context, clipError ?? "Invalid geometry.");
                 }
 
+                aoiEnvelope = aoi;
                 selectionGeometry = ImageServerMosaicHelpers.CreateEnvelopeGeometry(aoi.XMin, aoi.YMin, aoi.XMax, aoi.YMax);
                 clipGeometry ??= selectionGeometry;
                 selectionSrid = aoi.Srid;
@@ -188,6 +196,16 @@ internal sealed class ImageServerStatisticsHistogramsHandler
                     : StandardErrorHelpers.CreateBadRequest(context, mosaicError);
             }
 
+            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                    context,
+                    resolved.Resource,
+                    (timestamp, timeStart, mosaicRule),
+                    "Statistics query references a masked catalog field.",
+                    cancellationToken).ConfigureAwait(false) is { } maskError)
+            {
+                return maskError;
+            }
+
             var isLockRaster = mosaicRule.Method == MosaicMethod.LockRaster;
 
             // Resolve the catalog rasters to analyse. When rasterIds is omitted we fall back to the
@@ -195,6 +213,11 @@ internal sealed class ImageServerStatisticsHistogramsHandler
             var targetRasters = new List<RasterInfo>();
             if (rasterIds is { Length: > 0 })
             {
+                if (ValidateRequestedRasterIdCount(context, operationName, rasterIds.Length, bands?.Length ?? 1) is { } preLookupRefusal)
+                {
+                    return preLookupRefusal;
+                }
+
                 foreach (var id in rasterIds)
                 {
                     var info = await _rasterStore.GetRasterInfoAsync(layerId, id, cancellationToken);
@@ -254,35 +277,67 @@ internal sealed class ImageServerStatisticsHistogramsHandler
             // When an AOI geometry is supplied, analyse only the pixels inside the clip
             // geometry (the polygon when one was supplied, otherwise its envelope).
             var hasAoi = clipGeometry is not null;
-            if ((rasterIds is null or { Length: 0 }) && targetRasters.Count > 1)
-            {
-                var mosaicIds = targetRasters.Select(r => r.Id).ToArray();
-                var statistics = hasAoi
-                    ? await _rasterStore.GetClippedMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, rendering, cancellationToken)
-                    : await _rasterStore.GetMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, bands, rendering, cancellationToken);
-                var histograms = hasAoi
-                    ? await _rasterStore.GetClippedMosaicHistogramsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, binCount, rendering, cancellationToken)
-                    : await _rasterStore.GetMosaicHistogramsAsync(layerId, mosaicIds, mergeStrategy, bands, binCount, rendering, cancellationToken);
-                AppendAlignedBandResults(statisticsList, histogramsList, bands, statistics, histograms);
-            }
-            else
-            {
-                foreach (var raster in targetRasters)
-                {
-                    var statistics = hasAoi
-                        ? await _rasterStore.GetClippedStatisticsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, rendering, cancellationToken)
-                        : await _rasterStore.GetStatisticsAsync(layerId, raster.Id, bands, rendering, cancellationToken);
-                    var histograms = hasAoi
-                        ? await _rasterStore.GetClippedHistogramsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, binCount, rendering, cancellationToken)
-                        : await _rasterStore.GetHistogramsAsync(layerId, raster.Id, bands, binCount, rendering, cancellationToken);
 
-                    // The store implementations do not guarantee a shared band order:
-                    // GetStatisticsAsync streams cached rows in DB ascending order while
-                    // GetHistogramsAsync preserves the caller-supplied band order. Index both
-                    // sets by band number and emit them in a single canonical order so the
-                    // parallel statistics/histograms arrays in the response stay aligned.
+            var (admissionLease, heavyLease, admissionRefusal) = await TryAcquireStatisticsLeasesAsync(
+                context,
+                operationName,
+                targetRasters,
+                bands,
+                aoiEnvelope,
+                hasAoi,
+                rendering is not null,
+                cancellationToken).ConfigureAwait(false);
+            if (admissionRefusal is not null)
+            {
+                return admissionRefusal;
+            }
+
+            using var admissionLeaseScope = admissionLease;
+            using var heavyLeaseScope = heavyLease;
+            using var budgetCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budgetCts.CancelAfter(ImageServerStatisticsBudget.Timeout);
+            var queryToken = budgetCts.Token;
+
+            try
+            {
+                if ((rasterIds is null or { Length: 0 }) && targetRasters.Count > 1)
+                {
+                    var mosaicIds = targetRasters.Select(r => r.Id).ToArray();
+                    var statistics = hasAoi
+                        ? await _rasterStore.GetClippedMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, rendering, queryToken)
+                        : await _rasterStore.GetMosaicStatisticsAsync(layerId, mosaicIds, mergeStrategy, bands, rendering, queryToken);
+                    var histograms = hasAoi
+                        ? await _rasterStore.GetClippedMosaicHistogramsAsync(layerId, mosaicIds, mergeStrategy, clipGeometry!, selectionSrid, bands, binCount, rendering, queryToken)
+                        : await _rasterStore.GetMosaicHistogramsAsync(layerId, mosaicIds, mergeStrategy, bands, binCount, rendering, queryToken);
                     AppendAlignedBandResults(statisticsList, histogramsList, bands, statistics, histograms);
                 }
+                else
+                {
+                    foreach (var raster in targetRasters)
+                    {
+                        var statistics = hasAoi
+                            ? await _rasterStore.GetClippedStatisticsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, rendering, queryToken)
+                            : await _rasterStore.GetStatisticsAsync(layerId, raster.Id, bands, rendering, queryToken);
+                        var histograms = hasAoi
+                            ? await _rasterStore.GetClippedHistogramsAsync(layerId, raster.Id, clipGeometry!, selectionSrid, bands, binCount, rendering, queryToken)
+                            : await _rasterStore.GetHistogramsAsync(layerId, raster.Id, bands, binCount, rendering, queryToken);
+
+                        // The store implementations do not guarantee a shared band order:
+                        // GetStatisticsAsync streams cached rows in DB ascending order while
+                        // GetHistogramsAsync preserves the caller-supplied band order. Index both
+                        // sets by band number and emit them in a single canonical order so the
+                        // parallel statistics/histograms arrays in the response stay aligned.
+                        AppendAlignedBandResults(statisticsList, histogramsList, bands, statistics, histograms);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budgetCts.IsCancellationRequested)
+            {
+                ImageServerLog.StatisticsComputeBudgetExceeded(_logger, layerId, ImageServerStatisticsBudget.Timeout.TotalSeconds);
+                return StandardErrorHelpers.CreateServiceUnavailable(
+                    context,
+                    "Statistics computation exceeded the synchronous time budget.",
+                    retryable: true);
             }
 
             ImageServerLog.StatisticsHistogramsComputed(_logger, layerId, statisticsList.Count);
@@ -478,6 +533,176 @@ internal sealed class ImageServerStatisticsHistogramsHandler
         }
     }
 
+
+    private static T[]? DeduplicatePreservingOrder<T>(T[]? values)
+    {
+        if (values is null or { Length: <= 1 })
+        {
+            return values;
+        }
+
+        var seen = new HashSet<T>(values.Length);
+        var distinct = new List<T>(values.Length);
+        foreach (var value in values)
+        {
+            if (seen.Add(value))
+            {
+                distinct.Add(value);
+            }
+        }
+
+        return distinct.Count == values.Length ? values : distinct.ToArray();
+    }
+
+    private static IResult? ValidateRequestedRasterIdCount(
+        HttpContext context,
+        string operationName,
+        int rasterIdCount,
+        int bandCount)
+    {
+        var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
+        if (policy is not null)
+        {
+            var preEstimate = RasterAdmissionHttpResults.EnrichFromHttpContext(
+                context,
+                new RasterWorkEstimate
+                {
+                    Surface = RasterSurface.ImageServer,
+                    Operation = operationName,
+                    Sources = rasterIdCount,
+                    Bands = Math.Max(1, bandCount),
+                });
+            var decision = policy.Estimate(preEstimate);
+            return decision.IsAdmitted ? null : RasterAdmissionHttpResults.ToHttpResult(context, decision);
+        }
+
+        return rasterIdCount > RasterAdmissionOptions.DefaultMaxSources
+            ? StandardErrorHelpers.CreatePayloadTooLarge(
+                context,
+                $"rasterIds may select at most {RasterAdmissionOptions.DefaultMaxSources.ToString(CultureInfo.InvariantCulture)} distinct rasters.")
+            : null;
+    }
+
+    private static async Task<(RasterAdmissionDecision? AdmissionLease, IDisposable? HeavyLease, IResult? Refusal)> TryAcquireStatisticsLeasesAsync(
+        HttpContext context,
+        string operationName,
+        List<RasterInfo> targetRasters,
+        int[]? bands,
+        ImageServerGeometryHelpers.GeometryEnvelope? aoiEnvelope,
+        bool hasAoi,
+        bool hasRendering,
+        CancellationToken cancellationToken)
+    {
+        if (context.RequestServices.GetService<IRasterAdmissionPolicy>() is null &&
+            targetRasters.Count > RasterAdmissionOptions.DefaultMaxSources)
+        {
+            return (null, null, StandardErrorHelpers.CreatePayloadTooLarge(
+                context,
+                $"Statistics query selected {targetRasters.Count.ToString(CultureInfo.InvariantCulture)} rasters, exceeding the limit of {RasterAdmissionOptions.DefaultMaxSources.ToString(CultureInfo.InvariantCulture)}."));
+        }
+
+        var estimate = BuildStatisticsWorkEstimate(operationName, targetRasters, bands, aoiEnvelope, hasAoi, hasRendering);
+        var (admissionLease, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, estimate);
+        if (admissionError is not null)
+        {
+            return (null, null, admissionError);
+        }
+
+        var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
+            .TryAcquireWithPriorLeaseAsync(context, $"imageserver.{operationName}", (admissionLease, cancellationToken))
+            .ConfigureAwait(false);
+        if (heavyError is not null)
+        {
+            return (null, null, heavyError);
+        }
+
+        return (admissionLease, heavyLease, null);
+    }
+
+    private static RasterWorkEstimate BuildStatisticsWorkEstimate(
+        string operationName,
+        List<RasterInfo> targetRasters,
+        int[]? bands,
+        ImageServerGeometryHelpers.GeometryEnvelope? aoiEnvelope,
+        bool hasAoi,
+        bool hasRendering)
+    {
+        var maxWidth = 1;
+        var maxHeight = 1;
+        var maxBands = 1;
+        var maxBytesPerSample = 1;
+
+        foreach (var raster in targetRasters)
+        {
+            var (estWidth, estHeight) = EstimateStatisticsGridDimensions(raster, aoiEnvelope, hasAoi, hasRendering);
+            if (estWidth > maxWidth)
+            {
+                maxWidth = estWidth;
+            }
+
+            if (estHeight > maxHeight)
+            {
+                maxHeight = estHeight;
+            }
+
+            if (raster.BandCount > maxBands)
+            {
+                maxBands = raster.BandCount;
+            }
+
+            var bytesPerSample = RasterWorkEstimators.ResolveBytesPerSample(raster.PixelType);
+            if (bytesPerSample > maxBytesPerSample)
+            {
+                maxBytesPerSample = bytesPerSample;
+            }
+        }
+
+        var effectiveBands = bands is { Length: > 0 } ? bands.Length : maxBands;
+        return RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+        {
+            Surface = RasterSurface.ImageServer,
+            Operation = operationName,
+            Width = maxWidth,
+            Height = maxHeight,
+            Bands = effectiveBands,
+            BytesPerSample = maxBytesPerSample,
+            Sources = targetRasters.Count,
+            IncludesDatabaseRead = true
+        });
+    }
+
+    private static (int Width, int Height) EstimateStatisticsGridDimensions(
+        RasterInfo raster,
+        ImageServerGeometryHelpers.GeometryEnvelope? aoiEnvelope,
+        bool hasAoi,
+        bool hasRendering)
+    {
+        var nativeWidth = Math.Max(1, raster.Width);
+        var nativeHeight = Math.Max(1, raster.Height);
+
+        if (aoiEnvelope is { } aoi &&
+            raster.Extent is { } ext &&
+            (!aoi.Srid.HasValue || !ext.Srid.HasValue || aoi.Srid == ext.Srid))
+        {
+            var extWidth = ext.XMax - ext.XMin;
+            var extHeight = ext.YMax - ext.YMin;
+            if (double.IsFinite(extWidth) && extWidth > 0 && double.IsFinite(extHeight) && extHeight > 0)
+            {
+                var overlapX = Math.Max(0d, Math.Min(aoi.XMax, ext.XMax) - Math.Max(aoi.XMin, ext.XMin));
+                var overlapY = Math.Max(0d, Math.Min(aoi.YMax, ext.YMax) - Math.Max(aoi.YMin, ext.YMin));
+                var clippedWidth = (int)Math.Clamp(Math.Ceiling((overlapX / extWidth) * nativeWidth), 1d, nativeWidth);
+                var clippedHeight = (int)Math.Clamp(Math.Ceiling((overlapY / extHeight) * nativeHeight), 1d, nativeHeight);
+                return (clippedWidth, clippedHeight);
+            }
+        }
+
+        if (!hasAoi && !hasRendering)
+        {
+            return (Math.Min(nativeWidth, 1024), Math.Min(nativeHeight, 1024));
+        }
+
+        return (nativeWidth, nativeHeight);
+    }
 
     private static bool IsSupportedFormat(string? format)
         => string.IsNullOrWhiteSpace(format) ||

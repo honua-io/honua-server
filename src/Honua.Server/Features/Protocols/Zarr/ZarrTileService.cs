@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -18,6 +19,7 @@ using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.Protocols.Zarr;
 
@@ -36,6 +38,7 @@ internal interface IZarrTileService
 internal sealed class ZarrTileService : IZarrTileService
 {
     private const long MaxTileSliceBytes = 4L * 1024L * 1024L;
+    private static readonly TileLimits DefaultTileLimits = new();
     private static readonly ZarrSubsetReadLimits TileSubsetLimits = new(
         MaxOutputBytes: MaxTileSliceBytes,
         MaxChunkBytes: 16L * 1024L * 1024L,
@@ -48,6 +51,7 @@ internal sealed class ZarrTileService : IZarrTileService
     private readonly IEnumerable<ICloudRangeReader> _rangeReaders;
     private readonly ITileMatrixSetRegistry _tileMatrixSets;
     private readonly ILogger<ZarrEndpointsLog> _logger;
+    private readonly IOptions<LimitsOptions>? _limitsOptions;
 
     public ZarrTileService(
         IMetadataV2GraphProvider graphProvider,
@@ -56,7 +60,8 @@ internal sealed class ZarrTileService : IZarrTileService
         ZarrSubsetReader subsetReader,
         IEnumerable<ICloudRangeReader> rangeReaders,
         ITileMatrixSetRegistry tileMatrixSets,
-        ILogger<ZarrEndpointsLog> logger)
+        ILogger<ZarrEndpointsLog> logger,
+        IOptions<LimitsOptions>? limitsOptions = null)
     {
         _graphProvider = graphProvider;
         _layerAccessAuthorizer = layerAccessAuthorizer;
@@ -65,6 +70,7 @@ internal sealed class ZarrTileService : IZarrTileService
         _rangeReaders = rangeReaders;
         _tileMatrixSets = tileMatrixSets;
         _logger = logger;
+        _limitsOptions = limitsOptions;
     }
 
     public async Task<IResult> HandleAsync(
@@ -81,6 +87,14 @@ internal sealed class ZarrTileService : IZarrTileService
             return StandardErrorHelpers.CreateBadRequest(context, "Tile coordinates must be non-negative.");
         }
 
+        var (minZoom, maxZoom) = ResolveSupportedZoomRange(context);
+        if (z < minZoom || z > maxZoom)
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Zoom level {z.ToString(CultureInfo.InvariantCulture)} is outside supported range ({minZoom.ToString(CultureInfo.InvariantCulture)}-{maxZoom.ToString(CultureInfo.InvariantCulture)}).");
+        }
+
         var denied = await AuthorizeLayerIndexAsync(context, layerId, cancellationToken).ConfigureAwait(false);
         if (denied is not null)
         {
@@ -95,7 +109,7 @@ internal sealed class ZarrTileService : IZarrTileService
         }
 
         var metadata = servable.Metadata;
-        if (!_tileMatrixSets.TryGetGeometry(tileMatrixSetId, z, out var geometry))
+        if (!_tileMatrixSets.TryGetGeometry(tileMatrixSetId, maxZoom, out var geometry))
         {
             return StandardErrorHelpers.CreateBadRequest(context, $"Tile matrix set '{tileMatrixSetId}' is not supported.");
         }
@@ -106,6 +120,18 @@ internal sealed class ZarrTileService : IZarrTileService
             return StandardErrorHelpers.CreateBadRequest(
                 context,
                 $"Tile matrix set '{tileMatrixSetId}' (EPSG:{geometry.Srid.ToString(CultureInfo.InvariantCulture)}) does not match the coverage CRS (EPSG:{metadata.Srid.ToString(CultureInfo.InvariantCulture)}). Request a matching gridset.");
+        }
+
+        if (geometry.FindLevel(z) is not { } gridLevel)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, $"Tile level {z.ToString(CultureInfo.InvariantCulture)} is not part of '{tileMatrixSetId}'.");
+        }
+
+        if (x >= gridLevel.MatrixWidth || y >= gridLevel.MatrixHeight)
+        {
+            return StandardErrorHelpers.CreateBadRequest(
+                context,
+                $"Tile coordinates (x={x.ToString(CultureInfo.InvariantCulture)}, y={y.ToString(CultureInfo.InvariantCulture)}) are out of range for zoom level {z.ToString(CultureInfo.InvariantCulture)}.");
         }
 
         if (geometry.GetTileBounds(x, y, z) is not { } bounds)
@@ -218,6 +244,16 @@ internal sealed class ZarrTileService : IZarrTileService
         => RasterAdmissionHttpResults.TryAdmit(
             context,
             RasterWorkEstimators.ForZarrSubset(slice.Plan, RasterSurface.Zarr, "datacube-tile"));
+
+    private (int MinZoom, int MaxZoom) ResolveSupportedZoomRange(HttpContext context)
+    {
+        var options = _limitsOptions
+            ?? context.RequestServices?.GetService(typeof(IOptions<LimitsOptions>)) as IOptions<LimitsOptions>;
+        var tileLimits = options?.Value?.Tiles ?? DefaultTileLimits;
+        var maxZoom = Math.Clamp(tileLimits.MaxTileZoom, 0, TileMath.MaxSupportedZoomLevel);
+        var minZoom = Math.Clamp(tileLimits.MinTileZoom, 0, maxZoom);
+        return (minZoom, maxZoom);
+    }
 
     private static string? GetQueryValue(HttpContext context, string key)
     {

@@ -115,6 +115,16 @@ internal static class GeoServicesRestQueryParameters
                 "Temporal queries against federated ArcGIS layers are not yet implemented.");
         }
 
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the GeoServices REST federated provider. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
+
         if (query.SpatialFilter is { IsSimpleEnvelope: false } unsupportedSpatial)
         {
             // Non-envelope geometries (polygons, polylines, points) and non-intersects

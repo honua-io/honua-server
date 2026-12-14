@@ -54,6 +54,18 @@ internal interface IApplyEditsIdempotencyStore
         ServiceLayerEditResult[] response,
         CancellationToken cancellationToken = default)
         => Task.FromResult(false);
+
+    Task<AppendIdempotencyReceipt?> TryGetAppendAsync(
+        ApplyEditsIdempotencyScope scope,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<AppendIdempotencyReceipt?>(null);
+
+    Task<bool> SetAppendAsync(
+        ApplyEditsIdempotencyScope scope,
+        string reservationToken,
+        AppendResponse response,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 }
 
 // The key is scoped to the caller, service, and layer so one caller's key cannot replay another caller's response.
@@ -89,6 +101,12 @@ internal sealed record ServiceApplyEditsReceipt(ServiceLayerEditResult[] Respons
         => string.Equals(RequestFingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
 }
 
+internal sealed record AppendIdempotencyReceipt(AppendResponse Response, string RequestFingerprint)
+{
+    public bool IsFor(ApplyEditsIdempotencyScope scope)
+        => string.Equals(RequestFingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
+}
+
 internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempotencyStore
 {
     private const string KeyPrefix = "featureserver:applyedits:idem:";
@@ -98,6 +116,8 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
     private const byte CalculateReceiptFormat = 0x03;
 
     private const byte ServiceApplyEditsReceiptFormat = 0x04;
+
+    private const byte AppendReceiptFormat = 0x05;
 
     private const int FingerprintLength = 32;
 
@@ -228,6 +248,38 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
             cancellationToken);
     }
 
+    public async Task<AppendIdempotencyReceipt?> TryGetAppendAsync(
+        ApplyEditsIdempotencyScope scope,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await _payloads.TryGetAsync(BuildKey(scope), ex => LogUnavailable(scope, ex), cancellationToken)
+            .ConfigureAwait(false);
+        return payload is null
+            ? null
+            : DecodePayload(
+                payload,
+                AppendReceiptFormat,
+                FeatureServerJsonContext.Default.AppendResponse,
+                static (response, fingerprint) => new AppendIdempotencyReceipt(response, fingerprint),
+                static () => new AppendIdempotencyReceipt(new AppendResponse(), string.Empty));
+    }
+
+    public Task<bool> SetAppendAsync(
+        ApplyEditsIdempotencyScope scope,
+        string reservationToken,
+        AppendResponse response,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        ArgumentException.ThrowIfNullOrEmpty(reservationToken);
+        return _payloads.SetIfAbsentOrOwnedAsync(
+            new IdempotencyReceiptWrite(
+                new IdempotencyReservation(BuildKey(scope), reservationToken),
+                EncodePayload(AppendReceiptFormat, scope.RequestFingerprint, response, FeatureServerJsonContext.Default.AppendResponse)),
+            ex => LogUnavailable(scope, ex),
+            cancellationToken);
+    }
+
     private void LogUnavailable(ApplyEditsIdempotencyScope scope, Exception exception)
         => FeatureServerLog.ApplyEditsIdempotencyStoreUnavailable(_logger, scope.ServiceId, scope.LayerId, exception);
 
@@ -258,7 +310,7 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
             static () => new ApplyEditsReceipt(new ApplyEditsResponse(), string.Empty));
 
     private static bool IsKnownReceiptFormat(byte format)
-        => format is ReceiptFormat or CalculateReceiptFormat or ServiceApplyEditsReceiptFormat;
+        => format is ReceiptFormat or CalculateReceiptFormat or ServiceApplyEditsReceiptFormat or AppendReceiptFormat;
 
     private static TReceipt? DecodePayload<T, TReceipt>(
         byte[] payload,

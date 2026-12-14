@@ -406,6 +406,19 @@ internal static partial class OgcRecordsEndpoints
         var records = new List<CatalogRecord>();
         var transformService = context.RequestServices.GetService<ICoordinateTransformService>();
         var resourceBboxes = new Dictionary<string, ImmutableArray<double>?>();
+        var visibleResources = new Dictionary<string, MetadataV2Object?>(StringComparer.Ordinal);
+
+        async Task<MetadataV2Object?> GetVisibleResourceAsync(MetadataV2Object resource)
+        {
+            if (!visibleResources.TryGetValue(resource.Metadata.Id, out var visible))
+            {
+                visible = await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, resource, cancellationToken).ConfigureAwait(false);
+                visibleResources.Add(resource.Metadata.Id, visible);
+            }
+
+            return visible;
+        }
 
         async Task<ImmutableArray<double>?> GetBboxAsync(MetadataV2Object resource)
         {
@@ -458,8 +471,13 @@ internal static partial class OgcRecordsEndpoints
                 continue;
             }
 
-            var record = CreateResourceRecord(resource, primary, primaryService, snapshot, baseUrl,
-                await GetBboxAsync(resource).ConfigureAwait(false));
+            if (await GetVisibleResourceAsync(resource).ConfigureAwait(false) is not { } visibleResource)
+            {
+                continue;
+            }
+
+            var record = CreateResourceRecord(visibleResource, primary, primaryService, snapshot, baseUrl,
+                await GetBboxAsync(visibleResource).ConfigureAwait(false));
             if (resourceRecordIds.Add(record.Feature.Id))
             {
                 resourceCatalogRecords.Add(record);
@@ -486,9 +504,10 @@ internal static partial class OgcRecordsEndpoints
                 .OrderBy(t => snapshot.ResolveStorageLayerId(t.Publication) ?? int.MaxValue))
             {
                 if (await AccessPolicyHelpers.IsResourceAccessibleAsync(
-                        context, candidate.Resource!, candidate.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false))
+                        context, candidate.Resource!, candidate.Service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false)
+                    && await GetVisibleResourceAsync(candidate.Resource!).ConfigureAwait(false) is { } visibleResource)
                 {
-                    visiblePublicationList.Add(candidate);
+                    visiblePublicationList.Add((candidate.Service, candidate.Publication, visibleResource));
                 }
             }
             var visiblePublications = visiblePublicationList.ToArray();

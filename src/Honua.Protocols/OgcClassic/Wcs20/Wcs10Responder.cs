@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Xml;
 using System.Xml.Linq;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Microsoft.AspNetCore.Http.HttpResults;
 using NetTopologySuite.Geometries;
@@ -512,8 +513,9 @@ internal sealed partial class Wcs20Handler
         var renderWidth = Math.Max(1, width);
         var renderHeight = Math.Max(1, height);
         var renderBands = Math.Max(1, bands?.Length ?? coverage.Raster.BandCount);
+        var bytesPerSample = RasterWorkEstimators.ResolveBytesPerSample(coverage.Raster.PixelType);
         var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
-            context, (renderWidth, renderHeight, renderBands), cancellationToken).ConfigureAwait(false);
+            context, (renderWidth, renderHeight, renderBands, bytesPerSample), cancellationToken).ConfigureAwait(false);
         if (capacityRefusal is not null)
         {
             return capacityRefusal is ContentHttpResult

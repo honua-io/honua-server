@@ -6,7 +6,6 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Security.Domain;
 using Honua.Db.Redshift.Features.FeatureStore.Services;
 
 namespace Honua.Db.Redshift.Features.FeatureStore;
@@ -32,7 +31,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
 
     private readonly RedshiftFeatureDataAccess _dataAccess;
     private readonly FeatureProviderBinding? _binding;
-    private readonly DataConnection? _boundConnection;
+    private readonly RedshiftConnectionTarget _connectionTarget;
     private readonly LayerReadSecurityResolver _readSecurity;
 
     public RedshiftFeatureStore(RedshiftFeatureDataAccess dataAccess, LayerReadSecurityResolver readSecurity)
@@ -48,7 +47,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
         _dataAccess = dataAccess ?? throw new ArgumentNullException(nameof(dataAccess));
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _binding = binding;
-        _boundConnection = binding?.Connection;
+        _connectionTarget = new RedshiftConnectionTarget(binding?.Connection, binding?.StorageBinding.ConnectionId);
     }
 
     public string ProviderName => DataProviderNames.Redshift;
@@ -76,7 +75,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
         };
 
         var sql = RedshiftFeatureQueryBuilder.BuildSelectQuery(mapping, query, attributeColumns);
-        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _boundConnection, cancellationToken).ConfigureAwait(false);
+        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
         return features.Length == 0 ? null : features[0];
     }
 
@@ -92,7 +91,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
             : query;
 
         var sql = RedshiftFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
-        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _boundConnection, cancellationToken).ConfigureAwait(false);
+        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
         var hasMore = false;
         if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
@@ -106,7 +105,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
         if (hasMore || offset > 0)
         {
             var countSql = RedshiftFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
-            exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _boundConnection, cancellationToken).ConfigureAwait(false);
+            exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken).ConfigureAwait(false);
         }
 
         var totalCount = FeatureQueryPageTotals.ResolveReportedTotalCount(features.Length, hasMore, offset, exactMatchCount);
@@ -124,21 +123,21 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
     {
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         var sql = RedshiftFeatureQueryBuilder.BuildObjectIdsQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         var sql = RedshiftFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteCountAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteCountAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
     {
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         var sql = RedshiftFeatureQueryBuilder.BuildExtentQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteExtentAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteExtentAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -146,7 +145,7 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
     {
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         var sql = RedshiftFeatureQueryBuilder.BuildStatistics(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteStatisticsAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteStatisticsAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<TemporalExtentResult?> GetTemporalExtentAsync(
@@ -158,8 +157,20 @@ internal sealed class RedshiftFeatureStore : IFeatureDataProvider, IFeatureReade
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
         var emptyQuery = new FeatureQuery();
-        var countTask = _dataAccess.ExecuteCountAsync(mapping, RedshiftFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery, attributeColumns), _boundConnection, cancellationToken);
-        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, RedshiftFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery, attributeColumns), _boundConnection, cancellationToken);
+        var countSql = RedshiftFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery, attributeColumns);
+        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            var count = await _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken).ConfigureAwait(false);
+            return new EstimateResult
+            {
+                EstimatedCount = count,
+                Extent = null
+            };
+        }
+
+        var extentSql = RedshiftFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery, attributeColumns);
+        var countTask = _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken);
+        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, extentSql, _connectionTarget, cancellationToken);
         await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
 
         return new EstimateResult

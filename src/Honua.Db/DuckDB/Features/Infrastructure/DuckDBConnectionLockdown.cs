@@ -3,8 +3,50 @@
 
 using System.Collections.Immutable;
 using System.Data.Common;
+using System.Globalization;
 
 namespace Honua.Db.DuckDB.Features.Infrastructure;
+
+internal sealed record DuckDBResourceLimits
+{
+    internal const string DefaultManagedMemoryLimit = "512MB";
+    internal const int DefaultManagedThreads = 2;
+    internal const string DefaultManagedMaxTempDirectorySize = "256MB";
+
+    public string? MemoryLimit { get; init; }
+
+    public int? Threads { get; init; }
+
+    public string? MaxTempDirectorySize { get; init; }
+
+    public static DuckDBResourceLimits FromOptions(DuckDBOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var isInMemory = string.IsNullOrWhiteSpace(options.DatabasePath)
+            || string.Equals(options.DatabasePath.Trim(), ":memory:", StringComparison.OrdinalIgnoreCase);
+
+        return new DuckDBResourceLimits
+        {
+            MemoryLimit = NormalizeSize(options.MemoryLimit) ?? (isInMemory ? DefaultManagedMemoryLimit : null),
+            Threads = options.Threads ?? (isInMemory ? DefaultManagedThreads : null),
+            MaxTempDirectorySize = NormalizeSize(options.MaxTempDirectorySize) ?? (isInMemory ? DefaultManagedMaxTempDirectorySize : null),
+        };
+    }
+
+    public static DuckDBResourceLimits ForManagedInstance(DuckDBOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new DuckDBResourceLimits
+        {
+            MemoryLimit = NormalizeSize(options.MemoryLimit) ?? DefaultManagedMemoryLimit,
+            Threads = options.Threads ?? DefaultManagedThreads,
+            MaxTempDirectorySize = NormalizeSize(options.MaxTempDirectorySize) ?? DefaultManagedMaxTempDirectorySize,
+        };
+    }
+
+    private static string? NormalizeSize(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+}
 
 // Restricts a DuckDB database instance once bootstrap has loaded its extensions and
 // object-store settings: only the configured external-source paths stay readable,
@@ -42,7 +84,8 @@ internal static class DuckDBConnectionLockdown
     // paths allow that file only.
     public static ImmutableArray<DuckDBBootstrapSqlCommand> BuildCommands(
         IEnumerable<string> sourcePaths,
-        string? tempDirectory)
+        string? tempDirectory,
+        DuckDBResourceLimits? resourceLimits = null)
     {
         ArgumentNullException.ThrowIfNull(sourcePaths);
 
@@ -73,9 +116,66 @@ internal static class DuckDBConnectionLockdown
             commands.Add(new("SET allowed_paths = " + ToList(files), "allow the configured DuckDB source files"));
         }
 
+        AppendResourceLimitCommands(commands, resourceLimits);
+
         commands.Add(new("SET enable_external_access = false", "disable DuckDB access outside the configured sources"));
         commands.Add(new("SET lock_configuration = true", "lock DuckDB configuration"));
         return commands.ToImmutable();
+    }
+
+    private static void AppendResourceLimitCommands(
+        ImmutableArray<DuckDBBootstrapSqlCommand>.Builder commands,
+        DuckDBResourceLimits? resourceLimits)
+    {
+        if (resourceLimits is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(resourceLimits.MemoryLimit))
+        {
+            var limit = resourceLimits.MemoryLimit.Trim();
+            if (!DuckDBOptionsValidator.IsValidResourceSize(limit))
+            {
+                throw new ArgumentException(
+                    $"Invalid DuckDB memory_limit '{resourceLimits.MemoryLimit}'.",
+                    nameof(resourceLimits));
+            }
+
+            commands.Add(new(
+                "SET memory_limit = " + DuckDBExternalSourceSql.QuoteLiteral(limit),
+                "configure DuckDB memory limit"));
+        }
+
+        if (resourceLimits.Threads is int threads)
+        {
+            if (threads <= 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(resourceLimits),
+                    threads,
+                    "DuckDB threads must be a positive integer.");
+            }
+
+            commands.Add(new(
+                string.Create(CultureInfo.InvariantCulture, $"SET threads = {threads}"),
+                "configure DuckDB worker thread cap"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(resourceLimits.MaxTempDirectorySize))
+        {
+            var maxTemp = resourceLimits.MaxTempDirectorySize.Trim();
+            if (!DuckDBOptionsValidator.IsValidResourceSize(maxTemp))
+            {
+                throw new ArgumentException(
+                    $"Invalid DuckDB max_temp_directory_size '{resourceLimits.MaxTempDirectorySize}'.",
+                    nameof(resourceLimits));
+            }
+
+            commands.Add(new(
+                "SET max_temp_directory_size = " + DuckDBExternalSourceSql.QuoteLiteral(maxTemp),
+                "configure DuckDB temporary directory size cap"));
+        }
     }
 
     private static void AddSourcePath(string path, SortedSet<string> directories, SortedSet<string> files)

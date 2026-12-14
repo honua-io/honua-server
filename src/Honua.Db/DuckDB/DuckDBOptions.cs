@@ -19,6 +19,12 @@ public sealed class DuckDBOptions
 
     public bool ReadOnly { get; set; } = true;
 
+    public string? MemoryLimit { get; set; }
+
+    public int? Threads { get; set; }
+
+    public string? MaxTempDirectorySize { get; set; }
+
     public DuckDBLayerOptions[] Layers { get; set; } = [];
 
     public DuckDBServiceOptions[] Services { get; set; } = [];
