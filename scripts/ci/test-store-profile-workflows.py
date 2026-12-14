@@ -286,6 +286,18 @@ class StoreProfileWorkflowTests(unittest.TestCase):
                                                      'scripts/ci/measure-serving-image.py ', 'for version in before after')):
                 self.assertIn('"$IMAGE"', script)
 
+    def test_loaded_image_and_its_size_evidence_come_from_one_solve(self):
+        steps = workflow('store-image-size.yml')['jobs']['measure']['steps']
+        build = next(step for step in steps if step.get('name') == 'Build serving image')
+        outputs = [line.strip() for line in build['with']['outputs'].splitlines() if line.strip()]
+        self.assertEqual(outputs[0], 'type=docker')
+        self.assertTrue(outputs[1].startswith('type=oci,dest=artifacts/image.oci.tar,'))
+        self.assertNotIn('load', build['with'])
+        writers = [step.get('name') for step in steps
+                   if step.get('uses', '').startswith('docker/build-push-action@')
+                   and 'image.oci.tar' in str(step.get('with', {}))]
+        self.assertEqual(writers, ['Build serving image'])
+
     def test_store_build_context_does_not_change_when_evidence_is_exported(self):
         job = workflow('store-image-size.yml')['jobs']['measure']
         prepare = next(step for step in job['steps'] if step.get('name') == 'Freeze serving build context')
@@ -309,7 +321,7 @@ class StoreProfileWorkflowTests(unittest.TestCase):
             (source / 'artifacts/image.oci.tar').write_bytes(b'exported image')
             self.assertFalse((context / 'artifacts').exists())
         builds = [step for step in job['steps'] if step.get('uses', '').startswith('docker/build-push-action@')]
-        self.assertEqual(len(builds), 3)
+        self.assertEqual(len(builds), 2)
         for build in builds:
             self.assertEqual(build['with']['context'], '${{ runner.temp }}/store-image-context')
             self.assertIn('runner.temp', build['with']['file'])
