@@ -28,6 +28,13 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
         "/sharing/rest/search",
     ];
 
+    private static readonly string[] AnonymousShareResolutionRoutes =
+    [
+        "GET /api/v{version:apiVersion}/console/share/link/{token}",
+        "GET /api/v{version:apiVersion}/console/share/content/{id}",
+        "POST /api/v{version:apiVersion}/console/share/embed/{token}/redeem",
+    ];
+
     [UnitTest]
     public void NoRequest_RequiresCurrentRevision()
         => Requirement(context: null).RequireCurrentRevision.Should().BeTrue();
@@ -68,14 +75,15 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
     {
         using var host = new TestWebApplicationFactory();
         using var _ = host.CreateClient();
-        var shareRoutes = host.Services.GetServices<EndpointDataSource>()
+        var marked = host.Services.GetServices<EndpointDataSource>()
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
-            .Where(endpoint => endpoint.RoutePattern.RawText!.Contains("/console/share/", StringComparison.Ordinal))
+            .Where(endpoint => endpoint.Metadata.GetMetadata<CurrentConfigurationRequiredMetadata>() is not null)
+            .Select(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single()
+                + " /" + endpoint.RoutePattern.RawText!.TrimStart('/'))
             .ToArray();
 
-        shareRoutes.Select(endpoint => endpoint.RoutePattern.RawText).Should().Contain(pattern => pattern!.EndsWith("/console/share/link/{token}", StringComparison.Ordinal));
-        shareRoutes.Should().OnlyContain(endpoint => endpoint.Metadata.GetMetadata<CurrentConfigurationRequiredMetadata>() != null);
+        marked.Should().Contain(AnonymousShareResolutionRoutes);
     }
 
     [UnitTest]

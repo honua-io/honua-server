@@ -117,6 +117,9 @@ public sealed class ConsoleStateTwoTaskEndpointTests : IAsyncLifetime
                 builder.UseEnvironment("Test");
                 builder.UseSetting("HONUA_DEV_AUTH", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                // The longest poll interval keeps a background poll from landing mid-test, so each read on a
+                // task sees another task's change only if the request itself reads the current generation.
+                builder.UseSetting("ConfigurationGeneration:PollInterval", "00:01:00");
             })
             .ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(
                 _ => DataProtectionProvider.Create(keyRing, builder => builder.SetApplicationName("Honua.Server")))));
