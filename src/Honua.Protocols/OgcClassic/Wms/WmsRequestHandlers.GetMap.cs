@@ -70,12 +70,8 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", "Unsupported VERSION value. Supported values are 1.3.0 and 1.1.1.");
         }
 
-        var crsValue = GetQueryValue(query, "CRS");
-        if (string.IsNullOrWhiteSpace(crsValue))
-        {
-            crsValue = GetQueryValue(query, "SRS");
-        }
-
+        var crs = GetQueryValue(query, "CRS");
+        var crsValue = string.IsNullOrWhiteSpace(crs) ? GetQueryValue(query, "SRS") : crs;
         if (!TryParseWmsCrs(crsValue, out var requestSrid, out var normalizedCrs))
         {
             return CreateWmsServiceException(context, "InvalidCRS", "Invalid or missing CRS/SRS parameter.");
@@ -115,8 +111,7 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", formatOptionsError);
         }
 
-        var exceptionsValue = GetQueryValue(query, "EXCEPTIONS");
-        if (!IsSupportedWmsExceptionFormat(exceptionsValue))
+        if (!IsSupportedWmsExceptionFormat(GetQueryValue(query, "EXCEPTIONS")))
         {
             return CreateWmsServiceException(context, "InvalidFormat", "Unsupported EXCEPTIONS format. Only XML exceptions are supported.");
         }
