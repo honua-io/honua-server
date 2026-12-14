@@ -5,7 +5,6 @@ using System.Transactions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
-using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
 namespace Honua.Db.Postgres.Features.FeatureStore.Services;
@@ -145,15 +144,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private static NpgsqlBatch CreateScopedPlannerReadBatch(
         NpgsqlConnection connection, SqlBuilder sql, ScopedPlannerStatement plan)
     {
-        var commandText = sql.ToString();
-        PostgresSqlSafety.ValidateReadOnlySingleStatement(commandText);
-        if (!commandText.StartsWith("SELECT ", StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException("The scoped planner query must begin with SELECT.");
-        }
-
-        var queryCommand = new NpgsqlBatchCommand(
-            string.Concat(plan.SelectPrefix.AsSpan(), commandText.AsSpan("SELECT".Length)));
+        var queryCommand = new NpgsqlBatchCommand(sql.BuildScopedSelect(plan));
         sql.BindTo(queryCommand.Parameters);
 
         // One Sync/implicit transaction keeps SET LOCAL scoped to this batch,
