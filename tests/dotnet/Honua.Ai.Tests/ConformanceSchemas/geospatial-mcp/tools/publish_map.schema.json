@@ -13,7 +13,7 @@
     },
     "routeSlug": {
       "type": "string",
-      "description": "Optional URL slug for the hosted route (/api/v1/published/{routeSlug}). Derived from title when omitted."
+      "description": "Optional URL slug for the hosted route (/api/v1/published/{routeSlug}): lowercase a-z, 0-9 and hyphens in /-separated segments, at most 200 characters; any other form is refused. Derived from title when omitted."
     },
     "sourceContentId": {
       "type": "string",

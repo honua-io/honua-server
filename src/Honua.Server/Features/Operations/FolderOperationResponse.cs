@@ -63,11 +63,10 @@ internal sealed record FolderOperationResponse(int Status, string Payload, strin
         {
             ApprovalRefusal = FolderApprovalAuthorization.FreshProposalRequired
         },
-        FolderExecutionFailure.Mutation mutation => mutation.Refusal.Status == 404
-            ? new(404, string.Empty) : HttpProblem(mutation.Refusal.Status, mutation.Refusal.Detail) with
-            {
-                ApprovalRefusal = IsApprovalRefusal(mutation.Refusal) ? mutation.Refusal.Detail : null
-            },
+        FolderExecutionFailure.Mutation mutation => HttpProblem(mutation.Refusal.Status, mutation.Refusal.Detail) with
+        {
+            ApprovalRefusal = IsApprovalRefusal(mutation.Refusal) ? mutation.Refusal.Detail : null
+        },
         FolderExecutionFailure.Authorization authorization => Authorization(authorization.Decision),
         FolderExecutionFailure.Approval approval => new(403, JsonSerializer.Serialize(new ApprovalDeniedProblemDetails
         {

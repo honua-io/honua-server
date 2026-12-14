@@ -24,6 +24,21 @@ public class InMemoryConsoleContentStoreTests
     }
 
     [UnitTest]
+    public async Task DeleteAsync_ExpectedGenerationNoLongerStored_ThrowsAndKeepsItem()
+    {
+        var store = new InMemoryConsoleContentStore(TimeProvider.System);
+        var created = await store.CreateAsync(Seed("conditional-delete", ConsoleVisibility.Organization, teamScopeId: null));
+        await store.UpdateAsync(created with { Title = "edited" });
+
+        await Assert.ThrowsAsync<ConsoleContentStaleGenerationException>(
+            () => store.DeleteAsync(created.Id, created.Generation ?? 0));
+
+        Assert.NotNull(await store.GetAsync(created.Id));
+        Assert.True(await store.DeleteAsync(created.Id, (created.Generation ?? 0) + 1));
+        Assert.False(await store.DeleteAsync(created.Id, 0));
+    }
+
+    [UnitTest]
     public async Task PatchAsync_SettingVisibilityToTeam_OnItemWithoutTeamScope_Throws()
     {
         // Closes the TOCTOU window between the endpoint's pre-flight team-scope

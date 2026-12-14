@@ -107,6 +107,45 @@ public sealed class FolderEndpointsTests : IAsyncLifetime
         AssertAuditOperationIdentity();
     }
 
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/folders")]
+    [Endpoint("DELETE /api/v1/admin/folders/{id}")]
+    [Endpoint("PUT /api/v1/admin/services/{serviceName}/folder")]
+    public async Task FolderRefusals_NameTheCause()
+    {
+        SetEtag(await _client.GetAsync("/api/v1/admin/folders"));
+        var created = await _client.PostAsJsonAsync("/api/v1/admin/folders", new { name = "Survey" });
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var createdBody = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var id = createdBody.RootElement.GetProperty("data").GetProperty("metadata").GetProperty("id").GetString();
+        SetEtag(created);
+
+        var duplicate = await _client.PostAsJsonAsync("/api/v1/admin/folders", new { name = "survey" });
+        (await ProblemDetailAsync(duplicate, HttpStatusCode.Conflict))
+            .Should().ContainEquivalentOf("Folder name 'survey' is in use or reserved by another folder.");
+
+        var unknownFolder = await _client.PutAsJsonAsync("/api/v1/admin/services/test/folder", new { folderId = "no-such-folder" });
+        (await ProblemDetailAsync(unknownFolder, HttpStatusCode.NotFound)).Should().Be("Folder 'no-such-folder' was not found.");
+
+        var unknownService = await _client.PutAsJsonAsync("/api/v1/admin/services/no-such-service/folder", new { folderId = id });
+        (await ProblemDetailAsync(unknownService, HttpStatusCode.NotFound)).Should().Be("Service 'no-such-service' was not found.");
+
+        var moved = await _client.PutAsJsonAsync("/api/v1/admin/services/test/folder", new { folderId = id });
+        moved.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        SetEtag(moved);
+        var nonempty = await _client.DeleteAsync($"/api/v1/admin/folders/{id}");
+        (await ProblemDetailAsync(nonempty, HttpStatusCode.Conflict))
+            .Should().Be("Folder 'Survey' still holds 1 service. Move them out of the folder, then delete it.");
+    }
+
+    private static async Task<string?> ProblemDetailAsync(HttpResponseMessage response, HttpStatusCode expected)
+    {
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(expected, text);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        return JsonElement.Parse(text).GetProperty("detail").GetString();
+    }
+
     private void AssertAuditOperationIdentity()
     {
         var operationIds = _mutationLog.ReceivedCalls()

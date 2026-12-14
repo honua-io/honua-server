@@ -58,6 +58,13 @@ internal sealed class ProjectedConsoleContentStore(
         return !published.OwnedIds.Contains(id) && await authoredContent.DeleteAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<bool> DeleteAsync(string id, long expectedGeneration, CancellationToken cancellationToken = default)
+    {
+        var published = await publishedContent.ReadAsync(cancellationToken).ConfigureAwait(false);
+        return !published.OwnedIds.Contains(id)
+            && await authoredContent.DeleteAsync(id, expectedGeneration, cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<IReadOnlyList<ConsoleContentItem>> GetProvenanceChainAsync(
         string id, int maxDepth, CancellationToken cancellationToken = default)
     {

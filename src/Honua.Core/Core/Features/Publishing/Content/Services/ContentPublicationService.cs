@@ -81,7 +81,7 @@ public sealed class ContentPublicationService : IContentPublicationService
         ValidatePolicyShape(request.Policy);
         ContentPublicationBodyValidator.Validate(request.Kind, request.ContentPayload);
 
-        var slug = ContentPublicationSlug.Normalize(request.RouteSlug, request.Title);
+        var slug = ResolveRouteSlug(request);
 
         var existing = await _store.GetRouteBySlugAsync(slug, cancellationToken).ConfigureAwait(false);
         if (existing is not null)
@@ -258,7 +258,7 @@ public sealed class ContentPublicationService : IContentPublicationService
             Kind = route.Kind,
             RouteSlug = route.RouteSlug,
             RoutePath = route.RoutePath,
-            Title = request.Title,
+            Title = request.Title ?? await ActiveTitleAsync(route, cancellationToken).ConfigureAwait(false),
             SourceContentId = request.SourceContentId,
             SourcePackageId = request.SourcePackageId,
             ContentHash = contentHash,
@@ -296,6 +296,12 @@ public sealed class ContentPublicationService : IContentPublicationService
         ContentPublicationServiceLog.Republished(_logger, publicationId, newRevision, route.RouteSlug, versionId);
         var versions = await _store.ListVersionsAsync(publicationId, VersionPageSize, cancellationToken).ConfigureAwait(false);
         return new ContentPublicationDetail { Route = updatedRoute, Versions = versions };
+    }
+
+    private async Task<string?> ActiveTitleAsync(ContentPublicationRouteState route, CancellationToken cancellationToken)
+    {
+        var active = await _store.GetVersionByIdAsync(route.PublicationId, route.ActiveVersionId, cancellationToken).ConfigureAwait(false);
+        return active?.Title;
     }
 
     public async Task<ContentPublicationDetail> RollbackAsync(
@@ -549,6 +555,23 @@ public sealed class ContentPublicationService : IContentPublicationService
         }
 
         return string.IsNullOrWhiteSpace(precomputedHash) ? null : precomputedHash;
+    }
+
+    // A slug the caller chose is used exactly as given or refused, so the route never lands on a URL nobody asked for.
+    private static string ResolveRouteSlug(PublishContentRequest request)
+    {
+        if (request.RouteSlug is null)
+        {
+            return ContentPublicationSlug.Normalize(null, request.Title);
+        }
+
+        return ContentPublicationSlug.TryNormalize(request.RouteSlug, out var canonical)
+            && string.Equals(canonical, request.RouteSlug, StringComparison.Ordinal)
+            ? canonical
+            : throw new ContentPublicationValidationException(
+                ContentPublicationSlug.DescribeUnusable(request.RouteSlug),
+                code: "publication.routeSlug.invalid",
+                path: "/routeSlug");
     }
 
     private static void ValidateKind(ContentPublicationKind kind)

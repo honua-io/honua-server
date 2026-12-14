@@ -50,11 +50,11 @@ internal sealed record FolderMutation(MetadataV2Graph Graph, MetadataV2Folder? F
 
     internal static FolderMutation Move(MetadataV2Graph graph, FolderMutationCommand.Move command, string? tenant)
     {
-        var services = graph.Services.Where(service => string.Equals(service.Metadata.Name, command.ServiceName, StringComparison.OrdinalIgnoreCase)).ToArray();
-        if (services.Length == 0 || services.Any(service => !MetadataV2ServicePaths.SameTenant(service.Metadata.Tenant, tenant)))
-            throw new KeyNotFoundException();
         if (!command.FolderId.IsSpecified) throw new ArgumentException("folderId is required; null selects root.");
         if (command.FolderId.Value is not null) FindFolder(graph, command.FolderId.Value, tenant);
+        var services = graph.Services.Where(service => string.Equals(service.Metadata.Name, command.ServiceName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (services.Length == 0 || services.Any(service => !MetadataV2ServicePaths.SameTenant(service.Metadata.Tenant, tenant)))
+            throw FolderTargetNotFoundException.Service(command.ServiceName);
         var prior = services.Select(service => new ServiceFolderAssignment(service.Metadata.Id, service.FolderId)).ToArray();
         return new(MetadataV2FolderMutations.Move(graph, command.ServiceName, command.FolderId.Value), null, StatusCodes.Status204NoContent)
         {
@@ -69,10 +69,10 @@ internal sealed record FolderMutation(MetadataV2Graph Graph, MetadataV2Folder? F
         if (command.Assignments.Count == 0)
             throw new ArgumentException("A service move restore requires the recorded prior assignments.");
         var services = command.Assignments.Select(assignment => graph.Services.FirstOrDefault(service => service.Metadata.Id == assignment.ServiceId)
-            ?? throw new KeyNotFoundException()).ToArray();
+            ?? throw FolderTargetNotFoundException.Service(command.ServiceName)).ToArray();
         if (services.Any(service => !string.Equals(service.Metadata.Name, command.ServiceName, StringComparison.OrdinalIgnoreCase) ||
             !MetadataV2ServicePaths.SameTenant(service.Metadata.Tenant, tenant)))
-            throw new KeyNotFoundException();
+            throw FolderTargetNotFoundException.Service(command.ServiceName);
         foreach (var assignment in command.Assignments)
         {
             if (assignment.PriorFolderId is not null) FindFolder(graph, assignment.PriorFolderId, tenant);
@@ -97,7 +97,7 @@ internal sealed record FolderMutation(MetadataV2Graph Graph, MetadataV2Folder? F
 
     private static MetadataV2Folder FindFolder(MetadataV2Graph graph, string id, string? tenant)
         => graph.Folders.FirstOrDefault(folder => !folder.Deleted && folder.Metadata.Id == id &&
-            MetadataV2ServicePaths.SameTenant(folder.Metadata.Tenant, tenant)) ?? throw new KeyNotFoundException();
+            MetadataV2ServicePaths.SameTenant(folder.Metadata.Tenant, tenant)) ?? throw FolderTargetNotFoundException.Folder(id);
 
     private static bool SameFolder(MetadataV2Folder first, MetadataV2Folder second)
         => first.Metadata.Id == second.Metadata.Id && first.Metadata.Name == second.Metadata.Name &&

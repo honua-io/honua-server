@@ -25,8 +25,9 @@ public static class MetadataV2FolderValidation
                 errors.Add("Folder names must be unreserved ASCII identifiers beginning with a letter.");
             var others = graph.Folders.Where(f => f.Metadata.Id != folder.Metadata.Id &&
                 MetadataV2ServicePaths.ScopesOverlap(f.Metadata.Tenant, folder.Metadata.Tenant));
-            if (others.Any(f => Names(f).Intersect(Names(folder), StringComparer.OrdinalIgnoreCase).Any()))
-                errors.Add("Folder names and previous names must be unique across overlapping tenant scopes.");
+            var taken = Names(folder).Intersect(others.SelectMany(Names), StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            if (taken is not null)
+                errors.Add($"Folder name '{taken}' is in use or reserved by another folder. Names stay reserved after a rename or delete, and are compared without case.");
         }
     }
 
