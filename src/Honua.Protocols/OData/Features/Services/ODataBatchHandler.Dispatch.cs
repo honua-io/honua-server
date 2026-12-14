@@ -334,7 +334,8 @@ internal sealed partial class ODataBatchHandler
             Id = requestId,
             Status = context.Response.StatusCode,
             Headers = headers.Count == 0 ? null : headers,
-            Body = body
+            Body = body,
+            StorageLayerId = ODataBatchContext.GetMutatedStorageLayerId(context)
         };
     }
 

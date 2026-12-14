@@ -125,12 +125,17 @@ internal sealed partial class Wfs20Handler
 
             Wfs20Log.TransactionRequested(_logger, prepared.InsertCount, prepared.UpdateCount, prepared.DeleteCount);
 
-            var editResult = await ApplyPreparedTransactionAsync(
+            var applied = await ApplyReplayingStaleSnapshotsAsync(
                 context,
-                prepared,
-                rollbackOnFailure,
+                new StaleSnapshotReplay(root, prepared) { RollbackOnFailure = rollbackOnFailure },
                 cancellationToken).ConfigureAwait(false);
+            if (applied.Refusal is { } refusal)
+            {
+                return refusal;
+            }
 
+            prepared = applied.Prepared;
+            var editResult = applied.Result;
             var committedChangeCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
             if (committedChangeCount > 0 && !editResult.WasRolledBack)
             {
@@ -144,7 +149,7 @@ internal sealed partial class Wfs20Handler
                 {
                     foreach (var layerId in serviceIdsByLayer.Keys)
                     {
-                        await _mutationEventService.InvalidateStorageLayerAsync(layerId, postCommitCts.Token).ConfigureAwait(false);
+                        await Edits.MutationEventService.InvalidateStorageLayerAsync(layerId, postCommitCts.Token).ConfigureAwait(false);
                     }
 
                     await PublishTransactionEventsAsync(
@@ -271,6 +276,11 @@ internal sealed partial class Wfs20Handler
         XElement root,
         CancellationToken cancellationToken)
     {
+        if (ExceedsTransactionActionLimit(root, Edits.EditLimits))
+        {
+            return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
+        }
+
         var published = await GetPublishedFeatureTypesAsync(context, cancellationToken).ConfigureAwait(false);
         var descriptors = published.Select(static type => type with { }).ToImmutableArray();
         var operations = ImmutableArray.CreateBuilder<PreparedTransactionOperation>();
@@ -293,7 +303,7 @@ internal sealed partial class Wfs20Handler
         foreach (var actionElement in root.Elements())
         {
             if (actionElement.Name.LocalName is "Insert" or "Update" or "Delete" or "Replace"
-                && operations.Count >= _editLimits.MaxEditsPerTransaction)
+                && operations.Count >= Edits.EditLimits.MaxEditsPerTransaction)
             {
                 return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
             }
@@ -369,7 +379,7 @@ internal sealed partial class Wfs20Handler
             }
         }
 
-        if (operations.Count > _editLimits.MaxEditsPerTransaction)
+        if (operations.Count > Edits.EditLimits.MaxEditsPerTransaction)
         {
             return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
         }
@@ -479,18 +489,18 @@ internal sealed partial class Wfs20Handler
                 "Insert");
         }
 
-        if (featureElements.Length > _editLimits.MaxFeaturesPerEdit)
+        if (featureElements.Length > Edits.EditLimits.MaxFeaturesPerEdit)
         {
             return Wfs20ErrorResults.CreateBadRequest(
                 context,
                 "InvalidParameterValue",
-                $"Insert action exceeds the maximum of {_editLimits.MaxFeaturesPerEdit.ToString(CultureInfo.InvariantCulture)} features.",
+                $"Insert action exceeds the maximum of {Edits.EditLimits.MaxFeaturesPerEdit.ToString(CultureInfo.InvariantCulture)} features.",
                 "Insert");
         }
 
         foreach (var featureElement in featureElements)
         {
-            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
+            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
             var validationError = await ValidateTransactionLayerWriteAccessAsync(
                 context,
                 (descriptor, descriptors),
@@ -558,7 +568,7 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, updateElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
             (descriptor, descriptors),
@@ -577,7 +587,7 @@ internal sealed partial class Wfs20Handler
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             updateElement,
-            TransactionIdProbeLimit(_editLimits, operations.Count, singleTarget: false),
+            TransactionIdProbeLimit(Edits.EditLimits, operations.Count, singleTarget: false),
             cancellationToken).ConfigureAwait(false);
 
         var matchedLimitError = CheckMatchedFeatureLimits(context, "Update", (operations.Count, targetIds.Length));
@@ -652,7 +662,7 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, deleteElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
             (descriptor, descriptors),
@@ -669,7 +679,7 @@ internal sealed partial class Wfs20Handler
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             deleteElement,
-            TransactionIdProbeLimit(_editLimits, operations.Count, singleTarget: false),
+            TransactionIdProbeLimit(Edits.EditLimits, operations.Count, singleTarget: false),
             cancellationToken).ConfigureAwait(false);
 
         var matchedLimitError = CheckMatchedFeatureLimits(context, "Delete", (operations.Count, targetIds.Length));
@@ -740,7 +750,7 @@ internal sealed partial class Wfs20Handler
                 "Replace");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
         // Replace modifies an existing feature, so it authorizes as an Update (BH3-001/BH3-014).
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
@@ -758,7 +768,7 @@ internal sealed partial class Wfs20Handler
         var targetIds = await ResolveTransactionTargetObjectIdsAsync(
             descriptor,
             replaceElement,
-            TransactionIdProbeLimit(_editLimits, operations.Count, singleTarget: true),
+            TransactionIdProbeLimit(Edits.EditLimits, operations.Count, singleTarget: true),
             cancellationToken).ConfigureAwait(false);
         if (targetIds.Length != 1)
         {
@@ -845,7 +855,7 @@ internal sealed partial class Wfs20Handler
             resource, featureElement, cancellationToken, actionSrsName).ConfigureAwait(false);
         var sanitizedAttributes = EditorTrackingBatch.OmitClientValues(resource, payload.Attributes);
 
-        _ = RequireValidAttributes(_mutationValidator.ValidateAttributes(
+        _ = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
             resource,
             sanitizedAttributes,
             ValidationExtensions.AttributeValidationMode.Strict,
@@ -873,7 +883,7 @@ internal sealed partial class Wfs20Handler
         // Only the submitted changes are checked against the update contract (read-only
         // fields); untouched stored values are carried through unchanged.
         var sanitizedChanges = UpdateEchoes.Omit(resource, changes.Attributes, existing.Attributes);
-        var validatedChanges = RequireValidAttributes(_mutationValidator.ValidateAttributes(
+        var validatedChanges = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
             resource,
             sanitizedChanges,
             ValidationExtensions.AttributeValidationMode.Strict,
@@ -916,8 +926,8 @@ internal sealed partial class Wfs20Handler
         // Enforce the layer geometry type and CRS checks on every geometry the transaction supplies;
         // an existing geometry carried through a property-only Update is not re-typed.
         var geometryValidation = geometrySupplied
-            ? await _mutationValidator.ValidateGeometryAsync(resource, geometry, cancellationToken).ConfigureAwait(false)
-            : await _mutationValidator.ValidateGeometryAsync(geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false);
+            ? await Edits.MutationValidator.ValidateGeometryAsync(resource, geometry, cancellationToken).ConfigureAwait(false)
+            : await Edits.MutationValidator.ValidateGeometryAsync(geometry, MetadataV2GeometryType.None, cancellationToken).ConfigureAwait(false);
         if (!geometryValidation.IsValid)
         {
             // The shared mutation validator returns authored validation details. Mark this
@@ -928,7 +938,7 @@ internal sealed partial class Wfs20Handler
                 "geometry");
         }
 
-        var validatedAttributes = RequireValidAttributes(_mutationValidator.ValidateAttributes(
+        var validatedAttributes = RequireValidAttributes(Edits.MutationValidator.ValidateAttributes(
             resource,
             attributes,
             ValidationExtensions.AttributeValidationMode.Strict));
@@ -1132,16 +1142,16 @@ internal sealed partial class Wfs20Handler
         string action,
         (int Prepared, int Matched) editCounts)
     {
-        if (editCounts.Matched > _editLimits.MaxFeaturesPerEdit)
+        if (editCounts.Matched > Edits.EditLimits.MaxFeaturesPerEdit)
         {
             return Wfs20ErrorResults.CreateBadRequest(
                 context,
                 "InvalidParameterValue",
-                $"{action} action exceeds the maximum of {_editLimits.MaxFeaturesPerEdit.ToString(CultureInfo.InvariantCulture)} matched features.",
+                $"{action} action exceeds the maximum of {Edits.EditLimits.MaxFeaturesPerEdit.ToString(CultureInfo.InvariantCulture)} matched features.",
                 "Filter");
         }
 
-        return editCounts.Prepared + editCounts.Matched > _editLimits.MaxEditsPerTransaction
+        return editCounts.Prepared + editCounts.Matched > Edits.EditLimits.MaxEditsPerTransaction
             ? CreateTransactionEditLimitError(context)
             : null;
     }
@@ -1150,8 +1160,26 @@ internal sealed partial class Wfs20Handler
         => Wfs20ErrorResults.CreateBadRequest(
             context,
             "InvalidParameterValue",
-            $"Transaction exceeds the maximum of {_editLimits.MaxEditsPerTransaction.ToString(CultureInfo.InvariantCulture)} edits.",
+            $"Transaction exceeds the maximum of {Edits.EditLimits.MaxEditsPerTransaction.ToString(CultureInfo.InvariantCulture)} edits.",
             "Transaction");
+
+    internal static bool ExceedsTransactionActionLimit(XElement root, EditLimits limits)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(limits);
+
+        var maxActions = Math.Max(0, limits.MaxEditsPerTransaction);
+        var count = 0;
+        foreach (var _ in root.Elements())
+        {
+            if (++count > maxActions)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static int TransactionIdProbeLimit(EditLimits limits, int preparedCount, bool singleTarget)
     {
@@ -1399,31 +1427,40 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault() ?? publication;
     }
 
+    // The action's typeName is a QName, so its prefix is resolved against the action's namespaces.
     private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        string rawTypeName)
+        string rawTypeName,
+        XElement action)
     {
         if (string.IsNullOrWhiteSpace(rawTypeName))
         {
             throw new WfsTransactionException("MissingParameterValue", "Transaction action is missing a feature type name.", "typeName");
         }
 
-        var match = MatchRequestedType(descriptors, rawTypeName).SingleOrDefault();
-        if (match is not null)
-        {
-            return match;
-        }
-
-        throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{rawTypeName}'.", "typeName");
+        var boundTypeName = WfsTypeNameBinding.BindExpanded(rawTypeName, WfsTypeNameBinding.InScopeOf(action));
+        return ResolveBoundTransactionFeatureType(descriptors, boundTypeName, rawTypeName.Trim());
     }
 
+    // A feature element's namespace names its type; a namespace that names no published service matches nothing.
     private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        XName featureElementName)
-        => descriptors.FirstOrDefault(descriptor =>
-               string.Equals(descriptor.NamespaceUri, featureElementName.NamespaceName, StringComparison.Ordinal) &&
-               string.Equals(descriptor.LocalName, featureElementName.LocalName, StringComparison.Ordinal))
-           ?? ResolveTransactionFeatureTypeDescriptor(descriptors, featureElementName.LocalName);
+        XElement featureElement)
+    {
+        var name = featureElement.Name;
+        var prefix = featureElement.GetPrefixOfNamespace(name.Namespace);
+        return ResolveBoundTransactionFeatureType(
+            descriptors,
+            WfsTypeNameBinding.Qualify(name.NamespaceName, name.LocalName),
+            string.IsNullOrEmpty(prefix) ? name.LocalName : $"{prefix}:{name.LocalName}");
+    }
+
+    private static WfsFeatureTypeDescriptor ResolveBoundTransactionFeatureType(
+        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
+        string boundTypeName,
+        string requestedTypeName)
+        => MatchRequestedType(descriptors, boundTypeName).SingleOrDefault()
+            ?? throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{requestedTypeName}'.", "typeName");
 
 
     private static bool IsFallbackTransactionGeometryProperty(MetadataV2Object resource, string rawName)
@@ -1686,7 +1723,14 @@ internal sealed partial class Wfs20Handler
             geometry = transformed;
         }
 
-        return GeometryWkbWriter.Write(geometry);
+        return WriteTransactionWkb(geometry);
+    }
+
+    // Written without an SRID; a geometry's height and measure ordinates are kept.
+    internal static byte[] WriteTransactionWkb(Geometry geometry)
+    {
+        var (hasZ, hasM) = OgcFeaturesGeometryServices.GetHasZandM(geometry);
+        return new WKBWriter(ByteOrder.LittleEndian, handleSRID: false, emitZ: hasZ, emitM: hasM).Write(geometry);
     }
 
     private sealed class TransactionCoordinateRewriteFilter(double[] xs, double[] ys) : ICoordinateSequenceFilter
@@ -2238,11 +2282,12 @@ internal sealed partial class Wfs20Handler
 
     private static Coordinate ParseTransactionCoordinate(XElement positionElement, AxisOrder axisOrder)
     {
-        var dimension = ResolveTransactionSrsDimension(positionElement);
         var ordinates = positionElement.Value
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(ParseTransactionOrdinate)
             .ToArray();
+        // A lone position without a declared srsDimension states its dimension by its ordinate count.
+        var dimension = ResolveDeclaredTransactionSrsDimension(positionElement) ?? (ordinates.Length == 3 ? 3 : 2);
         if (ordinates.Length < dimension)
         {
             throw new ArgumentException("GML position must contain at least srsDimension ordinates.");
@@ -2253,6 +2298,9 @@ internal sealed partial class Wfs20Handler
     }
 
     private static int ResolveTransactionSrsDimension(XElement element)
+        => ResolveDeclaredTransactionSrsDimension(element) ?? 2;
+
+    private static int? ResolveDeclaredTransactionSrsDimension(XElement element)
     {
         foreach (var ancestor in element.AncestorsAndSelf())
         {
@@ -2273,7 +2321,7 @@ internal sealed partial class Wfs20Handler
             return dimension;
         }
 
-        return 2;
+        return null;
     }
 
 
@@ -2426,7 +2474,7 @@ internal sealed partial class Wfs20Handler
         }
 
         await using var writerTransaction = rollbackOnFailure
-            ? await _featureWriter.BeginTransactionAsync(
+            ? await Edits.FeatureWriter.BeginTransactionAsync(
                 IsolationLevel.Serializable,
                 cancellationToken).ConfigureAwait(false)
             : null;
@@ -2708,12 +2756,12 @@ internal sealed partial class Wfs20Handler
 
                         var layerId = operation.Descriptor.StorageLayerId;
                         var createdFeature = operation.MutationFeature.Value with { Id = result.ObjectId.Value };
-                        // WFS GeometryWkbWriter does not embed SRID, so thread the resource
+                        // WFS transaction WKB does not embed SRID, so thread the resource
                         // SRID through as the enrichment fallback.
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
                         var mutationEvents = operation.Descriptor.EditStore is not null
-                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
-                            : _mutationEventService;
+                            ? Edits.MutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : Edits.MutationEventService;
                         await mutationEvents.PublishAsync(
                             context,
                             layerId,
@@ -2743,8 +2791,8 @@ internal sealed partial class Wfs20Handler
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
                         var mutationEvents = operation.Descriptor.EditStore is not null
-                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
-                            : _mutationEventService;
+                            ? Edits.MutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : Edits.MutationEventService;
                         await mutationEvents.PublishAsync(
                             context,
                             layerId,
@@ -2774,8 +2822,8 @@ internal sealed partial class Wfs20Handler
                         var layerId = operation.Descriptor.StorageLayerId;
                         var layerSrid = operation.Descriptor.Resource.ReadSrid();
                         var mutationEvents = operation.Descriptor.EditStore is not null
-                            ? _mutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
-                            : _mutationEventService;
+                            ? Edits.MutationEventService.ForWriter(operation.Descriptor.EditStore.Writer)
+                            : Edits.MutationEventService;
                         await mutationEvents.PublishAsync(
                             context,
                             layerId,

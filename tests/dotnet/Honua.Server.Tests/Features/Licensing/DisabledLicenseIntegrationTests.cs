@@ -129,7 +129,7 @@ public sealed class DisabledLicenseIntegrationTests
             TestHostHttpClientLifetime.Apply(builder);
             builder.ConfigureTestServices(services =>
             {
-                WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(services, connectionString, () => Schema, []);
+                WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(services, new IsolatedHostWiring(connectionString, () => Schema, []));
                 services.AddSingleton(_ => new ManagedKeyRingProtection(new EphemeralWrappingKey()));
                 services.AddSingleton(_ => new ManagedConnectionEncryptionService(new EphemeralWrappingKey()));
             });

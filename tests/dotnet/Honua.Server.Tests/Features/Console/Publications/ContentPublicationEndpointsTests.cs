@@ -168,8 +168,9 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
     {
         await PublishAsync("Conflict Map", ContentPublicationKind.Map);
 
-        var body = SerializePublish(new PublishContentRequest { Kind = ContentPublicationKind.Dashboard, RouteSlug = "Conflict Map" });
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        var body = SerializePublish(new PublishContentRequest { Kind = ContentPublicationKind.Dashboard, RouteSlug = "conflict-map" });
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         var payload = await response.Content.ReadAsStringAsync();
@@ -181,7 +182,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
     [Endpoint("POST /api/v1/console/publications")]
     public async Task Publish_WithEmptyBody_ReturnsBadRequest()
     {
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent("null"));
+        using var requestContent = JsonContent("null");
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
@@ -192,14 +194,15 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         const string body = """
             {
               "kind": "map",
-              "routeSlug": "Bad Visibility",
+              "routeSlug": "bad-visibility",
               "policy": {
                 "visibility": 999
               }
             }
             """;
 
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var payload = await response.Content.ReadAsStringAsync();
@@ -249,7 +252,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         var republishBody = JsonSerializer.Serialize(
             new RepublishContentRequest { ContentPayload = "v2" },
             ContentPublicationJsonContext.Default.RepublishContentRequest);
-        var republish = await _client.PostAsync($"/api/v1/console/publications/{publicationId}/republish", JsonContent(republishBody));
+        using var republishContent = JsonContent(republishBody);
+        var republish = await _client.PostAsync($"/api/v1/console/publications/{publicationId}/republish", republishContent);
         republish.StatusCode.Should().Be(HttpStatusCode.OK);
         var republished = await DeserializeAsync(republish, ContentPublicationJsonContext.Default.ContentPublicationDetail);
         republished!.Route.ActiveRevision.Should().Be(2);
@@ -257,7 +261,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         var rollbackBody = JsonSerializer.Serialize(
             new RollbackContentRequest { TargetRevision = 1 },
             ContentPublicationJsonContext.Default.RollbackContentRequest);
-        var rollback = await _client.PostAsync($"/api/v1/console/publications/{publicationId}/rollback", JsonContent(rollbackBody));
+        using var rollbackContent = JsonContent(rollbackBody);
+        var rollback = await _client.PostAsync($"/api/v1/console/publications/{publicationId}/rollback", rollbackContent);
         rollback.StatusCode.Should().Be(HttpStatusCode.OK);
         var rolledBack = await DeserializeAsync(rollback, ContentPublicationJsonContext.Default.ContentPublicationDetail);
         rolledBack!.Route.ActiveRevision.Should().Be(1);
@@ -280,7 +285,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             },
             ContentPublicationJsonContext.Default.UpdatePublicationPolicyRequest);
 
-        var response = await _client.PatchAsync($"/api/v1/console/publications/{publicationId}/policy", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PatchAsync($"/api/v1/console/publications/{publicationId}/policy", requestContent);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         var result = await DeserializeAsync(response, ContentPublicationJsonContext.Default.ContentPublicationPolicyUpdateResponse);
@@ -313,7 +319,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             }
             """;
 
-        var createResponse = await _client.PostAsync("/api/v1/console/publications", JsonContent(createBody));
+        using var createRequestContent = JsonContent(createBody);
+        var createResponse = await _client.PostAsync("/api/v1/console/publications", createRequestContent);
         createResponse.StatusCode.Should().Be(HttpStatusCode.Created);
         var created = await DeserializeAsync(createResponse, ContentPublicationJsonContext.Default.ContentPublicationDetail);
         created.Should().NotBeNull();
@@ -326,9 +333,10 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             }
             """;
 
+        using var patchRequestContent = JsonContent(patchBody);
         var patchResponse = await _client.PatchAsync(
             $"/api/v1/console/publications/{publicationId}/policy",
-            JsonContent(patchBody));
+            patchRequestContent);
 
         patchResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var result = await DeserializeAsync(patchResponse, ContentPublicationJsonContext.Default.ContentPublicationPolicyUpdateResponse);
@@ -347,9 +355,10 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
     {
         var detail = await PublishAsync("Patch Bad Visibility", ContentPublicationKind.Map);
 
+        using var requestContent = JsonContent("""{ "visibility": 999 }""");
         var response = await _client.PatchAsync(
             $"/api/v1/console/publications/{detail.Route.PublicationId}/policy",
-            JsonContent("""{ "visibility": 999 }"""));
+            requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         var payload = await response.Content.ReadAsStringAsync();
@@ -380,7 +389,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             ContentPayload = payload,
         });
 
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
@@ -442,7 +452,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             ContentPayload = payload,
         });
 
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -482,7 +493,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             ContentPayload = payload,
         });
 
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
         response.StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
@@ -504,7 +516,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             ContentPayload = payload,
         });
 
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
         response.StatusCode.Should().Be(HttpStatusCode.Created);
     }
 
@@ -524,7 +537,8 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
             ContentPayload = payload,
         });
 
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        using var requestContent = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", requestContent);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -535,10 +549,11 @@ public sealed class ContentPublicationEndpointsTests : IAsyncLifetime
         codes.Should().Contain("publication.panels.invalid");
     }
 
-    private async Task<ContentPublicationDetail> PublishAsync(string slug, ContentPublicationKind kind, string? payload = null)
+    private async Task<ContentPublicationDetail> PublishAsync(string title, ContentPublicationKind kind, string? payload = null)
     {
-        var body = SerializePublish(new PublishContentRequest { Kind = kind, RouteSlug = slug, Title = slug, ContentPayload = payload });
-        var response = await _client.PostAsync("/api/v1/console/publications", JsonContent(body));
+        var body = SerializePublish(new PublishContentRequest { Kind = kind, Title = title, ContentPayload = payload });
+        using var content = JsonContent(body);
+        var response = await _client.PostAsync("/api/v1/console/publications", content);
         response.StatusCode.Should().Be(HttpStatusCode.Created);
         var detail = await DeserializeAsync(response, ContentPublicationJsonContext.Default.ContentPublicationDetail);
         detail.Should().NotBeNull();

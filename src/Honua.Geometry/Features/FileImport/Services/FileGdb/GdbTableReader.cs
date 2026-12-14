@@ -129,7 +129,9 @@ internal sealed class GdbTableReader : IDisposable
         return null;
     }
 
-    public IEnumerable<Dictionary<string, object?>> ReadRows()
+    public IEnumerable<Dictionary<string, object?>> ReadRows(
+        int? maxEntries = null,
+        CancellationToken cancellationToken = default)
     {
         var indexPath = Path.ChangeExtension(_tablePath, ".gdbtablx");
         if (!File.Exists(indexPath))
@@ -152,23 +154,50 @@ internal sealed class GdbTableReader : IDisposable
 
         using var indexReader = new BinaryReader(indexStream, Encoding.UTF8, leaveOpen: true);
 
-        // Index header: 16 bytes.
-        // Bytes 12-15: entry size (typically 5 for v3).
-        indexStream.Seek(12, SeekOrigin.Begin);
+        // Index header: 16 bytes (signature, n1024Blocks, nFeatures, entrySize).
+        indexStream.Seek(4, SeekOrigin.Begin);
+        var n1024Blocks = indexReader.ReadInt32();
+        var nFeatures = indexReader.ReadInt32();
         var entrySize = indexReader.ReadInt32();
         if (entrySize is < 4 or > 6)
         {
             entrySize = 5; // Default to 5 bytes per entry.
         }
 
-        var numEntries = (indexStream.Length - 16) / entrySize;
+        var rawNumEntries = (indexStream.Length - 16) / entrySize;
+        long numEntries;
+        if (n1024Blocks > 0)
+        {
+            numEntries = Math.Min(rawNumEntries, (long)n1024Blocks * 1024L);
+        }
+        else if (n1024Blocks == 0 && nFeatures == 0 && indexStream.Length <= 32)
+        {
+            yield break;
+        }
+        else
+        {
+            numEntries = rawNumEntries;
+        }
+
+        if (maxEntries.HasValue && numEntries > maxEntries.Value)
+        {
+            throw new InvalidDataException(
+                $"FileGDB table index entry count ({numEntries}) exceeds the supported limit ({maxEntries.Value}).");
+        }
+
         indexStream.Seek(16, SeekOrigin.Begin);
         var tableStream = _reader.BaseStream;
+        var tableLength = tableStream.Length;
+        var deletedSentinel = (1L << (entrySize * 8)) - 1;
+        var seenOffsets = new HashSet<long>();
+        long totalRowBytesRead = 0;
         var entryBuffer = new byte[6];
         var objectId = 0;
 
-        for (var i = 0; i < numEntries; i++)
+        for (long i = 0; i < numEntries; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             objectId++;
             if (indexStream.Read(entryBuffer, 0, entrySize) < entrySize)
             {
@@ -182,12 +211,36 @@ internal sealed class GdbTableReader : IDisposable
                 rowOffset |= (long)entryBuffer[b] << (b * 8);
             }
 
-            if (rowOffset == 0)
+            if (rowOffset == 0 || rowOffset == deletedSentinel)
             {
                 continue; // Deleted row.
             }
 
-            var row = ReadRow(tableStream, rowOffset, objectId);
+            if (rowOffset < 40 || rowOffset > tableLength - sizeof(int))
+            {
+                throw new InvalidDataException("FileGDB table index contains an out-of-bounds row offset.");
+            }
+
+            if (!seenOffsets.Add(rowOffset))
+            {
+                throw new InvalidDataException("FileGDB table index contains duplicate row offsets.");
+            }
+
+            var remainingTableBudget = tableLength - totalRowBytesRead;
+            if (remainingTableBudget < sizeof(int))
+            {
+                throw new InvalidDataException(
+                    "FileGDB table index row data exceeds table file size (overlapping row offsets).");
+            }
+
+            var row = ReadRow(tableStream, rowOffset, objectId, remainingTableBudget, out var rowBytesConsumed);
+            totalRowBytesRead += Math.Max(sizeof(int), rowBytesConsumed);
+            if (totalRowBytesRead > tableLength)
+            {
+                throw new InvalidDataException(
+                    "FileGDB table index row data exceeds table file size (overlapping row offsets).");
+            }
+
             if (row != null)
             {
                 yield return row;
@@ -195,8 +248,14 @@ internal sealed class GdbTableReader : IDisposable
         }
     }
 
-    private Dictionary<string, object?>? ReadRow(Stream tableStream, long offset, int objectId)
+    private Dictionary<string, object?>? ReadRow(
+        Stream tableStream,
+        long offset,
+        int objectId,
+        long remainingTableBudget,
+        out long rowBytesConsumed)
     {
+        rowBytesConsumed = 0;
         if (offset < 0 || offset > tableStream.Length - sizeof(int))
         {
             return null;
@@ -221,11 +280,19 @@ internal sealed class GdbTableReader : IDisposable
         }
 
         // Safe form: add on the left, compare without subtraction risk.
-        if ((long)offset + sizeof(int) + rowSize > tableStream.Length)
+        var totalBytes = (long)sizeof(int) + rowSize;
+        if (offset + totalBytes > tableStream.Length)
         {
             return null;
         }
 
+        if (totalBytes > remainingTableBudget)
+        {
+            throw new InvalidDataException(
+                "FileGDB table index row data exceeds table file size (overlapping row offsets).");
+        }
+
+        rowBytesConsumed = totalBytes;
         var rentedBuffer = ArrayPool<byte>.Shared.Rent(rowSize);
         try
         {
@@ -605,6 +672,8 @@ internal sealed class GdbTableReader : IDisposable
         var xOrigin = _reader.ReadDouble();
         var yOrigin = _reader.ReadDouble();
         var xyScale = _reader.ReadDouble();
+        GdbGeometryReader.ValidateOriginAndScale(xOrigin, xyScale, "X");
+        GdbGeometryReader.ValidateOriginAndScale(yOrigin, xyScale, "Y");
 
         // Z origin and scale (if hasZ).
         double zOrigin = 0, zScale = 1;
@@ -612,6 +681,7 @@ internal sealed class GdbTableReader : IDisposable
         {
             zOrigin = _reader.ReadDouble();
             zScale = _reader.ReadDouble();
+            GdbGeometryReader.ValidateOriginAndScale(zOrigin, zScale, "Z");
         }
 
         // M origin and scale (if hasM).
@@ -620,6 +690,7 @@ internal sealed class GdbTableReader : IDisposable
         {
             mOrigin = _reader.ReadDouble();
             mScale = _reader.ReadDouble();
+            GdbGeometryReader.ValidateOriginAndScale(mOrigin, mScale, "M");
         }
 
         // Tolerances (field desc version >= 3).

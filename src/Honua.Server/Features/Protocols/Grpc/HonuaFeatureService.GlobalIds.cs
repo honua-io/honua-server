@@ -62,11 +62,11 @@ internal sealed partial class HonuaFeatureService
 
     // Wire edits to a domain batch: lexically invalid input is INVALID_ARGUMENT, a valid value the
     // server cannot hold is FAILED_PRECONDITION; both before any write.
-    private static FeatureEditBatch ToEditBatch(Proto.ApplyEditsRequest request)
+    private FeatureEditBatch ToEditBatch(Proto.ApplyEditsRequest request)
     {
         try
         {
-            return GrpcConversionHelpers.ToFeatureEditBatch(request);
+            return GrpcConversionHelpers.ToFeatureEditBatch(request, _geometryLimits);
         }
         catch (UnstorableValueException ex)
         {

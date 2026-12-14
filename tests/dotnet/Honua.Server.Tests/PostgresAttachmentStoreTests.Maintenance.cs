@@ -28,7 +28,7 @@ public partial class PostgresAttachmentStoreTests
         });
         var path = await UploadMaintenanceReplacementAsync(replacement.SessionId);
         var current = await store.CommitAsync(replacement, path);
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             UPDATE "{_schemaName}".attachment_upload_sessions
             SET created_at = clock_timestamp() - interval '2 hours',
                 expires_at = clock_timestamp() - interval '1 hour'
@@ -38,7 +38,7 @@ public partial class PostgresAttachmentStoreTests
             ON CONFLICT (storage_path) DO NOTHING;
             """);
         var maintenance = new PostgresAttachmentMaintenance(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore);
+            new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore);
         await maintenance.RunOnceAsync();
         var missing = await Assert.ThrowsAsync<AttachmentUploadException>(() => store.GetAsync(expired));
         Assert.Equal(AttachmentUploadFailure.NotFound, missing.Failure);
@@ -55,7 +55,7 @@ public partial class PostgresAttachmentStoreTests
     public async Task AttachmentMaintenance_FailingBatch_DoesNotStarveLaterObjectsAfterRestart()
     {
         await CreateUploadSessionStoreAsync();
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             INSERT INTO "{_schemaName}".import_attachment_cleanup (storage_path, layer_id, feature_id)
             SELECT 'a-failing-' || lpad(i::text, 3, '0'), {TestLayerId}, {TestFeatureId} FROM generate_series(1, 100) i;
             INSERT INTO "{_schemaName}".import_attachment_cleanup (storage_path, layer_id, feature_id)
@@ -67,7 +67,7 @@ public partial class PostgresAttachmentStoreTests
                 ? Task.FromException<bool>(new IOException("Object unavailable.")) : Task.FromResult(true));
         PostgresAttachmentMaintenance NewMaintenance()
         {
-            var provider = new TestDatabaseConnectionProvider(_fixture.DataSource);
+            var provider = new TestDatabaseConnectionProvider(_database.DataSource);
             var attachments = new PostgresAttachmentStore(provider, storage,
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresAttachmentStore>.Instance, _schemaName,
                 migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!);
@@ -76,7 +76,7 @@ public partial class PostgresAttachmentStoreTests
         await NewMaintenance().RunOnceAsync();
         await NewMaintenance().RunOnceAsync();
         await storage.Received(1).DeleteAsync("z-deletable", NSubstitute.Arg.Any<CancellationToken>());
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var command = new Npgsql.NpgsqlCommand($"""
             SELECT (SELECT count(*) FROM "{_schemaName}".import_attachment_cleanup),
                    (SELECT count(*) FROM "{_schemaName}".attachment_cleanup_retries)
@@ -93,19 +93,19 @@ public partial class PostgresAttachmentStoreTests
     public async Task AttachmentMaintenance_FalseDeletion_RetainsRetryUntilAbsenceConfirmed()
     {
         await CreateUploadSessionStoreAsync();
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             INSERT INTO "{_schemaName}".import_attachment_cleanup (storage_path, layer_id, feature_id)
             VALUES ('still-present', {TestLayerId}, {TestFeatureId}), ('already-absent', {TestLayerId}, {TestFeatureId});
             """);
         var storage = Substitute.For<Honua.Core.Features.Infrastructure.Abstractions.ICloudFileStorage>();
         storage.DeleteAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(false);
         storage.ExistsAsync("still-present", Arg.Any<CancellationToken>()).Returns(true);
-        var provider = new TestDatabaseConnectionProvider(_fixture.DataSource);
+        var provider = new TestDatabaseConnectionProvider(_database.DataSource);
         var attachments = new PostgresAttachmentStore(provider, storage,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PostgresAttachmentStore>.Instance, _schemaName,
             migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!);
         await new PostgresAttachmentMaintenance(provider, _schemaName, attachments).RunOnceAsync();
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var command = new Npgsql.NpgsqlCommand($"""
             SELECT c.storage_path FROM "{_schemaName}".import_attachment_cleanup c
             JOIN "{_schemaName}".attachment_cleanup_retries r ON r.storage_path = c.storage_path
@@ -132,7 +132,7 @@ public partial class PostgresAttachmentStoreTests
 
     private async Task AssertMaintenanceQueuesEmptyAsync(Guid sessionId)
     {
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var remaining = new Npgsql.NpgsqlCommand($"""
             SELECT (SELECT count(*) FROM "{_schemaName}".attachment_upload_chunks WHERE session_id = '{sessionId}'),
                    (SELECT count(*) FROM "{_schemaName}".import_attachment_cleanup)

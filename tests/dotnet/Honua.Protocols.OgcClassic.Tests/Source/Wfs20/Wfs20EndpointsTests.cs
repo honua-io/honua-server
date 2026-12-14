@@ -74,6 +74,29 @@ public sealed partial class Wfs20EndpointsTests
 
     [IntegrationTest]
     [Operation(Operations.Metadata)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetCapabilities")]
+    public async Task Wfs_GetCapabilities_DoesNotAdvertiseLocking()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        content.Should().NotContain("Operation name=\"LockFeature\"");
+        content.Should().NotContain("Operation name=\"GetFeatureWithLock\"");
+        content.Should().NotContain(Wfs20Utilities.ConformanceClasses.LockingWfs);
+        XDocument.Parse(content)
+            .Descendants()
+            .Single(element => element.Name.LocalName == "Constraint" &&
+                (string?)element.Attribute("name") == "ImplementsLockingWFS")
+            .Descendants()
+            .Single(element => element.Name.LocalName == "DefaultValue")
+            .Value.Should().Be("FALSE");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
     [Operation(Operations.Query)]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /wfs")]
@@ -878,6 +901,37 @@ public sealed partial class Wfs20EndpointsTests
         document.RootElement.GetProperty("numberReturned").GetInt32().Should().BeLessOrEqualTo(1);
     }
 
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_BlankTypeNamesAndCount_FallsBackToMixedCaseAliases()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TyPeNaMeS=%20&TyPeNaMe=Test_Layer&CoUnT=&MaXfEaTuReS=1&OUTPUTFORMAT=application/geo%2Bjson");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        using var document = JsonDocument.Parse(content);
+        document.RootElement.GetProperty("features").GetArrayLength().Should().Be(1);
+        document.RootElement.GetProperty("numberReturned").GetInt32().Should().Be(1);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_ExplicitBlankResolveDepth_ReturnsExceptionReport()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&resolveDepth=");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+        content.Should().Contain("locator=\"resolveDepth\"");
+    }
+
     [Theory]
     [InlineData("1.0.0")]
     [InlineData("1.1.0")]
@@ -1139,6 +1193,36 @@ public sealed partial class Wfs20EndpointsTests
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_TypeNameOfAnUnpublishedService_IsUnknownRatherThanTheSameNamedLayer()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=gone:Test_Layer");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
+        content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
+        content.Should().Contain("Unknown feature type");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_GetFeature_ClientPrefixBoundByNamespaces_ResolvesThePublishedType()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=t:Test_Layer&COUNT=1" +
+            "&NAMESPACES=xmlns(t,http%3A%2F%2Fhonua.io%2Fwfs%2Ftest)");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+        content.Should().Contain("test:Test_Layer");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ErrorHandling)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_UnknownTypeNames_ReturnsExceptionReport()
     {
         var response = await _fixture.Client.GetAsync(
@@ -1299,13 +1383,15 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("exceptionCode=\"MissingParameterValue\"");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /wfs")]
-    public async Task Wfs_UnsupportedOperation_ReturnsExceptionReport()
+    [InlineData("LockFeature")]
+    [InlineData("GetFeatureWithLock")]
+    public async Task Wfs_UnsupportedOperation_ReturnsExceptionReport(string operation)
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=LockFeature&VERSION=2.0.0");
+            $"/wfs?SERVICE=WFS&REQUEST={operation}&VERSION=2.0.0");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.NotImplemented, content);
@@ -1557,15 +1643,19 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
-    public async Task Wfs_Transaction_WithXmlLockId_ReturnsExceptionReport()
+    [InlineData("lockId=\"abc123\" releaseAction=\"ALL\"", "lockId")]
+    [InlineData("releaseAction=\"SOME\"", "releaseAction")]
+    public async Task Wfs_Transaction_WithXmlLockingAttribute_ReturnsExceptionReport(
+        string lockingAttributes,
+        string expectedLocator)
     {
         await using var fixture = await StartIsolatedApplicationAsync();
-        const string requestBody = """
-            <wfs:Transaction service="WFS" version="2.0.0" lockId="abc123" releaseAction="ALL"
+        var requestBody = $"""
+            <wfs:Transaction service="WFS" version="2.0.0" {lockingAttributes}
                 xmlns:wfs="http://www.opengis.net/wfs/2.0" />
             """;
 
@@ -1576,7 +1666,7 @@ public sealed partial class Wfs20EndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
         content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
-        content.Should().Contain("locator=\"lockId\"");
+        content.Should().Contain($"locator=\"{expectedLocator}\"");
     }
 
     [IntegrationTest]

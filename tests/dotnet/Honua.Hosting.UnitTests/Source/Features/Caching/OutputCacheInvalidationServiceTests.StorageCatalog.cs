@@ -169,8 +169,8 @@ public sealed partial class OutputCacheInvalidationServiceTests
         var (outputCache, captured) = await RunDivergentStorageEditAsync(cacheTagHeader: "Cache-Tag");
 
         await outputCache.Received().EvictByTagAsync("layer:741", Arg.Any<CancellationToken>());
-        captured.Should().Contain("#honua-scope:tiles/0").And.Contain("#honua-scope:tiles/741");
-        captured.Should().NotContain("#honua-scope:tiles/742");
+        captured.Should().Contain("#honua-scope:tiles/741");
+        captured.Should().NotContain("#honua-scope:tiles/0").And.NotContain("#honua-scope:tiles/742");
     }
 
     [UnitTest]
@@ -180,8 +180,8 @@ public sealed partial class OutputCacheInvalidationServiceTests
         var (outputCache, captured) = await RunDivergentStorageEditAsync(cacheTagHeader: null);
 
         await outputCache.Received().EvictByTagAsync("layer:741", Arg.Any<CancellationToken>());
-        captured.Should().Contain("/tiles/0/*").And.Contain("/tiles/741/*");
-        captured.Should().NotContain("/tiles/742/*");
+        captured.Should().Contain("/tiles/741/*");
+        captured.Should().NotContain("/tiles/0/*").And.NotContain("/tiles/742/*");
     }
 
     private static async Task<(IOutputCacheStore OutputCache, List<string> Captured)> RunDivergentStorageEditAsync(

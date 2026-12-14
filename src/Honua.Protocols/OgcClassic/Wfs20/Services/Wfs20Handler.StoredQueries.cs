@@ -257,12 +257,14 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault(attribute => string.Equals(attribute.Name.LocalName, "returnFeatureTypes", StringComparison.OrdinalIgnoreCase))
             ?.Value
             .Trim() ?? string.Empty;
-        var queryTypeNames = query.Attributes()
-            .FirstOrDefault(attribute =>
-                string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-            ?.Value
-            .Trim();
+        var queryTypeNames = WfsTypeNameBinding.BindList(
+            query.Attributes()
+                .FirstOrDefault(attribute =>
+                    string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
+                ?.Value
+                .Trim(),
+            WfsTypeNameBinding.InScopeOf(query));
         var filterXml = query.Elements()
             .FirstOrDefault(element => string.Equals(element.Name.LocalName, "Filter", StringComparison.OrdinalIgnoreCase))
             ?.ToString(SaveOptions.DisableFormatting);
@@ -463,7 +465,7 @@ internal sealed partial class Wfs20Handler
         var xml = WriteXmlDocument(writer =>
         {
             writer.WriteStartDocument();
-            WriteFeature(writer, plan, items[0], includeMemberWrapper: false);
+            WriteFeature(writer, new GmlProjection(plan) { Standalone = true }, items[0]);
             writer.WriteEndDocument();
         });
 

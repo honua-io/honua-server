@@ -30,6 +30,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
     {
         public IAsyncDisposable? SharedContainer { get; set; }
         public NpgsqlDataSource? SharedDataSource { get; set; }
+        public NpgsqlDataSource? ServerDataSource { get; set; }
         public string? SharedConnectionString { get; set; }
         public int SharedRefCount { get; set; }
         public bool SharedInitialized { get; set; }
@@ -37,6 +38,13 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         public TimeSpan IdleReleaseDelay { get; set; }
         public SemaphoreSlim SchemaMutationGate { get; } = new(1, 1);
         internal CancellationTokenSource? PendingRelease { get; set; }
+
+        private static async Task DropRunDatabaseAsync(NpgsqlDataSource server, string runDatabase)
+        {
+            NpgsqlConnection.ClearAllPools();
+            await using var command = server.CreateCommand($"DROP DATABASE IF EXISTS \"{runDatabase}\" WITH (FORCE);");
+            await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+        }
 
         internal void CancelPendingRelease()
         {
@@ -55,8 +63,11 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         {
             CancelPendingRelease();
             var dataSource = SharedDataSource;
+            var server = ServerDataSource;
+            var runDatabase = SharedConnectionString is { } shared ? new NpgsqlConnectionStringBuilder(shared).Database : null;
             var container = SharedContainer;
             SharedDataSource = null;
+            ServerDataSource = null;
             SharedContainer = null;
             SharedConnectionString = null;
             SharedInitialized = false;
@@ -66,11 +77,21 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
             {
                 if (dataSource is not null)
                     await dataSource.DisposeAsync().ConfigureAwait(false);
+                if (server is not null && container is null && runDatabase is not null)
+                    await DropRunDatabaseAsync(server, runDatabase).ConfigureAwait(false);
             }
             finally
             {
-                if (container is not null)
-                    await container.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    if (server is not null)
+                        await server.DisposeAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (container is not null)
+                        await container.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
     }
@@ -143,16 +164,23 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                         SharedState.SharedConnectionString = externalConnectionString;
                     }
 
-                    var connectionString = SharedState.SharedConnectionString
+                    var serverConnectionString = SharedState.SharedConnectionString
                         ?? throw new InvalidOperationException("Postgres fixture has no connection string.");
-                    var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
-                    dataSourceBuilder.ConnectionStringBuilder.MinPoolSize = 0;
-                    dataSourceBuilder.ConnectionStringBuilder.ConnectionIdleLifetime = 15;
-                    dataSourceBuilder.ConnectionStringBuilder.ConnectionPruningInterval = 5;
-                    SharedState.SharedDataSource = dataSourceBuilder.Build();
+                    SharedState.SharedConnectionString = null;
+                    var server = PostgresTemplateDatabase.OpenServer(serverConnectionString);
+                    SharedState.ServerDataSource = server;
 
-                    await ExecuteWithInitializationRetryAsync(
-                        () => ApplySharedBootstrapSqlAsync(SharedState.SharedDataSource)).ConfigureAwait(false);
+                    // Every test process works in its own clone of the migrated template, so the honua
+                    // schema starts as an installed server's and no earlier run's rows leak in.
+                    var runDatabase = PostgresTemplateDatabase.CreateRunDatabaseName();
+                    await ExecuteWithInitializationRetryAsync(async () =>
+                    {
+                        await PostgresTemplateDatabase.EnsureBuiltAsync(server).ConfigureAwait(false);
+                        await PostgresTemplateDatabase.CloneAsync(server, runDatabase).ConfigureAwait(false);
+                    }).ConfigureAwait(false);
+                    var connectionString = PostgresTemplateDatabase.ConnectionStringFor(server, runDatabase);
+                    SharedState.SharedConnectionString = connectionString;
+                    SharedState.SharedDataSource = BuildPooledDataSource(connectionString);
 
                     SharedState.SharedInitialized = true;
                     if (ReferenceEquals(SharedState, GlobalSharedState))
@@ -193,30 +221,13 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         await ResetSharedStateAsync().ConfigureAwait(false);
     }
 
-    private static async Task ApplySharedBootstrapSqlAsync(NpgsqlDataSource dataSource)
+    private static NpgsqlDataSource BuildPooledDataSource(string connectionString)
     {
-        await using var conn = await dataSource.OpenConnectionAsync().ConfigureAwait(false);
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto;";
-        await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-        // Test hosts skip application migrations. Install the same sampler
-        // functions production migration 008 binds, so tile SQL does not inline them.
-        cmd.CommandText = RasterSamplingSql.ReadBoundMigration();
-        await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-        // Test hosts skip application migrations. Execute the owning
-        // production DDL once under the shared initialization lock
-        // so registered providers have their required tables.
-        var assembly = typeof(PostgresFixture).Assembly;
-        // codeql[cs/linq/missed-select]: executes each embedded migration before the next script is read
-        foreach (var migration in PostgresFixtureMigrations.Discover())
-        {
-            await using var sql = assembly.GetManifestResourceStream(migration)!;
-            using var reader = new StreamReader(sql);
-            var ddl = (await reader.ReadToEndAsync().ConfigureAwait(false))
-                .Replace("$HonuaSchema$", "honua", StringComparison.Ordinal);
-            cmd.CommandText = "CREATE SCHEMA IF NOT EXISTS honua;\n" + ddl;
-            await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-        }
+        var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
+        dataSourceBuilder.ConnectionStringBuilder.MinPoolSize = 0;
+        dataSourceBuilder.ConnectionStringBuilder.ConnectionIdleLifetime = 15;
+        dataSourceBuilder.ConnectionStringBuilder.ConnectionPruningInterval = 5;
+        return dataSourceBuilder.Build();
     }
 
     public async Task DisposeAsync()
@@ -340,6 +351,22 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
         return schemaName;
     }
 
+    // A database the production migration runner built: cloned from the run's template, so it costs a
+    // file copy rather than a migration run.
+    public async Task<string> CreateMigratedDatabaseAsync(string testClassName)
+    {
+        var server = SharedState.ServerDataSource ?? throw new InvalidOperationException("Postgres fixture not initialized.");
+        var databaseName = CreateIsolatedIdentifier(testClassName);
+        await ExecuteWithInitializationRetryAsync(() => PostgresTemplateDatabase.CloneAsync(server, databaseName)).ConfigureAwait(false);
+        return PostgresTemplateDatabase.ConnectionStringFor(server, databaseName);
+    }
+
+    public async Task<MigratedDatabase> LeaseMigratedDatabaseAsync(string testClassName)
+    {
+        var connectionString = await CreateMigratedDatabaseAsync(testClassName).ConfigureAwait(false);
+        return new MigratedDatabase(this, connectionString);
+    }
+
     public async Task<string> CreateIsolatedDatabaseAsync(string testClassName)
     {
         var databaseName = CreateIsolatedIdentifier(testClassName);
@@ -367,7 +394,7 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
                 await using var conn = new NpgsqlConnection(databaseConnectionString);
                 await conn.OpenAsync().ConfigureAwait(false);
                 await using var cmd = conn.CreateCommand();
-                cmd.CommandText = "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS postgis_raster; CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pgcrypto;";
+                cmd.CommandText = PostgresTemplateDatabase.ProvisionedExtensionsSql;
                 await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
@@ -707,38 +734,24 @@ public sealed partial class PostgresFixture : IAsyncLifetime, IIsolatedSchemaFix
     public Task<string> ProvisionODataDatabaseAsync(string seedPath)
         => ProvisionDatabaseAsync(seedPath);
 
-    public async Task<string> ProvisionDatabaseAsync(string seedPath)
+    public async Task<string> ProvisionDatabaseAsync(params string[] seedPaths)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(seedPath);
+        ArgumentOutOfRangeException.ThrowIfZero(seedPaths.Length);
         // Match the production migration runner and canonical seed. A CI role named
         // honua otherwise resolves "$user",public to the empty honua.features table.
         var connectionString = new NpgsqlConnectionStringBuilder(
-            await CreateIsolatedDatabaseAsync("odata_pilot").ConfigureAwait(false))
+            await CreateMigratedDatabaseAsync("odata_pilot").ConfigureAwait(false))
         {
             SearchPath = "public",
         }.ToString();
         try
         {
-            var upgrade = await ExecuteUpgradeWithDeadlockRetryAsync(
-                RunUnderSchemaMutationLockAsync,
-                () =>
-                {
-                    // Use the production numeric/root ordering and default-schema exclusion:
-                    // provider migration 001 depends on server migration 001, while 109 is only
-                    // meaningful for a non-default configured schema.
-                    return Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresDatabaseMigrationRunner
-                        .BuildUpgrader(connectionString, typeof(PostgresFixture).Assembly, "\"honua\"",
-                            includeRasterProviderMigrations: true, includeConfiguredSchemaAdoption: false,
-                            configuredSchemaAdoptionMigration: "Honua.Server.Migrations.109_AdoptConfiguredGuardedSchema.sql")
-                        .PerformUpgrade();
-                },
-                CancellationToken.None).ConfigureAwait(false);
-            if (!upgrade.Successful)
-            {
-                throw new InvalidOperationException("OData pilot database provisioning failed.", upgrade.Error);
-            }
             await using var dataSource = NpgsqlDataSource.Create(connectionString);
-            await SeedRunner.ApplyAsync(dataSource, seedPath, "honua", profileName: null).ConfigureAwait(false);
+            foreach (var seedPath in seedPaths)
+            {
+                ArgumentException.ThrowIfNullOrWhiteSpace(seedPath);
+                await SeedRunner.ApplyAsync(dataSource, seedPath, "honua", profileName: null).ConfigureAwait(false);
+            }
             return connectionString;
         }
         catch

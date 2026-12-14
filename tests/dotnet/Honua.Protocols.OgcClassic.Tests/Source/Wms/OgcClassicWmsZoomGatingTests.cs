@@ -7,6 +7,7 @@ using Honua.Core.Features.Styling.Abstractions;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
+using Honua.TestKit.Formats;
 using SkiaSharp;
 
 namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wms;
@@ -30,7 +31,7 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
 
     public Task DisposeAsync() => _fixture.DisposeAsync();
 
-    private static string CircleStyle(string? zoomScoping) =>
+    private static string CircleStyle(string? zoomScoping, string radius = "10") =>
         $$"""
         {
           "version": 8,
@@ -41,23 +42,58 @@ public sealed class OgcClassicWmsZoomGatingTests : IAsyncLifetime
               "type": "circle",
               "source": "features",
               {{zoomScoping}}
-              "paint": { "circle-color": "#ff0000", "circle-radius": 10 }
+              "paint": { "circle-color": "#ff0000", "circle-radius": {{radius}} }
             }
           ]
         }
         """;
 
-    private async Task<byte[]> GetMapAsync(int pixels)
+    private async Task<byte[]> GetMapAsync(int pixels, string options = "TRANSPARENT=true")
     {
         var response = await _fixture.Client.GetAsync(
             $"/rest/services/{WebAppFixture.TestServiceId}/MapServer/WMS" +
             $"?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&BBOX={Bbox3857}" +
             $"&WIDTH={pixels}&HEIGHT={pixels}&CRS=EPSG:3857" +
-            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&TRANSPARENT=true");
+            $"&LAYERS={WebAppFixture.TestOgcLayerName}&STYLES=&FORMAT=image/png&{options}");
 
         var content = await response.Content.ReadAsByteArrayAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK, System.Text.Encoding.UTF8.GetString(content));
         return content;
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetMap_CircleRadius_SkipsPngPredictionOnlyForConstantStyles()
+    {
+        var catalog = _fixture.GetService<ILayerStyleCatalog>();
+        const string zoomRadius = """["interpolate", ["linear"], ["zoom"], 0, 10, 24, 10]""";
+        await catalog.SetMapLibreStyleAsync(WebAppFixture.TestLayerId, CircleStyle(null, zoomRadius));
+        var styled = await GetMapAsync(ZoomedOutPixels);
+        HasStyledPixel(styled).Should().BeTrue();
+        var expected = MiniPngDecoder.Decode(styled);
+        expected.RowFilters.Should().OnlyContain(filter => filter == 1, "zoom expressions retain the Sub filter");
+
+        await catalog.SetMapLibreStyleAsync(WebAppFixture.TestLayerId, CircleStyle(null));
+        var actual = MiniPngDecoder.Decode(await GetMapAsync(ZoomedOutPixels));
+        actual.RowFilters.Should().OnlyContain(filter => filter == 0, "constant circles use the None filter");
+        actual.Rgba.AsSpan().SequenceEqual(expected.Rgba).Should().BeTrue();
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task Wms_GetMap_CircleRadius_KeepsSubForOpaqueOrScaledMaps()
+    {
+        var catalog = _fixture.GetService<ILayerStyleCatalog>();
+        await catalog.SetMapLibreStyleAsync(WebAppFixture.TestLayerId, CircleStyle(null));
+
+        var opaque = await GetMapAsync(ZoomedOutPixels, "TRANSPARENT=false");
+        var scaled = await GetMapAsync(ZoomedOutPixels, "TRANSPARENT=true&FORMAT_OPTIONS=dpi:180");
+        MiniPngDecoder.Decode(opaque).RowFilters.Should().OnlyContain(filter => filter == 1);
+        MiniPngDecoder.Decode(scaled).RowFilters.Should().OnlyContain(filter => filter == 1);
     }
 
     [IntegrationTest]

@@ -3,8 +3,10 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 using Npgsql;
 
@@ -27,26 +29,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         var probeLimit = query.Limit is > 0 and < int.MaxValue;
         var sql = BuildRawPointSelect(query, probeLimit);
-        var features = await ReadRawPointsAsync(query, sql, cancellationToken).ConfigureAwait(false);
-        if (features.Count == 0)
-        {
-            return PagedQueryResult<RawGeoServicesFeature>.Empty();
-        }
 
-        var hasMoreResults = probeLimit && features.Count > query.Limit!.Value;
-        if (hasMoreResults)
-        {
-            features.RemoveAt(features.Count - 1);
-        }
-
-        return PagedQueryResult<RawGeoServicesFeature>.Create(features.ToImmutableArray(), hasMoreResults);
-    }
-
-    private async Task<List<RawGeoServicesFeature>> ReadRawPointsAsync(
-        FeatureQuery query, SqlBuilder sql, CancellationToken cancellationToken)
-    {
-        var features = new List<RawGeoServicesFeature>(
-            query.Limit is > 0 and < int.MaxValue ? query.Limit.Value + 1 : 16);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         // Eligibility uses the caller's page size, not the probe row. A caller-owned
         // transaction would retain SET LOCAL beyond this page, so it keeps one command.
@@ -59,23 +42,65 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
                 throw new InvalidOperationException("The scoped planner batch did not return raw point results.");
             }
 
-            await AddRawPointsAsync(scoped, features, cancellationToken).ConfigureAwait(false);
-            return features;
+            return await ReadRawPointRowsAsync(scoped, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
         }
 
         var readRequest = CreateCachedPlanReadRequest(connection, sql, "storage_mapped_raw_points");
         await using var ownedReader = await ExecuteReaderWithPlanHealAsync(readRequest, cancellationToken).ConfigureAwait(false);
-        await AddRawPointsAsync(ownedReader.Reader, features, cancellationToken).ConfigureAwait(false);
-        return features;
+        return await ReadRawPointRowsAsync(ownedReader.Reader, GetRawPointPage(query, connection.Connection), cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task AddRawPointsAsync(
-        NpgsqlDataReader reader, List<RawGeoServicesFeature> features, CancellationToken cancellationToken)
+    private enum RawAttributeFormat { Text, Utf8 }
+
+    private readonly record struct RawPointPage(int Limit, RawAttributeFormat Format)
     {
+        private const int MaxInitialCapacity = 1024;
+        private const int UnboundedInitialCapacity = 16;
+
+        public int InitialCapacity => Limit == int.MaxValue
+            ? UnboundedInitialCapacity
+            : Math.Min(Limit, MaxInitialCapacity);
+    }
+
+    // A multiplexed connection is bound to a physical session only after the reader opens.
+    private static RawPointPage GetRawPointPage(FeatureQuery query, NpgsqlConnection connection)
+    {
+        // Only opt in on UTF-8 connections. A text client using another encoding
+        // still needs Npgsql to decode each value before JSON serialization.
+        return new RawPointPage(
+            query.Limit is > 0 ? query.Limit.Value : int.MaxValue,
+            query.PreferUtf8PointAttributes &&
+            connection.PostgresParameters.TryGetValue("client_encoding", out var encoding) &&
+            string.Equals(encoding, "UTF8", StringComparison.OrdinalIgnoreCase)
+                ? RawAttributeFormat.Utf8
+                : RawAttributeFormat.Text);
+    }
+
+    private async Task<PagedQueryResult<RawGeoServicesFeature>> ReadRawPointRowsAsync(
+        NpgsqlDataReader reader, RawPointPage page, CancellationToken cancellationToken)
+    {
+        var features = ImmutableArray.CreateBuilder<RawGeoServicesFeature>(page.InitialCapacity);
+        var hasMoreResults = false;
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            features.Add(ReadRawPoint(reader));
+            // Decode the probe as well so a missing source key still raises schema drift.
+            var point = ReadRawPoint(reader, page.Format);
+            if (features.Count == page.Limit)
+            {
+                hasMoreResults = true;
+                continue;
+            }
+
+            // Stop growth at the page size so a full page can transfer its backing array.
+            if (features.Count == features.Capacity)
+            {
+                features.Capacity = (int)Math.Min(page.Limit, 2L * features.Count);
+            }
+
+            features.Add(point);
         }
+
+        return PagedQueryResult<RawGeoServicesFeature>.Create(features.DrainToImmutable(), hasMoreResults);
     }
 
     private SqlBuilder BuildRawPointSelect(FeatureQuery query, bool probeLimit)
@@ -87,19 +112,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         var publicIdSelect = BuildRawPointPublicIdSelect(query, sql);
         var pointGeometry = _geometryColumn is not null && !query.ExcludeGeometry ? BuildPointGeometryExpression(query) : null;
         var isPointCondition = $"GeometryType({_geometryColumn}::geometry) = 'POINT'";
-        var xSelect = pointGeometry is null
-            ? "NULL::double precision"
-            : $"CASE WHEN {isPointCondition} THEN ST_X({pointGeometry}) ELSE NULL END";
-        var ySelect = pointGeometry is null
-            ? "NULL::double precision"
-            : $"CASE WHEN {isPointCondition} THEN ST_Y({pointGeometry}) ELSE NULL END";
+        // The binary PostgreSQL point carries both doubles. Evaluate the finite
+        // checks and optional coordinate transformation once per returned point.
+        var coordinates = pointGeometry is null
+            ? "NULL::pg_catalog.point"
+            : $"CASE WHEN {isPointCondition} THEN ({pointGeometry})::pg_catalog.point END";
 
         sql.Append(CultureInfo.InvariantCulture, $"""
             SELECT {_primaryKeyColumn}::bigint AS objectid,
                    {publicIdSelect} AS public_id,
                    {attributesSelect} AS attributes,
-                   {xSelect} AS x,
-                   {ySelect} AS y
+                   {coordinates} AS xy
             """);
 
         if (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query))
@@ -119,23 +142,117 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
 
     private string BuildRawPointAttributesExpression(FeatureQuery query, SqlBuilder sql)
     {
-        if (!query.PreferRecordPointAttributes || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
+        if (!string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
         {
             return BuildAttributesJsonbExpression(query, sql);
         }
 
-        var fields = ResolveAttributeFields(query);
-        // A record cannot preserve an overlong alias or more than 1600 attributes.
-        // The key/value builder can also handle duplicate field names without ambiguity.
-        if (fields.Length is 0 or > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
+        var fields = GetStatementAttributeFields(sql, query);
+        if (fields.Length == 0)
+        {
+            return "'{}'::jsonb";
+        }
+
+        // Aliases in a record must be unambiguous and fit PostgreSQL's identifier
+        // and column limits. The key/value builder has neither restriction.
+        if (fields.Length > 1600 || fields.Any(field => !SqlIdentifier.IsQuotableIdentifier(field.Name)) ||
             fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
         {
-            return BuildAttributesJsonbExpression(query, sql);
+            return BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter);
+        }
+
+        // GeoServices rewrites each property. The OGC record path needs the
+        // original JSONB text, including whitespace. Keep nested JSON canonical.
+        if (!query.PreferRecordPointAttributes &&
+            fields.All(field => field.Type != MetadataV2FieldType.Json && Ascii.IsValid(field.Name)))
+        {
+            return BuildCompactPointAttributes(fields, CompactPointSourceType(query, fields));
+        }
+
+        if (!query.PreferRecordPointAttributes && fields.Length <= MaxJsonbBuildObjectPairs)
+        {
+            return BuildAttributesJsonbExpression(fields, useMapping: true, sql.AddParameter);
         }
 
         var columns = string.Join(", ", fields.Select(field =>
             $"{ColumnValueExpression(field)} AS {SqlIdentifier.QuoteIdentifier(field.Name)}"));
         return $"(SELECT pg_catalog.to_jsonb(__honua_properties.*) FROM (SELECT {columns}) AS __honua_properties)";
+    }
+
+    private string? CompactPointSourceType(FeatureQuery query, MetadataV2Field[] fields)
+    {
+        // A direct page preserves the physical column types. Branch and deep seek
+        // pages can involve a UNION. Whole-row and system columns are not fields
+        // of the relation's composite type, and decimals use an explicit cast.
+        if (!_mapping.IsSourceBacked || string.IsNullOrWhiteSpace(_mapping.SchemaName) ||
+            query.VersionContext is { IsDefault: false } || query.Limit is not > 0 ||
+            query.Offset is >= MinKeySeekOffset)
+        {
+            return null;
+        }
+
+        var table = _mapping.TableName.Trim();
+        return fields.Any(field => field.Type == MetadataV2FieldType.Decimal ||
+            SourceColumnOf(field) == table ||
+            SourceColumnOf(field) is "ctid" or "tableoid" or "xmin" or "xmax" or "cmin" or "cmax")
+            ? null
+            : _qualifiedTableName;
+    }
+
+    private static string BuildCompactPointAttributes(MetadataV2Field[] fields, string? sourceType)
+    {
+        // JSONB emits short keys first, then compares bytes. For ASCII keys
+        // length and ordinal comparison give the same order without encoding.
+        var columns = new List<string>(fields.Length);
+        var types = new List<string>(fields.Length);
+        foreach (var field in fields.OrderBy(field => field.Name.Length).ThenBy(field => field.Name, StringComparer.Ordinal))
+        {
+            var name = SqlIdentifier.QuoteIdentifier(field.Name);
+            var value = ColumnValueExpression(field);
+            if (field.Type is MetadataV2FieldType.Float or MetadataV2FieldType.Double)
+            {
+                // Preserve JSONB number formatting even for exponent notation.
+                value = $"pg_catalog.to_jsonb({value})";
+            }
+            else
+            {
+                types.Add(sourceType is null
+                    ? $"pg_catalog.pg_typeof(__honua_properties.{name})"
+                    : $"pg_catalog.pg_typeof((NULL::{sourceType}).{value})");
+            }
+
+            columns.Add($"{value} AS {name}");
+        }
+
+        var safe = BuildCompactPointTypeCheck(types, sourceType);
+        return $"""
+            (SELECT CASE WHEN {safe}
+                THEN pg_catalog.row_to_json(__honua_properties.*)::text
+                ELSE pg_catalog.to_jsonb(__honua_properties.*)::text END
+             FROM (SELECT {string.Join(", ", columns)}) AS __honua_properties)
+            """;
+    }
+
+    private static string BuildCompactPointTypeCheck(List<string> types, string? sourceType)
+    {
+        // Physical column types can change behind a prepared query. Check the
+        // actual types and fall back for anything requiring JSONB normalization.
+        var safe = types.Count == 0 ? "TRUE" : $"""
+            ARRAY[{string.Join(", ", types)}] OPERATOR(pg_catalog.<@) ARRAY[
+                'pg_catalog.int2'::pg_catalog.regtype, 'pg_catalog.int4'::pg_catalog.regtype,
+                'pg_catalog.int8'::pg_catalog.regtype, 'pg_catalog.bool'::pg_catalog.regtype,
+                'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
+                'pg_catalog.bpchar'::pg_catalog.regtype, 'pg_catalog.date'::pg_catalog.regtype,
+                'pg_catalog.timestamp'::pg_catalog.regtype, 'pg_catalog.timestamptz'::pg_catalog.regtype]
+            """;
+        if (sourceType is not null && types.Count > 0)
+        {
+            // An uncorrelated scalar subquery checks the live row type once per
+            // statement without reading a second row or any unrequested column.
+            return $"(SELECT {safe})";
+        }
+
+        return safe;
     }
 
     // The GeoServices writer emits a null public id as the numeric object id. A public id that
@@ -163,13 +280,33 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         return $"to_jsonb({ResolveColumnExpression(name, sql)})::text";
     }
 
-    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader)
+    private RawGeoServicesFeature ReadRawPoint(NpgsqlDataReader reader, RawAttributeFormat format)
     {
         var id = ReadKey(reader);
         var publicIdJson = reader.IsDBNull(1) ? null : reader.GetString(1);
-        var attributesJson = reader.IsDBNull(2) ? null : reader.GetString(2);
-        double? x = reader.IsDBNull(3) ? null : reader.GetDouble(3);
-        double? y = reader.IsDBNull(4) ? null : reader.GetDouble(4);
-        return RawGeoServicesFeature.Create(id, publicIdJson, attributesJson, x, y);
+        string? attributesJson = null;
+        ReadOnlyMemory<byte> utf8Attributes = default;
+        if (!reader.IsDBNull(2))
+        {
+            if (format == RawAttributeFormat.Utf8)
+            {
+                utf8Attributes = reader.GetFieldValue<byte[]>(2);
+            }
+            else
+            {
+                attributesJson = reader.GetString(2);
+            }
+        }
+
+        NpgsqlTypes.NpgsqlPoint? point = reader.IsDBNull(3) ? null : reader.GetFieldValue<NpgsqlTypes.NpgsqlPoint>(3);
+        return new RawGeoServicesFeature
+        {
+            Id = id,
+            PublicIdJson = publicIdJson,
+            AttributesJson = attributesJson,
+            Utf8Attributes = utf8Attributes,
+            X = point?.X,
+            Y = point?.Y
+        };
     }
 }

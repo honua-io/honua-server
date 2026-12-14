@@ -121,6 +121,18 @@ internal sealed class ImageServerComputeClassStatisticsHandler
                 return editionError;
             }
 
+            var rawMosaicRule = ImageServerRequestValues.GetString(values, "mosaicRule");
+            _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
+            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                    context,
+                    resolved.Resource,
+                    (timestamp, timeStart, parsedMosaicRule),
+                    "Class statistics query references a masked catalog field.",
+                    cancellationToken).ConfigureAwait(false) is { } maskError)
+            {
+                return maskError;
+            }
+
             // Resolve the rasters analysed. Explicit rasterIds select catalog objects; otherwise the
             // whole layer mosaic at the requested instant is used. The AOI clip is applied per class
             // inside the store, so raster selection stays layer-scoped here.

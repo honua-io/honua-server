@@ -56,9 +56,9 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         var first = Breaker(options);
         var second = Breaker(options);
 
-        (await first.RecordDeadLetterAsync(Channel, CancellationToken.None)).Should().BeFalse();
-        (await first.RecordDeadLetterAsync(Channel, CancellationToken.None)).Should().BeFalse();
-        (await second.RecordDeadLetterAsync(Channel, CancellationToken.None)).Should().BeTrue("the third dead-letter in the fleet reaches the threshold");
+        (await DeadLetterClaimedDispatchAsync(first)).Should().Be(AlertDeadLetterOutcome.DeadLettered);
+        (await DeadLetterClaimedDispatchAsync(first)).Should().Be(AlertDeadLetterOutcome.DeadLettered);
+        (await DeadLetterClaimedDispatchAsync(second)).Should().Be(AlertDeadLetterOutcome.CircuitOpened, "the third dead-letter in the fleet reaches the threshold");
         (await first.AdmitDeliveryAsync(Channel, CancellationToken.None)).Should().Be(AlertCircuitAdmission.Denied, "the other task sees the open circuit");
 
         _clock.Advance(Cooldown);
@@ -106,13 +106,80 @@ public sealed class AlertFleetDeliveryStateTests(PrivateDatabaseFixtureAdapter d
         (await CountDispatchesAsync("status = 4")).Should().Be(0, "the cap never dead-letters a dispatch");
     }
 
-    private IOptions<AlertOptions> Configure(int maxPerMinute) => Options.Create(new AlertOptions
+    [IntegrationTest]
+    public async Task DeadLetter_CountsTowardTheCircuitOnlyWhenTheDispatchIsDeadLettered()
+    {
+        await ResetAsync();
+        var breaker = Breaker(Configure(maxPerMinute: 0));
+
+        var lostClaim = await DeadLetterClaimedDispatchAsync(breaker, claimToken: Guid.NewGuid());
+        var counted = await DeadLetterClaimedDispatchAsync(breaker);
+
+        lostClaim.Should().Be(AlertDeadLetterOutcome.ClaimLost);
+        counted.Should().Be(AlertDeadLetterOutcome.DeadLettered);
+        (await CountDispatchesAsync("status = 4")).Should().Be(1, "only the dispatch whose claim held is dead-lettered");
+        (await ConsecutiveDeadLettersAsync()).Should().Be(1, "the streak counts the dead-letter written with it and nothing else");
+    }
+
+    [IntegrationTheory]
+    [InlineData(1, AlertDeadLetterOutcome.CircuitOpened)]
+    [InlineData(0, AlertDeadLetterOutcome.DeadLettered)]
+    public async Task DeadLetter_AtThresholdOneOrWithCircuitBreakingOff(int threshold, AlertDeadLetterOutcome expected)
+    {
+        await ResetAsync();
+        var breaker = Breaker(Configure(maxPerMinute: 0, circuitThreshold: threshold));
+
+        var outcome = await DeadLetterClaimedDispatchAsync(breaker);
+
+        outcome.Should().Be(expected);
+        (await CountDispatchesAsync("status = 4")).Should().Be(1);
+        (await ConsecutiveDeadLettersAsync()).Should().Be(0, "an opened circuit restarts the streak, and a disabled one never counts");
+        (await breaker.IsOpenAsync(Channel, CancellationToken.None)).Should().Be(expected == AlertDeadLetterOutcome.CircuitOpened);
+    }
+
+    private async Task<AlertDeadLetterOutcome> DeadLetterClaimedDispatchAsync(AlertChannelCircuitBreaker breaker, Guid? claimToken = null)
+    {
+        var claim = Guid.NewGuid();
+        await using var seed = database.DataSource.CreateCommand("""
+            WITH alert AS (
+                INSERT INTO honua.alert_events (dedupe_key, service_id, layer_id, objectid, trigger_type, generation, severity, source)
+                VALUES ('dead-letter-' || @claim, 'ops', 0, 1, 1, 1, 'warning', 'ops')
+                RETURNING event_id
+            )
+            INSERT INTO honua.alert_dispatch (event_id, channel_type, next_attempt_at, status, claim_token)
+            SELECT event_id, 1, @now, 1, @claim FROM alert
+            RETURNING dispatch_id;
+            """);
+        seed.Parameters.AddWithValue("claim", claim);
+        seed.Parameters.AddWithValue("now", _clock.Now);
+        var dispatchId = (long)(await seed.ExecuteScalarAsync())!;
+
+        var store = new PostgresAlertDispatchStore(new TestDatabaseConnectionProvider(database.DataSource), NullLogger<PostgresAlertDispatchStore>.Instance);
+        return await store.DeadLetterAsync(new AlertDeadLetter
+        {
+            DispatchId = dispatchId,
+            ClaimToken = claimToken ?? claim,
+            Channel = Channel,
+            AttemptedAt = _clock.Now,
+            ErrorMessage = "delivery failed",
+            CircuitTrip = breaker.DeadLetterTrip(Channel),
+        });
+    }
+
+    private async Task<int> ConsecutiveDeadLettersAsync()
+    {
+        await using var command = database.DataSource.CreateCommand(
+            "SELECT COALESCE((SELECT consecutive_dead_letters FROM honua.alert_channel_state WHERE channel_type = 1), 0)");
+        return (int)(await command.ExecuteScalarAsync())!;
+    }
+
+    private IOptions<AlertOptions> Configure(int maxPerMinute, int circuitThreshold = 3) => Options.Create(new AlertOptions
     {
         Enabled = true,
         Dispatch = new AlertDispatchOptions
         {
             MaxNotificationsPerMinutePerChannel = maxPerMinute,
-            CircuitBreakerThreshold = 3,
+            CircuitBreakerThreshold = circuitThreshold,
             CircuitBreakerCooldown = Cooldown,
             ClaimBatchSize = 2,
             IdleDelay = TimeSpan.FromMilliseconds(20),

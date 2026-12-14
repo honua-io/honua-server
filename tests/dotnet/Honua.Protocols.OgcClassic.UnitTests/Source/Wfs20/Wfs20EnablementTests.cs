@@ -205,7 +205,6 @@ public sealed class Wfs20EnablementTests
         var coordinateTransformService = Substitute.For<ICoordinateTransformService>();
         var queryServices = new Wfs20QueryServices(
             Substitute.For<IFeatureReader>(),
-            Substitute.For<IGmlFeatureStore>(),
             metadataProvider,
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
@@ -231,6 +230,6 @@ public sealed class Wfs20EnablementTests
             coordinateTransformService,
             Substitute.For<ICrsRegistry>());
 
-        return new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, editServices, spatialServices);
+        return new Wfs20Handler(NullLogger<Wfs20Handler>.Instance, queryServices, new Lazy<Wfs20EditServices>(editServices), spatialServices);
     }
 }

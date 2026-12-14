@@ -45,7 +45,7 @@ internal static partial class TemporalHistorySlicesEndpoints
             .WithTags("Temporal")
             .RequireTemporalHistoryRead();
 
-        _ = readGroup.MapGet("/features/{featureId:long}/timeline", HandleTimelineAsync)
+        _ = readGroup.MapGet("/features/{featureId}/timeline", HandleTimelineAsync)
             .WithName("GetTemporalFeatureTimeline")
             .WithSummary("Read a feature's revision timeline with attribution, subject to masking (slice 3 of #1166).");
 
@@ -101,10 +101,15 @@ internal static partial class TemporalHistorySlicesEndpoints
                 toCheckpoint = parsedTo;
             }
 
-            var limit = ReadIntQuery(context, "limit");
+            var limit = TemporalRequestValues.QueryLimit(context);
+            if (limit.Problem is { } badLimit)
+            {
+                return badLimit;
+            }
+
             var cursor = context.Request.Query["cursor"].FirstOrDefault();
 
-            var request = new TemporalDiffRequest(fromCheckpoint!, toCheckpoint, limit, cursor);
+            var request = new TemporalDiffRequest(fromCheckpoint!, toCheckpoint, limit.Value, cursor);
             var result = await service.DiffAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistorySlicesJsonContext.Default.TemporalDiffResponse);
         }
@@ -124,7 +129,7 @@ internal static partial class TemporalHistorySlicesEndpoints
     internal static async Task<IResult> HandleTimelineAsync(
         string serviceId,
         int layerId,
-        long featureId,
+        string featureId,
         [FromServices] ITemporalHistoryService service,
         HttpContext context)
     {
@@ -136,10 +141,12 @@ internal static partial class TemporalHistorySlicesEndpoints
                 return denied;
             }
 
-            var limit = ReadIntQuery(context, "limit");
-            var cursor = context.Request.Query["cursor"].FirstOrDefault();
+            var parsed = TemporalRequestValues.TimelineRequest(context, featureId);
+            if (parsed is not { Value: { } request })
+            {
+                return parsed.Problem!;
+            }
 
-            var request = new TemporalTimelineRequest(featureId, limit, cursor);
             var result = await service.GetTimelineAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistorySlicesJsonContext.Default.TemporalTimelineResponse);
         }
@@ -372,17 +379,6 @@ internal static partial class TemporalHistorySlicesEndpoints
 
     private static bool TryParseCheckpointKind(string token, out TemporalCheckpointKind kind)
         => Enum.TryParse(token, ignoreCase: true, out kind) && Enum.IsDefined(kind);
-
-    private static int? ReadIntQuery(HttpContext context, string name)
-    {
-        var raw = context.Request.Query[name].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(raw))
-        {
-            return null;
-        }
-
-        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
-    }
 
     private static IResult CreateGenericProblem(HttpContext context)
         => ProblemDetailsHelpers.CreateAdminProblem(

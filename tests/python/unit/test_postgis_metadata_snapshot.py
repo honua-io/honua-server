@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from contextlib import nullcontext
 
 import pytest
@@ -36,39 +37,50 @@ def test_seed_metadata_snapshot_keeps_logical_geometry_reference_separate_from_s
         assert publication["storageBindingId"] == binding["metadata"]["id"]
 
 
-@pytest.mark.parametrize("entry_point", ["_seed_metadata_and_configuration", "seed_metadata_v2_snapshot"])
-def test_metadata_seed_applies_configuration_migration_after_snapshot(entry_point, monkeypatch):
+def test_seed_metadata_snapshot_declares_no_tables(monkeypatch):
     connection = SnapshotConnection("geometry")
     fixture = PostGISFixture()
     monkeypatch.setattr(fixture, "get_connection", lambda schema: nullcontext(connection))
 
-    if entry_point == "seed_metadata_v2_snapshot":
-        fixture.seed_metadata_v2_snapshot()
-    else:
-        fixture._seed_metadata_and_configuration(connection)
+    fixture.seed_metadata_v2_snapshot()
 
-    snapshot_index = next(i for i, sql in enumerate(connection.statements)
-                          if "INSERT INTO honua.metadata_v2_snapshots" in sql)
-    migration_index = next(i for i, sql in enumerate(connection.statements)
-                           if "CREATE TABLE IF NOT EXISTS honua.configuration_documents" in sql)
-    assert migration_index > snapshot_index
+    assert any("INSERT INTO honua.metadata_v2_snapshots" in sql for sql in connection.statements)
+    assert not any("CREATE TABLE" in sql.upper() for sql in connection.statements)
 
 
-def test_apply_raster_storage_migration_runs_post_260_schema_under_lock(monkeypatch):
-    connection = SnapshotConnection("geometry")
+def test_server_migrations_run_the_server_in_migrate_only_mode(monkeypatch):
     fixture = PostGISFixture()
-    monkeypatch.setattr(fixture, "get_connection", lambda schema: nullcontext(connection))
+    fixture._connection_string = "postgresql://test:test@db.example:5433/honua_test"
+    calls = []
 
-    fixture.apply_raster_storage_migration()
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, stdout="{}", stderr="")
 
-    assert any("pg_advisory_lock" in sql for sql in connection.statements)
-    assert any("pg_advisory_unlock" in sql for sql in connection.statements)
-    raster_migration = next(
-        sql for sql in connection.statements
-        if "CREATE TABLE IF NOT EXISTS honua.raster_blocks" in sql
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    fixture.apply_server_migrations()
+
+    assert len(calls) == 1
+    command, kwargs = calls[0]
+    assert command[:3] == ["dotnet", "run", "--no-build"]
+    assert kwargs["env"]["HONUA_MIGRATE_ONLY"] == "true"
+    assert kwargs["env"]["ConnectionStrings__DefaultConnection"] == (
+        "Host=db.example;Port=5433;Database=honua_test;Username=test;Password=test"
     )
-    assert "$HonuaSchema$" not in raster_migration
-    assert "ADD COLUMN IF NOT EXISTS band_nodata" in raster_migration
+
+
+def test_server_migration_failure_stops_the_fixture(monkeypatch):
+    fixture = PostGISFixture()
+    fixture._connection_string = "postgresql://test:test@db.example:5433/honua_test"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 3, stdout="", stderr="journal refused"),
+    )
+
+    with pytest.raises(RuntimeError, match="journal refused"):
+        fixture.apply_server_migrations()
 
 
 class SnapshotConnection:

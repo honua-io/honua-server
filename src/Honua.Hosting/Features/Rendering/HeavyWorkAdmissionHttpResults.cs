@@ -9,13 +9,19 @@ namespace Honua.Infrastructure.Rendering;
 
 internal static class HeavyWorkAdmissionHttpResults
 {
-    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireAsync(
+    internal static ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireAsync(
         HttpContext context,
         string operation,
         CancellationToken cancellationToken = default)
+        => TryAcquireAsync(context, new HeavyWorkOperation(operation), cancellationToken);
+
+    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireAsync(
+        HttpContext context,
+        HeavyWorkOperation work,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(context);
-        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        ArgumentException.ThrowIfNullOrWhiteSpace(work.Name);
 
         var gate = context.RequestServices.GetService<HeavyWorkAdmissionGate>();
         if (gate is null)
@@ -23,7 +29,7 @@ internal static class HeavyWorkAdmissionHttpResults
             return (null, null);
         }
 
-        var decision = await gate.TryAcquireAsync(operation, cancellationToken).ConfigureAwait(false);
+        var decision = await gate.TryAcquireAsync(work, cancellationToken).ConfigureAwait(false);
         if (decision.IsAdmitted)
         {
             return (decision.Lease, null);
@@ -32,14 +38,20 @@ internal static class HeavyWorkAdmissionHttpResults
         return (null, new BackpressureHttpResult(BackpressureKind.Saturated, decision.RetryAfterSeconds));
     }
 
-    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireWithPriorLeaseAsync(
+    internal static ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireWithPriorLeaseAsync(
         HttpContext context,
         string operation,
+        (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
+        => TryAcquireWithPriorLeaseAsync(context, new HeavyWorkOperation(operation), scope);
+
+    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireWithPriorLeaseAsync(
+        HttpContext context,
+        HeavyWorkOperation work,
         (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
     {
         try
         {
-            var result = await TryAcquireAsync(context, operation, scope.CancellationToken).ConfigureAwait(false);
+            var result = await TryAcquireAsync(context, work, scope.CancellationToken).ConfigureAwait(false);
             if (result.Error is not null)
             {
                 scope.PriorLease?.Dispose();

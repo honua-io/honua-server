@@ -188,20 +188,23 @@ public static partial class OidcAuthenticationExtensions
                     return ScopedJobAuthentication.Scheme;
                 }
 
-                // Check for Authorization header with Bearer token
-                var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
-                if (!string.IsNullOrEmpty(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                // Check for Authorization header with Bearer token (including bare/leading-whitespace/conflicting forms)
+                var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(context.Request.Headers.Authorization);
+                if (bearer.HasBearer)
                 {
                     // Honua-issued operator bearers are routed to their own
                     // validator before the OIDC JWT scheme: they are signed with the
                     // operator-bearer key, not the IdP key, so the JWT scheme would
                     // reject them. Issuer match is a routing hint only; trust is
                     // established by OperatorBearerAuthenticationHandler.
-                    var operatorBearer = context.RequestServices.GetService<OperatorBearerTokenService>();
-                    if (operatorBearer is not null &&
-                        operatorBearer.IsOperatorBearerCandidate(authHeader["Bearer ".Length..].Trim()))
+                    if (!bearer.HasMalformed && !bearer.HasConflict && bearer.Token is not null)
                     {
-                        return OperatorBearerScheme;
+                        var operatorBearer = context.RequestServices.GetService<OperatorBearerTokenService>();
+                        if (operatorBearer is not null &&
+                            operatorBearer.IsOperatorBearerCandidate(bearer.Token))
+                        {
+                            return OperatorBearerScheme;
+                        }
                     }
 
                     var currentOptions = context.RequestServices
@@ -214,6 +217,7 @@ public static partial class OidcAuthenticationExtensions
                 }
 
                 // Explicit credentials must be validated independently of an ambient browser session.
+                var authHeader = context.Request.Headers.Authorization.FirstOrDefault();
                 if (context.Request.Headers.ContainsKey("X-API-Key") || !string.IsNullOrEmpty(authHeader))
                 {
                     return AuthenticationExtensions.ApiKeyScheme;
@@ -676,10 +680,31 @@ public static partial class OidcAuthenticationExtensions
             // Event handlers for logging
             options.Events = new JwtBearerEvents
             {
+                OnMessageReceived = context =>
+                {
+                    var bearer = ApiKeyAuthenticationFailure.InspectAuthorizationBearerHeaders(context.Request.Headers.Authorization);
+                    if (!bearer.HasBearer)
+                    {
+                        return Task.CompletedTask;
+                    }
+
+                    if (bearer.HasMalformed || bearer.HasConflict || bearer.Token is null)
+                    {
+                        MarkBearerFailureIfApplicable(context.HttpContext);
+                        context.Fail(bearer.HasConflict
+                            ? "Conflicting Authorization Bearer header values were supplied."
+                            : "Malformed Authorization Bearer header.");
+                        return Task.CompletedTask;
+                    }
+
+                    context.Token = bearer.Token;
+                    return Task.CompletedTask;
+                },
                 OnAuthenticationFailed = context =>
                 {
                     var logger = context.HttpContext.RequestServices.GetRequiredService<ILogger<OidcAuthenticationOptions>>();
                     OidcAuthenticationLog.JwtAuthenticationFailed(logger, context.Exception.Message);
+                    MarkBearerFailureIfApplicable(context.HttpContext);
                     return Task.CompletedTask;
                 },
                 OnTokenValidated = async context =>
@@ -732,6 +757,7 @@ public static partial class OidcAuthenticationExtensions
                             var expiresOn = GetReplayCacheExpiration(context.SecurityToken, oidcOptions.TokenValidation, DateTime.UtcNow);
                             if (expiresOn is not { } expiration)
                             {
+                                MarkBearerFailureIfApplicable(context.HttpContext);
                                 context.Fail("Token exceeds the replay protection retention limit");
                                 return;
                             }
@@ -748,6 +774,7 @@ public static partial class OidcAuthenticationExtensions
                             if (registration.Result == TokenReplayRegistrationResult.ReplayDetected)
                             {
                                 OidcAuthenticationLog.TokenReplayDetected(logger);
+                                MarkBearerFailureIfApplicable(context.HttpContext);
                                 context.Fail("Token replay detected");
                                 return;
                             }
@@ -755,6 +782,7 @@ public static partial class OidcAuthenticationExtensions
                             if (registration.Result == TokenReplayRegistrationResult.Unavailable)
                             {
                                 OidcAuthenticationLog.TokenReplayProtectionUnavailableFailClosed(logger);
+                                MarkBearerFailureIfApplicable(context.HttpContext);
                                 context.Fail("Token replay protection unavailable");
                                 return;
                             }
@@ -775,6 +803,14 @@ public static partial class OidcAuthenticationExtensions
         });
 
         ConfigureJwtBearerBackchannel(builder, discoveryAuthorities, oidcOptions);
+    }
+
+    private static void MarkBearerFailureIfApplicable(HttpContext context)
+    {
+        if (!ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(context.Request.Path))
+        {
+            ApiKeyAuthenticationFailure.MarkBearerFailure(context);
+        }
     }
 
     private static List<AuthorityDefinition> CollectDiscoveryAuthorities(OidcAuthenticationOptions oidcOptions)

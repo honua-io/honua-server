@@ -690,7 +690,7 @@ public class Tests
     assert MODULE.unresolved_method_classes(found) == ["Ns.Tests"]
 
 
-def test_gp_nas_partition_preserves_every_runnable_method_and_budget() -> None:
+def test_gp_nas_partition_preserves_every_runnable_method() -> None:
     config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
     partition = next(p for p in config["shard_partitions"]
                      if p["name"] == "GPServer and NAServer capacity partition")
@@ -717,14 +717,10 @@ def test_gp_nas_partition_preserves_every_runnable_method_and_budget() -> None:
         assert method in classes[f"{shards[partition['children'][0]]['csproj']}::{soap}"]["methods"]
         assert [name for name in partition["children"]
                 if MODULE._eval(parsed[name], soap + "." + method)] == [expected]
-    for name in partition["children"]:
-        assert shards[name]["test_timeout_minutes"] == 22
-        assert shards[name]["timeout_minutes"] == 32
-
 
 test_method_partition_rejects_holes_duplicates_and_leaks()
 test_method_partition_rejects_unresolved_runnable_methods()
-test_gp_nas_partition_preserves_every_runnable_method_and_budget()
+test_gp_nas_partition_preserves_every_runnable_method()
 
 
 def _assert_packed_shard_contract(config: dict, originals: list[dict], estimates: dict) -> None:
@@ -737,8 +733,7 @@ def _assert_packed_shard_contract(config: dict, originals: list[dict], estimates
     assert estimates[packed["name"]] == round(sum(s["dispatch_rank"] for s in originals), 1)
     assert packed["dispatch_rank"] == expected_rank(packed["name"], 0, estimates)
     for original in originals:
-        for key in ("csproj", "timeout_minutes", "test_timeout_minutes", "max_cpu_count",
-                    "upload_operator_eval_report", "upload_odata_evidence"):
+        for key in ("csproj", "max_cpu_count", "upload_operator_eval_report", "upload_odata_evidence"):
             assert packed.get(key) == original.get(key), (packed["name"], key)
 
 
@@ -780,7 +775,7 @@ def test_core_attachments_split_preserves_union_and_disjoint_substring_ownership
         assert len(owners) == int(MODULE._eval(parent, fqn)), (mask, fqn, owners)
 
 
-def test_core_endpoint_split_preserves_methods_triggers_and_budgets() -> None:
+def test_core_endpoint_split_preserves_methods_and_triggers() -> None:
     """Every original runnable method has one owner, including future methods."""
     config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
     partition = next(p for p in config["shard_partitions"]
@@ -808,14 +803,12 @@ def test_core_endpoint_split_preserves_methods_triggers_and_budgets() -> None:
                           ("FutureMethod_RemainsCovered", "Core Endpoints")):
         assert [name for name in children if MODULE._eval(parsed[name], fqn + "." + method)] == [owner]
     for name in children:
-        assert shards[name]["test_timeout_minutes"] == 41
-        assert shards[name]["timeout_minutes"] == 51
         assert shards[name]["paths"] == shards["Core Endpoints"]["paths"]
         assert shards[name]["max_cpu_count"] == shards["Core Endpoints"]["max_cpu_count"]
 
 
 test_core_attachments_split_preserves_union_and_disjoint_substring_ownership()
-test_core_endpoint_split_preserves_methods_triggers_and_budgets()
+test_core_endpoint_split_preserves_methods_and_triggers()
 
 
 def test_miscellaneous_partition_detects_missing_moved_methods() -> None:
@@ -847,7 +840,7 @@ test_miscellaneous_partition_detects_missing_moved_methods()
 print("shard-filter-dangling-guard=ok")
 
 
-def test_admin_auth_capacity_split_preserves_methods_paths_and_budgets() -> None:
+def test_admin_auth_capacity_split_preserves_methods_and_paths() -> None:
     """The former seven-class selection has exactly one owner after the split."""
     config = json.loads((REPOSITORY_ROOT / ".github/ci-shards.json").read_text())
     shards = {s["name"]: s for s in config["shards"]}
@@ -874,8 +867,6 @@ def test_admin_auth_capacity_split_preserves_methods_paths_and_budgets() -> None
         "scripts/ci/fixtures/admin-auth-capacity-baseline.json").read_text())["originalShard"]
     for name in children:
         child = shards[name]
-        assert child["test_timeout_minutes"] == 22
-        assert child["timeout_minutes"] == 32
         for field in ("paths", "csproj", "max_cpu_count", "upload_operator_eval_report",
                       "upload_odata_evidence"):
             assert child[field] == baseline[field], (name, field)
@@ -884,7 +875,7 @@ def test_admin_auth_capacity_split_preserves_methods_paths_and_budgets() -> None
     assert len({shards[name]["log_name"] for name in children}) == len(children)
 
 
-test_admin_auth_capacity_split_preserves_methods_paths_and_budgets()
+test_admin_auth_capacity_split_preserves_methods_and_paths()
 
 
 def run_main_against(shards: list[dict], classes: dict[str, dict]) -> int:

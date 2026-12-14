@@ -85,10 +85,18 @@ internal sealed partial class ODataSearchService
             return null;
         }
 
+        var visibleRelated = context is not null
+            ? await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(context, resource, cancellationToken).ConfigureAwait(false)
+            : resource;
+        if (visibleRelated is null)
+        {
+            return null;
+        }
+
         var storageLayerId = snapshot.ResolveStorageLayerId(publication)
-            ?? snapshot.ResolveStorageLayerId(resource);
+            ?? snapshot.ResolveStorageLayerId(visibleRelated);
         return storageLayerId.HasValue
-            ? new ResolvedRelatedResource(resource, storageLayerId.Value, storageLayerId.Value)
+            ? new ResolvedRelatedResource(visibleRelated, storageLayerId.Value, storageLayerId.Value)
             : null;
     }
 
@@ -99,10 +107,17 @@ internal sealed partial class ODataSearchService
         var relatedHiddenFields = resource.HiddenSchemaFieldNames();
         if (requestedSelect is { Count: > 0 })
         {
-            var forbiddenField = requestedSelect.FirstOrDefault(relatedHiddenFields.Contains);
-            if (forbiddenField is not null)
+            var visibleFields = resource.VisibleSchemaFields()
+                .Select(static field => field.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var unknownField = requestedSelect.FirstOrDefault(field =>
+                relatedHiddenFields.Contains(field)
+                || (resource.SchemaFields.Count > 0
+                    && !ODataUtilityService.IsReservedFeatureProperty(field)
+                    && !visibleFields.Contains(field)));
+            if (unknownField is not null)
             {
-                throw new ArgumentException($"Unknown field in $expand $select: {forbiddenField}");
+                throw new ArgumentException($"Unknown field in $expand $select: {unknownField}");
             }
         }
 

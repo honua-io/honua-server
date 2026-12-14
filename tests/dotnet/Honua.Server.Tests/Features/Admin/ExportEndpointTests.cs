@@ -267,26 +267,67 @@ public sealed partial class ExportEndpointTests(ExportEndpointTests.ExportHost h
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/exports")]
-    public async Task Export_ExportIdOfAnotherLayer_IsRefusedAndKeepsItsPointer()
+    [Endpoint("GET /api/v1/admin/exports/{exportId}")]
+    public async Task Export_ExportIdOfAnotherLayer_IsRefusedUpFrontAndKeepsItsSource()
+    {
+        var store = await SeedForeignExportAsync(_exportId);
+
+        using var response = await _client.PostAsJsonAsync(ExportsRoute, PublishBody(IdentityField));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("already exports a different layer");
+        (await ReadJsonAsync<ExportPointer>(store.PointerKey)).Version.Should().Be("v0");
+        using var export = JsonDocument.Parse(await _client.GetStringAsync($"{ExportsRoute}/{_exportId}"));
+        var source = Property(Property(export.RootElement, "data"), "source");
+        Property(source, "serviceId").GetString().Should().Be("maui-parcels");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/exports")]
+    public async Task Export_DefaultIdHeldBySameNamedLayerOfAnotherService_TakesTheServiceQualifiedId()
+    {
+        var resource = _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId];
+        var defaultId = ExportCreateDefaults.Slug(resource.Metadata.Name, resource.Metadata.Id);
+        var foreign = await SeedForeignExportAsync(defaultId);
+        try
+        {
+            var (status, json) = await RunAsync(new
+            {
+                source = new { kind = "layer", serviceId = WebAppFixture.TestServiceId, layerId = WebAppFixture.TestLayerId },
+                identityField = IdentityField,
+                minZoom = 0,
+                maxZoom = 0
+            });
+
+            using (json)
+            {
+                status.Should().Be(OperationStatus.Completed);
+                Property(json!.RootElement, "exportId").GetString().Should()
+                    .Be(ExportCreateDefaults.Slug($"{WebAppFixture.TestServiceId} {resource.Metadata.Name}", resource.Metadata.Id))
+                    .And.NotBe(defaultId);
+            }
+
+            (await ReadJsonAsync<ExportPointer>(foreign.PointerKey)).Version.Should().Be("v0");
+        }
+        finally
+        {
+            await Storage.DeleteAsync(foreign.PointerKey, CancellationToken.None);
+            await Storage.DeleteAsync(foreign.VersionKey("v0", ExportCollectionDocument.FileName), CancellationToken.None);
+        }
+    }
+
+    private async Task<ExportStore> SeedForeignExportAsync(string exportId)
     {
         var options = _fixture.Services.GetRequiredService<IOptions<CloudStorageOptions>>().Value;
-        var store = ExportStore.Create(Storage, options, _exportId);
+        var store = ExportStore.Create(Storage, options, exportId);
         var foreign = JsonNode.Parse(await File.ReadAllTextAsync(
             RepositoryPaths.Resolve("docs", "gis", "schemas", "export-collection.v1", "maui-county-parcels.json")))!.AsObject();
+        foreign["id"] = exportId;
         await store.PutJsonOnceAsync(store.VersionKey("v0", ExportCollectionDocument.FileName), foreign,
             ExportVersionJsonContext.Default.JsonObject, CancellationToken.None);
-        var pointer = new ExportPointer(_exportId, "v0", $"v0/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
+        var pointer = new ExportPointer(exportId, "v0", $"v0/{ExportCollectionDocument.FileName}", DateTimeOffset.UtcNow);
         (await store.SwitchPointerAsync(pointer, expectedETag: null, CancellationToken.None)).Should().BeTrue();
-
-        var (status, json) = await RunAsync(IdentityField);
-
-        using (json)
-        {
-            status.Should().Be(OperationStatus.Failed);
-            Property(json!.RootElement, "errorMessage").GetString().Should().Contain("different layer");
-        }
-
-        (await ReadJsonAsync<ExportPointer>(store.PointerKey)).Version.Should().Be("v0");
+        return store;
     }
 
     [IntegrationTheory]

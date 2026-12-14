@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using Honua.Db.GeoServicesRest.Features.FeatureStore.Models;
@@ -38,6 +39,14 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
     };
 
     internal const int DefaultPageSize = 2000;
+
+    internal const int MaxAccumulatedFeatures = 100_000;
+
+    internal const long MaxAccumulatedBytes = 128L * 1024 * 1024;
+
+    // 100,000 + 1 so callers probing for exceededTransferLimit with Limit = MaxNonStreamingObjectIds + 1
+    // still observe the +1 sentinel while unbounded queries remain bounded well below 20M IDs.
+    internal const int MaxAccumulatedObjectIds = 100_001;
 
     private const int MaxPageIterations = 10_000;
 
@@ -132,31 +141,26 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         }
 
         var requestedLimit = query.Limit is int l && l > 0 ? l : (int?)null;
+        var effectiveLimit = requestedLimit is int cappedLimit
+            ? Math.Min(cappedLimit, MaxAccumulatedFeatures)
+            : MaxAccumulatedFeatures;
 
         string? objectIdFieldName = null;
         var exceededTransferLimit = false;
         var pageOffset = baseOffset;
+        long accumulatedBytes = 0;
 
         for (var iteration = 0; iteration < MaxPageIterations; iteration++)
         {
-            // Cap the page to the caller's remaining budget when a limit was supplied,
-            // so an explicit limit is honored exactly and the loop never over-fetches.
-            int pageSize;
-            if (requestedLimit is int limit)
+            // Cap the page to the remaining budget (caller limit or cumulative feature ceiling),
+            // so an explicit limit is honored and the loop never accumulates unbounded features.
+            var remaining = effectiveLimit - items.Count;
+            if (remaining <= 0)
             {
-                var remaining = limit - items.Count;
-                if (remaining <= 0)
-                {
-                    break;
-                }
-
-                pageSize = Math.Min(remaining, DefaultPageSize);
-            }
-            else
-            {
-                pageSize = DefaultPageSize;
+                break;
             }
 
+            var pageSize = Math.Min(remaining, DefaultPageSize);
             var pageQuery = query with { Offset = pageOffset, Limit = pageSize };
             var url = GeoServicesRestQueryParameters.BuildFeatureQueryUrl(
                 context.ServiceLocation.ServiceUrl,
@@ -172,22 +176,30 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
             objectIdFieldName ??= ResolveObjectIdFieldName(response.ObjectIdFieldName, context.Resource);
 
             var pageLength = response.Features is { Length: > 0 } ? response.Features.Length : 0;
-            if (pageLength > 0)
+            var takeCount = Math.Min(pageLength, remaining);
+            var trimmedOversizedPage = pageLength > remaining;
+            if (takeCount > 0)
             {
-                foreach (var sourceFeature in response.Features!)
+                for (var i = 0; i < takeCount; i++)
                 {
-                    items.Add(ProjectFeature(sourceFeature, objectIdFieldName, geometryType));
+                    var projected = ProjectFeature(response.Features![i], objectIdFieldName, geometryType);
+                    accumulatedBytes += EstimateFeatureBytes(projected);
+                    if (accumulatedBytes > MaxAccumulatedBytes)
+                    {
+                        throw new InvalidOperationException(
+                            $"GeoServices REST query exceeded the cumulative {MaxAccumulatedBytes}-byte memory limit across {pageCount} page(s).");
+                    }
+
+                    items.Add(projected);
                 }
             }
 
-            exceededTransferLimit = response.ExceededTransferLimit;
+            exceededTransferLimit = response.ExceededTransferLimit || trimmedOversizedPage;
 
-            // Stop when the upstream reports no further results, or returned an empty
-            // page (guards against an infinite loop if a hostile/buggy upstream keeps
-            // flagging exceededTransferLimit without advancing). Advance by the actual
-            // page length so an upstream maxRecordCount smaller than the requested
-            // pageSize still pages correctly.
-            if (!exceededTransferLimit || pageLength == 0)
+            // Stop when the upstream reports no further results, returned an empty page
+            // (guards against an infinite loop if a hostile/buggy upstream keeps flagging
+            // exceededTransferLimit without advancing), or filled the remaining budget.
+            if (!exceededTransferLimit || pageLength == 0 || trimmedOversizedPage)
             {
                 break;
             }
@@ -262,9 +274,8 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         var requestedLimit = query.Limit is int l && l > 0 ? l : (int?)null;
 
         // Cap accumulation at the lesser of total known count, caller limit, and the
-        // provider's paging budget. Do NOT pre-allocate the builder from the untrusted
+        // provider's object-id ceiling. Do NOT pre-allocate the builder from the untrusted
         // upstream count (e.g. {"count": 2147483647} would attempt a ~16 GB allocation).
-        const int maxAccumulatedIds = MaxPageIterations * DefaultPageSize;
         var availableCount = totalCount - baseOffset;
         if (availableCount <= 0)
         {
@@ -272,8 +283,8 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         }
 
         var targetCount = requestedLimit.HasValue
-            ? (int)Math.Min(Math.Min(requestedLimit.Value, availableCount), maxAccumulatedIds)
-            : (int)Math.Min(availableCount, maxAccumulatedIds);
+            ? (int)Math.Min(Math.Min(requestedLimit.Value, availableCount), MaxAccumulatedObjectIds)
+            : (int)Math.Min(availableCount, MaxAccumulatedObjectIds);
 
         if (targetCount <= 0)
         {
@@ -285,7 +296,8 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
 
         for (var iteration = 0; iteration < MaxPageIterations && ids.Count < targetCount; iteration++)
         {
-            var pageQuery = query with { Offset = pageOffset, Limit = DefaultPageSize };
+            var remaining = targetCount - ids.Count;
+            var pageQuery = query with { Offset = pageOffset, Limit = Math.Min(remaining, DefaultPageSize) };
             var url = GeoServicesRestQueryParameters.BuildObjectIdsUrl(
                 context.ServiceLocation.ServiceUrl,
                 context.GeoServicesLayerId,
@@ -301,13 +313,26 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
                 break;
             }
 
-            ids.AddRange(response.ObjectIds!);
+            if (pageLength <= remaining)
+            {
+                ids.AddRange(response.ObjectIds!);
+            }
+            else
+            {
+                for (var i = 0; i < remaining; i++)
+                {
+                    ids.Add(response.ObjectIds![i]);
+                }
+
+                break;
+            }
+
             pageOffset += pageLength;
         }
 
         var effectiveCap = requestedLimit is int cap
-            ? Math.Min(cap, maxAccumulatedIds)
-            : maxAccumulatedIds;
+            ? Math.Min(cap, MaxAccumulatedObjectIds)
+            : MaxAccumulatedObjectIds;
         if (ids.Count > effectiveCap)
         {
             // Trim any overrun from the final full page down to the effective cap.
@@ -412,6 +437,16 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
                 $"ArcGIS REST provider binding targets storage layer {binding.StorageLayerId}, not requested layer {layerId}.");
         }
 
+        if (!string.IsNullOrWhiteSpace(binding.StorageMapping.LayerDiscriminatorColumn))
+        {
+            var column = binding.StorageMapping.LayerDiscriminatorColumn.Trim();
+            var value = binding.StorageMapping.LayerDiscriminatorValue?.ToString(CultureInfo.InvariantCulture) ?? "(missing)";
+            throw new NotSupportedException(
+                $"GeoServices REST layer {layerId} declares storage layer discriminator '{column}' = {value}, "
+                + "but this provider cannot enforce a shared-table discriminator. Remove layerDiscriminatorColumn "
+                + "from the Metadata v2 storage binding, or bind the layer to a dedicated upstream layer.");
+        }
+
         var location = GeoServicesRestServiceLocator.Resolve(binding.Connection);
         var arcGisLayerId = ResolveGeoServicesLayerId(binding, layerId);
         return new ResolvedBinding(location, arcGisLayerId, binding.Resource);
@@ -463,6 +498,29 @@ internal sealed class GeoServicesRestFeatureStore : IFeatureDataProvider, IFeatu
         }
 
         return resource.Spatial?.SpatialReference?.ResolveSrid() ?? 4326;
+    }
+
+    private static long EstimateFeatureBytes(Feature feature)
+    {
+        long bytes = 128;
+        if (feature.Geometry is { Length: > 0 } geometry)
+        {
+            bytes += geometry.Length;
+        }
+
+        foreach (var kvp in feature.Attributes)
+        {
+            bytes += 32 + ((long)kvp.Key.Length * sizeof(char));
+            bytes += kvp.Value switch
+            {
+                null => 0,
+                string text => (long)text.Length * sizeof(char),
+                byte[] blob => blob.Length,
+                _ => 16
+            };
+        }
+
+        return bytes;
     }
 
     private static Feature ProjectFeature(

@@ -35,7 +35,7 @@ def verify(original, children):
 
 def reject_mutations(original, children):
     selected = verify(original, children)
-    for mutation in ("lost", "duplicate", "foreign", "budget", "trigger"):
+    for mutation in ("lost", "duplicate", "foreign", "trigger"):
         broken = copy.deepcopy(children)
         if mutation == "lost":
             broken[0]["filter"] += "&FullyQualifiedName!=" + min(selected[0])
@@ -43,8 +43,6 @@ def reject_mutations(original, children):
             broken[1]["filter"] = original["filter"]
         elif mutation == "foreign":
             broken[0]["filter"] += "|FullyQualifiedName~Honua.Server.Tests.Features.Admin."
-        elif mutation == "budget":
-            broken[0]["test_timeout_minutes"] += 1
         else:
             broken[0]["paths"] = broken[0]["paths"][1:]
         try:

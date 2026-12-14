@@ -28,7 +28,12 @@ public interface ISensorThingsEntityStore
         ArgumentNullException.ThrowIfNull(query);
         var pages = new Dictionary<long, SensorThingsEntityPage>(query.ParentIds.Count);
         long retained = 0;
-        var rowLimit = query.MaxTotalEntities > 0 ? (long)query.MaxTotalEntities + query.ParentIds.Count : long.MaxValue;
+        var rowLimit = query.MaxTotalEntities.HasValue
+            ? query.MaxTotalEntities.Value <= 0
+                ? 0L
+                : (long)query.MaxTotalEntities.Value + query.ParentIds.Count
+            : long.MaxValue;
+        var effectiveTop = query.MaxTotalEntities is <= 0 && query.Top > 0 ? 1 : query.Top;
         foreach (var parentId in query.ParentIds)
         {
             var page = await QueryEntitiesAsync(
@@ -38,7 +43,7 @@ public interface ISensorThingsEntityStore
                     query.Parameters,
                     query.OrderBySql,
                     query.Skip,
-                    query.Top,
+                    effectiveTop,
                     query.ParentSet,
                     parentId,
                     query.Navigation,
@@ -46,7 +51,7 @@ public interface ISensorThingsEntityStore
                     query.IncludeDerivedDatastreamIntervals),
                 cancellationToken).ConfigureAwait(false);
             pages[parentId] = page;
-            retained += Math.Min(page.Entities.Count, Math.Max(1, query.Top));
+            retained += Math.Min(page.Entities.Count, Math.Max(1, effectiveTop));
             if (retained > rowLimit)
             {
                 break;
@@ -83,7 +88,7 @@ public sealed record SensorThingsExpandedEntityQuery
     public required string Navigation { get; init; }
     public bool Count { get; init; }
     public bool IncludeDerivedDatastreamIntervals { get; init; } = true;
-    public int MaxTotalEntities { get; init; }
+    public int? MaxTotalEntities { get; init; }
 }
 
 public sealed record SensorThingsEntityPage(IReadOnlyList<JsonElement> Entities, long Count);

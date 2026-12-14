@@ -30,6 +30,7 @@ internal static class Wfs20ServiceCollectionExtensions
         services.TryAddScoped<Wfs20EditParameterAdapter>();
         services.AddScoped<Wfs20QueryServices>();
         services.AddScoped<Wfs20EditServices>();
+        services.AddScoped(provider => new Lazy<Wfs20EditServices>(provider.GetRequiredService<Wfs20EditServices>));
         services.AddScoped<Wfs20SpatialServices>();
         services.AddScoped<Wfs20Handler>();
         services.TryAddSingleton<IWfsStoredQueryStore, InMemoryWfsStoredQueryStore>();

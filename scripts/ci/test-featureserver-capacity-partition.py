@@ -70,7 +70,7 @@ counts = check(CHILDREN)
 check_registration(CONFIG)
 first = sorted(EDITING)[0]
 foreign = sorted(set(METHODS) - EXPECTED)[0]
-for mutation in ("lost", "duplicated", "foreign", "trigger", "budget", "job-budget", "parallelism", "project", "swapped"):
+for mutation in ("lost", "duplicated", "foreign", "trigger", "parallelism", "project", "swapped"):
     changed = copy.deepcopy(CHILDREN)
     if mutation == "lost":
         changed[0]["filter"] += "&FullyQualifiedName!=" + first
@@ -80,10 +80,6 @@ for mutation in ("lost", "duplicated", "foreign", "trigger", "budget", "job-budg
         changed[1]["filter"] += "|FullyQualifiedName=" + foreign
     elif mutation == "trigger":
         changed[0]["paths"] = changed[0]["paths"][1:]
-    elif mutation == "budget":
-        changed[0]["test_timeout_minutes"] += 1
-    elif mutation == "job-budget":
-        changed[1]["timeout_minutes"] += 1
     elif mutation == "parallelism":
         changed[1]["max_cpu_count"] = "2"
     elif mutation == "project":
@@ -114,4 +110,4 @@ for mutation in ("missing-child", "legacy-filter", "override"):
     else:
         raise AssertionError(f"{mutation} mutation was accepted")
 print(f"featureserver-capacity-partition=ok original_methods={len(EXPECTED)} "
-      f"child_methods={counts} negatives=12 budgets=unchanged roster_shards={len(CONFIG['shards'])}")
+      f"child_methods={counts} negatives=10 roster_shards={len(CONFIG['shards'])}")

@@ -225,16 +225,20 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 }
 
                 var zoneEnvelope = geometry.EnvelopeInternal;
-                if (!GdalOutputGridGuard.TryAdmitCutlineExtent(
-                        sourceInput,
-                        zoneEnvelope.Width,
-                        zoneEnvelope.Height,
-                        opts,
-                        out var zoneGridError,
-                        sourceInfoJson))
+                var effectiveZoneSrid = zonesSrid is > 0 ? zonesSrid : (geometry.SRID > 0 ? geometry.SRID : (int?)null);
+                var zoneGridDecision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
                 {
-                    Log.InvalidInputs(logger, job.OperationId, zoneGridError);
-                    return JobExecutionResult.InvalidInput($"Invalid zonal statistics inputs: {zoneGridError}");
+                    Source = sourceInput,
+                    CutlineEnvelope = zoneEnvelope,
+                    CutlineEpsg = effectiveZoneSrid,
+                    CutlineCrsName = zonesCrsName,
+                    GdalInfoJson = sourceInfoJson,
+                    Options = opts,
+                });
+                if (!zoneGridDecision.IsAdmitted && !zoneGridDecision.RequiresProbe)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, zoneGridDecision.Error);
+                    return JobExecutionResult.InvalidInput($"Invalid zonal statistics inputs: {zoneGridDecision.Error}");
                 }
 
                 if (!probedSourceInfo)
@@ -242,16 +246,19 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                     probedSourceInfo = true;
                     sourceInfoJson = await GdalNoData.TryReadSourceInfoJsonAsync(
                         runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
-                    if (!GdalOutputGridGuard.TryAdmitCutlineExtent(
-                            sourceInput,
-                            zoneEnvelope.Width,
-                            zoneEnvelope.Height,
-                            opts,
-                            out var probedZoneGridError,
-                            sourceInfoJson))
+                    zoneGridDecision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
                     {
-                        Log.InvalidInputs(logger, job.OperationId, probedZoneGridError);
-                        return JobExecutionResult.InvalidInput($"Invalid zonal statistics inputs: {probedZoneGridError}");
+                        Source = sourceInput,
+                        CutlineEnvelope = zoneEnvelope,
+                        CutlineEpsg = effectiveZoneSrid,
+                        CutlineCrsName = zonesCrsName,
+                        GdalInfoJson = sourceInfoJson,
+                        Options = opts,
+                    });
+                    if (!zoneGridDecision.IsAdmitted && !zoneGridDecision.RequiresProbe)
+                    {
+                        Log.InvalidInputs(logger, job.OperationId, zoneGridDecision.Error);
+                        return JobExecutionResult.InvalidInput($"Invalid zonal statistics inputs: {zoneGridDecision.Error}");
                     }
                 }
 
@@ -264,103 +271,128 @@ internal sealed partial class GdalRasterZonalStatisticsJobExecutor(
                 }
                 var cutlinePath = Path.Join(workspace, $"cutline-{zoneIndex}.geojson");
                 var clippedPath = Path.Join(workspace, $"clipped-{zoneIndex}.tif");
-                var cutlineGeoJson = GdalRasterClipJobExecutor.WriteCutlineGeoJson(geometry, zonesCrsName);
-                await File.WriteAllTextAsync(cutlinePath, cutlineGeoJson, Encoding.UTF8, cancellationToken)
-                    .ConfigureAwait(false);
-
-                var clipArgs = new List<string>
-                {
-                    "-overwrite",
-                    "-of", "GTiff",
-                    "-cutline", cutlinePath,
-                    "-crop_to_cutline",
-                    "-dstalpha",
-                    "-b", band.ToString(CultureInfo.InvariantCulture),
-                };
-                sourceInput.AddReadPin(clipArgs);
-                clipArgs.Add(inputPath);
-                clipArgs.Add(clippedPath);
-
-                await context.ReportProgressAsync(
-                    PercentForZone(zoneIndex, zones.Count, 10, 80),
-                    $"Clipping zone {zoneIndex + 1}/{zones.Count}",
-                    cancellationToken).ConfigureAwait(false);
-
-                // ToolTimeout is documented as the per-invocation ceiling.
-                // Each clip/statistics call gets its own CTS so a multi-zone
-                // job whose cumulative runtime exceeds the per-tool ceiling is
-                // not aborted unless an individual invocation actually hangs.
-                await GdalCommandLog.LogCommandAsync(context, "gdalwarp", clipArgs, workspace, cancellationToken).ConfigureAwait(false);
-
-                GdalCommandResult clipResult;
-                using (var clipTimeoutCts = new CancellationTokenSource(opts.ToolTimeout))
-                using (var clipLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, clipTimeoutCts.Token))
-                {
-                    try
-                    {
-                        clipResult = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalwarp", clipArgs, opts, workspace, clipLinked.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (clipTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                    {
-                        Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
-                        return JobExecutionResult.Failed($"gdalwarp timed out after {opts.ToolTimeout}.");
-                    }
-                }
-
-                if (!clipResult.Succeeded || !File.Exists(clippedPath))
-                {
-                    zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
-                        $"gdalwarp clip failed: {GdalErrorSanitizer.Sanitize(clipResult.StandardError, workspace)}"));
-                    continue;
-                }
-
-                // gdalinfo rounds its displayed mean and does not expose an exact
-                // valid count. Read every valid cell in bounded windows instead;
-                // percentages cannot reconstruct counts reliably on large rasters.
-                const string StatisticsScript = "gdal_zonal_statistics.py";
-                var scriptPath = Path.Join(workspace, StatisticsScript);
-                File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", StatisticsScript), scriptPath, overwrite: true);
-                var infoArgs = new List<string> { scriptPath, clippedPath };
-                await GdalCommandLog.LogCommandAsync(context, "python3", infoArgs, workspace, cancellationToken).ConfigureAwait(false);
-
-                GdalCommandResult infoResult;
-                using (var infoTimeoutCts = new CancellationTokenSource(opts.ToolTimeout))
-                using (var infoLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, infoTimeoutCts.Token))
-                {
-                    try
-                    {
-                        infoResult = await runner.RunAsync("python3", infoArgs, workspace, infoLinked.Token).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (infoTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                    {
-                        Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
-                        return JobExecutionResult.Failed($"Zonal statistics timed out after {opts.ToolTimeout}.");
-                    }
-                }
-
-                if (!infoResult.Succeeded)
-                {
-                    zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
-                        $"Zonal statistics failed: {GdalErrorSanitizer.Sanitize(infoResult.StandardError, workspace)}"));
-                    continue;
-                }
-
                 try
                 {
-                    // gdalwarp -b <band> writes the requested input band as
-                    // output band 1 (single-band raster); read stats from band
-                    // 1 of the clipped output even though the source band can
-                    // be any positive index. The original 'band' index is kept
-                    // separately and emitted onto the artifact below.
-                    const int ClippedOutputBand = 1;
-                    var stats = ExtractZoneStatistics(infoResult.StandardOutput, ClippedOutputBand, requestedStatistics);
-                    zonalResults.Add(new ZonalRow(zoneIndex, ZoneId(feature, zoneIndex), stats, SkipReason: null));
+                    var cutlineGeoJson = GdalRasterClipJobExecutor.WriteCutlineGeoJson(geometry, zonesCrsName);
+                    await File.WriteAllTextAsync(cutlinePath, cutlineGeoJson, Encoding.UTF8, cancellationToken)
+                        .ConfigureAwait(false);
+
+                    var clipArgs = new List<string>
+                    {
+                        "-overwrite",
+                        "-of", "GTiff",
+                        "-cutline", cutlinePath,
+                        "-crop_to_cutline",
+                        "-dstalpha",
+                        "-b", band.ToString(CultureInfo.InvariantCulture),
+                    };
+                    sourceInput.AddReadPin(clipArgs);
+                    clipArgs.Add(inputPath);
+                    clipArgs.Add(clippedPath);
+
+                    if (zoneGridDecision.RequiresProbe)
+                    {
+                        var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
+                            runner,
+                            clipArgs,
+                            workspace,
+                            opts,
+                            minBytesPerPixel: 2L,
+                            "Invalid zonal statistics inputs",
+                            cancellationToken).ConfigureAwait(false);
+                        if (probeFailure is not null)
+                        {
+                            Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? zoneGridDecision.Error);
+                            return probeFailure;
+                        }
+                    }
+
+                    await context.ReportProgressAsync(
+                        PercentForZone(zoneIndex, zones.Count, 10, 80),
+                        $"Clipping zone {zoneIndex + 1}/{zones.Count}",
+                        cancellationToken).ConfigureAwait(false);
+
+                    // ToolTimeout is documented as the per-invocation ceiling.
+                    // Each clip/statistics call gets its own CTS so a multi-zone
+                    // job whose cumulative runtime exceeds the per-tool ceiling is
+                    // not aborted unless an individual invocation actually hangs.
+                    await GdalCommandLog.LogCommandAsync(context, "gdalwarp", clipArgs, workspace, cancellationToken).ConfigureAwait(false);
+
+                    GdalCommandResult clipResult;
+                    using (var clipTimeoutCts = new CancellationTokenSource(opts.ToolTimeout))
+                    using (var clipLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, clipTimeoutCts.Token))
+                    {
+                        try
+                        {
+                            clipResult = await GdalRasterDriverAllowlist.RunAsync(runner, "gdalwarp", clipArgs, opts, workspace, clipLinked.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (clipTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                        {
+                            Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
+                            return JobExecutionResult.Failed($"gdalwarp timed out after {opts.ToolTimeout}.");
+                        }
+                    }
+
+                    if (!clipResult.Succeeded || !File.Exists(clippedPath))
+                    {
+                        zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
+                            $"gdalwarp clip failed: {GdalErrorSanitizer.Sanitize(clipResult.StandardError, workspace)}"));
+                        continue;
+                    }
+
+                    // gdalinfo rounds its displayed mean and does not expose an exact
+                    // valid count. Read every valid cell in bounded windows instead;
+                    // percentages cannot reconstruct counts reliably on large rasters.
+                    const string StatisticsScript = "gdal_zonal_statistics.py";
+                    var scriptPath = Path.Join(workspace, StatisticsScript);
+                    File.Copy(Path.Join(AppContext.BaseDirectory, "Scripts", StatisticsScript), scriptPath, overwrite: true);
+                    var infoArgs = new List<string> { scriptPath, clippedPath };
+                    await GdalCommandLog.LogCommandAsync(context, "python3", infoArgs, workspace, cancellationToken).ConfigureAwait(false);
+
+                    GdalCommandResult infoResult;
+                    using (var infoTimeoutCts = new CancellationTokenSource(opts.ToolTimeout))
+                    using (var infoLinked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, infoTimeoutCts.Token))
+                    {
+                        try
+                        {
+                            infoResult = await runner.RunAsync("python3", infoArgs, workspace, infoLinked.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (infoTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                        {
+                            Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
+                            return JobExecutionResult.Failed($"Zonal statistics timed out after {opts.ToolTimeout}.");
+                        }
+                    }
+
+                    if (!infoResult.Succeeded)
+                    {
+                        zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
+                            $"Zonal statistics failed: {GdalErrorSanitizer.Sanitize(infoResult.StandardError, workspace)}"));
+                        continue;
+                    }
+
+                    try
+                    {
+                        // gdalwarp -b <band> writes the requested input band as
+                        // output band 1 (single-band raster); read stats from band
+                        // 1 of the clipped output even though the source band can
+                        // be any positive index. The original 'band' index is kept
+                        // separately and emitted onto the artifact below.
+                        const int ClippedOutputBand = 1;
+                        var stats = ExtractZoneStatistics(infoResult.StandardOutput, ClippedOutputBand, requestedStatistics);
+                        zonalResults.Add(new ZonalRow(zoneIndex, ZoneId(feature, zoneIndex), stats, SkipReason: null));
+                    }
+                    catch (JsonException ex)
+                    {
+                        Log.ZoneStatisticsParseFailed(logger, job.OperationId, zoneIndex, ex);
+                        zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
+                            "Zonal statistics JSON parse error."));
+                    }
                 }
-                catch (JsonException ex)
+                finally
                 {
-                    Log.ZoneStatisticsParseFailed(logger, job.OperationId, zoneIndex, ex);
-                    zonalResults.Add(ZonalRow.Skipped(zoneIndex, ZoneId(feature, zoneIndex),
-                        "Zonal statistics JSON parse error."));
+                    GdalOutputGridProbe.TryDeleteFile(clippedPath);
+                    GdalOutputGridProbe.TryDeleteFile(cutlinePath);
                 }
             }
 

@@ -23,6 +23,9 @@ public sealed record PublishedParityLayer(ParityLayer Layer, int StorageLayerId)
     public required string WfsTypeName { get; init; }
 
     public string? StacCollectionId { get; init; }
+
+    // The object id field; an editable copy adds its own beside the source's id column.
+    public string IdField { get; init; } = ParityLayer.IdField;
 }
 
 // Seeds every parity layer into real PostGIS tables once and publishes each through the admin API, so
@@ -35,12 +38,16 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
     private readonly LayerPublishingIntegrationTests.PublishingFixture _publishing = new();
     private readonly string _runId = Guid.NewGuid().ToString("N")[..8];
     private readonly Dictionary<string, PublishedParityLayer> _published = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PublishedParityLayer> _editable = new(StringComparer.Ordinal);
 
     public WebAppFixture Host => _publishing.Host;
 
     public HttpClient Client { get; private set; } = null!;
 
     public PublishedParityLayer this[string key] => _published[key];
+
+    // The editable copy each write shape is written to and read back from.
+    public PublishedParityLayer Editable(ParityWriteShape shape) => _editable[shape.Key];
 
     public async Task InitializeAsync()
     {
@@ -54,6 +61,11 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         {
             await SeedAsync(layer);
             _published[layer.Key] = await PublishAsync(layer, connectionId);
+        }
+
+        foreach (var shape in ParityWriteShapes.All)
+        {
+            _editable[shape.Key] = await PublishAsync(shape.Source, connectionId, shape);
         }
     }
 
@@ -102,14 +114,16 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         _ => value,
     };
 
-    private async Task<PublishedParityLayer> PublishAsync(ParityLayer layer, Guid connectionId)
+    private async Task<PublishedParityLayer> PublishAsync(ParityLayer layer, Guid connectionId, ParityWriteShape? editable = null)
     {
-        var serviceName = layer.SharesServiceWith is { } owner ? _published[owner].ServiceName : $"parity_{_runId}_{layer.Key}";
+        var serviceName = editable is null
+            ? layer.SharesServiceWith is { } owner ? _published[owner].ServiceName : $"parity_{_runId}_{layer.Key}"
+            : editable.SharesServiceWith is { } editableOwner ? _editable[editableOwner].ServiceName : $"parity_{_runId}_write_{editable.Key}";
         var request = new PublishLayerRequest
         {
             Schema = SourceSchema,
             Table = TableName(layer),
-            LayerName = $"Parity {layer.Key} {_runId}",
+            LayerName = editable is null ? $"Parity {layer.Key} {_runId}" : $"Parity write {editable.Key} {_runId}",
             GeometryColumn = "geom",
             GeometryType = layer.GeometryType,
             HasZ = layer.HasZ,
@@ -118,6 +132,8 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
             Fields = layer.SourceColumnNames.ToArray(),
             ServiceName = serviceName,
             Enabled = true,
+            CreateEditableCopy = editable is not null,
+            Capabilities = editable is null ? null : ["Query", "Create", "Update", "Delete"],
         };
         using var response = await Client.PostAsJsonAsync($"/api/v1/admin/connections/{connectionId}/layers", request, _jsonOptions);
         var payload = await response.Content.ReadAsStringAsync();
@@ -127,27 +143,38 @@ public sealed class ProtocolParityFixture : IAsyncLifetime
         }
 
         var summary = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(payload, _jsonOptions)!.Data!;
-        var serviceLayerIndex = DistinctServiceLayerIndex(layer, summary, payload);
+        var sharesServiceWith = editable is null ? layer.SharesServiceWith : editable.SharesServiceWith;
+        var serviceLayerIndex = DistinctServiceLayerIndex(editable?.Key ?? layer.Key, summary, sharesServiceWith);
         return new(layer, summary.StorageLayerId)
         {
             ServiceName = serviceName,
             ServiceLayerIndex = serviceLayerIndex,
             WfsTypeName = await FindWfsTypeNameAsync(summary.StorageLayerId),
             StacCollectionId = await FindStacCollectionIdAsync(request.LayerName),
+            IdField = editable is null ? ParityLayer.IdField : await FindObjectIdFieldAsync(serviceName, serviceLayerIndex),
         };
     }
 
-    private static int DistinctServiceLayerIndex(ParityLayer layer, PublishedLayerSummary summary, string payload)
+    // A layer published as a further layer of another's service must not answer index 0, and no layer's
+    // service index may equal its catalog id, or a protocol that confuses them would still pass.
+    private static int DistinctServiceLayerIndex(string key, PublishedLayerSummary summary, string? sharesServiceWith)
     {
         var serviceLayerIndex = summary.ServiceLayerIndex
-            ?? throw new InvalidOperationException($"Parity layer {layer.Key} has no service layer index: {payload}");
-        if (serviceLayerIndex == summary.StorageLayerId || (layer.SharesServiceWith is not null && serviceLayerIndex == 0))
+            ?? throw new InvalidOperationException($"Parity layer {key} has no service layer index (catalog id {summary.StorageLayerId}).");
+        if (serviceLayerIndex == summary.StorageLayerId || (sharesServiceWith is not null && serviceLayerIndex == 0))
         {
             throw new InvalidOperationException(
-                $"Parity layer {layer.Key} has service layer index {serviceLayerIndex} and catalog id {summary.StorageLayerId}; a protocol that confuses them would still pass.");
+                $"Parity layer {key} has service layer index {serviceLayerIndex} and catalog id {summary.StorageLayerId}; a protocol that confuses them would still pass.");
         }
 
         return serviceLayerIndex;
+    }
+
+    private async Task<string> FindObjectIdFieldAsync(string serviceName, int serviceLayerIndex)
+    {
+        using var layerInfo = JsonDocument.Parse(await Client.GetStringAsync(
+            $"/rest/services/{serviceName}/FeatureServer/{serviceLayerIndex}?f=json"));
+        return layerInfo.RootElement.GetProperty("objectIdField").GetString()!;
     }
 
     private async Task<string> FindWfsTypeNameAsync(int storageLayerId)

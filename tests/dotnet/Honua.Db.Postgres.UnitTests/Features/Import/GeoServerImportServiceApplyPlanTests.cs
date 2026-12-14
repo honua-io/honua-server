@@ -576,7 +576,7 @@ public sealed class GeoServerImportServiceApplyPlanTests
         public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
             string connectionString,
             int layerId,
-            string serviceName,
+            string? serviceName,
             bool enabled,
             CancellationToken cancellationToken = default)
             => Task.FromResult<PublishedLayerSummary?>(null);

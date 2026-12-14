@@ -1908,10 +1908,9 @@
             "name": "serviceName",
             "in": "query",
             "required": false,
-            "description": "Service name (defaults to default)",
+            "description": "Service that publishes the layer. Required only when more than one service publishes it.",
             "schema": {
-              "type": "string",
-              "default": "default"
+              "type": "string"
             }
           }
         ],

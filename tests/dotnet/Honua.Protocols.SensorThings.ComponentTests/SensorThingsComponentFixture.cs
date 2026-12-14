@@ -26,8 +26,10 @@ public sealed class SensorThingsComponentFixture : IAsyncLifetime, IAsyncDisposa
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
             while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "tests/seed/server.yaml")))
                 directory = directory.Parent;
-            var seed = Path.Combine(directory?.FullName ?? throw new DirectoryNotFoundException("Canonical server seed not found."), "tests/seed/server.yaml");
-            await _database.InitializeAsync(seed);
+            var root = directory?.FullName ?? throw new DirectoryNotFoundException("Canonical server seed not found.");
+            await _database.InitializeAsync(
+                Path.Join(root, "tests/seed/server.yaml"),
+                Path.Join(root, "tests/seed/sensorthings.yaml"));
             var key = "Aa1!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
             _host = await ComponentTestHost.StartAsync(builder =>
             {

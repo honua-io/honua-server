@@ -90,7 +90,7 @@ internal sealed partial class AlertAuditOutboxCompleter : IAlertAuditCompleter
         {
             Log.AuditWriteFailed(_logger, intent.OutboxId, intent.Action, ex);
             await _outbox.RecordAttemptFailureAsync(
-                    intent.OutboxId, ex.GetType().Name, NextAttemptAt(now, intent), cancellationToken)
+                    intent.OutboxId, claimToken, ex.GetType().Name, NextAttemptAt(now, intent), cancellationToken)
                 .ConfigureAwait(false);
             return false;
         }
@@ -102,7 +102,7 @@ internal sealed partial class AlertAuditOutboxCompleter : IAlertAuditCompleter
             // record that does not exist.
             Log.AuditNotPersisted(_logger, intent.OutboxId, intent.Action);
             await _outbox.RecordAttemptFailureAsync(
-                    intent.OutboxId, "audit sink assigned no identity", NextAttemptAt(now, intent), cancellationToken)
+                    intent.OutboxId, claimToken, "audit sink assigned no identity", NextAttemptAt(now, intent), cancellationToken)
                 .ConfigureAwait(false);
             return false;
         }

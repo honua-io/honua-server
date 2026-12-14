@@ -12,16 +12,23 @@ You'll size the database admission limits, size the per-replica cache, scale Hon
 
 ## Steps
 
-1. Size database admission. Honua gates concurrent queries and pools connections per replica; keep the total under the database's `max_connections` with headroom (`max_connections >= pool_size × replicas + headroom`).
+1. Size database admission. Each Honua replica has one query gate shared across the primary and [registered source pools](../../reference/configuration/data-sources/postgis.md). For each PostgreSQL instance, add up the pool maxima that can reach it across all replicas. Reserve room under `max_connections` for listeners, workers, other clients and administration.
 
    When you set `Deployment__MaxTasks` and `Database__InstanceClass` (or `Database__MaxConnections`), Honua reserves one dedicated realtime listener connection per task within 80% of the database limit, then divides the remaining budget between two pools per task. The idle floor drops to at most 2, and concurrent queries are capped at the pool size. Automatic sizing refuses startup if that budget cannot support at least one connection per pool; reduce the task ceiling or provide database capacity. Values you set under `Limits__Connections__` still win. Two tasks on `db.t4g.small` get 35 connections per pool. This budget covers those two pools and the listener only: named or rotating data sources, workers, optional geocoding and other database clients require additional capacity planning.
 
-```bash
-Limits__Connections__MaxConnectionPoolSize=100
-Limits__Connections__MaxConcurrentQueries=200
-Limits__Connections__RequestTimeout=00:02:00
-ConnectionStrings__DefaultConnection="Host=db;Database=honua;Username=honua;Password=secret;Minimum Pool Size=10;Maximum Pool Size=100;Connection Idle Lifetime=300"
-```
+   Honua checks at startup that `MaxConcurrentQueries` is at most `MaxConnectionPoolSize`. For example, if each pool can use 90 connections, you can limit the replica to 80 concurrent queries and leave room for work outside the gate.
+
+   ```bash
+   Limits__Connections__MaxConnectionPoolSize=90
+   Limits__Connections__MaxConcurrentQueries=80
+   Limits__Connections__RequestTimeout=00:02:00
+   ```
+
+   Test one change at a time with the same mix of light traffic, bursts and recovery.
+
+   - If Npgsql reports waits for a connection and PostgreSQL has spare capacity, test a larger pool within budget while holding the query limit fixed.
+   - If requests queue at the gate while driver waits stay low, compare fixed query limits. When the best limit varies with demand, try `Limits__Connections__AdaptiveConcurrencyEnabled=true` with the same pool size. Set `Limits__Connections__AdaptiveConcurrencyInitialQueries` below the ceiling to allow growth. The controller adjusts the number of admitted queries and leaves the [pool limits](../../reference/configuration/environment-variables.md#admission-and-pooling) unchanged.
+   - Compare successful requests per second within your latency target, p95 latency, timeouts and HTTP 503s. Include recovery after bursts. A shorter queue alone does not establish higher throughput.
 
 2. Bound query and tile work. These limits apply across all protocols and are the first lever when large requests saturate the database.
 
@@ -62,10 +69,10 @@ Each replica's in-memory cache drops entries at their TTL and evicts entries onc
 
 - **Durable execution**: PostgreSQL holds shared job queues, execution logs, workflow state, and coordination records. Every participating replica and compatible worker needs access to the shared system database.
 - **Output artifacts**: use retained storage accessible to the workers and clients that need the output; a worker's temporary file is insufficient.
-- **Catalog consistency**: every configuration change, including a layer or service change, advances one configuration generation in PostgreSQL in the same transaction. Each replica reads it once per `ConfigurationGeneration__PollInterval` (default `00:00:01`, range 50 ms to 60 s) and keys its cached metadata by it, so a change reaches every replica within one interval. Administrative and mutation requests read the current generation before they run. A replica that cannot read the generation for `ConfigurationGeneration__StaleAfter` (default `00:00:30`) reads it again on every request and answers 503 while the database is unreachable.
+- **Catalog consistency**: every configuration change, including a layer or service change, advances one configuration generation in PostgreSQL in the same transaction. Each replica reads it once per `ConfigurationGeneration__PollInterval` (default `00:00:01`, range 50 ms to 60 s) and keys its cached metadata by it, so a change reaches every replica within one interval. Administrative and mutation requests, and anonymous Console share-link, public-item and embed-token resolution, read the current generation before they run, so every such request that starts after a revocation commits is refused on every replica. A replica that cannot read the generation for `ConfigurationGeneration__StaleAfter` (default `00:00:30`) reads it again on every request and answers 503 while the database is unreachable.
 - **Caching**: each replica caches metadata and output in memory; the CDN provides the shared edge cache.
 
-A read-replica database connection is not currently supported; all queries use `ConnectionStrings__DefaultConnection`.
+Honua uses `ConnectionStrings__DefaultConnection` for the system database. Registered sources use their own connections. Honua does not route queries to a read replica automatically.
 
 ## Durable-state capacity and latency
 
@@ -127,11 +134,11 @@ Key knobs per profile/override: `MaxRetryAttempts`, `BaseDelayMs`, `BackoffExpon
 
 > Inspect the connection-pool panel in Honua Console's Operate view; the underlying monitoring route is not exposed by the OpenAPI explorer.
 
-Expected: JSON with pool utilization well below 100% and zero (or near-zero) timeouts under normal load.
+Under normal load, check that the queue drains and timeouts stay near zero. During an adaptive trial, follow the current query limit and adjustment count alongside queue wait and lease duration.
 
 ## Troubleshoot
 
-- **Timeouts and "connection pool exhausted" logs** — raise `MaxConnectionPoolSize`/`MaxConcurrentQueries` in small steps, or add replicas with a lower per-replica pool; confirm database `max_connections` headroom.
+- **Timeouts and "connection pool exhausted" logs** — check gate waits and driver waits separately as in step 1. If PostgreSQL is saturated, investigate slow queries and lock waits before admitting more work.
 - **Slow spatial queries** — check for sequential scans (`EXPLAIN ANALYZE`), rebuild GiST indexes, and run `ANALYZE` after bulk imports.
 - **Latency spikes after deploys despite healthy app metrics** — cold caches; watch `GET /api/v1/metrics/cache` hit rates recover, and consider warming critical tiles via the CDN.
 - **Circuit-breaker-open errors on imports** — the external source is failing repeatedly; raise `CircuitBreakDurationSeconds` patience or fix the upstream, rather than disabling retries.

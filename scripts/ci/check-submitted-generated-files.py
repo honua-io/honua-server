@@ -29,6 +29,10 @@ def prepare(base, head):
         output = Path(path)
         if any(parent.is_symlink() for parent in output.parents):
             raise ValueError(f'Generated output has a symlink parent: {path}')
+        if path in proof.EVIDENCE_REFRESHED_OUTPUTS:
+            if output.is_symlink() or (output.exists() and not output.is_file()):
+                raise ValueError(f'Evidence-refreshed input is not a regular file: {path}')
+            continue
         if output.exists() or output.is_symlink():
             output.unlink()
 

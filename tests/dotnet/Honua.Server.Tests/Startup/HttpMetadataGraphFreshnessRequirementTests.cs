@@ -28,6 +28,13 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
         "/sharing/rest/search",
     ];
 
+    private static readonly string[] AnonymousShareResolutionRoutes =
+    [
+        "GET /api/v{version:apiVersion}/console/share/link/{token}",
+        "GET /api/v{version:apiVersion}/console/share/content/{id}",
+        "POST /api/v{version:apiVersion}/console/share/embed/{token}/redeem",
+    ];
+
     [UnitTest]
     public void NoRequest_RequiresCurrentRevision()
         => Requirement(context: null).RequireCurrentRevision.Should().BeTrue();
@@ -56,6 +63,28 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
     public void ReadOnlyPostOnAdminPath_RequiresCurrentRevision()
         => Requirement(Request(HttpMethods.Post, "/api/admin/services/query", ReadOnlyEndpointMetadata))
             .RequireCurrentRevision.Should().BeTrue();
+
+    [UnitTest]
+    public void CurrentConfigurationMarkedGet_RequiresCurrentRevision()
+        => Requirement(Request(HttpMethods.Get, "/api/v1/console/share/link/token",
+                new EndpointMetadataCollection(CurrentConfigurationRequiredMetadata.Instance)))
+            .RequireCurrentRevision.Should().BeTrue();
+
+    [UnitTest]
+    public void RouteTable_MarksEveryAnonymousShareResolutionRoute()
+    {
+        using var host = new TestWebApplicationFactory();
+        using var _ = host.CreateClient();
+        var marked = host.Services.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<CurrentConfigurationRequiredMetadata>() is not null)
+            .Select(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single()
+                + " /" + endpoint.RoutePattern.RawText!.TrimStart('/'))
+            .ToArray();
+
+        marked.Should().Contain(AnonymousShareResolutionRoutes);
+    }
 
     [UnitTest]
     public void RouteTable_MarksQueryAndSearchPostsOnly()

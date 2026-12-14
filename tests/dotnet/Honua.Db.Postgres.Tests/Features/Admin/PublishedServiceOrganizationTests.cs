@@ -86,7 +86,7 @@ public sealed class PublishedServiceOrganizationTests
         var publish = () => PublishedServiceOrganization.RequirePublicNameForNewService(Graph(), serviceName, Request());
 
         publish.Should().Throw<LayerPublishingException>()
-            .Which.Message.Should().Contain(serviceName).And.Contain("ASCII letters, digits, '_' and '-'");
+            .Which.Message.Should().StartWith("This service name is not allowed:").And.Contain("ASCII letters, digits, '_' and '-'");
         PublishedServiceOrganization.NewServiceNameProblem(Graph(), serviceName, publicName: null)
             .Should().Contain("ASCII letters, digits, '_' and '-'");
     }

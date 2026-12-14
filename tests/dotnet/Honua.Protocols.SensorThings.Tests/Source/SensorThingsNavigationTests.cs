@@ -14,7 +14,7 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 [Protocol(TestProtocols.SensorThings)]
 public sealed class SensorThingsNavigationTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost();
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
     public Task DisposeAsync() => _fixture.DisposeAsync();

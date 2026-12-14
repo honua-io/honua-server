@@ -30,7 +30,8 @@ internal static class MigrationPerformanceEvidenceEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Migration")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapGet("/latest", HandleGetLatestAsync)
             .WithName("GetLatestMigrationPerformanceEvidence")

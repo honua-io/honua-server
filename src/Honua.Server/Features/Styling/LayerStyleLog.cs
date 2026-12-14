@@ -8,12 +8,6 @@ namespace Honua.Server.Features.Styling;
 internal static partial class LayerStyleLog
 {
     [LoggerMessage(
-        EventId = 6400,
-        Level = LogLevel.Warning,
-        Message = "Unsupported GeoServices renderer type '{RendererType}' for layer {LayerId}. Falling back to default MapLibre style.")]
-    public static partial void UnsupportedRendererType(ILogger logger, string rendererType, int layerId);
-
-    [LoggerMessage(
         EventId = 6402,
         Level = LogLevel.Debug,
         Message = "Applied {Theme} theme transform for layer {LayerId}.")]

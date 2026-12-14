@@ -58,7 +58,6 @@ public sealed partial class FormPackageEndpointsTests : IAsyncLifetime
         });
         await _fixture.InitializeAsync();
         _fixture.Client.DefaultRequestHeaders.Add("X-API-Key", WebAppFixture.SharedAdminPassword);
-        await ServerTestData.EnsureFixtureAttachmentsAsync(_fixture.Postgres, "honua");
         await EnableEditingCapabilitiesAsync();
     }
 

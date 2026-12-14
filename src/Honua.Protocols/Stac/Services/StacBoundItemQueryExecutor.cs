@@ -107,11 +107,16 @@ internal static class StacBoundItemQueryExecutor
         var properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
         foreach (var attribute in feature.Attributes)
         {
+            if (resource.IsHiddenSchemaField(attribute.Key))
+            {
+                continue;
+            }
+
             properties[attribute.Key] = SerializePropertyValue(attribute.Value);
         }
 
         var primaryIdField = resource.FindPrimaryIdField();
-        if (primaryIdField is not null && !properties.ContainsKey(primaryIdField.Name))
+        if (primaryIdField is not null && !primaryIdField.Hidden && !properties.ContainsKey(primaryIdField.Name))
         {
             properties[primaryIdField.Name] = SerializePropertyValue(feature.Id);
         }

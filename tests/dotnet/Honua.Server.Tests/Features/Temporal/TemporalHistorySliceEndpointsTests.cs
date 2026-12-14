@@ -102,7 +102,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         var summary = root.GetProperty("summary");
         summary.GetProperty("added").GetInt32().Should().Be(1);
         summary.GetProperty("removed").GetInt32().Should().Be(1);
-        summary.GetProperty("attributeChanged").GetInt32().Should().Be(1);
+        summary.GetProperty("updated").GetInt32().Should().Be(1, "the update's row images were not kept");
         summary.GetProperty("total").GetInt32().Should().Be(3);
 
         var changes = root.GetProperty("changes");
@@ -113,6 +113,96 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         changes[0].GetProperty("attribution").GetProperty("actor").GetString().Should().Be("alice");
         changes[0].GetProperty("attribution").GetProperty("source").GetString().Should().Be("EditSession");
         changes[2].GetProperty("primaryClass").GetString().Should().Be("Removed");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Diff_GeometryOnlyUpdate_ReportsGeometryChangedWithoutFieldChanges()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        var changedAt = DateTimeOffset.Parse("2026-05-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        _store.WindowRows = [new TemporalChangeRecord(5, 200, TemporalChangeKind.Update, changedAt, null)];
+        _store.UpdateImages =
+        [
+            Images(200, """{"name":"a","score":1}""", """{"name":"a","score":1}""") with { GeometryChanged = true }
+        ];
+        _store.ChangedCount = 1;
+
+        var root = (await ReadJsonAsync(await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/diff?from=2&to=20"))).RootElement;
+
+        var summary = root.GetProperty("summary");
+        summary.GetProperty("geometryChanged").GetInt32().Should().Be(1);
+        summary.GetProperty("attributeChanged").GetInt32().Should().Be(0);
+        var change = root.GetProperty("changes")[0];
+        change.GetProperty("primaryClass").GetString().Should().Be("GeometryChanged");
+        change.GetProperty("geometryChanged").GetBoolean().Should().BeTrue();
+        change.GetProperty("fieldChanges").GetArrayLength().Should().Be(0);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Diff_AttributeUpdate_ListsOnlyTheChangedFieldsWithBothValues()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        var changedAt = DateTimeOffset.Parse("2026-05-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        _store.WindowRows =
+        [
+            new TemporalChangeRecord(5, 200, TemporalChangeKind.Update, changedAt, null),
+            new TemporalChangeRecord(6, 200, TemporalChangeKind.Update, changedAt, null),
+        ];
+        _store.UpdateImages =
+        [
+            Images(200, """{"name":"a","score":1,"cat":"x"}""", """{"name":"a","score":2,"cat":"x"}""")
+        ];
+        _store.ChangedCount = 1;
+
+        var root = (await ReadJsonAsync(await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/diff?from=2&to=20"))).RootElement;
+
+        root.GetProperty("summary").GetProperty("attributeChanged").GetInt32().Should().Be(1);
+        root.GetProperty("summary").GetProperty("geometryChanged").GetInt32().Should().Be(0);
+        var change = root.GetProperty("changes")[0];
+        change.GetProperty("primaryClass").GetString().Should().Be("AttributeChanged");
+        change.GetProperty("geometryChanged").GetBoolean().Should().BeFalse();
+        var field = change.GetProperty("fieldChanges").EnumerateArray().Should().ContainSingle().Subject;
+        field.GetProperty("field").GetString().Should().Be("score");
+        field.GetProperty("oldValue").GetInt32().Should().Be(1);
+        field.GetProperty("newValue").GetInt32().Should().Be(2);
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Diff_UpdateWithoutRowImages_ReportsUpdatedWithUnknownGeometryAndNoFields()
+    {
+        _changeTracker.CurrentGeneration = 20;
+        var changedAt = DateTimeOffset.Parse("2026-05-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        _store.WindowRows = [new TemporalChangeRecord(5, 200, TemporalChangeKind.Update, changedAt, null)];
+        _store.ChangedCount = 1;
+
+        var root = (await ReadJsonAsync(await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/diff?from=2&to=20"))).RootElement;
+
+        root.GetProperty("summary").GetProperty("attributeChanged").GetInt32().Should().Be(0);
+        root.GetProperty("summary").GetProperty("updated").GetInt32().Should().Be(1);
+        var change = root.GetProperty("changes")[0];
+        change.GetProperty("primaryClass").GetString().Should().Be("Updated");
+        change.GetProperty("geometryChanged").ValueKind.Should().Be(JsonValueKind.Null);
+        change.GetProperty("fieldChanges").GetArrayLength().Should().Be(0);
+    }
+
+    // Row images with an unchanged geometry.
+    private static TemporalUpdateImages Images(long objectId, string before, string after)
+    {
+        using var beforeDocument = JsonDocument.Parse(before);
+        using var afterDocument = JsonDocument.Parse(after);
+        return new TemporalUpdateImages
+        {
+            ObjectId = objectId,
+            AttributesBefore = beforeDocument.RootElement.Clone(),
+            AttributesAfter = afterDocument.RootElement.Clone(),
+            GeometryChanged = false
+        };
     }
 
     [IntegrationTest]
@@ -307,6 +397,12 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         public IReadOnlyList<TemporalChangeRecord> FeatureRevisions { get; set; } = Array.Empty<TemporalChangeRecord>();
 
         public int ChangedCount { get; set; }
+
+        public IReadOnlyList<TemporalUpdateImages> UpdateImages { get; set; } = Array.Empty<TemporalUpdateImages>();
+
+        public Task<IReadOnlyList<TemporalUpdateImages>> GetUpdateImagesAsync(
+            TemporalUpdateImageQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<TemporalUpdateImages>>(UpdateImages.Where(images => query.ObjectIds.Contains(images.ObjectId)).ToArray());
 
         public Task<IReadOnlyList<TemporalChangeRecord>> GetFeatureRevisionsAsync(
             TemporalFeatureRevisionQuery query, CancellationToken cancellationToken = default)

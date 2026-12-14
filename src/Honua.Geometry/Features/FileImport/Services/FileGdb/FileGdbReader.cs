@@ -20,8 +20,10 @@ internal static class FileGdbReader
 {
     private const int MaxListedLayers = 20;
     private const int MaxQuotedLayerNameLength = 80;
+    internal const int MaxDiscoveredLayers = 1_024;
+    internal const int MaxCatalogIndexEntries = 65_536;
 
-    internal static int? DetectSrid(string gdbPath)
+    internal static int? DetectSrid(string gdbPath, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gdbPath);
 
@@ -30,7 +32,7 @@ internal static class FileGdbReader
             throw new DirectoryNotFoundException($"File Geodatabase directory not found: {gdbPath}");
         }
 
-        var layers = DiscoverLayers(gdbPath);
+        var layers = DiscoverLayers(gdbPath, cancellationToken);
         for (var i = 0; i < layers.Length; i++)
         {
             if (layers[i].Srid > 0)
@@ -54,7 +56,7 @@ internal static class FileGdbReader
             throw new DirectoryNotFoundException($"File Geodatabase directory not found: {gdbPath}");
         }
 
-        var layers = DiscoverLayers(gdbPath);
+        var layers = DiscoverLayers(gdbPath, cancellationToken);
         if (layers.Length == 0)
         {
             yield break;
@@ -137,7 +139,7 @@ internal static class FileGdbReader
                 }
             }
 
-            foreach (var row in tableReader.ReadRows())
+            foreach (var row in tableReader.ReadRows(cancellationToken: cancellationToken))
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -196,14 +198,16 @@ internal static class FileGdbReader
     internal static string BuildUnsupportedGeometryMessage(string layerName, string geometryDescription)
         => $"File Geodatabase feature class '{layerName}' contains {geometryDescription}, which cannot be imported without altering it. Densify curves or convert multipatches to simple features before import.";
 
-    internal static FileGdbLayerInfo[] DiscoverLayers(string gdbPath)
+    internal static FileGdbLayerInfo[] DiscoverLayers(string gdbPath, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // "a00000001.gdbtable" is a hardcoded literal, so this segment can never be
         // rooted/absolute — Path.Combine cannot silently drop gdbPath here.
         var catalogPath = Path.Join(gdbPath, "a00000001.gdbtable");
         if (File.Exists(catalogPath))
         {
-            var layers = DiscoverLayersFromCatalog(gdbPath, catalogPath);
+            var layers = DiscoverLayersFromCatalog(gdbPath, catalogPath, cancellationToken);
             if (layers.Length > 0)
             {
                 return layers;
@@ -211,25 +215,27 @@ internal static class FileGdbReader
         }
 
         // Fallback: scan .gdbtable files directly when catalog is unavailable.
-        return DiscoverLayersByScan(gdbPath);
+        return DiscoverLayersByScan(gdbPath, cancellationToken);
     }
 
-    private static FileGdbLayerInfo[] DiscoverLayersFromCatalog(string gdbPath, string catalogPath)
+    private static FileGdbLayerInfo[] DiscoverLayersFromCatalog(
+        string gdbPath,
+        string catalogPath,
+        CancellationToken cancellationToken)
     {
-        GdbTableReader catalogReader;
+        GdbTableReader? catalogReader = null;
         try
         {
-            catalogReader = GdbTableReader.Open(catalogPath);
-        }
-        catch (InvalidDataException)
-        {
-            return [];
-        }
+            try
+            {
+                catalogReader = GdbTableReader.Open(catalogPath);
+            }
+            catch (InvalidDataException)
+            {
+                return [];
+            }
 
-        var layers = new List<FileGdbLayerInfo>();
-
-        using (catalogReader)
-        {
+            var layers = new List<FileGdbLayerInfo>();
             var nameField = catalogReader.Fields.FirstOrDefault(
                 field => string.Equals(field.Name, "Name", StringComparison.OrdinalIgnoreCase));
             var objectIdField = catalogReader.Fields.FirstOrDefault(field => field.FieldType == GdbFieldType.ObjectId);
@@ -240,8 +246,10 @@ internal static class FileGdbReader
 
             // A catalog row's ObjectID names its data file a{objectId:x8}.gdbtable. Deleted rows leave
             // gaps in the ObjectIDs, so the id must come from the row, not from a count of rows read.
-            foreach (var row in catalogReader.ReadRows())
+            foreach (var row in catalogReader.ReadRows(MaxCatalogIndexEntries, cancellationToken))
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (!row.TryGetValue(nameField.Name, out var nameObj) ||
                     nameObj is not string tableName ||
                     !row.TryGetValue(objectIdField.Name, out var objectIdObj) ||
@@ -269,20 +277,32 @@ internal static class FileGdbReader
                 var layerInfo = ProbeTable(probeTablePath, tableName, fileNumber);
                 if (layerInfo != null)
                 {
+                    if (layers.Count >= MaxDiscoveredLayers)
+                    {
+                        throw new InvalidDataException(
+                            $"File Geodatabase exceeds the maximum supported layer count ({MaxDiscoveredLayers}).");
+                    }
+
                     layers.Add(layerInfo.Value);
                 }
             }
-        }
 
-        return layers.ToArray();
+            return layers.ToArray();
+        }
+        finally
+        {
+            catalogReader?.Dispose();
+        }
     }
 
-    private static FileGdbLayerInfo[] DiscoverLayersByScan(string gdbPath)
+    private static FileGdbLayerInfo[] DiscoverLayersByScan(string gdbPath, CancellationToken cancellationToken)
     {
         var layers = new List<FileGdbLayerInfo>();
 
         foreach (var tablePath in Directory.GetFiles(gdbPath, "a*.gdbtable"))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var fileName = Path.GetFileNameWithoutExtension(tablePath);
             if (fileName.Length < 2 || !int.TryParse(fileName[1..], System.Globalization.NumberStyles.HexNumber,
                     null, out var fileNumber))
@@ -299,6 +319,12 @@ internal static class FileGdbReader
             var layerInfo = ProbeTable(tablePath, fileName, fileNumber);
             if (layerInfo != null)
             {
+                if (layers.Count >= MaxDiscoveredLayers)
+                {
+                    throw new InvalidDataException(
+                        $"File Geodatabase exceeds the maximum supported layer count ({MaxDiscoveredLayers}).");
+                }
+
                 layers.Add(layerInfo.Value);
             }
         }

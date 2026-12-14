@@ -612,9 +612,18 @@ internal sealed partial class StreamingFileImportService
 
         geometry = inRange;
         var sourceGeometry = feature as IImportGeometrySource;
-        var stored = sourceGeometry?.HasPlanarEdges == true
-            ? geometry
-            : AntimeridianCutter.CutStoredGeometry(geometry, targetSrid);
+        var stored = geometry;
+        if (sourceGeometry?.HasPlanarEdges != true)
+        {
+            try
+            {
+                stored = AntimeridianCutter.CutStoredGeometry(geometry, targetSrid);
+            }
+            catch (NetTopologySuite.Geometries.TopologyException)
+            {
+                stored = geometry;
+            }
+        }
         if (!ReferenceEquals(stored, geometry))
         {
             // A Web Mercator ring cut into the geographic target carries that target SRID,

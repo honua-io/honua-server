@@ -226,9 +226,9 @@ public sealed class AuditFixServer_Batch2TemporalStreamingStylingTests
         };
 
         var capResult = await TemporalHistoryEndpoints.HandleGetCapabilityAsync("svc-tenant-b", 10, temporalService, BuildContext());
-        var asOfResult = await TemporalHistoryEndpoints.HandleReadAsOfAsync("svc-tenant-b", 10, 1, null, null, temporalService, BuildContext());
+        var asOfResult = await TemporalHistoryEndpoints.HandleReadAsOfAsync("svc-tenant-b", 10, "1", null, null, temporalService, BuildContext());
         var diffResult = await TemporalHistorySlicesEndpoints.HandleDiffAsync("svc-tenant-b", 10, "1", "2", temporalService, BuildContext());
-        var timelineResult = await TemporalHistorySlicesEndpoints.HandleTimelineAsync("svc-tenant-b", 10, 42, temporalService, BuildContext());
+        var timelineResult = await TemporalHistorySlicesEndpoints.HandleTimelineAsync("svc-tenant-b", 10, "42", temporalService, BuildContext());
         var planResult = await TemporalHistorySlicesEndpoints.HandleRollbackPlanAsync(
             "svc-tenant-b", 10,
             new TemporalRollbackPlanRequestBody { Checkpoint = new TemporalCheckpointBody { Kind = "generation", Generation = 1 } },

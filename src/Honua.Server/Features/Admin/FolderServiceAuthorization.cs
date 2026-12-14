@@ -16,6 +16,10 @@ internal static class FolderServiceAuthorization
         CancellationToken cancellationToken = default)
     {
         var evaluations = new List<ServiceAccessEvaluation>();
+        if (context.FolderTenant is null &&
+            (!FolderMutationService.IsUnscopedFolderAuthorized(context.Services, context.OperatorPrincipal) ||
+             !FolderMutationService.IsUnscopedFolderAuthorized(context.Services, context.RequesterAccess.Principal)))
+            return new(evaluations, new FolderAuthorizationFailure.Tenant());
         var requester = context.RequesterAccess with
         {
             Operation = AuthorizationOperation.Admin,

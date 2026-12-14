@@ -100,7 +100,7 @@ internal static class AgentApprovalFilter
                 return TypedResults.Conflict(ApiResponse<object>.Failure("Console content item generation has changed."));
             // A replacement is bound to the version whose owner was authorized; it always keeps the item personal.
             case UpdateConsoleContentItemRequest update:
-                update.AuthorizedGeneration = existing.Generation;
+                update.AuthorizedGeneration = existing.Generation ?? 0;
                 break;
             // A patch keeps the stored audience, so the write itself re-checks that the item is still personal to the agent.
             case PatchConsoleContentItemRequest patch:

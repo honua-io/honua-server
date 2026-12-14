@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Import.Abstractions;
 using Honua.Core.Features.Import.Domain;
+using Honua.Core.Geometries;
 using Npgsql;
 using NpgsqlTypes;
 using NtsGeometry = NetTopologySuite.Geometries.Geometry;
@@ -146,41 +147,7 @@ internal sealed partial class StreamingFileImportService
     }
 
     private static bool ValidateCoordinates(NtsGeometry geometry)
-    {
-        var filter = new FiniteCoordinateFilter();
-        geometry.Apply(filter);
-        return filter.AllFinite;
-    }
-
-    private sealed class FiniteCoordinateFilter : ICoordinateSequenceFilter
-    {
-        public bool AllFinite { get; private set; } = true;
-
-        public bool Done => !AllFinite;
-
-        public bool GeometryChanged => false;
-
-        public void Filter(CoordinateSequence seq, int i)
-        {
-            var x = seq.GetX(i);
-            var y = seq.GetY(i);
-            if (double.IsNaN(x) || double.IsInfinity(x)
-                || double.IsNaN(y) || double.IsInfinity(y))
-            {
-                AllFinite = false;
-                return;
-            }
-
-            if (seq.HasZ)
-            {
-                var z = seq.GetZ(i);
-                if (!double.IsNaN(z) && double.IsInfinity(z))
-                {
-                    AllFinite = false;
-                }
-            }
-        }
-    }
+        => FiniteCoordinateValidator.HasOnlyFiniteCoordinates(geometry);
 
     private static void ValidateTableName(string tableName)
     {

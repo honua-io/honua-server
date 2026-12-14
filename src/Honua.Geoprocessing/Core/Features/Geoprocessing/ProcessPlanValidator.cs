@@ -1684,15 +1684,30 @@ internal static partial class ProcessPlanValidator
         _ => false,
     };
 
+    private const int MaxRemapEntries = 256;
+    private const int MaxRemapLength = 16_384;
+
     // Mirror of GdalRasterReclassifyJobExecutor.TryBuildCalc's table parser: every
     // remap key/value must be numeric so the worker can fold it into a trusted calc.
     private static bool IsParseableRemap(string remap, out string error)
     {
         error = "";
-        var entries = remap.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (remap.Length > MaxRemapLength)
+        {
+            error = $"exceeds the maximum length of {MaxRemapLength.ToString(CultureInfo.InvariantCulture)} characters";
+            return false;
+        }
+
+        var entries = remap.Split(';', MaxRemapEntries + 1, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (entries.Length == 0)
         {
             error = "must list at least one 'value:newValue' or 'lo..hi:newValue' entry";
+            return false;
+        }
+
+        if (entries.Length > MaxRemapEntries)
+        {
+            error = $"exceeds the maximum of {MaxRemapEntries.ToString(CultureInfo.InvariantCulture)} entries";
             return false;
         }
 

@@ -31,6 +31,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Xunit;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -57,6 +58,9 @@ public sealed class WebAppFixture : IAsyncLifetime
     private int _disposeState;
     private bool _useKestrel;
     private bool _usePrivateDatabase;
+    private const string InstalledSchema = "honua";
+    private bool _useInstalledSchema;
+    private bool _productionMode;
     private PostgresFixture? _databaseOwner;
     private Action<KestrelServerOptions>? _configureKestrelListeners;
     private string? _seedPath;
@@ -82,6 +86,8 @@ public sealed class WebAppFixture : IAsyncLifetime
     public const string SharedAdminActorId = "00000000-0000-0000-0000-000000000002";
 
     public const string DevelopmentBypassActorId = "00000000-0000-0000-0000-000000000001";
+
+    public const string ProductionAdminPassword = "Production-Mode-Admin-41!";
     private static readonly TimeSpan _defaultTestClientTimeout = TimeSpan.FromMinutes(5);
 
     public HttpClient Client { get; private set; } = null!;
@@ -93,6 +99,9 @@ public sealed class WebAppFixture : IAsyncLifetime
     public PostgresFixture PostgresFixture => Postgres;
 
     public string? CurrentSchema => _currentSchema;
+
+    // An installed server keeps its default operational schemas; other hosts also serve the fixture schema.
+    private string? OperationalFixtureSchema => _productionMode ? null : _currentSchema;
 
     // HTTP clients always send the fixture schema header, including for isolated hosts.
     // Keep out-of-request graph reads and writes on that same partition so a request-side
@@ -128,10 +137,6 @@ public sealed class WebAppFixture : IAsyncLifetime
         await (_databaseOwner is { } owner ? _postgres.InitializeOnDatabaseOfAsync(owner)
             : _usePrivateDatabase ? _postgres.InitializePrivateDatabaseAsync(nameof(WebAppFixture))
             : _postgres.InitializeAsync());
-        if (_databaseOwner is null && !_usePrivateDatabase)
-        {
-            await FeatureChangeLogBootstrap.EnsureAsync(_postgres);
-        }
 
         await InitializeIsolatedHostAsync();
     }
@@ -162,7 +167,15 @@ public sealed class WebAppFixture : IAsyncLifetime
                 ?? throw new InvalidOperationException("The schema owner must be initialized before a host shares its schema.");
         }
 
-        if (string.IsNullOrWhiteSpace(_currentSchema))
+        if (_useInstalledSchema)
+        {
+            _currentSchema = InstalledSchema;
+            if (!string.IsNullOrWhiteSpace(_seedPath))
+            {
+                await postgres.ApplySeedAsync(_seedPath, _currentSchema, _seedProfile);
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(_currentSchema))
         {
             _currentSchema = await postgres.CreateIsolatedSchemaAsync(nameof(WebAppFixture));
             await SeedSchemaAsync(_currentSchema);
@@ -187,17 +200,21 @@ public sealed class WebAppFixture : IAsyncLifetime
                             .BuildAppConfigurationDictionary(
                                 postgres.ConnectionString,
                                 Honua.TestKit.Mixins.WebAppFixturePostgresWiringMixin
-                                    .BuildFixtureOperationalSchemaSettings(_currentSchema)));
+                                    .BuildFixtureOperationalSchemaSettings(OperationalFixtureSchema)));
                     configBuilder.AddInMemoryCollection(_configurationOverrides);
                 });
 
                 builder.ConfigureTestServices(services =>
                 {
-                    Honua.TestKit.Mixins.WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(
-                        services,
-                        postgres.ConnectionString,
-                        () => _currentSchema,
-                        _serviceConfigurations);
+                    var wiring = new IsolatedHostWiring(postgres.ConnectionString, () => _currentSchema, _serviceConfigurations);
+                    if (_productionMode)
+                    {
+                        WebAppFixturePostgresWiringMixin.ConfigureInstalledServerServices(services, wiring);
+                    }
+                    else
+                    {
+                        WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(services, wiring);
+                    }
 
                     // An isolated fixture owns its host, so request overrides can be
                     // installed directly without the shared host's header-based registry.
@@ -405,23 +422,13 @@ public sealed class WebAppFixture : IAsyncLifetime
         _serviceScope?.Dispose();
         _serviceScope = null;
 
-        try
+        if (_useSharedServer)
         {
-            if (_hasSharedReference || _postgres is not null)
-            {
-                await Postgres.RefuseSharedHonuaAttachmentTablesAsync();
-            }
+            await DisposeSharedServerAsync();
         }
-        finally
+        else
         {
-            if (_useSharedServer)
-            {
-                await DisposeSharedServerAsync();
-            }
-            else
-            {
-                await DisposePrivateServerAsync();
-            }
+            await DisposePrivateServerAsync();
         }
     }
 
@@ -457,7 +464,7 @@ public sealed class WebAppFixture : IAsyncLifetime
     {
         try
         {
-            if (_currentSchema is not null && _postgres is not null && _schemaOwner is null)
+            if (_currentSchema is not null && _postgres is not null && _schemaOwner is null && !_useInstalledSchema)
             {
                 await _postgres.DropSchemaAsync(_currentSchema);
             }
@@ -514,7 +521,7 @@ public sealed class WebAppFixture : IAsyncLifetime
 
         var settings = new Dictionary<string, string?>(
             WebAppFixturePostgresWiringMixin.BuildAppConfigurationDictionary(
-                connectionString, WebAppFixturePostgresWiringMixin.BuildFixtureOperationalSchemaSettings(_currentSchema)),
+                connectionString, WebAppFixturePostgresWiringMixin.BuildFixtureOperationalSchemaSettings(OperationalFixtureSchema)),
             StringComparer.OrdinalIgnoreCase);
         foreach (var setting in _configurationOverrides.Concat(_bootstrapSettings))
         {
@@ -553,9 +560,37 @@ public sealed class WebAppFixture : IAsyncLifetime
         return this;
     }
 
+    // A host composed as an installed server runs it: the Production environment and its policy
+    // defaults, no development authentication, the persisted key ring under in-process test key
+    // custody, and the canonical schema of a migrated database read through the real metadata,
+    // audit, API-key and filter services.
+    public WebAppFixture UseProductionMode()
+    {
+        _productionMode = true;
+        return UseEnvironment(Environments.Production)
+            .UseInstalledSchema()
+            .UseInProcessTestKeyCustody()
+            .ConfigureWebHost(static builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", ProductionAdminPassword);
+                builder.UseSetting("Public:BaseUrl", "https://localhost");
+            });
+    }
+
     public WebAppFixture UsePrivateDatabase()
     {
         _usePrivateDatabase = true;
+        return this;
+    }
+
+    // Serves the canonical schema of a private migrated database, as an installed server does.
+    // Families that resolve against the request schema, such as SensorThings, need this shape.
+    public WebAppFixture UseInstalledSchema()
+    {
+        _usePrivateDatabase = true;
+        _useInstalledSchema = true;
         return this;
     }
 
@@ -716,7 +751,6 @@ public sealed class WebAppFixture : IAsyncLifetime
             await ServerTestData.SeedAsync(Postgres, schemaName).ConfigureAwait(false);
         }
 
-        await ServerTestData.EnsureFixtureAttachmentsAsync(Postgres, schemaName).ConfigureAwait(false);
     }
 
     private static string ResolveSeedPath(string seedPath)

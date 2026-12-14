@@ -74,8 +74,7 @@ internal static class PostgresPolicyStoreHelpers
             SELECT EXISTS (
                 SELECT 1
                 FROM {scope.Table}
-                WHERE (service = '*' OR LOWER(service) IN (SELECT LOWER(s) FROM unnest(@services) AS scopes(s)))
-                  AND (layer = '*' OR LOWER(layer) = LOWER(@layer))
+                WHERE {LayerPredicate(services)}
             )
             """;
 
@@ -83,8 +82,7 @@ internal static class PostgresPolicyStoreHelpers
             .OpenNpgsqlConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("services", NpgsqlDbType.Array | NpgsqlDbType.Text, services);
-        command.Parameters.AddWithValue("layer", NpgsqlDbType.Varchar, scope.Layer);
+        BindLayerParameters(command.Parameters, services, scope.Layer);
 
         try
         {
@@ -104,20 +102,13 @@ internal static class PostgresPolicyStoreHelpers
         ArgumentException.ThrowIfNullOrWhiteSpace(query.Layer);
 
         var services = NormalizeServiceScopes(query.Services);
-        var sql = $"""
-            SELECT {query.SelectColumns}
-            FROM {query.Table}
-            WHERE (service = '*' OR LOWER(service) IN (SELECT LOWER(s) FROM unnest(@services) AS scopes(s)))
-              AND (layer = '*' OR LOWER(layer) = LOWER(@layer))
-            ORDER BY created_at
-            """;
+        var sql = LayerPolicySql(query.SelectColumns, query.Table, services);
 
         await using var connection = await query.ConnectionProvider
             .OpenNpgsqlConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("services", NpgsqlDbType.Array | NpgsqlDbType.Text, services);
-        command.Parameters.AddWithValue("layer", NpgsqlDbType.Varchar, query.Layer);
+        BindLayerParameters(command.Parameters, services, query.Layer);
 
         try
         {
@@ -129,15 +120,50 @@ internal static class PostgresPolicyStoreHelpers
         }
     }
 
-    private static string[] NormalizeServiceScopes(IReadOnlyCollection<string> services)
+    internal static string LayerPolicySql(string selectColumns, string table, string[] services)
+        => $"""
+            SELECT {selectColumns}
+            FROM {table}
+            WHERE {LayerPredicate(services)}
+            ORDER BY created_at
+            """;
+
+    internal static string[] NormalizeServiceScopes(IReadOnlyCollection<string> services)
     {
-        var scopes = new HashSet<string>(services, StringComparer.OrdinalIgnoreCase);
-        if (scopes.Count == 0)
+        ArgumentNullException.ThrowIfNull(services);
+        return services.Count switch
         {
-            scopes.Add("*");
+            0 => ["*"],
+            1 => [services.First()],
+            _ => services.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+        };
+    }
+
+    internal static IEnumerable<string> NormalizeRoles(IReadOnlyList<string> roles)
+        => roles
+            .Where(static name => !string.IsNullOrWhiteSpace(name))
+            .Select(static name => name.Trim().ToLowerInvariant());
+
+    private const string LayerMatch = " AND (layer = '*' OR LOWER(layer) = LOWER($2))";
+    private const string SingleServiceMatch = "(service = '*' OR LOWER(service) = LOWER($1))" + LayerMatch;
+
+    internal static string LayerPredicate(string[] services)
+        => services is [not null]
+            ? SingleServiceMatch
+            : "(service = '*' OR LOWER(service) IN (SELECT LOWER(s) FROM unnest($1) AS scopes(s)))" + LayerMatch;
+
+    internal static void BindLayerParameters(NpgsqlParameterCollection parameters, string[] services, string layer)
+    {
+        if (services is [not null])
+        {
+            parameters.AddWithValue(NpgsqlDbType.Text, services[0]);
+        }
+        else
+        {
+            parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Text, services);
         }
 
-        return scopes.ToArray();
+        parameters.AddWithValue(NpgsqlDbType.Varchar, layer);
     }
 
     private static NpgsqlCommand CreateEffectivePolicyCommand<TPolicy>(
@@ -149,22 +175,17 @@ internal static class PostgresPolicyStoreHelpers
         var sql = $"""
             SELECT {query.SelectColumns}
             FROM {query.Table}
-            WHERE (service = '*' OR LOWER(service) = LOWER(@service))
-              AND (layer = '*' OR LOWER(layer) = LOWER(@layer))
-              AND (role = '*' OR LOWER(role) = ANY(@role_names))
+            WHERE {SingleServiceMatch}
+              AND (role = '*' OR LOWER(role) = ANY($3))
             ORDER BY created_at
             """;
 
-        var loweredNames = query.Roles
-            .Where(static name => !string.IsNullOrWhiteSpace(name))
-            .Select(static name => name.Trim().ToLowerInvariant())
-            .Distinct()
-            .ToArray();
+        var loweredNames = NormalizeRoles(query.Roles).Distinct().ToArray();
 
         var command = new NpgsqlCommand(sql, connection);
-        command.Parameters.AddWithValue("service", NpgsqlDbType.Varchar, query.Service);
-        command.Parameters.AddWithValue("layer", NpgsqlDbType.Varchar, query.Layer);
-        command.Parameters.AddWithValue("role_names", NpgsqlDbType.Array | NpgsqlDbType.Text, loweredNames);
+        command.Parameters.AddWithValue(NpgsqlDbType.Varchar, query.Service);
+        command.Parameters.AddWithValue(NpgsqlDbType.Varchar, query.Layer);
+        command.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Text, loweredNames);
         return command;
     }
 }

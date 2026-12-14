@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 
 namespace Honua.Server.Features.Admin;
 
@@ -22,12 +23,14 @@ internal sealed record FolderMutationFailure(int Status, string Detail)
     internal static FolderMutationFailure From(Exception exception) => exception switch
     {
         MetadataV2GraphConcurrencyException => SnapshotChanged,
+        FolderTargetNotFoundException missing => new(404, missing.Message),
         KeyNotFoundException => new(404, "The requested folder or service was not found."),
         JsonException => new(400, "The folder operation payload is invalid."),
         ArgumentException => new(400, "Invalid folder input. Use an unreserved ASCII folder name beginning with a letter, and supply folderId (null for root) when moving a service."),
+        MetadataV2FolderConflictException conflict => new(409, conflict.Message),
         InvalidOperationException => new(409, "Folder or public path conflicts with the current catalog or a permanent reservation."),
         _ => throw new ArgumentException("The failure is not a folder mutation refusal.", nameof(exception))
     };
 
-    internal IResult ToResult() => Status == 404 ? Results.NotFound() : Results.Problem(statusCode: Status, detail: Detail);
+    internal IResult ToResult() => Results.Problem(statusCode: Status, detail: Detail);
 }

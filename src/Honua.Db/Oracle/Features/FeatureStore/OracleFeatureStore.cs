@@ -7,7 +7,6 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Oracle.Features.FeatureStore.Services;
 
@@ -35,7 +34,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
     private readonly OracleFeatureDataAccess _dataAccess;
     private readonly OracleSpatialGuard _spatialGuard;
     private readonly FeatureProviderBinding? _binding;
-    private readonly DataConnection? _boundConnection;
+    private readonly OracleConnectionTarget _connectionTarget;
     private readonly IMetadataV2GraphProvider? _v2Provider;
     private readonly LayerReadSecurityResolver _readSecurity;
     private readonly IFilterExpressionService? _filterExpressions;
@@ -64,7 +63,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _filterExpressions = filterExpressions;
         _binding = binding;
-        _boundConnection = binding?.Connection;
+        _connectionTarget = new OracleConnectionTarget(binding?.Connection, binding?.StorageBinding.ConnectionId);
     }
 
     public string ProviderName => DataProviderNames.Oracle;
@@ -93,7 +92,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         };
 
         var sql = OracleFeatureQueryBuilder.BuildSelectQuery(mapping, query, attributeColumns);
-        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _boundConnection, cancellationToken).ConfigureAwait(false);
+        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
         return features.Length == 0 ? null : features[0];
     }
 
@@ -117,7 +116,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
             : query;
 
         var sql = OracleFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
-        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _boundConnection, cancellationToken).ConfigureAwait(false);
+        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
         var hasMore = false;
         if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
@@ -131,7 +130,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         if (hasMore || offset > 0)
         {
             var countSql = OracleFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
-            exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _boundConnection, cancellationToken).ConfigureAwait(false);
+            exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken).ConfigureAwait(false);
         }
 
         var totalCount = FeatureQueryPageTotals.ResolveReportedTotalCount(features.Length, hasMore, offset, exactMatchCount);
@@ -151,7 +150,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping.PrimaryKeyColumn);
         var sql = OracleFeatureQueryBuilder.BuildObjectIdsQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
@@ -160,7 +159,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping.PrimaryKeyColumn);
         var sql = OracleFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteCountAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteCountAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
@@ -169,7 +168,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = query is { } extentQuery ? PrepareQuery(extentQuery, mapping.PrimaryKeyColumn) : null;
         var sql = OracleFeatureQueryBuilder.BuildExtentQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteExtentAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteExtentAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -183,11 +182,23 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
     public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
-        var (mapping, _) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
         var emptyQuery = new FeatureQuery();
-        var countTask = _dataAccess.ExecuteCountAsync(mapping, OracleFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery), _boundConnection, cancellationToken);
-        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, OracleFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery), _boundConnection, cancellationToken);
+        var countSql = OracleFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery, attributeColumns);
+        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            var count = await _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken).ConfigureAwait(false);
+            return new EstimateResult
+            {
+                EstimatedCount = count,
+                Extent = null
+            };
+        }
+
+        var extentSql = OracleFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery, attributeColumns);
+        var countTask = _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken);
+        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, extentSql, _connectionTarget, cancellationToken);
         await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
 
         return new EstimateResult
@@ -217,12 +228,17 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
     {
         await EnsureNoPermanentFilterAsync(layerId, cancellationToken).ConfigureAwait(false);
         await _readSecurity
-            .EnsureNoUnenforcedPolicyAsync("Oracle", layerId, _binding?.Resource, rejectPermanentFilter: false, cancellationToken)
+            .EnsureNoUnenforcedPolicyAsync("Oracle", layerId, _binding?.Resource, rejectPermanentFilter: true, cancellationToken)
             .ConfigureAwait(false);
     }
 
     private async Task EnsureNoPermanentFilterAsync(int layerId, CancellationToken cancellationToken)
     {
+        if (!string.IsNullOrWhiteSpace(_binding?.Resource.PermanentFilter?.Expression))
+        {
+            throw CreateUnsupportedPermanentFilterException(layerId);
+        }
+
         if (_v2Provider == null)
         {
             return;
@@ -235,12 +251,15 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
         var v2Filter = resource.PermanentFilter;
         if (v2Filter != null && !string.IsNullOrWhiteSpace(v2Filter.Expression))
         {
-            throw new NotSupportedException(
-                $"Layer {layerId} has a permanent (row-visibility) filter configured, but the Oracle provider cannot enforce it: " +
-                "the shared filter translator emits Postgres-flavored SQL that is not valid Oracle SQL. " +
-                "Configure permanent filters only on Postgres layers, or remove the permanent filter from this layer.");
+            throw CreateUnsupportedPermanentFilterException(layerId);
         }
     }
+
+    private static NotSupportedException CreateUnsupportedPermanentFilterException(int layerId)
+        => new(
+            $"Layer {layerId} has a permanent (row-visibility) filter configured, but the Oracle provider cannot enforce it: " +
+            "the shared filter translator emits Postgres-flavored SQL that is not valid Oracle SQL. " +
+            "Configure permanent filters only on Postgres layers, or remove the permanent filter from this layer.");
 
     private async Task<(OracleLayerMapping Mapping, IReadOnlyList<string> AttributeColumns)> ResolveLayerAsync(
         int layerId,
@@ -259,7 +278,7 @@ internal sealed class OracleFeatureStore : IFeatureDataProvider, IFeatureReader,
 
         // IP / clean-room enforcement: refuse non-SDO_GEOMETRY columns and enterprise geodatabase-versioned
         // tables before any read SQL runs. Result is cached per storage layer.
-        await _spatialGuard.EnsureStandardSpatialAsync(mapping, _boundConnection, cancellationToken).ConfigureAwait(false);
+        await _spatialGuard.EnsureStandardSpatialAsync(mapping, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
         var attributeColumns = binding.Resource.SchemaFields
             .Where(f => f.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography)

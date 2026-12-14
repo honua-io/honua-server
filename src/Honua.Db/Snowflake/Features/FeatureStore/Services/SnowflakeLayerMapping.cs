@@ -1,8 +1,10 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.Shared.Models;
 
 namespace Honua.Db.Snowflake.Features.FeatureStore.Services;
 
@@ -69,6 +71,19 @@ internal sealed record SnowflakeLayerMapping
                 nameof(storage));
         }
 
+        // A shared-table discriminator must constrain every read. This provider does not
+        // emit that predicate, so accepting the binding would return other layers' rows.
+        if (!string.IsNullOrWhiteSpace(storage.LayerDiscriminatorColumn))
+        {
+            var column = storage.LayerDiscriminatorColumn.Trim();
+            var value = storage.LayerDiscriminatorValue?.ToString(CultureInfo.InvariantCulture) ?? "(missing)";
+            throw new ArgumentException(
+                $"Snowflake layer {layerId} declares storage layer discriminator '{column}' = {value}, "
+                + "but this provider cannot enforce a shared-table discriminator. Remove layerDiscriminatorColumn "
+                + "from the Metadata v2 storage binding, or bind the layer to a table that contains only this layer's rows.",
+                nameof(storage));
+        }
+
         SnowflakeIdentifier.EnsureValid(storage.TableName, "table name");
         if (!string.IsNullOrWhiteSpace(storage.SchemaName))
         {
@@ -85,6 +100,7 @@ internal sealed record SnowflakeLayerMapping
         }
 
         var columnType = ResolveGeometryColumnType(storage.ProviderOptions);
+        var resolvedSrid = ResolveSrid(layerId, storage, columnType);
 
         return new SnowflakeLayerMapping
         {
@@ -98,9 +114,30 @@ internal sealed record SnowflakeLayerMapping
             DatabaseName = storage.DatabaseName ?? storage.CatalogName,
             PrimaryKeyColumn = storage.PrimaryKeyColumn,
             GeometryColumn = storage.GeometryColumn,
-            Srid = storage.StorageSrid,
+            Srid = resolvedSrid,
             GeometryColumnType = columnType
         };
+    }
+
+    private static int? ResolveSrid(
+        int layerId,
+        FeatureStorageMapping storage,
+        SnowflakeGeometryColumnType columnType)
+    {
+        if (string.IsNullOrWhiteSpace(storage.GeometryColumn) || columnType != SnowflakeGeometryColumnType.Geography)
+        {
+            return storage.StorageSrid;
+        }
+
+        if (storage.StorageSrid is int configured && configured != SpatialConstants.DefaultSrid)
+        {
+            throw new ArgumentException(
+                $"Snowflake GEOGRAPHY layer {layerId} requires WGS 84 (EPSG:{SpatialConstants.DefaultSrid}) SRID, "
+                + $"but storage SRID {configured} was configured. Use SRID {SpatialConstants.DefaultSrid} or set "
+                + $"'{SnowflakeProviderOptions.GeometryType}' to 'geometry'.");
+        }
+
+        return SpatialConstants.DefaultSrid;
     }
 
     private static SnowflakeGeometryColumnType ResolveGeometryColumnType(IReadOnlyDictionary<string, string> options)

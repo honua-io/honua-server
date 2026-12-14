@@ -158,6 +158,24 @@ public sealed class PostgresConsoleStateStoreTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
+    public async Task ContentUpdatedOnTaskA_RefusesConditionalDeleteOfTheOlderGenerationOnTaskB()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var taskA = Content(harness);
+        var taskB = Content(harness);
+        var created = await taskA.CreateAsync(Item("lakes", ConsoleVisibility.Organization));
+        var seenByB = (await taskB.GetAsync(created.Id))!;
+
+        var updated = (await taskA.UpdateAsync(created with { Title = "Lakes (A)" }))!;
+
+        var stale = () => taskB.DeleteAsync(created.Id, seenByB.Generation ?? 0);
+        await stale.Should().ThrowAsync<ConsoleContentStaleGenerationException>();
+        (await taskB.GetAsync(created.Id))!.Title.Should().Be("Lakes (A)");
+        (await taskB.DeleteAsync(created.Id, updated.Generation ?? 0)).Should().BeTrue();
+        (await taskA.GetAsync(created.Id)).Should().BeNull();
+    }
+
+    [IntegrationTest]
     public async Task ContentDeletedOnTaskA_TakesItsShareAndOpenDataStateWithIt()
     {
         await using var harness = await CreateHarnessAsync();

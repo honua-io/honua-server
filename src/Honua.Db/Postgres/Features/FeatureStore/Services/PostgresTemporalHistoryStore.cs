@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Temporal.Abstractions;
 using Honua.Core.Features.Temporal.Domain;
@@ -34,6 +35,35 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         JOIN ids ON ids.objectid = fc.objectid
         WHERE fc.layer_id = $1 AND fc.version_id IS NULL AND fc.generation > $2 AND fc.generation <= $3
         ORDER BY fc.objectid ASC, fc.generation ASC
+        """;
+
+    // The image before a feature's first change in the window and after its last one. EWKB equality compares
+    // every ordinate, Z and M included, so a height-only edit counts as a geometry change.
+    internal const string GetUpdateImagesSql = """
+        SELECT ids.objectid,
+               first_change.pre_attributes::text,
+               last_change.committed_attributes::text,
+               CASE
+                   WHEN first_change.pre_attributes IS NULL OR last_change.committed_attributes IS NULL THEN NULL
+                   ELSE ST_AsEWKB(first_change.pre_geometry) IS DISTINCT FROM ST_AsEWKB(last_change.committed_geometry)
+               END
+        FROM unnest($4::bigint[]) AS ids(objectid)
+        CROSS JOIN LATERAL (
+            SELECT fc.pre_attributes, fc.pre_geometry
+            FROM honua.feature_changes fc
+            WHERE fc.layer_id = $1 AND fc.version_id IS NULL AND fc.objectid = ids.objectid
+              AND fc.generation > $2 AND fc.generation <= $3
+            ORDER BY fc.generation ASC, fc.change_id ASC
+            LIMIT 1
+        ) AS first_change
+        CROSS JOIN LATERAL (
+            SELECT fc.committed_attributes, fc.committed_geometry
+            FROM honua.feature_changes fc
+            WHERE fc.layer_id = $1 AND fc.version_id IS NULL AND fc.objectid = ids.objectid
+              AND fc.generation > $2 AND fc.generation <= $3
+            ORDER BY fc.generation DESC, fc.change_id DESC
+            LIMIT 1
+        ) AS last_change
         """;
 
     internal const string CountChangedFeaturesSql = """
@@ -95,6 +125,52 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
         command.Parameters.AddWithValue(NpgsqlDbType.Integer, limit);
 
         return await ReadRecordsAsync(command, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TemporalUpdateImages>> GetUpdateImagesAsync(
+        TemporalUpdateImageQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.ObjectIds.Count == 0)
+        {
+            return Array.Empty<TemporalUpdateImages>();
+        }
+
+        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = new NpgsqlCommand(GetUpdateImagesSql, connection);
+        command.Parameters.AddWithValue(NpgsqlDbType.Integer, query.StorageLayerId);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, query.FromGeneration);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, query.ToGeneration);
+        command.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Bigint, query.ObjectIds.ToArray());
+
+        var images = new List<TemporalUpdateImages>(query.ObjectIds.Count);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            images.Add(new TemporalUpdateImages
+            {
+                ObjectId = reader.GetInt64(0),
+                AttributesBefore = await ReadJsonAsync(reader, 1, cancellationToken).ConfigureAwait(false),
+                AttributesAfter = await ReadJsonAsync(reader, 2, cancellationToken).ConfigureAwait(false),
+                GeometryChanged = await reader.IsDBNullAsync(3, cancellationToken).ConfigureAwait(false)
+                    ? null
+                    : reader.GetBoolean(3)
+            });
+        }
+
+        return images;
+    }
+
+    private static async Task<JsonElement?> ReadJsonAsync(NpgsqlDataReader reader, int ordinal, CancellationToken cancellationToken)
+    {
+        if (await reader.IsDBNullAsync(ordinal, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.Parse(reader.GetString(ordinal));
+        return document.RootElement.Clone();
     }
 
     public async Task<int> CountChangedFeaturesAsync(

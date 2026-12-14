@@ -16,19 +16,6 @@ internal sealed class FeatureChangeTestLayer(FeatureChangeDatabaseFixture databa
     public static async Task<FeatureChangeTestLayer> CreateAsync(FeatureChangeDatabaseFixture database, int layerId)
     {
         var layer = new FeatureChangeTestLayer(database, layerId);
-        await layer.ExecuteAsync("""
-            CREATE TABLE IF NOT EXISTS honua.features (
-                objectid BIGSERIAL PRIMARY KEY,
-                layer_id INT NOT NULL,
-                geometry GEOMETRY,
-                attributes JSONB,
-                created_at TIMESTAMPTZ DEFAULT NOW(),
-                updated_at TIMESTAMPTZ DEFAULT NOW());
-            DROP TRIGGER IF EXISTS trigger_track_feature_changes ON honua.features;
-            CREATE TRIGGER trigger_track_feature_changes
-                AFTER INSERT OR UPDATE OR DELETE ON honua.features
-                FOR EACH ROW EXECUTE FUNCTION honua.track_feature_changes();
-            """);
         await layer.CleanupAsync();
         return layer;
     }

@@ -217,18 +217,24 @@ public sealed class StyledVectorMapRenderTests : IAsyncLifetime
     [IntegrationTest]
     [Operation(Operations.Render)]
     [Endpoint("GET /ogc/maps/collections/{collectionId}/styles/{styleId}/map")]
-    public async Task GetStyledMap_UnassociatedStyleCollidingWithCollectionName_ReturnsNotFound()
+    public async Task GetStyledMap_UnassociatedStyleCollidingWithCollectionStyleId_ReturnsNotFound()
     {
         var catalog = _fixture.GetService<IStyleCatalog>();
         var styleId = GetCollectionStyleId(TemporalVectorLayerId);
         (await catalog.CreateStyleAsync(styleId, CircleStyle("#ff0000"))).Should().NotBeNull();
+        try
+        {
+            var response = await _fixture.Client.GetAsync(
+                $"/ogc/maps/collections/{TemporalVectorLayerId}/styles/{Uri.EscapeDataString(styleId)}/map" +
+                "?bbox=-123,37,-121,39&f=png");
 
-        var response = await _fixture.Client.GetAsync(
-            $"/ogc/maps/collections/{TemporalVectorLayerId}/styles/{Uri.EscapeDataString(styleId)}/map" +
-            "?bbox=-123,37,-121,39&f=png");
-
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound,
-            "a standalone style must not become associated merely by colliding with the collection name (#4165)");
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound,
+                "a standalone style must not become associated merely by colliding with the collection's style id");
+        }
+        finally
+        {
+            await catalog.DeleteStyleAsync(styleId);
+        }
     }
 
     private string GetCollectionStyleId(int layerId)
@@ -236,8 +242,8 @@ public sealed class StyledVectorMapRenderTests : IAsyncLifetime
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
         snapshot.Index.ResourcesByStorageLayerId.TryGetValue(layerId, out var resource).Should().BeTrue();
         resource.Should().NotBeNull();
-        resource!.Metadata.Name.Should().NotBeNullOrWhiteSpace();
-        return resource.Metadata.Name!;
+        resource!.Metadata.Id.Should().NotBeNullOrWhiteSpace();
+        return resource.Metadata.Id;
     }
 
     private static bool HasPngSignature(byte[] data) =>

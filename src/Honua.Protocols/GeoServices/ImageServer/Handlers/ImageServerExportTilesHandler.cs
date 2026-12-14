@@ -476,6 +476,18 @@ internal sealed class ImageServerExportTilesHandler
             return (null, editionError);
         }
 
+        var rawMosaicRule = ImageServerRequestValues.GetString(values, "mosaicRule");
+        _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
+        if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                context,
+                currentResource,
+                (timestamp, timeStart, parsedMosaicRule),
+                "Tile export references a masked catalog field.",
+                cancellationToken).ConfigureAwait(false) is { } maskError)
+        {
+            return (null, maskError);
+        }
+
         var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;
         if (!ExportTilesRequestParser.TryParseExportTileLevels(
                 ImageServerRequestValues.GetString(values, "levels"),
@@ -986,6 +998,18 @@ internal sealed class ImageServerExportTilesHandler
         if (editionError is not null)
         {
             return (null, editionError);
+        }
+
+        var rawMosaicRule = ImageServerRequestValues.GetString(values, "mosaicRule");
+        _ = ImageServerMosaicRule.TryParse(rawMosaicRule, out var parsedMosaicRule, out _, out _);
+        if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                context,
+                currentResource,
+                (timestamp, timeStart, parsedMosaicRule),
+                "Tile export references a masked catalog field.",
+                cancellationToken).ConfigureAwait(false) is { } maskError)
+        {
+            return (null, maskError);
         }
 
         var limits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Tiles;

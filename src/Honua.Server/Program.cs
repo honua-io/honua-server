@@ -1473,7 +1473,7 @@ _ = grpcSurfaceEnabled;
 
 if (mcpSurfaceEnabled)
 {
-    Honua.Ai.Protocols.Mcp.McpModernHttp.UseMethodNotAllowedError(app);
+    Honua.Ai.Protocols.Mcp.McpModernHttp.UseClientErrorJsonRpc(app);
     Honua.Ai.Protocols.Mcp.McpModernHttp.UseOriginValidation(app);
 }
 
@@ -1500,7 +1500,7 @@ if (runtimeEnabledProtocols.Contains("geoservices"))
 }
 #endif
 
-app.UseMethodNotAllowedEnvelope();
+app.UseClientErrorEnvelope();
 
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
@@ -1959,7 +1959,8 @@ app.MapServerFeatureEndpoints();
 if (grpcSurfaceEnabled)
 {
     // Configure gRPC feature service endpoint (gRPC-Web enabled via middleware)
-    app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>();
+    Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.ConfigureReadOnlyEndpoints(
+        app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
     Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
     app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
     app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()

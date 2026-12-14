@@ -1,0 +1,59 @@
+name: Shard Timeout Budgets
+run-name: Shard timeout budgets refresh
+
+# Weekly: re-base every server shard's timeout budget from the last week's CI full runs on trunk.
+# Each shard with three or more passing timing receipts (written next to its TRX) gets
+# `p90_test_minutes`, an inner cap of max(floor, 2 x p90) and an outer cap the job overhead above
+# it (shard_budget_policy in .github/ci-shards.json). Changes land through an ordinary PR from a new
+# automation/shard-timeout-budgets-<run id> branch; this workflow never writes trunk.
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: shard-timeout-budgets
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Re-base shard timeouts from measured p90
+    if: github.repository == 'honua-io/honua-server'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: trunk
+          persist-credentials: false
+
+      - name: Download the last week's full-run timing receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          since="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=trunk&status=completed&per_page=100&created=>=${since}" \
+            --jq '.workflow_runs[] | select(.display_title | startswith("CI full")) | .id' > full-runs.txt
+          while read -r run_id; do
+            gh run download "${run_id}" --repo "${GITHUB_REPOSITORY}" -p 'server-test-results-*' \
+              -D "${RUNNER_TEMP}/timings/${run_id}" || echo "::warning::no receipts downloaded from run ${run_id}"
+          done < full-runs.txt
+          echo "Full runs read: $(wc -l < full-runs.txt)"
+
+      - name: Re-base budgets
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/shard-timing-plan.py budgets --timings-dir "${RUNNER_TEMP}/timings" --write > "${RUNNER_TEMP}/budgets.json"
+          { echo '### Shard timeout budgets'; echo; echo '```json'; cat "${RUNNER_TEMP}/budgets.json"; echo '```'; } >> "${GITHUB_STEP_SUMMARY}"
+
+      # The job token cannot create PRs under repository Actions policy and would suppress the
+      # PR events that start admission checks; the automation PAT is exposed only to publication.
+      - name: Open or refresh the shard-budget PR
+        env:
+          GH_TOKEN: ${{ secrets.MERGE_TRAIN_TOKEN }}
+        run: bash scripts/ci/publish-shard-budgets.sh

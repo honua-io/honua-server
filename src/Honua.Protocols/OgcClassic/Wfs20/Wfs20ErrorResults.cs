@@ -21,6 +21,9 @@ internal static class Wfs20ErrorResults
             locator);
     }
 
+    internal static IResult CreateTransactionConflict(HttpContext context, string detail)
+        => Create(context, StandardErrorResponse.Conflict(detail), "OperationProcessingFailed", "Transaction");
+
     internal static IResult CreateNotImplemented(
         HttpContext context,
         string exceptionCode,

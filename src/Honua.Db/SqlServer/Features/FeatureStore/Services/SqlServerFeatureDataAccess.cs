@@ -42,11 +42,19 @@ internal sealed class SqlServerFeatureDataAccess
     internal Task<SqlConnection> OpenConnectionAsync(DataConnection connection, CancellationToken cancellationToken)
         => _connectionFactory.OpenForEditingAsync(connection, cancellationToken);
 
-    public async Task<ImmutableArray<Feature>> ExecuteSelectAsync(
+    public Task<ImmutableArray<Feature>> ExecuteSelectAsync(
         SqlServerLayerMapping mapping,
         ParameterizedQuery query,
         IReadOnlyList<string> attributeColumns,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => ExecuteSelectAsync(mapping, query, attributeColumns, new SqlServerConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<ImmutableArray<Feature>> ExecuteSelectAsync(
+        SqlServerLayerMapping mapping,
+        ParameterizedQuery query,
+        IReadOnlyList<string> attributeColumns,
+        SqlServerConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         using var activity = _activitySource.StartActivity("sqlserver.feature.select");
@@ -54,7 +62,7 @@ internal sealed class SqlServerFeatureDataAccess
 
         try
         {
-            await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+            await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
             var features = ImmutableArray.CreateBuilder<Feature>();
@@ -105,8 +113,15 @@ internal sealed class SqlServerFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteCountAsync(mapping, query, new SqlServerConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<long> ExecuteCountAsync(
+        SqlServerLayerMapping mapping,
+        ParameterizedQuery query,
+        SqlServerConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SqlServerOperationContext { Operation = "count", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SqlServerOperationContext { Operation = "count", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadCountAsync,
             cancellationToken);
 
@@ -115,8 +130,15 @@ internal sealed class SqlServerFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteExtentAsync(mapping, query, new SqlServerConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<FeatureExtent?> ExecuteExtentAsync(
+        SqlServerLayerMapping mapping,
+        ParameterizedQuery query,
+        SqlServerConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SqlServerOperationContext { Operation = "extent", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SqlServerOperationContext { Operation = "extent", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
             cancellationToken);
 
@@ -125,8 +147,15 @@ internal sealed class SqlServerFeatureDataAccess
         ParameterizedQuery query,
         DataConnection? dataConnection,
         CancellationToken cancellationToken)
+        => ExecuteObjectIdsAsync(mapping, query, new SqlServerConnectionTarget(dataConnection), cancellationToken);
+
+    public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
+        SqlServerLayerMapping mapping,
+        ParameterizedQuery query,
+        SqlServerConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SqlServerOperationContext { Operation = "objectids", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SqlServerOperationContext { Operation = "objectids", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
             cancellationToken);
 
@@ -135,7 +164,7 @@ internal sealed class SqlServerFeatureDataAccess
         public required string Operation { get; init; }
         public required SqlServerLayerMapping Mapping { get; init; }
         public required ParameterizedQuery Query { get; init; }
-        public DataConnection? DataConnection { get; init; }
+        public SqlServerConnectionTarget ConnectionTarget { get; init; }
     }
 
     private Task<TResult> ExecuteOperationAsync<TResult>(
@@ -148,7 +177,7 @@ internal sealed class SqlServerFeatureDataAccess
                 ActivitySource = _activitySource,
                 ActivityName = $"sqlserver.feature.{context.Operation}",
                 LayerId = context.Mapping.LayerId,
-                OpenConnection = ct => _connectionFactory.OpenAsync(context.DataConnection, ct),
+                OpenConnection = ct => _connectionFactory.OpenAsync(context.ConnectionTarget, ct),
                 CreateCommand = conn => CreateCommand(conn, context.Query),
                 Execute = execute,
                 LogFailure = _ => SqlServerFeatureLog.QueryFailed(_logger, context.Operation, context.Mapping.LayerId),

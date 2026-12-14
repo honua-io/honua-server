@@ -10,7 +10,7 @@ namespace Honua.Protocols.GeoServices.FeatureServer.Services;
 internal static class GeoServicesAttributeProjection
 {
     // Arrays and objects are emitted as their raw JSON text so the value stays round-trippable and matches the WMS GetFeatureInfo text for the same cell.
-    public static object? ToEsriValue(object? value)
+    public static object? ToWireValue(object? value)
         => FeatureAttributeValueNormalizer.Normalize(value) switch
         {
             JsonElement { ValueKind: JsonValueKind.Array or JsonValueKind.Object } element

@@ -2,7 +2,10 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Grpc.AspNetCore.Server;
+using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.Extensions.Primitives;
 
 namespace Honua.Infrastructure.Authentication;
 
@@ -11,8 +14,12 @@ internal static class ApiKeyAuthenticationFailure
 {
     private const string GrpcContentType = "application/grpc";
     private const string GrpcUnauthenticated = "16";
+    private const string ApiKeySchemeName = "ApiKey";
+    private const string BearerSchemeName = "Bearer";
     private static readonly object ApiKeyHeaderFailureKey = new();
     private static readonly object RefusedCredentialKey = new();
+    private static readonly object BearerFailureKey = new();
+    private static readonly object RefusedBearerCredentialKey = new();
 
     // An endpoint that reads X-API-Key as its own credential judges that header itself; a credential refused on any
     // other transport is refused there too.
@@ -20,6 +27,8 @@ internal static class ApiKeyAuthenticationFailure
     {
         ArgumentNullException.ThrowIfNull(context);
         return IsMarked(context, RefusedCredentialKey)
+            || IsMarked(context, RefusedBearerCredentialKey)
+            || IsMarked(context, BearerFailureKey)
             || (IsMarked(context, ApiKeyHeaderFailureKey)
                 && context.GetEndpoint()?.Metadata.GetMetadata<EndpointValidatesApiKeyHeader>() is null);
     }
@@ -34,7 +43,8 @@ internal static class ApiKeyAuthenticationFailure
         ArgumentNullException.ThrowIfNull(app);
         return app.Use(async (context, next) =>
         {
-            if (!HasFailure(context) &&
+            if (!IsMarked(context, RefusedCredentialKey) &&
+                !IsMarked(context, ApiKeyHeaderFailureKey) &&
                 !ScopedJobAuthentication.HasCandidate(context) &&
                 HasPresentedApiKey(context.Request))
             {
@@ -55,7 +65,7 @@ internal static class ApiKeyAuthenticationFailure
 
         foreach (var value in request.Headers.Authorization)
         {
-            if (value is not null && value.TrimStart().StartsWith("ApiKey ", StringComparison.OrdinalIgnoreCase))
+            if (value is not null && IsAuthorizationApiKeyScheme(value))
             {
                 return true;
             }
@@ -63,6 +73,96 @@ internal static class ApiKeyAuthenticationFailure
 
         return false;
     }
+
+    internal static bool IsAuthorizationApiKeyScheme(string value)
+    {
+        var trimmed = value.TrimStart();
+        return trimmed.StartsWith(ApiKeySchemeName, StringComparison.OrdinalIgnoreCase)
+            && (trimmed.Length == ApiKeySchemeName.Length || char.IsWhiteSpace(trimmed[ApiKeySchemeName.Length]));
+    }
+
+    internal static bool IsAuthorizationBearerScheme(string value)
+    {
+        var trimmed = value.TrimStart();
+        return trimmed.StartsWith(BearerSchemeName, StringComparison.OrdinalIgnoreCase)
+            && (trimmed.Length == BearerSchemeName.Length || char.IsWhiteSpace(trimmed[BearerSchemeName.Length]));
+    }
+
+    internal static bool HasAuthorizationBearerHeader(HttpRequest request)
+    {
+        foreach (var value in request.Headers.Authorization)
+        {
+            if (value is not null && IsAuthorizationBearerScheme(value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static AuthorizationBearerInspection InspectAuthorizationBearerHeaders(StringValues values)
+    {
+        var hasBearer = false;
+        string? token = null;
+
+        foreach (var value in values)
+        {
+            if (value is null || !IsAuthorizationBearerScheme(value))
+            {
+                continue;
+            }
+
+            hasBearer = true;
+            var trimmed = value.TrimStart();
+            var candidate = trimmed[BearerSchemeName.Length..].Trim();
+            if (candidate.Length == 0)
+            {
+                return new AuthorizationBearerInspection(HasBearer: true, Token: null, HasMalformed: true, HasConflict: false);
+            }
+
+            if (token is not null && !string.Equals(token, candidate, StringComparison.Ordinal))
+            {
+                return new AuthorizationBearerInspection(HasBearer: true, Token: null, HasMalformed: false, HasConflict: true);
+            }
+
+            token = candidate;
+        }
+
+        return new AuthorizationBearerInspection(hasBearer, token, HasMalformed: false, HasConflict: false);
+    }
+
+    internal static bool IsBearerAuthenticated(HttpContext context)
+    {
+        var user = context.User;
+        if (user.Identity?.IsAuthenticated != true)
+        {
+            return false;
+        }
+
+        var authType = user.Identity.AuthenticationType;
+        if (string.Equals(authType, OidcAuthenticationExtensions.JwtBearerScheme, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(authType, OidcAuthenticationExtensions.OperatorBearerScheme, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return user.Claims.Any(static claim =>
+            string.Equals(claim.Type, CanonicalSecurityActor.AuthenticationSchemeClaim, StringComparison.Ordinal)
+            && CanonicalSecurityActor.IsFrameworkOwnedClaim(claim)
+            && (string.Equals(claim.Value, OidcAuthenticationExtensions.JwtBearerScheme, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(claim.Value, OidcAuthenticationExtensions.OperatorBearerScheme, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    // Endpoints that authenticate Authorization: Bearer (or token operands) against their own
+    // static/OAuth2/MCP credential contract judge those tokens themselves rather than through the
+    // shared OIDC/OperatorBearer/PortalToken refusal middleware.
+    internal static bool IsEndpointOwnedBearerPath(PathString path)
+        => path.StartsWithSegments("/sharing/rest/oauth2", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/scim/v2", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/internal/control-plane", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/api/v1/cloud-demo/reset", StringComparison.OrdinalIgnoreCase)
+           || path.StartsWithSegments("/mcp", StringComparison.OrdinalIgnoreCase);
 
     internal static IApplicationBuilder UseApiKeyAuthenticationRejection(this IApplicationBuilder app)
     {
@@ -91,6 +191,17 @@ internal static class ApiKeyAuthenticationFailure
                 return;
             }
 
+            if ((IsMarked(context, BearerFailureKey) || IsMarked(context, RefusedBearerCredentialKey)) &&
+                !IsMarked(context, RefusedCredentialKey) &&
+                !IsMarked(context, ApiKeyHeaderFailureKey))
+            {
+                AuthenticationChallenge.AppendUniqueChallenge(context, "Bearer");
+                await StandardErrorResponseFormatter.WriteErrorAsync(
+                    context,
+                    StandardErrorResponse.Unauthorized("The supplied bearer token is invalid or expired.")).ConfigureAwait(false);
+                return;
+            }
+
             await context.ChallengeAsync(AuthenticationExtensions.ApiKeyScheme).ConfigureAwait(false);
         });
     }
@@ -99,11 +210,19 @@ internal static class ApiKeyAuthenticationFailure
 
     internal static void MarkRefusedCredential(HttpContext context) => context.Items[RefusedCredentialKey] = true;
 
+    internal static void MarkBearerFailure(HttpContext context) => context.Items[BearerFailureKey] = true;
+
+    internal static void MarkRefusedBearerCredential(HttpContext context) => context.Items[RefusedBearerCredentialKey] = true;
+
+    internal static void ClearBearerFailure(HttpContext context) => context.Items.Remove(BearerFailureKey);
+
     // GeoServices answers its own token transport with the protocol's invalid-token response.
     internal static void Clear(HttpContext context)
     {
         context.Items.Remove(ApiKeyHeaderFailureKey);
         context.Items.Remove(RefusedCredentialKey);
+        context.Items.Remove(BearerFailureKey);
+        context.Items.Remove(RefusedBearerCredentialKey);
     }
 }
 
@@ -115,3 +234,9 @@ internal sealed class ApiKeyRefusalResponder(Func<HttpContext, Task> respond)
 {
     internal Task RespondAsync(HttpContext context) => respond(context);
 }
+
+internal readonly record struct AuthorizationBearerInspection(
+    bool HasBearer,
+    string? Token,
+    bool HasMalformed,
+    bool HasConflict);

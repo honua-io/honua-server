@@ -60,7 +60,6 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
         await Host.InitializeAsync();
         // A real install's startup migrations create the attachment family; the test host skips them
         // and publishing only reads the connected database, so the private database needs it here.
-        await ServerTestData.EnsureFixtureAttachmentsAsync(Host.Postgres, "honua");
         await Host.Postgres.ExecuteDdlUnderLockAsync($"""
             CREATE TABLE public.{_sourceTable} (
                 id SERIAL PRIMARY KEY,

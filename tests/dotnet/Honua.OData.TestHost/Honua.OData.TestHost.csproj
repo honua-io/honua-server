@@ -12,6 +12,7 @@
          Provisioning belongs to the server-independent Postgres test fixture. -->
     <Compile Include="../Honua.TestKit.Postgres.Hosting/PostgresComponentEventServices.cs" Link="Services/PostgresComponentEventServices.cs" />
     <Compile Include="../../../src/Honua.Server/Startup/ServerCoreSchemaMigrations.cs" Link="Provisioning/ServerCoreSchemaMigrations.cs" />
+    <Compile Include="../../../src/Honua.Server/Startup/CoreSchemaMigrationManifests.cs" Link="Provisioning/CoreSchemaMigrationManifests.cs" />
     <EmbeddedResource Include="../../../src/Honua.Server/Migrations/*.sql" LogicalName="Honua.Server.Migrations.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

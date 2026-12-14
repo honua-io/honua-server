@@ -30,37 +30,37 @@ internal static class Wfs20DispatcherEndpoint
 
     private sealed record WfsValidationError(string ExceptionCode, string? Locator, string Detail);
 
-    private sealed class WfsRequestParameters
+    private sealed class WfsRequestParameters(IQueryCollection query, Dictionary<string, string>? merged = null)
     {
-        private readonly Dictionary<string, string> _values;
-
-        public WfsRequestParameters(Dictionary<string, string> values)
+        public bool Contains(params ReadOnlySpan<string> names)
         {
-            _values = values;
-        }
-
-        public bool Contains(string primaryName, params string[] aliases)
-        {
-            if (_values.ContainsKey(primaryName))
+            foreach (var name in names)
             {
-                return true;
+                if (merged?.ContainsKey(name) ?? query.ContainsKey(name))
+                {
+                    return true;
+                }
             }
 
-            return aliases.Any(alias => _values.ContainsKey(alias));
+            return false;
         }
 
-        public string? Get(string primaryName, params string[] aliases)
+        public string? Get(params ReadOnlySpan<string> names)
         {
-            if (_values.TryGetValue(primaryName, out var primaryValue) &&
-                !string.IsNullOrWhiteSpace(primaryValue))
+            foreach (var name in names)
             {
-                return primaryValue;
+                var value = merged is null ? FirstValue(name) : merged.GetValueOrDefault(name);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value;
+                }
             }
 
-            return aliases
-                .Select(alias => _values.GetValueOrDefault(alias))
-                .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            return null;
         }
+
+        private string? FirstValue(string name) =>
+            query.TryGetValue(name, out var values) && values.Count > 0 ? values[0]?.Trim() : null;
     }
 
     private static readonly Dictionary<string, WfsOperationHandler> _operationHandlers =
@@ -1170,17 +1170,25 @@ internal static class Wfs20DispatcherEndpoint
         HttpContext context,
         CancellationToken cancellationToken)
     {
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var key in context.Request.Query.Keys)
+        var query = context.Request.Query;
+        var isPost = HttpMethods.IsPost(context.Request.Method);
+        if (!isPost && !WfsTypeNameBinding.HasNamespaceParameters(query))
         {
-            var value = context.Request.Query[key].FirstOrDefault();
-            values[key] = value?.Trim() ?? string.Empty;
+            return new WfsRequestParameters(query);
         }
 
-        if (!HttpMethods.IsPost(context.Request.Method))
+        // Only POST and namespace-bound GET requests need a mutable parameter map.
+        var values = new Dictionary<string, string>(query.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in query)
         {
+            values[pair.Key] = pair.Value.FirstOrDefault()?.Trim() ?? string.Empty;
+        }
+
+        if (!isPost)
+        {
+            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
-            return new WfsRequestParameters(values);
+            return new WfsRequestParameters(query, values);
         }
 
         if (context.Request.HasFormContentType)
@@ -1192,8 +1200,9 @@ internal static class Wfs20DispatcherEndpoint
                 values[key] = value?.Trim() ?? string.Empty;
             }
 
+            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
-            return new WfsRequestParameters(values);
+            return new WfsRequestParameters(query, values);
         }
 
         context.Request.EnableBuffering();
@@ -1215,8 +1224,9 @@ internal static class Wfs20DispatcherEndpoint
 
         if (string.IsNullOrWhiteSpace(body))
         {
+            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
-            return new WfsRequestParameters(values);
+            return new WfsRequestParameters(query, values);
         }
 
         XDocument document;
@@ -1233,7 +1243,7 @@ internal static class Wfs20DispatcherEndpoint
         context.Items[ParsedXmlDocumentItemKey] = document;
         ApplyXmlParameters(context, root, values);
         context.Items[RequestParameterValuesItemKey] = values;
-        return new WfsRequestParameters(values);
+        return new WfsRequestParameters(query, values);
     }
 
     private static int ApplyXmlParameters(HttpContext context, XElement root, Dictionary<string, string> values)
@@ -1261,12 +1271,13 @@ internal static class Wfs20DispatcherEndpoint
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.UpdateSequence, "updateSequence");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeNames, "typeNames");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeName, "typeName");
+        BindTypeNames(values, WfsTypeNameBinding.InScopeOf(root));
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.StoredQueryId, "storedQueryId");
 
         var typeNames = root
             .Elements()
             .Where(element => string.Equals(element.Name.LocalName, "TypeName", StringComparison.OrdinalIgnoreCase))
-            .Select(element => element.Value.Trim())
+            .Select(element => WfsTypeNameBinding.Bind(element.Value, WfsTypeNameBinding.InScopeOf(element)))
             .Where(value => value.Length > 0)
             .ToArray();
         if (typeNames.Length > 0)
@@ -1282,7 +1293,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             context.Items[ParsedXmlQueriesItemKey] = queries
                 .Select(query => new Wfs20XmlQueryParameters(
-                    NormalizeXmlTypeNames(query.Attributes()
+                    NormalizeXmlTypeNames(query, query.Attributes()
                         .FirstOrDefault(attribute =>
                             string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
@@ -1307,7 +1318,7 @@ internal static class Wfs20DispatcherEndpoint
                     .Where(attribute =>
                         string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                    .Select(attribute => NormalizeXmlTypeNames(attribute.Value) ?? string.Empty))
+                    .Select(attribute => NormalizeXmlTypeNames(query, attribute.Value) ?? string.Empty))
                 .Where(value => value.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -1440,10 +1451,31 @@ internal static class Wfs20DispatcherEndpoint
         }
     }
 
-    private static string? NormalizeXmlTypeNames(string? typeNames)
+    private static string? NormalizeXmlTypeNames(XElement query, string? typeNames)
         => string.IsNullOrWhiteSpace(typeNames)
             ? null
-            : string.Join(",", typeNames.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            : string.Join(",", typeNames
+                .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(typeName => WfsTypeNameBinding.Bind(typeName, WfsTypeNameBinding.InScopeOf(query))));
+
+    private static void BindKvpTypeNames(Dictionary<string, string> values)
+    {
+        if (WfsTypeNameBinding.FromParameters(values) is { } namespaceOfPrefix)
+        {
+            BindTypeNames(values, namespaceOfPrefix);
+        }
+    }
+
+    private static void BindTypeNames(Dictionary<string, string> values, Func<string, string?> namespaceOfPrefix)
+    {
+        foreach (var name in new[] { Wfs20Utilities.ParameterNames.TypeNames, Wfs20Utilities.ParameterNames.TypeName })
+        {
+            if (values.TryGetValue(name, out var typeNames) && !string.IsNullOrWhiteSpace(typeNames))
+            {
+                values[name] = WfsTypeNameBinding.BindList(typeNames, namespaceOfPrefix)!;
+            }
+        }
+    }
 
     private static string? ParseXmlSortBy(XElement query)
     {

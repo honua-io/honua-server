@@ -41,7 +41,7 @@ def verify(original, children, estimates):
     return selected
 
 
-MUTATIONS = ("lost", "duplicate", "foreign", "budget", "trigger", "report", "odata", "rank")
+MUTATIONS = ("lost", "duplicate", "foreign", "trigger", "report", "odata", "rank")
 
 for contract in CONTRACTS:
     original = contract["originalShard"]
@@ -57,8 +57,6 @@ for contract in CONTRACTS:
             broken[1]["filter"] = original["filter"]
         elif mutation == "foreign":
             broken[0]["filter"] += "|FullyQualifiedName~Honua.Server.Tests."
-        elif mutation == "budget":
-            broken[0]["test_timeout_minutes"] += 1
         elif mutation == "trigger":
             broken[0]["paths"] = broken[0]["paths"][1:]
         elif mutation == "rank":

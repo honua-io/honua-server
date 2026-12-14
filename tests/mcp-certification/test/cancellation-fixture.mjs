@@ -24,3 +24,21 @@ export function queryResult() {
     geojson: { type: "FeatureCollection", features: fixture.expected.map((row) => ({ type: "Feature", id: row.id,
       properties: { name: row.name, count: row.count }, geometry: { type: "Point", coordinates: row.coordinates } })) } }, content: [] };
 }
+
+// The owned observer databases are clones of a template the server's own migration runner
+// built, so the fixture inserts rows into migration-owned honua tables and declares none.
+export function migratedTemplateDatabase(environment) {
+  const template = environment.HONUA_MCP_OBSERVER_PGTEMPLATE;
+  if (typeof template !== "string" || !/^[A-Za-z0-9_]{1,63}$/.test(template)) {
+    throw new Error("HONUA_MCP_OBSERVER_PGTEMPLATE must name the server-migrated template database");
+  }
+  return template;
+}
+
+export const fixtureRowsSql = `INSERT INTO honua.services (service_name) VALUES ('test_service');
+  INSERT INTO honua.layers (layer_id, layer_name, table_schema, table_name, primary_key_column, geometry_column, geometry_type, srid)
+    VALUES (0, 'Cancellation fixture', 'honua', 'features', 'objectid', 'geometry', 'Point', 4326);
+  INSERT INTO honua.service_layers (service_name, layer_id, layer_order) VALUES ('test_service', 0, 0);
+  INSERT INTO honua.features (objectid, layer_id, attributes, geometry) VALUES
+    (21, 0, '{"name":"alpha","count":1}', ST_GeomFromText('POINT(-122.49 37.71)', 4326)),
+    (22, 0, '{"name":"beta","count":2}', ST_GeomFromText('POINT(-122.475 37.72)', 4326));`;

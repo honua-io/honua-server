@@ -24,6 +24,14 @@ public static class ContentPublicationSlug
         return "pub-" + Guid.NewGuid().ToString("N")[..12];
     }
 
+    public const string Rule =
+        "A route slug is 1 to 200 characters of lowercase a-z, 0-9 and '-', in segments separated by '/', with no '..'.";
+
+    public static string DescribeUnusable(string requested)
+        => TryNormalize(requested, out var canonical)
+            ? $"routeSlug '{requested}' cannot be used as given. {Rule} Use '{canonical}' instead."
+            : $"routeSlug cannot be used. {Rule}";
+
     public static bool TryNormalize(string? input, out string slug)
     {
         slug = string.Empty;

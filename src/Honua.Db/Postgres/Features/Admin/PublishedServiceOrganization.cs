@@ -8,9 +8,9 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal static class PublishedServiceOrganization
 {
+    // Short enough that the refusal, with a 64-character name, is never replaced by a generic message.
     private const string PublicNameRule =
-        "A new service name may use only ASCII letters, digits, '_' and '-' (at most 64 characters), " +
-        "and cannot be a service type such as FeatureServer or MapServer, or 'Utilities' outside a folder.";
+        "use ASCII letters, digits, '_' and '-' (at most 64), and not a service type such as FeatureServer, or 'Utilities' outside a folder.";
 
     // Refuses a new service's public name before any rows are copied for it.
     public static void RequirePublicNameForNewService(MetadataV2Graph graph, string serviceName, LayerPublishRequest request)
@@ -25,7 +25,7 @@ internal static class PublishedServiceOrganization
         var leaf = publicName ?? serviceName;
         return IsExistingService(graph, serviceName) || MetadataV2ServicePaths.IsPublicName(leaf, folderId: string.Empty)
             ? null
-            : InvalidPublicNameMessage(leaf);
+            : InvalidPublicNameMessage;
     }
 
     public static MetadataV2Service Apply(MetadataV2Graph graph, MetadataV2Service service, LayerPublishRequest request)
@@ -84,8 +84,9 @@ internal static class PublishedServiceOrganization
     private static void RequirePublicName(string leaf, string? folderId)
     {
         if (!MetadataV2ServicePaths.IsPublicName(leaf, folderId))
-            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, InvalidPublicNameMessage(leaf));
+            throw new LayerPublishingException(LayerPublishingErrorKind.Validation, InvalidPublicNameMessage);
     }
 
-    private static string InvalidPublicNameMessage(string leaf) => $"Invalid or reserved public service name '{leaf}'. {PublicNameRule}";
+    // The rejected name is not echoed: the response sanitizer drops any message that contains certain words.
+    private const string InvalidPublicNameMessage = $"This service name is not allowed: {PublicNameRule}";
 }

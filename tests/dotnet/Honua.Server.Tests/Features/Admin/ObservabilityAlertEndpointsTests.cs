@@ -263,7 +263,7 @@ public sealed class ObservabilityAlertEndpointsTests : IAsyncLifetime
             return Task.FromResult(true);
         }
 
-        public Task RecordAttemptFailureAsync(long outboxId, string error,
+        public Task RecordAttemptFailureAsync(long outboxId, Guid claimToken, string error,
             DateTimeOffset nextAttemptAt, CancellationToken cancellationToken = default)
             => Task.CompletedTask;
     }

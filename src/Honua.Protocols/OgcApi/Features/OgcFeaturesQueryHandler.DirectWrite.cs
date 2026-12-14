@@ -3,12 +3,12 @@
 
 using System.Buffers;
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Text.Json;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.GeoJson;
+using Honua.Infrastructure.Helpers;
 using Honua.Protocols.Ogc.Common;
 
 namespace Honua.Protocols.Ogc.Api.Features;
@@ -21,7 +21,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         StringOrInteger
     }
 
-    private sealed class DirectFeaturePayloadContext
+    internal sealed class DirectFeaturePayloadContext
     {
         public required MetadataV2Object Resource { get; init; }
         public required AxisOrder AxisOrder { get; init; }
@@ -39,8 +39,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         public FeatureIdFormat IdFormat { get; init; }
         public required GeoJsonFeatureBaseBuilder.PropertyWritePlan Properties { get; init; }
         public required MetadataV2Object Resource { get; init; }
-        public required AxisOrder AxisOrder { get; init; }
-        public required OgcFeaturesGeometryServices GeometryServices { get; init; }
+        public required OgcGeoJsonMemberWriter Members { get; init; }
     }
 
     private static bool CanUseDirectFeatureWrite(string outputFormat, OgcFeatureLinkTemplate? linkTemplate) =>
@@ -71,25 +70,38 @@ internal sealed partial class OgcFeaturesQueryHandler
         return result;
     }
 
-    private static OgcCollectionPayload CreateDirectFeatureCollectionPayload(
+    internal static OgcCollectionPayload CreateDirectFeatureCollectionPayload(
         ImmutableArray<Feature> features,
-        DirectFeaturePayloadContext context)
+        DirectFeaturePayloadContext context,
+        HttpResponse response)
     {
         var plan = BuildDirectFeatureWritePlan(context);
-        var estimatedCapacity = Math.Max(4096, (features.Length * 320) + 512);
-        var buffer = new ArrayBufferWriter<byte>(estimatedCapacity);
-        using var writer = new Utf8JsonWriter(buffer);
-
-        WriteCollectionHeader(writer);
-        foreach (var feature in features)
+        var estimatedCapacity = Math.Clamp(features.Length, 8, 256) * 512;
+        PooledByteBuffer? buffer = new PooledByteBuffer(estimatedCapacity);
+        try
         {
-            WriteDirectFeature(writer, feature, plan);
-        }
+            int stableHashLength;
+            using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
+            {
+                WriteCollectionHeader(writer);
+                foreach (var feature in features)
+                {
+                    WriteDirectFeature(writer, feature, plan);
+                }
 
-        return CompleteCollectionPayload(
-            writer,
-            buffer,
-            new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+                stableHashLength = WriteCollectionFooter(writer, new CollectionFooter(features.Length, context.Links, context.NumberMatched));
+            }
+
+            // Results.Bytes writes the page after this method and its caller have returned.
+            var payload = new OgcCollectionPayload(buffer.WrittenMemory, stableHashLength);
+            response.RegisterForDispose(buffer);
+            buffer = null;
+            return payload;
+        }
+        finally
+        {
+            buffer?.Dispose();
+        }
     }
 
     private static DirectFeatureWritePlan BuildDirectFeatureWritePlan(DirectFeaturePayloadContext context)
@@ -101,8 +113,13 @@ internal sealed partial class OgcFeaturesQueryHandler
             IdFormat = context.IdFormat,
             Properties = OgcGeoJsonFeatureBuilder.PreparePropertyWritePlan(schema, context.ProjectedProperties),
             Resource = context.Resource,
-            AxisOrder = context.AxisOrder,
-            GeometryServices = context.GeometryServices
+            Members = new OgcGeoJsonMemberWriter
+            {
+                AxisOrder = context.AxisOrder,
+                GeometryServices = context.GeometryServices,
+                GeometryType = OgcJsonContext.Default.SimpleGeoJsonGeometry,
+                ValueType = OgcJsonContext.Default.Object
+            }
         };
     }
 
@@ -114,10 +131,7 @@ internal sealed partial class OgcFeaturesQueryHandler
         writer.WriteStartObject();
         writer.WriteString("type", "Feature");
         WriteDirectFeatureId(writer, OgcFeatureIdentifierResolver.GetPublicId(feature, plan.Resource), plan.IdFormat);
-        writer.WritePropertyName("geometry");
-        WriteDirectGeometry(writer, feature.Geometry, plan);
-        writer.WritePropertyName("properties");
-        WriteDirectProperties(writer, feature, plan);
+        plan.Members.Write(writer, feature, plan.Properties);
         writer.WriteEndObject();
     }
 
@@ -135,135 +149,6 @@ internal sealed partial class OgcFeaturesQueryHandler
         WriteDirectValue(writer, id);
     }
 
-    private static void WriteDirectGeometry(
-        Utf8JsonWriter writer,
-        byte[]? wkb,
-        DirectFeatureWritePlan plan)
-    {
-        if (plan.GeometryServices.TryWriteWkbPoint(writer, wkb, plan.AxisOrder))
-        {
-            return;
-        }
-
-        var geometry = plan.GeometryServices.ConvertWkbToSimpleGeometry(wkb, plan.AxisOrder);
-        if (geometry is null)
-        {
-            writer.WriteNullValue();
-            return;
-        }
-
-        JsonSerializer.Serialize(writer, geometry, OgcJsonContext.Default.SimpleGeoJsonGeometry);
-    }
-
-    private static void WriteDirectProperties(
-        Utf8JsonWriter writer,
-        Feature feature,
-        DirectFeatureWritePlan plan)
-    {
-        writer.WriteStartObject();
-        foreach (var field in plan.Properties.Fields)
-        {
-            if (plan.Properties.Read(feature, field) is { } property)
-            {
-                writer.WritePropertyName(field.JsonName);
-                WriteDirectValue(writer, property.Value);
-            }
-        }
-
-        if (plan.Properties.IdentifierFallback is { } fallback)
-        {
-            writer.WriteNumber(fallback.JsonName, feature.Id);
-        }
-
-        writer.WriteEndObject();
-    }
-
     internal static void WriteDirectValue(Utf8JsonWriter writer, object? value)
-    {
-        switch (value)
-        {
-            case null:
-                writer.WriteNullValue();
-                return;
-            case string s:
-                writer.WriteStringValue(s);
-                return;
-            case long l:
-                writer.WriteNumberValue(l);
-                return;
-            case int i:
-                writer.WriteNumberValue(i);
-                return;
-            case double d:
-                WriteFiniteOrNull(writer, d);
-                return;
-            case bool b:
-                writer.WriteBooleanValue(b);
-                return;
-            case JsonElement element:
-                element.WriteTo(writer);
-                return;
-            case decimal dec:
-                writer.WriteNumberValue(dec);
-                return;
-            default:
-                WriteDirectFallbackValue(writer, value);
-                return;
-        }
-    }
-
-    private static void WriteDirectFallbackValue(Utf8JsonWriter writer, object value)
-    {
-        switch (value)
-        {
-            case float f:
-                WriteFiniteOrNull(writer, f);
-                return;
-            case short s16:
-                writer.WriteNumberValue(s16);
-                return;
-            case byte u8:
-                writer.WriteNumberValue(u8);
-                return;
-            case DateTimeOffset dto:
-                writer.WriteStringValue(dto);
-                return;
-            case DateTime dt:
-                writer.WriteStringValue(dt);
-                return;
-            case DateOnly d:
-                writer.WriteStringValue(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-                return;
-            case Guid g:
-                writer.WriteStringValue(g);
-                return;
-            default:
-                JsonSerializer.Serialize(writer, value, OgcJsonContext.Default.Object);
-                return;
-        }
-    }
-
-    private static void WriteFiniteOrNull(Utf8JsonWriter writer, double value)
-    {
-        if (double.IsFinite(value))
-        {
-            writer.WriteNumberValue(value);
-        }
-        else
-        {
-            writer.WriteNullValue();
-        }
-    }
-
-    private static void WriteFiniteOrNull(Utf8JsonWriter writer, float value)
-    {
-        if (float.IsFinite(value))
-        {
-            writer.WriteNumberValue(value);
-        }
-        else
-        {
-            writer.WriteNullValue();
-        }
-    }
+        => OgcGeoJsonMemberWriter.WriteValue(writer, value, OgcJsonContext.Default.Object);
 }

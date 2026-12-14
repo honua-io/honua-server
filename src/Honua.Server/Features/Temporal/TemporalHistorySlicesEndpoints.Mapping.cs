@@ -23,6 +23,7 @@ internal static partial class TemporalHistorySlicesEndpoints
                 Removed = result.Summary.Removed,
                 AttributeChanged = result.Summary.AttributeChanged,
                 GeometryChanged = result.Summary.GeometryChanged,
+                Updated = result.Summary.Updated,
                 Total = result.Summary.Total
             },
             Changes = result.Changes

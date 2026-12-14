@@ -13,7 +13,6 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed class Wfs20QueryServices(
     IFeatureReader featureReader,
-    IGmlFeatureStore gmlFeatureStore,
     IMetadataV2GraphProvider metadataV2GraphProvider,
     IFilterExpressionService filterExpressionService,
     Wfs20QueryParameterAdapter queryParameterAdapter,
@@ -23,8 +22,6 @@ internal sealed class Wfs20QueryServices(
     FeatureProviderQueryRouter? providerQueryRouter = null)
 {
     internal IFeatureReader FeatureReader { get; } = featureReader;
-
-    internal IGmlFeatureStore GmlFeatureStore { get; } = gmlFeatureStore;
 
     internal IMetadataV2GraphProvider MetadataV2GraphProvider { get; } = metadataV2GraphProvider;
 

@@ -213,6 +213,16 @@ internal sealed partial class ImageServerExportHandler
                     : StandardErrorHelpers.CreateBadRequest(context, mosaicRuleError);
             }
 
+            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                    context,
+                    resolvedLayer.Resource,
+                    (timestamp, timeStart, mosaicRule),
+                    "Export references a masked catalog field.",
+                    cancellationToken).ConfigureAwait(false) is { } maskError)
+            {
+                return maskError;
+            }
+
             // The request override (mosaicRule mergeStrategy/operation token) wins; otherwise
             // fall back to the resource-default merge strategy.
             var mergeStrategy = mosaicRule.Operation
@@ -311,6 +321,11 @@ internal sealed partial class ImageServerExportHandler
             {
                 ImageServerLog.InvalidExportParameters(_logger, layerId, PixelTypeConversionNotImplemented);
                 return StandardErrorHelpers.CreateNotImplemented(context, PixelTypeConversionNotImplemented);
+            }
+
+            if (ValidateSelectedRastersAdmission(context, exportQuery, selectedRasters) is { } mosaicAdmissionRefusal)
+            {
+                return mosaicAdmissionRefusal;
             }
 
             var aggregateExtent = ImageServerMosaicHelpers.ComputeAggregateExtent(selectedRasters);

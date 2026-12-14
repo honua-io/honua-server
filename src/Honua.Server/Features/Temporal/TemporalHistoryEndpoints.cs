@@ -77,9 +77,9 @@ internal static partial class TemporalHistoryEndpoints
     internal static async Task<IResult> HandleReadAsOfAsync(
         string serviceId,
         int layerId,
-        [FromQuery] long? generation,
+        [FromQuery] string? generation,
         [FromQuery] string? timestamp,
-        [FromQuery] int? limit,
+        [FromQuery] string? limit,
         [FromServices] ITemporalHistoryService service,
         HttpContext context)
     {
@@ -91,26 +91,12 @@ internal static partial class TemporalHistoryEndpoints
                 return denied;
             }
 
-            DateTimeOffset? parsedTimestamp = null;
-            if (!string.IsNullOrWhiteSpace(timestamp))
+            var parsed = TemporalRequestValues.AsOfRequest(context, new TemporalAsOfQuery(generation, timestamp, limit));
+            if (parsed is not { Value: { } request })
             {
-                if (!DateTimeOffset.TryParse(
-                        timestamp,
-                        CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                        out var ts))
-                {
-                    return ProblemDetailsHelpers.CreateAdminProblem(
-                        context,
-                        StatusCodes.Status400BadRequest,
-                        ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
-                        "Query parameter 'timestamp' must be a valid ISO-8601 date-time.");
-                }
-
-                parsedTimestamp = ts;
+                return parsed.Problem!;
             }
 
-            var request = new TemporalAsOfRequest(generation, parsedTimestamp, limit);
             var result = await service.ReadAsOfAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistoryApiJsonContext.Default.TemporalAsOfResponse);
         }

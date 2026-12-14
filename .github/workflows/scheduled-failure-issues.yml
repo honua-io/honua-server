@@ -1,10 +1,13 @@
 name: Scheduled failure issues
 
-# Every failed scheduled run in an honua-io repository opens or updates one issue per workflow and
+# Every failed scheduled run in an honua-io repository files one rolling issue per workflow and
 # failing job (labelled bug, the area label and scheduled-failure, owner lane and a 24-hour due time
-# in the body) and the issues close when a later scheduled run of that workflow succeeds. Owners
-# come from scripts/ci/scheduled-failure-owners.json. GitHub drops most crons on this repository,
-# so the honua-server nightlies also trigger it on completion. Plain REST calls; no model.
+# in the body): opened once, a comment per later failing run, closed when the job or the workflow
+# succeeds again and reopened when it fails again. A red honua-server full CI run also keeps one
+# stop-the-line owner issue. Owners come from scripts/ci/scheduled-failure-owners.json. GitHub drops
+# most crons on this repository, so the honua-server nightlies also trigger it on completion, and a
+# trunk full CI run dispatches it with its own run id (a run dispatched with the Actions token raises
+# no workflow_run event). Plain REST calls; no model.
 on:
   schedule:
     - cron: "37 * * * *"
@@ -20,6 +23,11 @@ on:
       - Exact-candidate CITE protocol certification
     types: [completed]
   workflow_dispatch:
+    inputs:
+      after_run:
+        description: 'Run id of a honua-server run to wait for (up to 20 min) before sweeping. Empty = sweep now.'
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -37,10 +45,26 @@ jobs:
          contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-24.04' }}
     environment: bot-app
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
+      actions: read
       contents: read
     steps:
+      - name: Wait for the dispatching run to settle
+        if: inputs.after_run != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          AFTER_RUN: ${{ inputs.after_run }}
+        with:
+          script: |
+            const runId = process.env.AFTER_RUN;
+            if (!/^[0-9]+$/.test(runId)) throw new Error('after_run must be a run id');
+            for (let attempt = 0; attempt < 40; attempt += 1) {
+              const { data } = await github.rest.actions.getWorkflowRun({ ...context.repo, run_id: Number(runId) });
+              if (data.status === 'completed') return;
+              await new Promise(resolve => setTimeout(resolve, 30000));
+            }
+            core.warning(`run ${runId} has not settled; sweeping the settled runs now`);
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: trunk
@@ -68,6 +92,7 @@ jobs:
             const report = await sweep({ github, core, config, owner: context.repo.owner });
             await core.summary.addHeading('Scheduled failure issues')
               .addRaw(`Opened: ${report.opened.join(', ') || 'none'}\n\n`)
+              .addRaw(`Reopened: ${report.reopened.join(', ') || 'none'}\n\n`)
               .addRaw(`Updated: ${report.updated.join(', ') || 'none'}\n\n`)
               .addRaw(`Closed: ${report.closed.join(', ') || 'none'}\n\n`)
               .addRaw(`Errors: ${report.errors.join('; ') || 'none'}\n`)

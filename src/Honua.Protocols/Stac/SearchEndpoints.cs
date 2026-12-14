@@ -14,6 +14,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.Validation;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Filtering;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -154,13 +155,19 @@ internal static partial class SearchEndpoints
 
     private static async Task<IResult> HandleSearchPost(
         HttpContext context,
-        [FromBody] StacSearchRequest request,
         [FromServices] StacSearchDependencies deps)
     {
         using var activity = StacTelemetry.StartActivity(
             StacTelemetry.Operations.SearchPost,
             "/stac/search",
             HttpMethods.Post);
+
+        var (request, bodyError) = await ReadSearchBodyAsync(context).ConfigureAwait(false);
+        if (request is null)
+        {
+            StacTelemetry.SetFailed(activity, "invalid_search_body");
+            return bodyError!;
+        }
 
         if (!TryParseContinuationToken(request.Token, out var postOffset))
         {
@@ -244,9 +251,12 @@ internal static partial class SearchEndpoints
             var baseUrl = BaseUrlResolver.GetBaseUrl(context);
 
             // Resolve target publications with STAC protocol gating + access policy
-            // off the V2 metadata graph.
-            var visible = await StacV2Lookups.ResolveVisibleStacPublicationsAsync(
-                context, cancellationToken).ConfigureAwait(false);
+            // off the V2 metadata graph, then hide any caller-masked fields.
+            var visible = await WithCallerSchemasAsync(
+                context,
+                await StacV2Lookups.ResolveVisibleStacPublicationsAsync(
+                    context, cancellationToken).ConfigureAwait(false),
+                cancellationToken).ConfigureAwait(false);
 
             IEnumerable<StacV2Lookups.ResolvedStacPublication> matchedPublications = visible;
             if (request.Collections is { IsDefault: false } requestedCollections && requestedCollections.Length > 0)
@@ -335,9 +345,27 @@ internal static partial class SearchEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateReadFailure(
+            return StandardErrorHelpers.CreateQueryFailure(
                 context, ex, "An error occurred during STAC search.");
         }
+    }
+
+    private static async Task<StacV2Lookups.ResolvedStacPublication[]> WithCallerSchemasAsync(
+        HttpContext context,
+        StacV2Lookups.ResolvedStacPublication[] entries,
+        CancellationToken cancellationToken)
+    {
+        var callerEntries = new List<StacV2Lookups.ResolvedStacPublication>(entries.Length);
+        foreach (var entry in entries)
+        {
+            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, entry.Resource, cancellationToken).ConfigureAwait(false) is { } callerResource)
+            {
+                callerEntries.Add(entry with { Resource = callerResource });
+            }
+        }
+
+        return [.. callerEntries];
     }
 
     private static async Task<IResult> ExecuteSearchAcrossPublicationsAsync(

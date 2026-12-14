@@ -155,13 +155,7 @@ internal sealed class ImageServerIdentifyHandler
 
             try
             {
-                ImageServerCatalogSecurity.Validate(new ImageServerCatalogQuery
-                {
-                    Time = timestamp,
-                    TimeStart = timeStart,
-                    OrderBy = string.IsNullOrWhiteSpace(request.MosaicRule) || string.IsNullOrWhiteSpace(mosaicRule.SortField)
-                        ? [] : [new ImageServerCatalogOrderBy(mosaicRule.SortField, !mosaicRule.Ascending)]
-                }, maskedFields);
+                ImageServerCatalogSecurity.ValidateMosaicAndTime(timestamp, timeStart, mosaicRule, maskedFields);
             }
             catch (ImageServerCatalogFilterException)
             {

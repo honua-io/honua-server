@@ -14,6 +14,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         Default,
         Json,
+        RasterGeometry,
+        RasterPoints,
         ManagedSnapshot,
         FirstPageWithTotal
     }
@@ -34,8 +36,8 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         // Managed partition + objectid is unique. Avoid the page's display-column
         // pruning so the internal snapshot still includes hidden raw columns.
-        var sql = BuildFeatureSelectCore(query with { Limit = null }, probeLimit: false, comparison: null,
-            projection: FeatureSelectProjection.ManagedSnapshot);
+        var sql = BuildFeatureSelectCore(query with { Limit = null },
+            (FeatureSelectProjection.ManagedSnapshot, ProbeLimit: false), comparison: null);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = CreateReadCommand(connection, sql);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -52,8 +54,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         CancellationToken cancellationToken)
     {
         var hasLimit = query.Limit is int limit && limit > 0;
-        var sql = BuildFeatureSelectCore(query, probeLimit: hasLimit, comparison: null,
-            projection: FeatureSelectProjection.ManagedSnapshot);
+        var sql = BuildFeatureSelectCore(query, (FeatureSelectProjection.ManagedSnapshot, hasLimit), comparison: null);
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         var items = ImmutableArray.CreateBuilder<Feature>();
         await using (var command = CreateReadCommand(connection, sql))

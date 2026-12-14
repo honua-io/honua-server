@@ -1,9 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Globalization;
 using Honua.Core.Features.Licensing.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.CogParser;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
@@ -23,6 +25,23 @@ internal static partial class OgcClassicRasterSupport
         MetadataV2Object Resource,
         int StorageLayerId);
 
+    internal sealed class RasterMapRenderBudget
+    {
+        public bool AdmissionLeaseHeld { get; init; }
+
+        public int CumulativeSources { get; private set; }
+
+        public long CumulativeDbReadBytes { get; private set; }
+
+        public void Record(int sources, long dbReadBytes)
+        {
+            CumulativeSources += sources;
+            CumulativeDbReadBytes = CumulativeDbReadBytes > long.MaxValue - dbReadBytes
+                ? long.MaxValue
+                : CumulativeDbReadBytes + dbReadBytes;
+        }
+    }
+
     internal readonly record struct RasterMapRenderInput
     {
         public required int StorageLayerId { get; init; }
@@ -32,6 +51,7 @@ internal static partial class OgcClassicRasterSupport
         public required int RequestSrid { get; init; }
         public required int Width { get; init; }
         public required int Height { get; init; }
+        public RasterMapRenderBudget? Budget { get; init; }
     }
 
     internal readonly record struct RasterMapRenderResult(byte[]? ImageBytes, IResult? ErrorResult);
@@ -118,11 +138,18 @@ internal static partial class OgcClassicRasterSupport
                 input.Extent.MinX, input.Extent.MaxX, input.Extent.MinY, input.Extent.MaxY));
             var selectedRasters = await rasterStore.QueryRastersAsync(
                 input.StorageLayerId,
-                new RasterSelectionQuery { Geometry = envelopeWkb, GeometrySrid = input.RequestSrid },
+                new RasterSelectionQuery { Geometry = envelopeWkb, GeometrySrid = input.RequestSrid, OmitBandNoData = true },
                 cancellationToken).ConfigureAwait(false);
 
             if (selectedRasters.Length > 0)
             {
+                var (layerLease, admissionError) = TryAdmitSelectedRasters(context, input, selectedRasters);
+                if (admissionError is not null)
+                {
+                    return new RasterMapRenderResult(null, admissionError);
+                }
+
+                using var layerLeaseScope = layerLease;
                 var rasterQuery = BuildMapExportQuery(input, envelopeWkb);
                 var result = await ExportSelectedRastersAsync(
                     rasterStore,
@@ -134,6 +161,65 @@ internal static partial class OgcClassicRasterSupport
         }
 
         return await TryRenderCogMapLayerAsync(context, input, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static (RasterAdmissionDecision? Lease, IResult? Error) TryAdmitSelectedRasters(
+        HttpContext context,
+        RasterMapRenderInput input,
+        RasterInfo[] selectedRasters)
+    {
+        var totalSources = (input.Budget?.CumulativeSources ?? 0) + selectedRasters.Length;
+        var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
+        if (policy is null)
+        {
+            if (totalSources > RasterAdmissionOptions.DefaultMaxSources)
+            {
+                return (null, StandardErrorHelpers.CreatePayloadTooLarge(
+                    context,
+                    $"WMS raster render selected {totalSources.ToString(CultureInfo.InvariantCulture)} rasters, exceeding the synchronous limit of {RasterAdmissionOptions.DefaultMaxSources.ToString(CultureInfo.InvariantCulture)}."));
+            }
+
+            input.Budget?.Record(selectedRasters.Length, 0L);
+            return (null, null);
+        }
+
+        var effectiveBands = selectedRasters.Max(static raster => Math.Max(1, raster.BandCount));
+        var bytesPerSample = selectedRasters.Max(static raster =>
+            RasterWorkEstimators.ResolveBytesPerSample(raster.PixelType));
+        var layerEstimate = RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+        {
+            Surface = RasterSurface.Wms,
+            Operation = "get-map",
+            Width = Math.Max(1, input.Width),
+            Height = Math.Max(1, input.Height),
+            Bands = effectiveBands,
+            BytesPerSample = bytesPerSample,
+            Sources = selectedRasters.Length,
+            IncludesDatabaseRead = true
+        });
+
+        var priorDbReadBytes = input.Budget?.CumulativeDbReadBytes ?? 0L;
+        var cumulativeDbReadBytes = priorDbReadBytes > long.MaxValue - layerEstimate.DbReadBytes
+            ? long.MaxValue
+            : priorDbReadBytes + layerEstimate.DbReadBytes;
+        var cumulativeEstimate = RasterAdmissionHttpResults.EnrichFromHttpContext(
+            context,
+            layerEstimate with
+            {
+                Sources = totalSources,
+                DbReadBytes = cumulativeDbReadBytes
+            });
+
+        var decision = input.Budget?.AdmissionLeaseHeld == true
+            ? policy.Estimate(cumulativeEstimate)
+            : policy.Admit(cumulativeEstimate);
+        if (!decision.IsAdmitted)
+        {
+            return (null, RasterAdmissionHttpResults.ToHttpResult(context, decision));
+        }
+
+        input.Budget?.Record(selectedRasters.Length, layerEstimate.DbReadBytes);
+        return (input.Budget?.AdmissionLeaseHeld == true ? null : decision, null);
     }
 
     internal static void DrawEncodedRaster(SKCanvas canvas, byte[] imageBytes, SKRect destination)

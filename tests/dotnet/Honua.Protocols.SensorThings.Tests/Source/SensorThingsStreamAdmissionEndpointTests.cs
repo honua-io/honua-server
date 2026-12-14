@@ -21,7 +21,7 @@ public sealed class SensorThingsStreamAdmissionEndpointTests : IAsyncLifetime
     private const string Route = "/sta/v1.1/ObservationsStream";
     private const string Referer = "https://observation-admission.example/";
 
-    private readonly WebAppFixture _fixture = new WebAppFixture().ConfigureWebHost(builder =>
+    private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost().ConfigureWebHost(builder =>
     {
         builder.UseSetting("HONUA_DEV_AUTH", "false");
         builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);

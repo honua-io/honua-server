@@ -4,13 +4,14 @@
 using System.Globalization;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
-using Honua.Core.Features.Validation;
+using BoundingBoxOrdinates = Honua.Core.Features.Validation.BoundingBoxOrdinates;
+using BoundingBoxParse = Honua.Core.Features.Validation.BoundingBoxParse;
 
 namespace Honua.Infrastructure.Services;
 
 internal static class RasterParsingHelpers
 {
-    private const int MaxBboxLength = 1024;
+    internal const int MaxBboxLength = 1024;
 
     private const double MaxProjectedBound = 40_000_000;
 
@@ -35,46 +36,37 @@ internal static class RasterParsingHelpers
             return false;
         }
 
-        var parsed = BoundingBoxOrdinates.Parse(bbox);
-        if (!parsed.Succeeded || parsed.Ordinates.Length != 4)
+        if (ReadBoundingBox(BoundingBoxOrdinates.Parse(bbox), axisOrder) is not { } box)
         {
             return false;
+        }
+
+        (minX, minY, maxX, maxY) = (box.MinX, box.MinY, box.MaxX, box.MaxY);
+        return isGeographic ? IsValidGeographicBox(box) : IsValidProjectedBox(box);
+    }
+
+    internal static BoundingBox? ReadBoundingBox(BoundingBoxParse parsed, AxisOrder axisOrder)
+    {
+        if (parsed.Ordinates.Length != 4)
+        {
+            return null;
         }
 
         var (first, second, third, fourth) = BoundingBoxOrdinates.Horizontal(parsed.Ordinates);
-        if (axisOrder == AxisOrder.NorthEast)
-        {
-            minX = second;
-            minY = first;
-            maxX = fourth;
-            maxY = third;
-        }
-        else
-        {
-            minX = first;
-            minY = second;
-            maxX = third;
-            maxY = fourth;
-        }
-
-        if (!IsValidCoordinate(minX) || !IsValidCoordinate(minY) ||
-            !IsValidCoordinate(maxX) || !IsValidCoordinate(maxY) ||
-            minY >= maxY ||
-            (!isGeographic && minX >= maxX) ||
-            (isGeographic && Math.Abs(minX - maxX) < DegenerateWidthEpsilon))
-        {
-            return false;
-        }
-
-        if (isGeographic &&
-            (!IsValidLongitude(minX) || !IsValidLongitude(maxX) ||
-             !IsValidLatitude(minY) || !IsValidLatitude(maxY)))
-        {
-            return false;
-        }
-
-        return true;
+        return axisOrder == AxisOrder.NorthEast
+            ? BoundingBox.Create(second, first, fourth, third)
+            : BoundingBox.Create(first, second, third, fourth);
     }
+
+    internal static bool IsValidGeographicBox(BoundingBox box)
+        => IsValidLongitude(box.MinX) && IsValidLongitude(box.MaxX)
+           && IsValidLatitude(box.MinY) && IsValidLatitude(box.MaxY)
+           && box.MinY < box.MaxY && Math.Abs(box.MinX - box.MaxX) >= DegenerateWidthEpsilon;
+
+    internal static bool IsValidProjectedBox(BoundingBox box)
+        => IsValidCoordinate(box.MinX) && IsValidCoordinate(box.MinY)
+           && IsValidCoordinate(box.MaxX) && IsValidCoordinate(box.MaxY)
+           && box.MinY < box.MaxY && box.MinX < box.MaxX;
 
     public static bool IsValidCoordinate(double coordinate)
     {

@@ -78,7 +78,7 @@ internal static partial class MapServerEndpoints
             {
                 var schemaResource = await ResolveCallerLayerSchemaAsync(
                     context, new(layer.Resource, readableLayerIds), cancellationToken).ConfigureAwait(false);
-                var drawingInfo = ResolveVisibleMapServerDrawingInfo(layer.Resource, schemaResource, snapshot);
+                var drawingInfo = GeoServicesLayerDrawingInfo.ResolveVisible(layer.Resource, schemaResource, snapshot);
                 var mapExtent = await ResolveCachedExtentAsync(
                     service, [layer.Resource],
                     context.RequestServices.GetRequiredService<ICoordinateTransformService>(),

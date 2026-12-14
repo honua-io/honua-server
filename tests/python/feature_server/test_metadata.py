@@ -9,10 +9,14 @@ Endpoints:
 - GET /rest/services/{serviceId}/FeatureServer/{layerId}
 """
 
+import time
+
 import pytest
 import httpx
 
 from shared.geoservices import assert_geoservices_error
+
+LAYER_EXTENT_REFRESH_WAIT_SECONDS = 25
 
 
 class TestServiceMetadata:
@@ -193,13 +197,21 @@ class TestLayerMetadata:
     def test_layer_metadata_contains_extent(
         self, http_client: httpx.Client, test_service_id: str, test_layer_id: int
     ):
-        """Layer metadata should contain extent."""
-        response = http_client.get(
-            f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}"
-        )
-        data = response.json()
-        # extent may be null if no features exist
-        assert "extent" in data
+        """A layer with rows reports the extent of its rows."""
+        # A test that emptied the layer before the reset leaves its extent cleared until the
+        # server's next edited-extent refresh pass, which runs every 10 seconds.
+        deadline = time.monotonic() + LAYER_EXTENT_REFRESH_WAIT_SECONDS
+        while True:
+            data = http_client.get(
+                f"/rest/services/{test_service_id}/FeatureServer/{test_layer_id}"
+            ).json()
+            if "extent" in data or time.monotonic() >= deadline:
+                break
+            time.sleep(1)
+        extent = data.get("extent")
+        assert extent is not None, "a layer with rows must report an extent"
+        assert extent["xmin"] <= extent["xmax"]
+        assert extent["ymin"] <= extent["ymax"]
 
     @pytest.mark.integration
     @pytest.mark.featureserver

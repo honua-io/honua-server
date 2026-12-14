@@ -499,7 +499,7 @@ internal sealed partial class OgcFeaturesQueryHandler(
                     Links = links,
                     NumberMatched = queryTotalCount,
                     IdFormat = pagedFeatureResult.HasValue ? FeatureIdFormat.StringOrInteger : FeatureIdFormat.AsProvided
-                });
+                }, context.Response);
                 return await CreateRawCollectionResultAsync(context, payload, cacheTarget);
             }
 

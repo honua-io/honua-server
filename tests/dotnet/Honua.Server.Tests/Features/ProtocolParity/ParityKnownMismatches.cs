@@ -21,3 +21,14 @@ public static class ParityKnownMismatches
     public static int? IssueFor(ParityCase parityCase)
         => All.FirstOrDefault(mismatch => mismatch.Covers(parityCase))?.Issue;
 }
+
+// A read protocol that does not yet read back a feature written to an editable copy, and the open issue
+// that covers it. The write-parity suite skips that reader; delete the entry in the change that fixes the issue.
+public sealed record KnownReadBackGap(int Issue, string Reader);
+
+public static class ParityKnownReadBackGaps
+{
+    public static readonly IReadOnlyList<KnownReadBackGap> All = [];
+
+    public static KnownReadBackGap? For(string reader) => All.FirstOrDefault(gap => gap.Reader == reader);
+}

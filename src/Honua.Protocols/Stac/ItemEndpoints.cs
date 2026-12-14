@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Stac;
 using Honua.Infrastructure.Models;
@@ -95,7 +96,8 @@ internal static class ItemEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, validation.Resource!, cancellationToken).ConfigureAwait(false);
             var publication = validation.Publication!;
             var snapshot = validation.Snapshot
                 ?? throw new InvalidOperationException("Validated STAC metadata snapshot is unavailable.");
@@ -266,7 +268,7 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateReadFailure(
+            return StandardErrorHelpers.CreateQueryFailure(
                 context, ex, "An error occurred while retrieving STAC items.");
         }
     }
@@ -309,7 +311,8 @@ internal static class ItemEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, validation.Resource!, cancellationToken).ConfigureAwait(false);
             var publication = validation.Publication!;
             var snapshot = validation.Snapshot
                 ?? throw new InvalidOperationException("Validated STAC metadata snapshot is unavailable.");
@@ -421,7 +424,7 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateReadFailure(
+            return StandardErrorHelpers.CreateQueryFailure(
                 context, ex, "An error occurred while retrieving the STAC item.");
         }
     }

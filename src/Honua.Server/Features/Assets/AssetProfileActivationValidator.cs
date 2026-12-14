@@ -7,6 +7,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Forms.Packages;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
 
 namespace Honua.Server.Features.Assets;
@@ -38,15 +39,17 @@ internal sealed partial class AssetProfileActivationValidator(
             return errors;
         }
 
-        var reader = await ResolveReaderAsync(target, layerId, cancellationToken).ConfigureAwait(false);
-        var nullQuery = BuildNullCheckQuery(target, identity);
-        var nullCount = await reader.CountAsync(layerId, nullQuery, cancellationToken).ConfigureAwait(false);
+        var resolved = await ResolveReaderAsync(target, layerId, cancellationToken).ConfigureAwait(false);
+        var nullQuery = resolved.UsesPostgresSqlFilter
+            ? BuildPostgresNullCheckQuery(target.Resource, identity)
+            : BuildCanonicalNullCheckQuery(identity);
+        var nullCount = await resolved.Reader.CountAsync(layerId, nullQuery, cancellationToken).ConfigureAwait(false);
         if (nullCount > 0)
         {
             errors.Add(new AssetFieldError("fields.assetId", "Every asset must have a non-null stable ID before activation."));
         }
 
-        var duplicates = await reader.QueryStatisticsAsync(layerId, DuplicateQuery(identity), cancellationToken).ConfigureAwait(false);
+        var duplicates = await resolved.Reader.QueryStatisticsAsync(layerId, DuplicateQuery(identity), cancellationToken).ConfigureAwait(false);
         if (!duplicates.IsEmpty)
         {
             errors.Add(new AssetFieldError("fields.assetId", "Asset IDs must be unique before activation."));
@@ -55,7 +58,9 @@ internal sealed partial class AssetProfileActivationValidator(
         return errors;
     }
 
-    private async Task<IFeatureReader> ResolveReaderAsync(
+    private readonly record struct ResolvedFeatureReader(IFeatureReader Reader, bool UsesPostgresSqlFilter);
+
+    private async Task<ResolvedFeatureReader> ResolveReaderAsync(
         FormTargetMetadataResolution target, int layerId, CancellationToken cancellationToken)
     {
         if (providers is null || target is not
@@ -64,21 +69,24 @@ internal sealed partial class AssetProfileActivationValidator(
                 Resource: { } resource
             })
         {
-            return features;
+            return new ResolvedFeatureReader(features, UsesPostgresSqlFilter: true);
         }
 
         var binding = await providers.ResolveBindingAsync(
             snapshot, service, resource, publication, layerId, FeatureProviderReadOperation.Query, cancellationToken)
             .ConfigureAwait(false);
-        return binding.Provider is IBindableFeatureDataProvider bindable
+        var reader = binding.Provider is IBindableFeatureDataProvider bindable
             ? bindable.CreateReaderForBinding(binding)
             : binding.Provider.Reader;
+        var providerName = DataProviderNames.Normalize(binding.Provider.ProviderName);
+        var isPostgres = providerName is DataProviderNames.Postgis or DataProviderNames.PostgreSql;
+        return new ResolvedFeatureReader(reader, isPostgres);
     }
 
-    private FeatureQuery BuildNullCheckQuery(FormTargetMetadataResolution target, string identity)
+    private FeatureQuery BuildPostgresNullCheckQuery(MetadataV2Object? resource, string identity)
     {
         var whereClause = $"{identity} IS NULL";
-        if (filters is not null && target.Resource is { } resource)
+        if (filters is not null && resource is not null)
         {
             var parsed = filters.ParseAndNormalize(FilterLanguage.GeoServicesSql, whereClause, resource);
             if (parsed.IsSuccess && parsed.Expression is not null)
@@ -91,8 +99,11 @@ internal sealed partial class AssetProfileActivationValidator(
             }
         }
 
-        return new FeatureQuery { Where = whereClause, IncludeNullGeometry = true };
+        return BuildCanonicalNullCheckQuery(identity);
     }
+
+    private static FeatureQuery BuildCanonicalNullCheckQuery(string identity)
+        => new() { Where = $"{identity} IS NULL", IncludeNullGeometry = true };
 
     private static FeatureQuery DuplicateQuery(string identity) => new()
     {

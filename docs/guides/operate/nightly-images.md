@@ -154,8 +154,8 @@ skip by path.
 ## Routed full runs
 
 A merge range that changes only CI scripts (`scripts/ci/`) or Python tests (`tests/python/`)
-after a green full run does not need the whole matrix again. `full-ci-dispatch.yml`
-dispatches a routed run instead, titled `CI routed <base>..<head>`: it runs the
+after a green full run does not need the whole matrix again. A full run requested
+through `full-ci-dispatch.yml` becomes a routed run instead, titled `CI routed <base>..<head>`: it runs the
 lanes the range affects, chosen the same way as a trunk affected run, plus the
 gates that always run, and inherits the previous full run's verdict for every
 lane it skips. Its `routed-certification-receipt` artifact names the inherited

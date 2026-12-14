@@ -444,7 +444,7 @@ public class RedshiftFeatureQueryBuilderTests
         var result = RedshiftFeatureQueryBuilder.BuildExtentQuery(
             Mapping(geometryType: RedshiftGeometryColumnType.Geography), new FeatureQuery());
 
-        Assert.Contains("ST_XMin(ST_GeomFromWKB(ST_AsBinary(\"geom\")))", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ST_XMin(ST_GeomFromWKB(ST_AsBinary(\"geom\"), 4326))", result.Sql, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -711,7 +711,7 @@ public class RedshiftFeatureQueryBuilderTests
         var result = RedshiftFeatureQueryBuilder.BuildSelectQuery(
             Mapping(geometryType: RedshiftGeometryColumnType.Geography), query, _attributes);
 
-        Assert.Contains("ST_Intersects(ST_GeomFromWKB(ST_AsBinary(\"geom\")), ST_GeomFromWKB(@p0, 4326))", result.Sql, StringComparison.Ordinal);
+        Assert.Contains("ST_Intersects(ST_GeomFromWKB(ST_AsBinary(\"geom\"), 4326), ST_GeomFromWKB(@p0, 4326))", result.Sql, StringComparison.Ordinal);
         var boundWkb = Assert.IsType<byte[]>(Assert.Single(result.WhereParameters));
         Assert.Equal(21, boundWkb.Length);
         Assert.Equal(0x00, boundWkb[4]);

@@ -19,7 +19,7 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 public sealed class SensorThingsReviewRegressionTests : IAsyncLifetime
 {
     private const long DuplicateObservationId = 8800001;
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost();
 
     public Task InitializeAsync() => _fixture.InitializeAsync();
 

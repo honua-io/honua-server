@@ -54,13 +54,13 @@ public class OgcMapsBasicTests : IAsyncLifetime
         var snapshot = _fixture.GetCurrentV2GraphSnapshot();
         snapshot.Index.ResourcesByStorageLayerId.TryGetValue(TestLayerId, out var resource).Should().BeTrue();
         resource.Should().NotBeNull();
-        resource!.Metadata.Name.Should().NotBeNullOrWhiteSpace();
+        resource!.Metadata.Id.Should().NotBeNullOrWhiteSpace();
 
         var catalog = _fixture.GetService<ILayerStyleCatalog>();
         await catalog.SetMapLibreStyleAsync(
             TestLayerId,
             "{\"version\":8,\"sources\":{},\"layers\":[]}");
-        return resource.Metadata.Name!;
+        return resource.Metadata.Id;
     }
 
     [IntegrationTest]
@@ -645,7 +645,10 @@ public class OgcMapsBasicTests : IAsyncLifetime
     public async Task GetDatasetMap_WithMisalignedRasterCollections_ReturnsMap()
     {
         const string rasterName = "ogc-maps-misaligned-grid-2487";
-        var dataSource = _fixture.GetService<NpgsqlDataSource>();
+        // Rasters reference honua.layers, which shared hosts reseed concurrently.
+        await using var fixture = new WebAppFixture().UsePrivateDatabase();
+        await fixture.InitializeAsync();
+        var dataSource = fixture.GetService<NpgsqlDataSource>();
         await using var connection = await dataSource.OpenConnectionAsync();
 
         try
@@ -667,7 +670,7 @@ public class OgcMapsBasicTests : IAsyncLifetime
                 await insert.ExecuteNonQueryAsync();
             }
 
-            var response = await _fixture.Client.GetAsync(
+            var response = await fixture.Client.GetAsync(
                 "/ogc/maps/map?collections=0,1&bbox=-123,37,-122,38&width=256&height=256&f=png");
 
             response.StatusCode.Should().Be(

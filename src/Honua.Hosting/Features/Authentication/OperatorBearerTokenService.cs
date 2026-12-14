@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Honua.Infrastructure.Security;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
@@ -41,11 +43,47 @@ internal sealed class OperatorBearerTokenService(IOptions<OperatorBearerOptions>
     // revalidation still resolves issuer-scoped SCIM/OIDC accounts.
     internal const string SubjectIssuerClaimType = "honua_subject_issuer";
 
+    private const string AdminPasswordVersionTagPrefix = "honua.operator-bearer.admin-password-version.v1|";
+
     private readonly OperatorBearerOptions _options = options.Value;
 
     public bool Enabled => _options.IsUsable;
 
     internal string ValidatedIssuer => _options.ResolveIssuer();
+
+    // Key the password marker with the server-only signing secret so a captured bearer
+    // cannot be used as an offline cracking oracle against the bootstrap password.
+    internal OperatorBearerBinding CreateAdminPasswordBinding(string resolvedPassword)
+    {
+        ArgumentNullException.ThrowIfNull(resolvedPassword);
+        return Enabled
+            ? new OperatorBearerBinding(
+                AdminPasswordVersion: ComputeAdminPasswordVersionTag(
+                    PortalCredentialSourceVersion.ForAdminPassword(resolvedPassword)))
+            : default;
+    }
+
+    internal bool MatchesAdminPasswordVersionTag(string? recordedTag, string? resolvedPassword)
+    {
+        if (!Enabled || string.IsNullOrEmpty(recordedTag) || string.IsNullOrEmpty(resolvedPassword))
+        {
+            return false;
+        }
+
+        var expected = ComputeAdminPasswordVersionTag(
+            PortalCredentialSourceVersion.ForAdminPassword(resolvedPassword));
+        var recordedBytes = Encoding.UTF8.GetBytes(recordedTag);
+        var expectedBytes = Encoding.UTF8.GetBytes(expected);
+        return recordedBytes.Length == expectedBytes.Length
+            && CryptographicOperations.FixedTimeEquals(recordedBytes, expectedBytes);
+    }
+
+    private string ComputeAdminPasswordVersionTag(string passwordMarker)
+    {
+        var key = _options.ResolveKeyBytes();
+        var input = Encoding.UTF8.GetBytes(AdminPasswordVersionTagPrefix + passwordMarker);
+        return Convert.ToHexStringLower(HMACSHA256.HashData(key, input));
+    }
 
     public OperatorBearerIssuance? Issue(
         IReadOnlyList<AdminAuthSessionClaim> sessionClaims,

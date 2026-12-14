@@ -282,17 +282,14 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
         var nextAttempt = AlertDispatchRetryPolicy.ComputeNextAttempt(item.Attempts + 1, now, _options.Dispatch);
         var exhausted = item.Attempts + 1 >= item.MaxAttempts || !result.Retryable;
 
-        var failed = await dispatchStore
-            .MarkFailedAsync(item.DispatchId, item.ClaimToken, now, nextAttempt, exhausted, result.Error, cancellationToken)
-            .ConfigureAwait(false);
-        if (!failed)
+        var recorded = exhausted
+            ? await DeadLetterAsync(services, DeadLetterOf(item, now, result.Error), cancellationToken).ConfigureAwait(false)
+            : await dispatchStore
+                .MarkFailedAsync(item.DispatchId, item.ClaimToken, now, nextAttempt, deadLetter: false, result.Error, cancellationToken)
+                .ConfigureAwait(false);
+        if (!recorded)
         {
             return;
-        }
-
-        if (exhausted && await services.CircuitBreaker.RecordDeadLetterAsync(item.ChannelType, cancellationToken).ConfigureAwait(false))
-        {
-            LogChannelCircuitOpened(_logger, item.ChannelType, _options.Dispatch.CircuitBreakerCooldown);
         }
 
         _metrics.RecordDeliveryFailed(item.ChannelType, exhausted, elapsedMs);
@@ -359,6 +356,28 @@ internal sealed partial class AlertDispatchBackgroundService : BackgroundService
     // its channel was entitled can sit in the outbox across a license expiry —
     // suppressed, retrying, or dead-lettered and revived — and the admission-time
     // check in AlertPipeline.GetDeliverableChannels cannot see that.
+    private static AlertDeadLetter DeadLetterOf(AlertDispatchItem item, DateTimeOffset attemptedAt, string? error) => new()
+    {
+        DispatchId = item.DispatchId,
+        ClaimToken = item.ClaimToken,
+        Channel = item.ChannelType,
+        AttemptedAt = attemptedAt,
+        ErrorMessage = error,
+    };
+
+    // The dead-letter counts toward its channel's circuit in the same statement; false when the claim was lost.
+    private async Task<bool> DeadLetterAsync(DispatchServices services, AlertDeadLetter deadLetter, CancellationToken cancellationToken)
+    {
+        var counted = deadLetter with { CircuitTrip = services.CircuitBreaker.DeadLetterTrip(deadLetter.Channel) };
+        var outcome = await services.DispatchStore.DeadLetterAsync(counted, cancellationToken).ConfigureAwait(false);
+        if (outcome == AlertDeadLetterOutcome.CircuitOpened)
+        {
+            LogChannelCircuitOpened(_logger, deadLetter.Channel, _options.Dispatch.CircuitBreakerCooldown);
+        }
+
+        return outcome != AlertDeadLetterOutcome.ClaimLost;
+    }
+
     private sealed class DispatchServices(IServiceProvider provider)
     {
         public IAlertDispatchStore DispatchStore { get; } = provider.GetRequiredService<IAlertDispatchStore>();

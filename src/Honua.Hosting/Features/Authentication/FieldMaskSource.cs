@@ -16,7 +16,7 @@ using Microsoft.Extensions.Options;
 namespace Honua.Infrastructure.Authentication;
 
 // Masking still applies when the caller requests the attribute. It is absent only when there is neither a request principal nor a job-security scope, and an empty policy set means no masking.
-internal sealed partial class FieldMaskSource : IFieldMaskSource
+internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
 {
     private readonly IServiceProvider? _backgroundServices;
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -57,38 +57,81 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        var principal = ResolvePrincipal();
-        if (principal is null)
+        if (ResolveCaller() is not { } caller || string.IsNullOrWhiteSpace(resource.Metadata.Name))
         {
-            // No request context and no job-security scope (e.g. tile seeding, an import
-            // worker, a scheduler) — there is no caller whose masks could apply. Geoprocessing
-            // reads never land here: JobSecurityScope is active for the whole job dispatch, so
-            // they either resolve the submitter or fail closed below.
             return ImmutableArray<string>.Empty;
         }
 
-        var roles = RbacRoleClaims.Enumerate(
-            principal,
-            _rbacOptions,
-            _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
-
+        var (principal, roles) = caller;
         var layerName = resource.Metadata.Name;
-        if (string.IsNullOrWhiteSpace(layerName))
+        var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
+        var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
+        if (roles.Count == 0 && _policyStore is ILayerFieldMaskPolicyLookup layerLookup)
         {
-            return ImmutableArray<string>.Empty;
+            var policies = await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
+                .ConfigureAwait(false);
+            return ResolveRolelessMasks(resource, principal, policies);
         }
 
-        // A resource can be published through several services; collect the candidate
-        // service names so a service-scoped policy matches regardless of which protocol
-        // surface served the request. "*" service policies match all.
-        var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
+        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var service in lookupServices)
+        {
+            var policies = await _policyStore.GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
+                .ConfigureAwait(false);
+            AddPolicyAttributes(maskedFields, policies);
+        }
 
-        var maskedFields = await CollectMaskedFieldsAsync(roles, serviceNames, layerName, cancellationToken).ConfigureAwait(false);
         if (maskedFields.Count == 0 && !IsFullAdmin(principal))
         {
-            maskedFields = await CollectAllLayerMaskedFieldsAsync(serviceNames, layerName, cancellationToken).ConfigureAwait(false);
+            var fallback = await GetLayerPoliciesAsync(lookupServices, layerName, cancellationToken)
+                .ConfigureAwait(false);
+            AddPolicyAttributes(maskedFields, fallback);
         }
 
+        return ValidateMasks(resource, maskedFields);
+    }
+
+    public async Task<RegisteredLayerMasks?> TryResolveRegisteredMasksAsync(
+        MetadataV2Object resource,
+        LayerRegistration registration,
+        CancellationToken cancellationToken)
+    {
+        var context = _httpContextAccessor.HttpContext;
+        var layer = resource.Metadata.Name;
+        if (_policyStore is not IRegisteredLayerPolicyLookup lookup || context is null ||
+            string.IsNullOrWhiteSpace(layer) ||
+            RbacRoleClaims.Enumerate(context.User, _rbacOptions, context.RequestServices).Count != 0)
+        {
+            return null;
+        }
+
+        var principal = context.User;
+        var services = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
+        var query = new RegisteredLayerQuery(registration.ConnectionId,
+            RowLevelSecurityFilterSource.ResolveLookupServices(services), layer);
+        var result = await lookup.TryGetRegisteredLayerPoliciesAsync(registration.Registry, query, cancellationToken)
+            .ConfigureAwait(false);
+        return result is null ? null
+            : new RegisteredLayerMasks(ResolveRolelessMasks(resource, principal, result.Policies), result.Connection);
+    }
+
+    private ImmutableArray<string> ResolveRolelessMasks(
+        MetadataV2Object resource,
+        ClaimsPrincipal principal,
+        IReadOnlyList<FieldMaskPolicy> policies)
+    {
+        var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AddPolicyAttributes(fields, policies.Where(static policy => policy.Role == "*"));
+        if (fields.Count == 0 && !IsFullAdmin(principal))
+        {
+            AddPolicyAttributes(fields, policies);
+        }
+
+        return ValidateMasks(resource, fields);
+    }
+
+    private ImmutableArray<string> ValidateMasks(MetadataV2Object resource, HashSet<string> maskedFields)
+    {
         RefuseObjectIdMask(resource, maskedFields);
         return maskedFields.Count == 0 ? ImmutableArray<string>.Empty : maskedFields.ToImmutableArray();
     }
@@ -129,51 +172,22 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
             _rbacOptions,
             _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
 
-    private async Task<HashSet<string>> CollectAllLayerMaskedFieldsAsync(
-        IReadOnlyCollection<string> serviceNames,
+    private async Task<IEnumerable<FieldMaskPolicy>> GetLayerPoliciesAsync(
+        HashSet<string> lookupServices,
         string layerName,
         CancellationToken cancellationToken)
     {
-        var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
-        IEnumerable<FieldMaskPolicy> layerPolicies;
         if (_policyStore is ILayerFieldMaskPolicyLookup layerLookup)
         {
-            layerPolicies = await layerLookup
-                .GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
+            return await layerLookup.GetPoliciesForLayerAsync(lookupServices, layerName, cancellationToken)
                 .ConfigureAwait(false);
         }
-        else
-        {
-            var allPolicies = await _policyStore.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
-            layerPolicies = allPolicies is null
-                ? []
-                : allPolicies.Where(policy =>
-                    RowLevelSecurityFilterSource.MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer)));
-        }
 
-        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        AddPolicyAttributes(maskedFields, layerPolicies);
-        return maskedFields;
-    }
-
-    private async Task<HashSet<string>> CollectMaskedFieldsAsync(
-        IReadOnlyList<string> roles,
-        IReadOnlyCollection<string> serviceNames,
-        string layerName,
-        CancellationToken cancellationToken)
-    {
-        var maskedFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
-
-        foreach (var service in lookupServices)
-        {
-            var policies = await _policyStore
-                .GetEffectivePoliciesAsync(roles, service, layerName, cancellationToken)
-                .ConfigureAwait(false);
-            AddPolicyAttributes(maskedFields, policies);
-        }
-
-        return maskedFields;
+        var allPolicies = await _policyStore.ListPoliciesAsync(cancellationToken).ConfigureAwait(false);
+        return allPolicies is null
+            ? []
+            : allPolicies.Where(policy =>
+                RowLevelSecurityFilterSource.MatchesLayerScope(lookupServices, layerName, (policy.Service, policy.Layer)));
     }
 
     private static void AddPolicyAttributes(HashSet<string> target, IEnumerable<FieldMaskPolicy> policies)
@@ -215,6 +229,19 @@ internal sealed partial class FieldMaskSource : IFieldMaskSource
     }
 
     // A job with no submitter snapshot refuses the read rather than returning every attribute unmasked.
+    private (ClaimsPrincipal Principal, List<string> Roles)? ResolveCaller()
+    {
+        // Background reads without a job security scope have no caller. Jobs with a missing submitter fail closed.
+        var principal = ResolvePrincipal();
+        if (principal is null)
+        {
+            return null;
+        }
+
+        var services = _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices;
+        return (principal, RbacRoleClaims.Enumerate(principal, _rbacOptions, services));
+    }
+
     private ClaimsPrincipal? ResolvePrincipal()
     {
         var requestPrincipal = _httpContextAccessor.HttpContext?.User;

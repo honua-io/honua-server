@@ -289,5 +289,15 @@ internal sealed partial class MySqlFeatureQueryBuilder : IFeatureQueryBuilder
                 "Temporal filters are not supported by the MySQL/MariaDB provider in this slice. " +
                 "Apply temporal filtering in the calling layer or use a PostGIS-backed layer.");
         }
+
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw MySqlUnsupportedFeature.Create(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the MySQL/MariaDB provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
     }
 }

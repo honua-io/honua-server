@@ -208,8 +208,8 @@ public sealed class AlertDispatchBackgroundServiceTests
         // Trip the breaker open for the webhook channel before the dispatcher runs.
         var options = BuildOptions(circuitThreshold: 1);
         var channelState = new InMemoryAlertChannelDeliveryStateStore();
-        await AlertChannelGateTestServices.CreateBreaker(options, channelState)
-            .RecordDeadLetterAsync(AlertChannelType.Webhook, CancellationToken.None);
+        await channelState.RecordDeadLetterAsync(
+            AlertChannelGateTestServices.CreateBreaker(options, channelState).DeadLetterTrip(AlertChannelType.Webhook)!);
 
         await RunDispatcherAsync(
             dispatchStore, eventStore, lifecycleStore, sink,
@@ -323,6 +323,41 @@ public sealed class AlertDispatchBackgroundServiceTests
         return (sink, dispatchStore);
     }
 
+    [UnitTest]
+    public async Task Dispatcher_NonRetryableFailure_DeadLettersAndCountsTowardTheCircuitInOneStoreCall()
+    {
+        const long eventId = 500;
+        const long dispatchId = 5000;
+
+        var dispatchStore = Substitute.For<IAlertDispatchStore>();
+        var eventStore = Substitute.For<IAlertEventStore>();
+        var lifecycleStore = Substitute.For<IAlertLifecycleStore>();
+        ReturnBatchOnce(dispatchStore, new[] { DispatchItem(dispatchId, eventId) });
+        eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(Envelope("evt-dead"));
+        lifecycleStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns((AlertEventLifecycle?)null);
+        var deadLettered = false;
+        dispatchStore.DeadLetterAsync(
+                Arg.Is<AlertDeadLetter>(deadLetter => deadLetter.DispatchId == dispatchId
+                    && deadLetter.CircuitTrip != null
+                    && deadLetter.CircuitTrip.Channel == AlertChannelType.Webhook
+                    && deadLetter.CircuitTrip.Threshold == 5),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                deadLettered = true;
+                return AlertDeadLetterOutcome.DeadLettered;
+            });
+
+        await RunDispatcherAsync(
+            dispatchStore, eventStore, lifecycleStore, new RejectingSink(),
+            stopWhen: () => Volatile.Read(ref deadLettered),
+            settleDelayMs: 100);
+
+        deadLettered.Should().BeTrue("an exhausted delivery is dead-lettered with its circuit trip");
+        await dispatchStore.DidNotReceive().MarkFailedAsync(
+            dispatchId, Arg.Any<Guid>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), true, Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
     private static void ReturnBatchOnce(IAlertDispatchStore dispatchStore, IReadOnlyList<AlertDispatchItem> batch)
     {
         var served = 0;
@@ -423,6 +458,17 @@ public sealed class AlertDispatchBackgroundServiceTests
             Severity = AlertSeverity.Warning,
             OccurredAt = DateTimeOffset.UtcNow,
         };
+
+    private sealed class RejectingSink : IAlertDeliverySink
+    {
+        public AlertChannelType ChannelType => AlertChannelType.Webhook;
+
+        public Task<AlertDeliveryResult> DeliverAsync(
+            AlertDispatchItem dispatchItem,
+            AlertEventEnvelope alertEvent,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new AlertDeliveryResult { Succeeded = false, Retryable = false, Error = "rejected" });
+    }
 
     private sealed class RecordingSink : IAlertDeliverySink
     {

@@ -557,8 +557,8 @@ internal static class NAServerMetadata
             case "ServiceArea":
                 limits["maximumFacilities"] = configuration.MaxFacilities;
                 limits["maximumNumberOfBreaks"] = configuration.MaxBreaks;
-                limits["maximumBreakTimeValue"] = null;
-                limits["maximumBreakDistanceValue"] = null;
+                limits["maximumBreakTimeValue"] = configuration.MaxTravelTimeAreaMinutes;
+                limits["maximumBreakDistanceValue"] = configuration.MaxTravelTimeAreaMeters;
                 break;
             case "ClosestFacility":
                 limits["maximumFacilities"] = configuration.MaxFacilities;

@@ -1,0 +1,19 @@
+# Files that declare honua tables. Each builds a legacy, partial or hostile schema shape on purpose
+# to prove the migration runner, the schema guard or a seed against it, or (the demo STAC seed)
+# recovers a deleted feature relation on a live demo database. Compose and harness seeds run
+# against a server-migrated database and never appear here. This list may only shrink.
+tests/dotnet/Honua.CloudIntegration.Tests/ComposeExecutor/ComposeProposalExecutorIntegrationTests.cs
+tests/dotnet/Honua.CloudIntegration.Tests/CoreSchemaDivergenceGuardTests.SensorThings.cs
+tests/dotnet/Honua.CloudIntegration.Tests/CoreSchemaDivergenceGuardTests.cs
+tests/dotnet/Honua.CloudIntegration.Tests/LocalSubstrateMigrateOnlyTests.cs
+tests/dotnet/Honua.CloudIntegration.Tests/SchemaRollbackBoundaryTests.cs
+tests/dotnet/Honua.Core.Tests/Features/Infrastructure/Migrations/MigrationReaderCompatibilityTests.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/Admin/ManagedStoreConnectionSchemaTests.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/FeatureStore/DemoStacSeedPostgresTests.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/Observability/IncidentInvestigationMigrationTests.LegacySchema.cs
+tests/dotnet/Honua.Db.Postgres.Tests/Features/Publishing/MapAppVocabularyMigrationTests.Deployments.cs
+tests/dotnet/Honua.Db.Postgres.UnitTests/Features/Infrastructure/FeatureStoreSchemaScriptProviderTests.cs
+tests/dotnet/Honua.Server.Tests/DatabaseMigrationTests.cs
+tests/dotnet/Honua.Server.Tests/Hosting/SchemaFloorRefusalExitTests.cs
+tests/seed/demo-stac-imagery-v1.sql
+

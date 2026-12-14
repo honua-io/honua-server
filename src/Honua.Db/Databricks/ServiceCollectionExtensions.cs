@@ -4,6 +4,7 @@
 using Honua.Core.Features.Catalog.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Infrastructure.Resilience;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Warehouse.Abstractions;
 using Honua.Core.Queries.Filters;
 using Honua.Db.Databricks.Features.FeatureStore;
@@ -60,9 +61,11 @@ public static class ServiceCollectionExtensions
                     // CommandTimeout budget across the submit/poll loop.
                     client.Timeout = TimeSpan.FromSeconds(Math.Max(options.CommandTimeoutSeconds + 30, 60));
                 })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+            .ConfigurePrimaryHttpMessageHandler(sp =>
             {
-                AllowAutoRedirect = false,
+                var configuredOptions = sp.GetRequiredService<IOptions<DatabricksOptions>>().Value;
+                return PinnedDnsConnector.CreatePinnedDnsHttpMessageHandler(
+                    DatabricksOutboundGuard.CreatePinnedDnsOptions(configuredOptions.AllowPrivateNetworkEndpoints));
             })
             .AddHttpResiliencePolicy(DatabricksServiceClientName.ResilienceServiceType, BuildResilienceOptions(options));
 

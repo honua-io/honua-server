@@ -45,13 +45,108 @@ public sealed partial class PostgresRasterStoreQueryTests
         }
     }
 
+    [IntegrationTest]
+    public async Task TrySampleSingleRasterAsync_SparseNativeBlocks_MatchesScalarAtSeamsGapsAndEdges()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            var rasterId = await InsertSparseSampleRasterAsync(schemaName);
+            var store = CreateStore(schemaName);
+            var points = new RasterSampleCoordinates(3857,
+                [256, 519.5, 120, 0, 255.5, 256.5, 257, 256, 520, 30, 255.5, 256.00001, 255.99999, -1],
+                [264, 0.5, 120, 520, 264.5, 263.5, 264, 264, 300, 0, 263.5, 263.5, 264.5, 42]);
+
+            var batch = await store.TrySampleSingleRasterAsync(LayerId, points);
+
+            batch.Should().NotBeNull();
+            batch!.RasterId.Should().Be(rasterId);
+            batch.Resolution.Should().Be(1);
+            batch.BandValues.Should().HaveCount(points.X.Length);
+            batch.BandValues[^1].Should().BeNull();
+            for (var i = 0; i < points.X.Length - 1; i++)
+            {
+                var scalar = await store.IdentifyAsync(LayerId, rasterId, points.X[i], points.Y[i], points.Srid);
+                batch.BandValues[i].Should().BeEquivalentTo(scalar.BandValues, "point {0} must match", i);
+            }
+
+            batch.BandValues[0]![1].Should().BeNull();
+            batch.BandValues[0]![2].Should().Be(0d);
+            batch.BandValues[2].Should().BeEquivalentTo(new Dictionary<int, object?> { [1] = null, [2] = null });
+            batch.BandValues[6]![1].Should().Be(42d);
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    [IntegrationTest]
+    public async Task TrySampleSingleRasterAsync_DecimalGridAtPixelBoundary_MatchesScalarWindow()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
+        try
+        {
+            await CreateRasterTableAsync(schemaName);
+            await using var connection = await fixture.GetConnectionAsync(schemaName);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT insert_raster_data(@layerId, 'decimal-grid', ST_SetValue(ST_SetValue(
+                    ST_AddBand(ST_MakeEmptyRaster(512, 10, -123, 39, 0.0000144, -0.0000144, 0, 0, 4326),
+                        '8BUI'::text, 7::float8, 255::float8),
+                    1, 257, 1, 21::float8), 1, 258, 1, 33::float8))
+                """;
+            command.Parameters.AddWithValue("layerId", LayerId);
+            var rasterId = (long)(await command.ExecuteScalarAsync())!;
+            var store = CreateStore(schemaName);
+            // Column 258 starts exactly one cell inside the second block. Moving the grid
+            // origin to that block can round the same coordinate down to column 257.
+            var points = new RasterSampleCoordinates(4326,
+                [-122.9962992, -122.996292], [38.9999928, 38.9999928]);
+            var batch = await store.TrySampleSingleRasterAsync(LayerId, points);
+
+            batch.Should().NotBeNull();
+            for (var i = 0; i < points.X.Length; i++)
+            {
+                var scalar = await store.IdentifyAsync(LayerId, rasterId, points.X[i], points.Y[i], points.Srid);
+                batch!.BandValues[i].Should().BeEquivalentTo(scalar.BandValues, "point {0} must match", i);
+            }
+        }
+        finally
+        {
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
+    private async Task<long> InsertSparseSampleRasterAsync(string schemaName)
+    {
+        await using var connection = await fixture.GetConnectionAsync(schemaName);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT insert_raster_data(@layerId, 'sparse-samples', ST_SetValue(ST_SetValue(
+                ST_AddBand(ST_AddBand(ST_MakeEmptyRaster(520, 520, 0, 520, 1, -1, 0, 0, 3857),
+                    '8BUI'::text, 7::float8, 255::float8), '8BUI'::text, 0::float8, NULL::float8),
+                1, 257, 257, 255::float8), 1, 258, 257, 42::float8))
+            """;
+        command.Parameters.AddWithValue("layerId", LayerId);
+        var rasterId = (long)(await command.ExecuteScalarAsync())!;
+        command.CommandText = """
+            DELETE FROM raster_blocks WHERE raster_data_id = @id AND overview_factor = 1
+                AND extent && ST_MakePoint(120, 120)
+            """;
+        command.Parameters.AddWithValue("id", rasterId);
+        (await command.ExecuteNonQueryAsync()).Should().Be(1);
+        return rasterId;
+    }
+
     [IntegrationTheory]
     [InlineData(256, 256)]
     [InlineData(257, 256)]
     [InlineData(256, 257)]
-    public async Task TrySampleSingleRasterAsync_SourceDimensions_DetermineBatchEligibility(int width, int height)
+    public async Task TrySampleSingleRasterAsync_SourceDimensions_OnlyLimitSinglePointRequests(int width, int height)
     {
-        var eligible = width <= 256 && height <= 256;
+        var singlePointEligible = width <= 256 && height <= 256;
         var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterStoreQueryTests));
         try
         {
@@ -64,7 +159,7 @@ public sealed partial class PostgresRasterStoreQueryTests
             var scalar = await store.IdentifyAsync(LayerId, rasterId, points.X[0], points.Y[0], points.Srid);
 
             scalar.BandValues[1].Should().Be(7d);
-            if (eligible)
+            if (singlePointEligible)
             {
                 batch.Should().NotBeNull();
                 batch!.BandValues.Should().ContainSingle().Which.Should().BeEquivalentTo(scalar.BandValues);
@@ -73,6 +168,13 @@ public sealed partial class PostgresRasterStoreQueryTests
             {
                 batch.Should().BeNull();
             }
+
+            var corners = new RasterSampleCoordinates(4326,
+                [points.X[0], -123 + (width - 0.5) * 0.03125], [points.Y[0], 39 - (height - 0.5) * 0.03125]);
+            var samples = await store.TrySampleSingleRasterAsync(LayerId, corners);
+            samples.Should().NotBeNull();
+            samples!.BandValues.Should().HaveCount(2);
+            samples.BandValues.Should().AllSatisfy(values => values.Should().BeEquivalentTo(scalar.BandValues));
         }
         finally
         {

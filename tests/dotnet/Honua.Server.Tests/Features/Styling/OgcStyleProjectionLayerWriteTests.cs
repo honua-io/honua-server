@@ -50,6 +50,33 @@ public sealed class OgcStyleProjectionLayerWriteTests
     }
 
     [UnitTest]
+    public async Task ListStyles_SameNamedLayersInTwoServices_EachHasItsOwnStyleId()
+    {
+        var styles = await Projection().ListStylesAsync();
+
+        styles.Select(style => style.StyleId).Should().Contain(["resource-first", "resource-second"])
+            .And.NotContain(SharedName);
+    }
+
+    [UnitTest]
+    public async Task UpdateStyle_SameNamedLayersInTwoServices_WritesOnlyTheLayerTheStyleIdNames()
+    {
+        var result = await Projection().UpdateStyleAsync(
+            "resource-second", Style, new OgcStyleWriteOptions { ExpectedVersion = 3 });
+
+        result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
+        result.StorageLayerId.Should().Be(SecondLayerId);
+        await _styles.Received(1).UpdateMapLibreStyleIfVersionAsync(
+            Arg.Is<MetadataV2Object>(resource => resource.Metadata.Id == "resource-second"),
+            Arg.Is<ConditionalLayerStyle>(write => write.LayerId == SecondLayerId),
+            Arg.Any<CancellationToken>());
+        await _styles.DidNotReceive().UpdateMapLibreStyleIfVersionAsync(
+            Arg.Any<MetadataV2Object>(),
+            Arg.Is<ConditionalLayerStyle>(write => write.LayerId == FirstLayerId),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task UpdateLayerStyle_LayerNoLongerInTheCatalog_IsNotFound()
     {
         var result = await Projection().UpdateLayerStyleAsync(new OgcLayerStyleWrite(999, Style, new OgcStyleWriteOptions()));

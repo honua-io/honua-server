@@ -5,7 +5,6 @@ using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Core.Features.SensorThings.Abstractions;
-using Honua.Server.Features.Realtime;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using NSubstitute;
@@ -23,11 +22,10 @@ public sealed class ObservationStoreEventAttributionTests
     {
         var tenant = Substitute.For<ITenantContext>();
         tenant.TenantId.Returns("tenant-a");
-        var fixture = new WebAppFixture().ReplaceService(tenant);
+        var fixture = InstalledHost().ReplaceService(tenant);
         await fixture.InitializeAsync();
         try
         {
-            await ApplyCaptureMigrationsAsync(fixture);
             var store = fixture.GetService<ISensorThingsEntityStore>();
             using var feature = JsonDocument.Parse("""
                 {"name":"Sampling site","description":"Synthetic test site",
@@ -57,20 +55,18 @@ public sealed class ObservationStoreEventAttributionTests
     [Endpoint("PATCH /sta/v1.1/Datastreams({id})")]
     public async Task PatchEntity_InlineObservationsRejectsWithoutPublishingEvents()
     {
-        var fixture = new WebAppFixture();
+        var fixture = InstalledHost();
         await fixture.InitializeAsync();
         try
         {
-            await ApplyCaptureMigrationsAsync(fixture);
             var store = fixture.GetService<ISensorThingsEntityStore>();
             using var patch = JsonDocument.Parse("""
                 {"Observations":[{"phenomenonTime":"2026-01-01T00:00:00Z","result":42}]}
                 """);
+            var eventsBefore = await CountObservationEventsAsync(fixture);
             var apply = () => store.PatchEntityAsync("Datastreams", 1, patch.RootElement, default);
             await apply.Should().ThrowAsync<SensorThingsValidationException>();
-            await using var command = fixture.Postgres.DataSource.CreateCommand(
-                $"SELECT count(*) FROM \"{fixture.CurrentSchema}\".realtime_events WHERE family='observations'");
-            (await command.ExecuteScalarAsync()).Should().Be(0L);
+            (await CountObservationEventsAsync(fixture)).Should().Be(eventsBefore);
         }
         finally
         {
@@ -95,18 +91,13 @@ public sealed class ObservationStoreEventAttributionTests
         return scopes;
     }
 
-    private static async Task ApplyCaptureMigrationsAsync(WebAppFixture fixture)
+    private static async Task<long> CountObservationEventsAsync(WebAppFixture fixture)
     {
-        foreach (var name in new[] { "158_CreateRealtimeEventLog.sql", "171_CaptureObservationRealtimeEvents.sql" })
-        {
-            await using var stream = typeof(PostgresRealtimeEventLog).Assembly
-                .GetManifestResourceStream($"Honua.Server.Migrations.{name}")
-                ?? throw new InvalidOperationException($"Missing migration {name}");
-            using var reader = new StreamReader(stream);
-            var sql = (await reader.ReadToEndAsync())
-                .Replace("$HonuaSchema$", $"\"{fixture.CurrentSchema}\"", StringComparison.Ordinal);
-            await fixture.Postgres.ExecuteDdlUnderLockAsync(sql, fixture.CurrentSchema);
-        }
+        await using var command = fixture.Postgres.DataSource.CreateCommand(
+            $"SELECT count(*) FROM \"{fixture.CurrentSchema}\".realtime_events WHERE family='observations'");
+        return (long)(await command.ExecuteScalarAsync())!;
     }
 
+    private static WebAppFixture InstalledHost()
+        => new WebAppFixture().UseInstalledSchema().UseSeed("tests/seed/sensorthings.yaml");
 }

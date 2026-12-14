@@ -58,9 +58,14 @@ internal static class CdnCacheTags
     // and STAC response (STAC collection extents are computed from the features), and every GeoServices response of each name
     // the layer's service is published as. Every edit path reaches STAC, whichever protocol carried the edit.
     internal static string[] InvalidationsForEditedLayer(int layerId, IEnumerable<string> serviceNames)
+        => InvalidationsForEditedLayer([layerId], serviceNames);
+
+    internal static string[] InvalidationsForEditedLayer(IEnumerable<int> storageLayerIds, IEnumerable<string> serviceNames)
         =>
         [
-            InvalidationPrefix + TilesScope(layerId.ToString(CultureInfo.InvariantCulture)),
+            .. storageLayerIds
+                .Distinct()
+                .Select(static id => InvalidationPrefix + TilesScope(id.ToString(CultureInfo.InvariantCulture))),
             InvalidationPrefix + OgcScope,
             InvalidationPrefix + StacScope,
             .. serviceNames
@@ -70,7 +75,7 @@ internal static class CdnCacheTags
                 .Select(service => InvalidationPrefix + ServicesScope(service)),
         ];
 
-    internal static string[] InvalidationsForEditedStorageLayer(int layerId) => InvalidationsForEditedLayer(layerId, []);
+    internal static string[] InvalidationsForEditedStorageLayer(int layerId) => InvalidationsForEditedLayer([layerId], []);
 
     internal static string[] InvalidationsForOgcSurface => [InvalidationPrefix + OgcScope];
 

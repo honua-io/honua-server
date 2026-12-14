@@ -42,16 +42,17 @@ public sealed class OutboxDispatcherIdlePacingTests
     {
         var claims = new ClaimCounter();
         var wake = new PollWakeSignal<IFeatureChangeOutboxRepository>();
-        using var dispatcher = NewDispatcher(claims, new Pacing(1_000, 60_000, wake));
+        // The first idle wait outlasts the observation timeout, so only the wake can produce the second claim
+        // in time, however slowly a loaded runner schedules the loop.
+        using var dispatcher = NewDispatcher(claims, new Pacing(60_000, 60_000, wake));
 
         await dispatcher.StartAsync(CancellationToken.None);
         try
         {
-            await claims.WaitForAsync(3).WaitAsync(_observationTimeout);
-            var before = claims.Count;
+            await claims.WaitForAsync(1).WaitAsync(_observationTimeout);
             wake.Wake();
 
-            await claims.WaitForAsync(before + 1).WaitAsync(TimeSpan.FromSeconds(3));
+            await claims.WaitForAsync(2).WaitAsync(_observationTimeout);
         }
         finally
         {
