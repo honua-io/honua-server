@@ -34,7 +34,6 @@ using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
-using NetTopologySuite;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
@@ -48,7 +47,6 @@ internal sealed partial class Wfs20Handler
     private const string GetFeatureByIdStoredQueryUri = "http://www.opengis.net/def/query/OGC-WFS/0/GetFeatureById";
     private const string WfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression";
     private const string LegacyWfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFS_QueryExpression";
-    private static readonly WKBWriter BboxWkbWriter = new();
     private static readonly WKBWriter GeometryWkbWriter = new();
     private static readonly SqlFragment FalseSqlFilter = new("FALSE", Array.Empty<object?>());
 
@@ -571,66 +569,22 @@ internal sealed partial class Wfs20Handler
             axisOrder = AxisOrder.EastNorth;
         }
 
-        var bboxCoordinates = string.Join(',', parts[..4]);
-        if (crsDefinition.IsGeographic)
-        {
-            bboxCoordinates = ClampToGeographicRange(bboxCoordinates, axisOrder);
-        }
-
-        if (!RasterParsingHelpers.TryParseBoundingBox(
-                bboxCoordinates,
-                axisOrder,
-                crsDefinition.IsGeographic,
-                out var minX,
-                out var minY,
-                out var maxX,
-                out var maxY))
-        {
-            throw InvalidBbox("BBOX contains invalid numeric coordinates or is outside supported CRS bounds.");
-        }
-
-        var geometryFactory = NtsGeometryServices.Instance.CreateGeometryFactory(crsDefinition.Srid);
-        Geometry geometry = crsDefinition.IsGeographic && minX > maxX
-            ? geometryFactory.CreateMultiPolygon(
-                [
-                    geometryFactory.CreatePolygon(
-                    [
-                        new Coordinate(minX, minY),
-                        new Coordinate(180.0, minY),
-                        new Coordinate(180.0, maxY),
-                        new Coordinate(minX, maxY),
-                        new Coordinate(minX, minY)
-                    ]),
-                    geometryFactory.CreatePolygon(
-                    [
-                        new Coordinate(-180.0, minY),
-                        new Coordinate(maxX, minY),
-                        new Coordinate(maxX, maxY),
-                        new Coordinate(-180.0, maxY),
-                        new Coordinate(-180.0, minY)
-                    ])
-                ])
-            : geometryFactory.CreatePolygon(
-                [
-                    new Coordinate(minX, minY),
-                    new Coordinate(maxX, minY),
-                    new Coordinate(maxX, maxY),
-                    new Coordinate(minX, maxY),
-                    new Coordinate(minX, minY)
-                ]);
-
+        var box = ParseBboxBounds(parts, crsDefinition with { AxisOrder = axisOrder });
+        var split = box.MinX > box.MaxX;
         return new SpatialFilter
         {
-            Geometry = BboxWkbWriter.Write(geometry),
+            Geometry = split
+                ? EnvelopeWkb.MultiPolygon(box with { MaxX = MaxLongitude }, box with { MinX = -MaxLongitude })
+                : EnvelopeWkb.Polygon(box),
             Srid = crsDefinition.Srid,
             SpatialRelationship = SpatialRelationship.Intersects,
-            IsSimpleEnvelope = minX <= maxX,
-            AllowEnvelopeOnly = minX <= maxX,
-            EnvelopeMinX = minX <= maxX ? minX : null,
-            EnvelopeMinY = minX <= maxX ? minY : null,
-            EnvelopeMaxX = minX <= maxX ? maxX : null,
-            EnvelopeMaxY = minX <= maxX ? maxY : null,
-            AntimeridianSplit = crsDefinition.IsGeographic && minX > maxX
+            IsSimpleEnvelope = !split,
+            AllowEnvelopeOnly = !split,
+            EnvelopeMinX = split ? null : box.MinX,
+            EnvelopeMinY = split ? null : box.MinY,
+            EnvelopeMaxX = split ? null : box.MaxX,
+            EnvelopeMaxY = split ? null : box.MaxY,
+            AntimeridianSplit = split
         };
     }
 

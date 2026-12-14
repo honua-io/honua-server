@@ -1,11 +1,11 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
-using Honua.Core.Features.Validation;
+using Honua.Infrastructure.Services;
+using BoundingBoxOrdinates = Honua.Core.Features.Validation.BoundingBoxOrdinates;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
@@ -40,29 +40,36 @@ internal sealed partial class Wfs20Handler
             : throw InvalidBbox("BBOX must contain 4 coordinates and an optional CRS identifier.");
     }
 
-    // A zoomed-out client view reaches past the world; WMS draws such a box, so WFS clamps it to
-    // the valid geographic range instead of refusing it. Non-finite ordinates stay unclamped so
-    // validation still rejects them.
-    internal static string ClampToGeographicRange(string bboxCoordinates, AxisOrder axisOrder)
+    private static BoundingBox ParseBboxBounds(string[] parts, CrsDefinition crs)
     {
-        var parsed = BoundingBoxOrdinates.Parse(bboxCoordinates);
-        if (parsed.Ordinates.Length != 4)
+        const string error = "BBOX contains invalid numeric coordinates or is outside supported CRS bounds.";
+        var coordinates = parts.Length == 4 ? parts : parts[..4];
+        // Only projected input is length-limited. Geographic input has always been normalized first.
+        if (!crs.IsGeographic && ExceedsBboxLength(coordinates))
         {
-            return bboxCoordinates;
+            throw InvalidBbox(error);
         }
 
-        var latitudeFirst = axisOrder == AxisOrder.NorthEast;
-        var clamped = parsed.Ordinates
-            .Select((ordinate, index) => !double.IsFinite(ordinate)
-                ? ordinate
-                : (index % 2 == 0) == latitudeFirst
-                    ? ClampLatitude(ordinate)
-                    : ClampLongitude(ordinate))
-            .Select(ordinate => ordinate.ToString("R", CultureInfo.InvariantCulture));
-        return string.Join(',', clamped);
+        var parsed = BoundingBoxOrdinates.Parse(coordinates);
+        var box = RasterParsingHelpers.ReadBoundingBox(parsed, crs.AxisOrder) ?? throw InvalidBbox(error);
+        if (!crs.IsGeographic)
+        {
+            return RasterParsingHelpers.IsValidProjectedBox(box) ? box : throw InvalidBbox(error);
+        }
+
+        // Zoomed-out views can extend beyond the world. Clamp only after rejecting non-finite input.
+        var clamped = BoundingBox.Create(
+            Math.Clamp(box.MinX, -MaxLongitude, MaxLongitude),
+            Math.Clamp(box.MinY, -MaxLatitude, MaxLatitude),
+            Math.Clamp(box.MaxX, -MaxLongitude, MaxLongitude),
+            Math.Clamp(box.MaxY, -MaxLatitude, MaxLatitude));
+        return RasterParsingHelpers.IsValidGeographicBox(clamped) ? clamped : throw InvalidBbox(error);
     }
 
-    private static double ClampLatitude(double latitude) => Math.Clamp(latitude, -MaxLatitude, MaxLatitude);
-
-    private static double ClampLongitude(double longitude) => Math.Clamp(longitude, -MaxLongitude, MaxLongitude);
+    private static bool ExceedsBboxLength(string[] coordinates)
+    {
+        const int commaCount = 3;
+        var length = (long)coordinates[0].Length + coordinates[1].Length + coordinates[2].Length + coordinates[3].Length;
+        return length + commaCount > RasterParsingHelpers.MaxBboxLength;
+    }
 }
