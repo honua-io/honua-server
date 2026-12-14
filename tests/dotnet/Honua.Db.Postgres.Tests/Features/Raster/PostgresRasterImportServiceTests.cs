@@ -456,6 +456,28 @@ public sealed class PostgresRasterImportServiceTests(PostgresFixture fixture)
         }
     }
 
+    [IntegrationTest]
+    public async Task ImportAsync_LayerDoesNotExist_RefusesNamingTheLayer()
+    {
+        var schemaName = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresRasterImportServiceTests));
+        var filePath = await CreatePngRasterFileAsync();
+        try
+        {
+            await CreateRasterImportSchemaAsync(schemaName);
+
+            var result = await CreateService(schemaName).ImportAsync(CreateRequest(filePath, srid: 4326));
+
+            result.Success.Should().BeFalse();
+            result.FailureKind.Should().Be(RasterImportFailureKind.LayerNotFound);
+            result.ErrorMessage.Should().Be($"Layer {LayerId} does not exist.");
+        }
+        finally
+        {
+            TryDeleteFile(filePath);
+            await fixture.DropSchemaAsync(schemaName);
+        }
+    }
+
     private async Task AssertFiveBandTileExportAndIdentifyAsync(string schemaName, long rasterId)
     {
         var store = new PostgresRasterStore(

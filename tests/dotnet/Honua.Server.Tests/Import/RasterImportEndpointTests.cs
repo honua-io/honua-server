@@ -1,6 +1,8 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Globalization;
@@ -153,7 +155,8 @@ public class RasterImportEndpointTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/import/raster")]
-    public async Task ImportRaster_WithInvalidTiffHeader_Returns400()
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "MultipartFormDataContent owns and disposes its parts.")]
+    public async Task ImportRaster_WithInvalidTiffHeader_Returns415NamingTheFormat()
     {
         // Arrange: file with .tif extension but invalid header
         using var content = new MultipartFormDataContent();
@@ -172,10 +175,32 @@ public class RasterImportEndpointTests : IAsyncLifetime
         using var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
 
         // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
         var body = await response.Content.ReadAsStringAsync();
-        body.Should().Contain("Import failed.");
-        body.Should().NotContain("TIFF header");
+        body.Should().Contain("invalid.tif").And.Contain("is not a TIFF file");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/import/raster")]
+    [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "MultipartFormDataContent owns and disposes its parts.")]
+    public async Task ImportRaster_AbovePixelCeiling_Returns413NamingTheLimit()
+    {
+        using var content = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent(CreateTiffHeaderDeclaring(width: 8192, height: 8192));
+        fileContent.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data")
+        {
+            Name = "file",
+            FileName = "large.tif"
+        };
+        content.Add(fileContent);
+        content.Add(new StringContent("1"), "layerId");
+        content.Add(new StringContent("large-raster"), "name");
+
+        using var response = await _client.PostAsync("/api/v1/admin/import/raster", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("8192 x 8192 pixels").And.Contain("cloud raster");
     }
 
     [IntegrationTest]
@@ -610,6 +635,21 @@ public class RasterImportEndpointTests : IAsyncLifetime
             0x00, 0x00, // IFD entry count (0 = minimal)
             0x00, 0x00, 0x00, 0x00 // Next IFD offset (0 = no more IFDs)
         ];
+    }
+
+    private static byte[] CreateTiffHeaderDeclaring(ushort width, ushort height)
+    {
+        byte[] tiff =
+        [
+            0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00,
+            0x02, 0x00,
+            0x00, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x01, 0x01, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ];
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(18, 2), width);
+        BinaryPrimitives.WriteUInt16LittleEndian(tiff.AsSpan(30, 2), height);
+        return tiff;
     }
 
     private static byte[] CreateMinimalPngBytes()
