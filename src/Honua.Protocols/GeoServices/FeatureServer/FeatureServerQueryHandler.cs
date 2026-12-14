@@ -1081,12 +1081,14 @@ internal sealed partial class FeatureServerQueryHandler(
                         queryLayer.Target, query, cancellationToken).ConfigureAwait(false) is { } rawResult)
                 {
                     var (payload, featureCount) = rawResult;
+                    // Results.Bytes reads this memory after the handler returns. Cache entries own a copy.
+                    context.Response.RegisterForDispose(payload);
                     var rawElapsed = Stopwatch.GetElapsedTime(rawStart);
                     FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, rawElapsed.TotalMilliseconds);
                     FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, featureCount, featureCount);
                     HonuaTelemetry.SetSuccess(featureActivity, featureCount);
 
-                    return await CreateCachedMemoryResultAsync(payload, "application/json");
+                    return await CreateCachedMemoryResultAsync(payload.WrittenMemory, "application/json");
                 }
 
                 // Providers that advertise distinct-before-pagination receive a one-row

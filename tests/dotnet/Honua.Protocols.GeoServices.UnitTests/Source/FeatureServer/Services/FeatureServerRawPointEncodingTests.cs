@@ -36,6 +36,16 @@ public sealed class FeatureServerRawPointEncodingTests
         ]
     };
 
+    [UnitTest]
+    public void CreateRawGeoServicesPointPayload_WarmPage_DoesNotAllocateAnotherResponseArray()
+    {
+        var page = Page("""{"n":-17.59,"label":"sample"}""");
+        var length = Encode(page).Length;
+        length.Should().BeGreaterThan(64 * 1024);
+        var bytes = Math.Min(AllocatedBytes(page), AllocatedBytes(page));
+        bytes.Should().BeLessThan(length / 2);
+    }
+
     [UnitTheory]
     [InlineData("""{"n":-17.59,"label":"sample"}""")]
     [InlineData("""{"n":true,"label":false}""")]
@@ -205,7 +215,7 @@ public sealed class FeatureServerRawPointEncodingTests
     private static long AllocatedBytes(PagedQueryResult<RawGeoServicesFeature> page)
     {
         var start = GC.GetAllocatedBytesForCurrentThread();
-        _ = Encode(page);
+        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, true, 4326);
         return GC.GetAllocatedBytesForCurrentThread() - start;
     }
 
@@ -214,5 +224,8 @@ public sealed class FeatureServerRawPointEncodingTests
             [.. Enumerable.Repeat(RawGeoServicesFeature.Create(37, json, 1.5, 2.5), 1000)]);
 
     private static ReadOnlyMemory<byte> Encode(PagedQueryResult<RawGeoServicesFeature> page)
-        => FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, returnGeometry: true, outputSrid: 4326);
+    {
+        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, true, 4326);
+        return payload.WrittenMemory.ToArray();
+    }
 }

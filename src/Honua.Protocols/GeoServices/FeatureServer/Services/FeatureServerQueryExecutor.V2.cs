@@ -8,6 +8,7 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Services;
 using Honua.Plugins.Abstractions;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -272,7 +273,7 @@ internal sealed partial class FeatureServerQueryExecutor
         return reader is IDistinctFeatureReader;
     }
 
-    public async Task<(ReadOnlyMemory<byte> Payload, int Count)?> TryQueryRawGeoServicesPointJsonWithValidationAsync(
+    public async Task<(PooledByteBuffer Payload, int Count)?> TryQueryRawGeoServicesPointJsonWithValidationAsync(
         V2LayerQueryTarget target,
         FeatureQuery query,
         CancellationToken cancellationToken)

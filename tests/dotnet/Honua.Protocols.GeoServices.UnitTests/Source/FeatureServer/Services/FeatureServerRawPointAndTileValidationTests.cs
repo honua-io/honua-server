@@ -2,7 +2,6 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
-using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -41,13 +40,13 @@ public sealed class FeatureServerRawPointAndTileValidationTests
                 RawGeoServicesFeature.Create(3, "{}", -122.4, 37.7)),
             hasMoreResults: false);
 
-        var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(
+        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(
             result,
             resource,
             returnGeometry: true,
             outputSrid: 4326);
 
-        using var document = JsonDocument.Parse(Encoding.UTF8.GetString(payload.Span));
+        using var document = JsonDocument.Parse(payload.WrittenMemory);
         var features = document.RootElement.GetProperty("features");
         features.GetArrayLength().Should().Be(3);
         features[0].GetProperty("geometry").ValueKind.Should().Be(JsonValueKind.Null);

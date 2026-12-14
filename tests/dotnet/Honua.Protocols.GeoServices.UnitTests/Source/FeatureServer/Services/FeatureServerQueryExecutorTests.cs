@@ -338,8 +338,9 @@ public sealed partial class FeatureServerQueryExecutorTests
 
         result.Should().NotBeNull();
         var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var feature = document.RootElement.GetProperty("features")[0];
         var attributes = feature.GetProperty("attributes");
         attributes.GetProperty("id").GetInt64().Should().Be(123);
@@ -375,8 +376,9 @@ public sealed partial class FeatureServerQueryExecutorTests
 
         result.Should().NotBeNull();
         var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
         attributes.GetProperty("object_value").GetString().Should().Be("""{"name":"A"}""");
         attributes.GetProperty("array_value").GetString().Should().Be("[1,2]");
@@ -408,8 +410,9 @@ public sealed partial class FeatureServerQueryExecutorTests
 
         result.Should().NotBeNull();
         var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
         attributes.GetProperty("day").GetString().Should().Be("2024-02-29");
         attributes.GetProperty("nullable_day").ValueKind.Should().Be(JsonValueKind.Null);
@@ -434,8 +437,9 @@ public sealed partial class FeatureServerQueryExecutorTests
 
         result.Should().NotBeNull();
         var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var attributes = document.RootElement
             .GetProperty("features")[0]
             .GetProperty("attributes");
@@ -466,8 +470,9 @@ public sealed partial class FeatureServerQueryExecutorTests
 
         result.Should().NotBeNull();
         var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var feature = document.RootElement.GetProperty("features")[0];
         feature.GetProperty("attributes").GetProperty("id").GetInt64().Should().Be(123);
         feature.TryGetProperty("geometry", out _).Should().BeFalse();
