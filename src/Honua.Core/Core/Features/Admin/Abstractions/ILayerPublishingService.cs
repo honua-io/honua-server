@@ -82,17 +82,18 @@ public interface ILayerPublishingService
         TablePublishValidationRequest request,
         CancellationToken cancellationToken = default);
 
+    // A null service name selects the one service that publishes the layer.
     Task<PublishedLayerSummary?> SetLayerEnabledAsync(
         string connectionString,
         int layerId,
-        string serviceName,
+        string? serviceName,
         bool enabled,
         CancellationToken cancellationToken = default);
 
     Task<PublishedLayerSummary?> SetLayerEnabledAsync(
         string connectionString,
         int layerId,
-        string serviceName,
+        string? serviceName,
         bool enabled,
         Guid? connectionId,
         CancellationToken cancellationToken = default)

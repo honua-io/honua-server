@@ -324,16 +324,10 @@ internal sealed partial class FeatureDataAccess
             // batches retain RepeatableRead to prevent phantom reads during batch operations.
             // A single UPDATE has no cross-operation snapshot to preserve. ReadCommitted
             // lets its locked precondition read observe the latest committed row and report
-            // a stale token instead of SQLSTATE 40001. GeoServices can then re-read and merge
+            // a stale token instead of SQLSTATE 40001. The protocol can then re-read and merge
             // a partial request without overwriting unrelated concurrent changes.
-            var singleUpdate = editBatch.Updates.Length == 1 &&
-                editBatch.Creates.IsDefaultOrEmpty && editBatch.Deletes.IsDefaultOrEmpty &&
-                editBatch.Operations.IsDefaultOrEmpty;
-            var isolationLevel = singleUpdate || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
-                ? IsolationLevel.ReadCommitted
-                : IsolationLevel.RepeatableRead;
             var (txConnection, dbTransaction) = await _connectionProvider
-                .OpenTransactionAsync(isolationLevel, cancellationToken).ConfigureAwait(false);
+                .OpenTransactionAsync(SelectEditIsolationLevel(editBatch), cancellationToken).ConfigureAwait(false);
             dbConnection = txConnection;
             transaction = (NpgsqlTransaction)dbTransaction;
         }
@@ -2449,6 +2443,18 @@ internal sealed partial class FeatureDataAccess
         command.Parameters.AddWithValue("replica", replicaId);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    internal static IsolationLevel SelectEditIsolationLevel(FeatureEditBatch editBatch)
+        => IsSingleUpdate(editBatch) || editBatch.Preconditions.Any(p => p.ExpectedRowAbsent)
+            ? IsolationLevel.ReadCommitted
+            : IsolationLevel.RepeatableRead;
+
+    // Ordered operations (WFS-T) carry the same single update as an unordered batch.
+    private static bool IsSingleUpdate(FeatureEditBatch editBatch)
+        => editBatch.Operations.IsDefaultOrEmpty
+            ? editBatch.Updates.Length == 1 && editBatch.Creates.IsDefaultOrEmpty && editBatch.Deletes.IsDefaultOrEmpty
+            : editBatch.Operations is [{ Kind: FeatureEditOperationKind.Update }]
+                && editBatch.Updates.IsDefaultOrEmpty && editBatch.Creates.IsDefaultOrEmpty && editBatch.Deletes.IsDefaultOrEmpty;
 
     internal static string GetSafeEditOperationError(Exception ex, string operation)
     {
