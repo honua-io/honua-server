@@ -53,59 +53,56 @@ internal static class GeoServicesClassSymbology
         }
 
         var rendererType = StringOf(renderer["type"]);
-        if (ClassInfosProperty(rendererType) is { } infosProperty
-            && renderer[infosProperty] is JsonArray infos
-            && symbology.TryGetProperty(ClassesKey, out var classes)
-            && classes.ValueKind == JsonValueKind.Object)
-        {
-            foreach (var info in infos.OfType<JsonObject>())
-            {
-                if (ClassKey(info, rendererType) is { } key
-                    && classes.TryGetProperty(key, out var authored)
-                    && authored.ValueKind == JsonValueKind.Object)
-                {
-                    Apply(authored, new SymbolTarget(info, "label", info["symbol"]));
-                }
-            }
-        }
-
-        if (symbology.TryGetProperty(DefaultKey, out var authoredDefault)
-            && authoredDefault.ValueKind == JsonValueKind.Object)
-        {
-            if (rendererType == "simple")
-            {
-                Apply(authoredDefault, new SymbolTarget(renderer, "label", renderer["symbol"]));
-            }
-            else if (renderer["defaultSymbol"] is JsonObject)
-            {
-                Apply(authoredDefault, new SymbolTarget(renderer, "defaultLabel", renderer["defaultSymbol"]));
-            }
-        }
-
+        RestoreClasses(symbology, renderer, rendererType);
+        RestoreDefault(symbology, renderer, rendererType);
         return drawingInfo.ToJsonString();
+    }
+
+    private static void RestoreClasses(JsonElement symbology, JsonObject renderer, string? rendererType)
+    {
+        if (ClassInfosProperty(rendererType) is not { } infosProperty
+            || renderer[infosProperty] is not JsonArray infos
+            || !symbology.TryGetProperty(ClassesKey, out var classes)
+            || classes.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (var info in infos.OfType<JsonObject>())
+        {
+            if (ClassKey(info, rendererType) is { } key
+                && classes.TryGetProperty(key, out var authored)
+                && authored.ValueKind == JsonValueKind.Object)
+            {
+                Apply(authored, new SymbolTarget(info, "label", info["symbol"]));
+            }
+        }
+    }
+
+    private static void RestoreDefault(JsonElement symbology, JsonObject renderer, string? rendererType)
+    {
+        if (!symbology.TryGetProperty(DefaultKey, out var authoredDefault)
+            || authoredDefault.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        if (rendererType == "simple")
+        {
+            Apply(authoredDefault, new SymbolTarget(renderer, "label", renderer["symbol"]));
+        }
+        else if (renderer["defaultSymbol"] is JsonObject)
+        {
+            Apply(authoredDefault, new SymbolTarget(renderer, "defaultLabel", renderer["defaultSymbol"]));
+        }
     }
 
     private static JsonObject? BuildSymbology(JsonElement renderer, string rendererType)
     {
         var symbology = new JsonObject();
-        if (ClassInfosProperty(rendererType) is { } infosProperty
-            && renderer.TryGetProperty(infosProperty, out var infos)
-            && infos.ValueKind == JsonValueKind.Array)
+        if (DescribeClasses(renderer, rendererType) is { Count: > 0 } classes)
         {
-            var classes = new JsonObject();
-            foreach (var info in infos.EnumerateArray())
-            {
-                if (ClassKey(info, rendererType) is { } key
-                    && Describe(info, "label", info.TryGetProperty("symbol", out var symbol) ? symbol : default) is { } described)
-                {
-                    classes[key] = described;
-                }
-            }
-
-            if (classes.Count > 0)
-            {
-                symbology[ClassesKey] = classes;
-            }
+            symbology[ClassesKey] = classes;
         }
 
         var defaultDescription = rendererType == "simple"
@@ -118,20 +115,44 @@ internal static class GeoServicesClassSymbology
 
         // The class values belong to these fields, so a caller from whom one is withheld gets the
         // style without this metadata, as it gets the style without the expressions that read it.
-        var fields = new JsonArray(RendererFieldProperties
-            .Select(property => renderer.TryGetProperty(property, out var field) && field.ValueKind == JsonValueKind.String
-                ? field.GetString()
-                : null)
-            .Where(field => !string.IsNullOrEmpty(field))
-            .Select(field => (JsonNode?)JsonValue.Create(field))
-            .ToArray());
-        if (symbology.Count > 0 && fields.Count > 0)
+        if (symbology.Count > 0 && ClassifiedFields(renderer) is { Count: > 0 } fields)
         {
             symbology[FieldsKey] = fields;
         }
 
         return symbology;
     }
+
+    private static JsonObject DescribeClasses(JsonElement renderer, string rendererType)
+    {
+        var classes = new JsonObject();
+        if (ClassInfosProperty(rendererType) is not { } infosProperty
+            || !renderer.TryGetProperty(infosProperty, out var infos)
+            || infos.ValueKind != JsonValueKind.Array)
+        {
+            return classes;
+        }
+
+        foreach (var info in infos.EnumerateArray())
+        {
+            if (ClassKey(info, rendererType) is { } key
+                && Describe(info, "label", info.TryGetProperty("symbol", out var symbol) ? symbol : default) is { } described)
+            {
+                classes[key] = described;
+            }
+        }
+
+        return classes;
+    }
+
+    private static JsonArray ClassifiedFields(JsonElement renderer)
+        => new(RendererFieldProperties
+            .Select(property => renderer.TryGetProperty(property, out var field) && field.ValueKind == JsonValueKind.String
+                ? field.GetString()
+                : null)
+            .Where(field => !string.IsNullOrEmpty(field))
+            .Select(field => (JsonNode?)JsonValue.Create(field))
+            .ToArray());
 
     private static JsonObject? Describe(JsonElement owner, string labelProperty, JsonElement symbol)
     {
