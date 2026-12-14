@@ -49,7 +49,7 @@ public sealed partial class OgcStylesEndpointTests
 
         using var anonymousClient = fixture.CreateClient();
         using var anonymous = await anonymousClient.GetAsync(
-            $"/ogc/styles/{Uri.EscapeDataString(resource.Metadata.Name)}/impact");
+            $"/ogc/styles/{Uri.EscapeDataString(resource.Metadata.Id)}/impact");
         anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await anonymous.Content.ReadAsStringAsync()).Should().NotContain("consumers");
     }

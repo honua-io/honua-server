@@ -148,14 +148,11 @@ internal static partial class FeatureServerEndpoints
         var renderer = new Dictionary<string, object?>
         {
             ["type"] = "simple",
-            ["symbol"] = BuildSimpleSymbol(geometryType)
+            ["symbol"] = GeoServicesLayerDrawingInfo.BuildDefaultSymbol(geometryType)
         };
 
         return Results.Json(renderer, FeatureServerJsonContext.Default.DictionaryStringObject, contentType: "application/json");
     }
-
-    private static Dictionary<string, object?> BuildSimpleSymbol(MetadataV2GeometryType geometryType)
-        => RendererSymbols.Build(geometryType, [45, 105, 165], fillAlpha: 64);
 
     private static bool TryParseJsonDocument(string payload, out JsonDocument? document, out string? error)
     {

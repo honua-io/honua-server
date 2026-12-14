@@ -205,7 +205,7 @@ internal static partial class MapServerEndpoints
                 context, new(service, snapshot, ResolveMapServerMetadataLayers(snapshot, service, context)), cancellationToken).ConfigureAwait(false);
             var schemaResource = await ResolveCallerLayerSchemaAsync(
                 context, new(resource, readableLayerIds), cancellationToken).ConfigureAwait(false);
-            var drawingInfo = ResolveVisibleMapServerDrawingInfo(resource, schemaResource, snapshot);
+            var drawingInfo = GeoServicesLayerDrawingInfo.ResolveVisible(resource, schemaResource, snapshot);
             var timeInfo = GeoServicesWithheldFields.WithoutWithheldTimeFields(schemaResource, await BuildTimeInfoSafeAsync(
                 context,
                 new MetadataV2ServiceLayerTriple(service, publication, resource) { Snapshot = snapshot },
@@ -771,66 +771,6 @@ internal static partial class MapServerEndpoints
         capabilities.Add("Data");
 
         return string.Join(',', capabilities.Distinct(StringComparer.OrdinalIgnoreCase));
-    }
-
-    // A saved renderer that names a hidden or masked field is not served, as the field is not listed.
-    private static JsonElement? ResolveVisibleMapServerDrawingInfo(
-        MetadataV2Object resource,
-        MetadataV2Object schemaResource,
-        MetadataV2GraphSnapshot snapshot)
-        => GeoServicesWithheldFields.WithoutWithheldReferences(ResolveMapServerDrawingInfo(resource, snapshot), schemaResource);
-
-    private static JsonElement? ResolveMapServerDrawingInfo(
-        MetadataV2Object resource,
-        MetadataV2GraphSnapshot snapshot)
-    {
-        if (TryResolveMapServerDrawingInfoExtension(resource, out var extensionDrawingInfo))
-        {
-            return extensionDrawingInfo;
-        }
-
-        foreach (var styleResourceId in resource.StyleResourceIds ?? Array.Empty<string>())
-        {
-            if (!snapshot.Index.ResourcesById.TryGetValue(styleResourceId, out var styleResource)
-                || styleResource.Type != MetadataV2ObjectType.Style
-                || styleResource.Style is null)
-            {
-                continue;
-            }
-
-            foreach (var encoding in styleResource.Style.Encodings ?? Array.Empty<MetadataV2StyleEncoding>())
-            {
-                if (!string.Equals(encoding.Encoding, "esri-drawing-info", StringComparison.OrdinalIgnoreCase)
-                    || string.IsNullOrWhiteSpace(encoding.Body))
-                {
-                    continue;
-                }
-
-                if (TryParseMapServerJsonElement(encoding.Body, out var drawingInfo))
-                {
-                    return drawingInfo;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static bool TryResolveMapServerDrawingInfoExtension(
-        MetadataV2Object resource,
-        out JsonElement drawingInfo)
-    {
-        if (resource.Extensions is not null
-            && (resource.Extensions.TryGetValue("geoservices:drawingInfo", out drawingInfo)
-                || resource.Extensions.TryGetValue("drawingInfo", out drawingInfo))
-            && drawingInfo.ValueKind != JsonValueKind.Null
-            && drawingInfo.ValueKind != JsonValueKind.Undefined)
-        {
-            return true;
-        }
-
-        drawingInfo = default;
-        return false;
     }
 
     private static bool TryParseMapServerJsonElement(string json, out JsonElement element)

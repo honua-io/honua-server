@@ -17,6 +17,7 @@ using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Rendering;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
 using Honua.Protocols.Ogc.Api.Features.Models;
@@ -667,14 +668,14 @@ internal static class CollectionsEndpoints
 
         }
 
-        // OGC API - Styles (ADR-0048): the styleId is the collection's stable resource name
-        // (forward-compatible with the Phase 2 styleId catalog). The Styles API publishes a
+        // OGC API - Styles (ADR-0048): the styleId is the collection's catalog id, unique across
+        // services (forward-compatible with the Phase 2 styleId catalog). The Styles API publishes a
         // stylesheet for every storage-bound feature collection — its stored style or the
         // layer default — so advertise the link exactly then; a link it would not serve must
         // not be advertised.
         if (storageLayerId.HasValue && resource.Type == MetadataV2ObjectType.FeatureDataset)
         {
-            var styleId = Uri.EscapeDataString(resource.Metadata.Name);
+            var styleId = Uri.EscapeDataString(LayerStyleIds.Of(resource));
 
             // Styles list scoped to this collection.
             collectionLinks.Add(Link.Create(

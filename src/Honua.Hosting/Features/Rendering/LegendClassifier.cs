@@ -29,6 +29,7 @@ internal static class LegendClassifier
     private const string StepOperator = "step";
     private const string InterpolateOperator = "interpolate";
     private const string GetOperator = "get";
+    private const string CaseOperator = "case";
     private const string WithheldClassLabel = "Default";
 
     // Class values keyed on a withheld field (hidden, or masked for this caller) would disclose that field's values,
@@ -66,6 +67,7 @@ internal static class LegendClassifier
             return fallback;
         }
 
+        items = UnwrapFieldGuard(items);
         var op = items[0].StringValue;
         return op switch
         {
@@ -83,6 +85,67 @@ internal static class LegendClassifier
             }
         };
     }
+
+    // Converted renderers route a missing or out-of-range field value to the fallback through
+    // ["case", guard, classifier, fallback]. When the guard only tests the classifier's own field, the
+    // classifier lists the classes and each class's swatch passes the guard as the map does; any other
+    // predicate stays unrepresentable.
+    private static MapLibreExpression[] UnwrapFieldGuard(MapLibreExpression[] items)
+        => items.Length == 4
+            && string.Equals(items[0].StringValue, CaseOperator, StringComparison.Ordinal)
+            && items[2].Kind == MapLibreExpressionKind.Array
+            && items[2].Items is { Length: > 0 } classifier
+            && ClassifierField(classifier) is { } field
+            && GuardsOnlyField(items[1], field)
+                ? classifier
+                : items;
+
+    private static string? ClassifierField(MapLibreExpression[] classifier)
+        => classifier[0].Kind != MapLibreExpressionKind.String ? null : classifier[0].StringValue switch
+        {
+            MatchOperator or StepOperator when classifier.Length > 1 => TryGetField(classifier[1]),
+            InterpolateOperator when classifier.Length > 2 => TryGetField(classifier[2]),
+            _ => null
+        };
+
+    private static bool GuardsOnlyField(MapLibreExpression guard, string field)
+    {
+        if (guard.Kind != MapLibreExpressionKind.Array || guard.Items is not { Length: > 0 } items)
+        {
+            return false;
+        }
+
+        return string.Equals(items[0].StringValue, "all", StringComparison.Ordinal)
+            ? items.Length > 1 && items.Skip(1).All(condition => TestsOnlyField(condition, field))
+            : TestsOnlyField(guard, field);
+    }
+
+    // ["has", field], or a comparison of the field (or its typeof) with a literal.
+    private static bool TestsOnlyField(MapLibreExpression condition, string field)
+    {
+        if (condition.Kind != MapLibreExpressionKind.Array || condition.Items is not { } items || items.Length == 0)
+        {
+            return false;
+        }
+
+        var op = items[0].StringValue;
+        if (string.Equals(op, "has", StringComparison.Ordinal))
+        {
+            return items.Length == 2 && string.Equals(items[1].StringValue, field, StringComparison.Ordinal);
+        }
+
+        return op is "==" or "!=" or ">=" or "<=" or ">" or "<"
+            && items.Length == 3
+            && items[2].Kind is MapLibreExpressionKind.String or MapLibreExpressionKind.Number
+            && string.Equals(ReadsField(items[1]), field, StringComparison.Ordinal);
+    }
+
+    private static string? ReadsField(MapLibreExpression operand)
+        => operand.Kind == MapLibreExpressionKind.Array
+            && operand.Items is { Length: 2 } typeOf
+            && string.Equals(typeOf[0].StringValue, "typeof", StringComparison.Ordinal)
+                ? TryGetField(typeOf[1])
+                : TryGetField(operand);
 
     private static LegendClassSet? ClassifyMatch(MapLibreExpression[] items)
     {

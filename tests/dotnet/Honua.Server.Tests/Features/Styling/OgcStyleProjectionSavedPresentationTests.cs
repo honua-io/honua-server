@@ -38,7 +38,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetStylesheet_LayerWithSavedDrawingInfo_ServesTheSavedPresentation()
     {
-        var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("bng_points", OgcStyleEncoding.GlStyle);
+        var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("resource-bng", OgcStyleEncoding.GlStyle);
 
         stylesheet.Should().NotBeNull();
         stylesheet!.Content.Should().NotContain(StoredColor);
@@ -48,7 +48,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetAssociatedStylesheet_LayerWithSavedDrawingInfo_ServesTheSavedPresentation()
     {
-        var stylesheet = await Projection(SavedDrawingInfo).GetAssociatedStylesheetAsync("resource-bng", "bng_points", OgcStyleEncoding.GlStyle);
+        var stylesheet = await Projection(SavedDrawingInfo).GetAssociatedStylesheetAsync("resource-bng", "resource-bng", OgcStyleEncoding.GlStyle);
 
         stylesheet!.Content.Should().NotContain(StoredColor);
     }
@@ -56,7 +56,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetStylesheet_GsrEncoding_ServesTheSavedDrawingInfoAsSaved()
     {
-        var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("bng_points", OgcStyleEncoding.GeoServicesDrawingInfo);
+        var stylesheet = await Projection(SavedDrawingInfo).GetStylesheetAsync("resource-bng", OgcStyleEncoding.GeoServicesDrawingInfo);
 
         JsonElement.Parse(stylesheet!.Content).GetProperty("renderer").GetProperty("symbol").GetProperty("color")[0].GetInt32().Should().Be(240);
     }
@@ -64,7 +64,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetStylesheet_LayerWithoutSavedDrawingInfo_KeepsTheStoredStyle()
     {
-        var stylesheet = await Projection(drawingInfo: null).GetStylesheetAsync("bng_points", OgcStyleEncoding.GlStyle);
+        var stylesheet = await Projection(drawingInfo: null).GetStylesheetAsync("resource-bng", OgcStyleEncoding.GlStyle);
 
         stylesheet!.Content.Should().Contain(StoredColor);
     }
@@ -79,7 +79,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
             .Returns(new LayerStyleUpdateResult(LayerStyleUpdateStatus.Updated, null, null));
 
         var result = await Projection(SavedDrawingInfo, styles)
-            .UpdateStyleAsync("bng_points", """{"version":8,"sources":{},"layers":[]}""", new OgcStyleWriteOptions());
+            .UpdateStyleAsync("resource-bng", """{"version":8,"sources":{},"layers":[]}""", new OgcStyleWriteOptions());
 
         result.Status.Should().Be(OgcStyleUpdateStatus.Updated);
         result.StorageLayerId.Should().Be(StorageLayerId);
@@ -93,7 +93,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
 
         // Missing sources/source/source-layer or empty layers is rejected in strict mode on collection-keyed styles.
         var result = await projection.UpdateStyleAsync(
-            "bng_points",
+            "resource-bng",
             """{"version":8,"layers":[{"id":"p","type":"circle","paint":{"circle-color":"#123456"}}]}""",
             new OgcStyleWriteOptions { Strict = true });
 
@@ -105,7 +105,7 @@ public sealed class OgcStyleProjectionSavedPresentationTests
     [UnitTest]
     public async Task GetStylesheet_Sld11Encoding_EmitsSymbologyEncoding11Elements()
     {
-        var stylesheet = await Projection(drawingInfo: null).GetStylesheetAsync("bng_points", OgcStyleEncoding.Sld11);
+        var stylesheet = await Projection(drawingInfo: null).GetStylesheetAsync("resource-bng", OgcStyleEncoding.Sld11);
 
         stylesheet.Should().NotBeNull();
         stylesheet!.MediaType.Should().Be("application/vnd.ogc.sld+xml;version=1.1");

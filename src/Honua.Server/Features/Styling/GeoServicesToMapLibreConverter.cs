@@ -25,7 +25,8 @@ internal static class GeoServicesToMapLibreConverter
                 new LabelingConversionContext(layer, unsupported));
         }
 
-        return new StyleConversionResult(LayerTransparency.Apply(styleJson, drawingInfo), unsupported);
+        styleJson = GeoServicesClassSymbology.Record(LayerTransparency.Apply(styleJson, drawingInfo), drawingInfo);
+        return new StyleConversionResult(styleJson, unsupported);
     }
 
     private static string ConvertRenderer(
@@ -1293,7 +1294,7 @@ internal static class GeoServicesToMapLibreConverter
         return StyleParsingHelpers.TryGetDouble(prop, out var value) ? value : null;
     }
 
-    private static string ConvertValueTokenAsString(JsonElement element)
+    internal static string ConvertValueTokenAsString(JsonElement element)
     {
         return element.ValueKind switch
         {

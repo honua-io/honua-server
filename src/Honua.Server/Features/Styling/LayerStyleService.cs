@@ -128,12 +128,12 @@ internal sealed class LayerStyleService : ILayerStyleService
                 cancellationToken).ConfigureAwait(false);
         }
 
-        var drawingInfoJson = drawingInfo!.Value.GetRawText();
-        if (TryGetRendererType(drawingInfo.Value, out var rendererType)
-            && !IsSupportedRendererType(rendererType))
+        if (LayerRendererValidation.FindProblem(drawingInfo!.Value, resource) is { } rendererProblem)
         {
-            LayerStyleLog.UnsupportedRendererType(_logger, rendererType ?? "unknown", styleLayer.Id);
+            return new LayerStyleUpdateResult(LayerStyleUpdateStatus.Invalid, null, rendererProblem);
         }
+
+        var drawingInfoJson = drawingInfo.Value.GetRawText();
 
         var conversion = GeoServicesToMapLibreConverter.Convert(drawingInfo.Value, styleLayer);
         var mapLibreJson = conversion.MapLibreStyleJson;
@@ -353,27 +353,4 @@ internal sealed class LayerStyleService : ILayerStyleService
             stored.StyleRevisedBy,
             stored.StyleChangeSummary);
     }
-
-    private static bool TryGetRendererType(JsonElement drawingInfo, out string? rendererType)
-    {
-        rendererType = null;
-
-        if (!drawingInfo.TryGetProperty("renderer", out var renderer) || renderer.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        if (!renderer.TryGetProperty("type", out var typeElement) || typeElement.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        rendererType = typeElement.GetString();
-        return !string.IsNullOrWhiteSpace(rendererType);
-    }
-
-    private static bool IsSupportedRendererType(string? rendererType)
-        => string.Equals(rendererType, "simple", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(rendererType, "uniqueValue", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(rendererType, "classBreaks", StringComparison.OrdinalIgnoreCase);
 }
