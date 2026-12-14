@@ -23,6 +23,9 @@ public interface IConsoleContentStore
 
     Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default);
 
+    // Deletes the item only while it still holds the expected generation, checked inside the delete.
+    Task<bool> DeleteAsync(string id, long expectedGeneration, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<ConsoleContentItem>> GetProvenanceChainAsync(string id, int maxDepth, CancellationToken cancellationToken = default);
 }
 
@@ -52,7 +55,7 @@ public sealed record ConsoleContentItemPatch
 
     public void EnsureGeneration(ConsoleContentItem stored)
     {
-        if (ExpectedGeneration is { } expected && (stored.Generation ?? 0) != expected)
-            throw new ConsoleContentStaleGenerationException();
+        if (ExpectedGeneration is { } expected)
+            ConsoleContentStaleGenerationException.ThrowIfStale(stored, expected);
     }
 }

@@ -435,18 +435,16 @@ internal static class ConsoleContentEndpoints
     {
         try
         {
-            var stored = await store.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
-            if (stored is not null && ConsoleContentPreconditions.BindWrite(context.Request, stored) is null)
-            {
-                return ConsoleContentPreconditions.PreconditionFailed();
-            }
-
-            var deleted = await store.DeleteAsync(id, context.RequestAborted).ConfigureAwait(false);
+            var deleted = await DeleteBoundToIfMatchAsync(store, id, context).ConfigureAwait(false);
             if (!deleted)
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found."));
 
             ConsoleEndpointsLog.ContentItemDeleted(logger, id);
             return TypedResults.Ok(ApiResponse<object>.SuccessWithMessage("Console content item deleted."));
+        }
+        catch (ConsoleContentStaleGenerationException)
+        {
+            return ConsoleContentPreconditions.PreconditionFailed();
         }
         catch (OperationCanceledException)
         {
@@ -462,6 +460,16 @@ internal static class ConsoleContentEndpoints
                 detail: "An internal error occurred while deleting the Console content item.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    private static async Task<bool> DeleteBoundToIfMatchAsync(ProjectedConsoleContentStore store, string id, HttpContext context)
+    {
+        var stored = await store.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
+        var binding = stored is null ? ConsoleWriteBinding.Unbound : ConsoleContentPreconditions.BindWrite(context.Request, stored)
+            ?? throw new ConsoleContentStaleGenerationException();
+        return binding.ExpectedGeneration is { } expected
+            ? await store.DeleteAsync(id, expected, context.RequestAborted).ConfigureAwait(false)
+            : await store.DeleteAsync(id, context.RequestAborted).ConfigureAwait(false);
     }
 
     private static async Task<Results<Ok<ApiResponse<ConsoleProvenanceChainResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>> HandleGetProvenance(

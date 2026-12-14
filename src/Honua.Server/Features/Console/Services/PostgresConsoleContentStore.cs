@@ -108,6 +108,17 @@ internal sealed class PostgresConsoleContentStore(ConsoleStateStorage storage) :
     public Task<bool> DeleteAsync(string id, CancellationToken cancellationToken = default)
         => _items.DeleteWithDependentsAsync(id, _dependentKinds, cancellationToken);
 
+    public async Task<bool> DeleteAsync(string id, long expectedGeneration, CancellationToken cancellationToken = default)
+    {
+        var deleted = await _items.DeleteVerifiedAsync(
+            id, existing => ConsoleContentStaleGenerationException.ThrowIfStale(existing, expectedGeneration), cancellationToken).ConfigureAwait(false);
+        if (deleted)
+        {
+            await _items.DeleteWithDependentsAsync(id, _dependentKinds, cancellationToken).ConfigureAwait(false);
+        }
+        return deleted;
+    }
+
     public async Task<IReadOnlyList<ConsoleContentItem>> GetProvenanceChainAsync(
         string id, int maxDepth, CancellationToken cancellationToken = default)
         => ConsoleProvenanceWalk.Collect(

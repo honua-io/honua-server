@@ -133,6 +133,19 @@ internal sealed class InMemoryConsoleContentStore : IAuthoredConsoleContent
         return Task.FromResult(_items.TryRemove(id, out _));
     }
 
+    public Task<bool> DeleteAsync(string id, long expectedGeneration, CancellationToken cancellationToken = default)
+    {
+        if (!_items.TryGetValue(id, out var existing))
+        {
+            return Task.FromResult(false);
+        }
+
+        ConsoleContentStaleGenerationException.ThrowIfStale(existing, expectedGeneration);
+        return _items.TryRemove(KeyValuePair.Create(id, existing))
+            ? Task.FromResult(true)
+            : throw new ConsoleContentStaleGenerationException();
+    }
+
     public Task<IReadOnlyList<ConsoleContentItem>> GetProvenanceChainAsync(string id, int maxDepth, CancellationToken cancellationToken = default)
         => Task.FromResult(ConsoleProvenanceWalk.Collect(_items, id, maxDepth));
 }

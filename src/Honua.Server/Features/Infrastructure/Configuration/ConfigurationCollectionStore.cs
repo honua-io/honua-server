@@ -82,6 +82,21 @@ internal sealed class ConfigurationCollectionStore<T>(
         throw new ConfigurationWriteConflictException();
     }
 
+    // Deletes the document only if verify accepts the current value; verify throws to refuse. A concurrent write
+    // between the read and the delete is retried, so the value deleted is always the one verified.
+    public async Task<bool> DeleteVerifiedAsync(string key, Action<T> verify, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < ConfigurationWriteContention.MaxAttempts; attempt++)
+        {
+            var current = await documents.FindAsync(collection, key, token).ConfigureAwait(false);
+            if (current is null) { return false; }
+            verify(current.Value);
+            if (await documents.WriteAsync(collection, new(key, current.Revision, default), token).ConfigureAwait(false)) { return true; }
+            await ConfigurationWriteContention.PauseAsync(attempt, token).ConfigureAwait(false);
+        }
+        throw new ConfigurationWriteConflictException();
+    }
+
     // Deletes the document and, in the same transaction, the documents of the other kinds stored under its key.
     // Returns whether this collection had the document; dependents left by an earlier delete are removed either way.
     public async Task<bool> DeleteWithDependentsAsync(string key, IReadOnlyList<string> dependentKinds, CancellationToken token)
