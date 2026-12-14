@@ -171,9 +171,9 @@ test('review-gate sheds every event whose pull request is already closed', async
   // publish a RED `Review Gate` status on a commit no admission can consume,
   // because `pull request is not open` scores as a blocking reason.
   for (const payload of [
-    { pull_request: { number: 42, head: { sha: 'a'.repeat(40) } } },      // pull_request_target
     { issue: { number: 42, pull_request: {} } },                          // issue_comment
     { workflow_run: { head_sha: 'a'.repeat(40), pull_requests: [{ number: 42 }] } },
+    { workflow_run: { name: 'Pull Request Event Bridge', head_sha: 'a'.repeat(40), pull_requests: [{ number: 42 }] } },
     { client_payload: { pr: 42, head_sha: 'a'.repeat(40) } },             // repository_dispatch
   ]) {
     const result = await runShed(GATE_SHED, { payload, pull: MERGED_PR });
@@ -213,7 +213,7 @@ test('review-gate sheds neutrally: a job summary line and no failure', async () 
   // The packet contract. `attest` is gated on an empty `pr` output, so the shed
   // must never turn a superseded event into a red run.
   const result = await runShed(GATE_SHED, {
-    payload: { pull_request: { number: 42, head: { sha: 'b'.repeat(40) } } },
+    payload: { issue: { number: 42, pull_request: {} } },
     pull: MERGED_PR,
   });
   assert.equal(result.failure, null, 'the review-gate shed must not fail the run');
@@ -267,8 +267,9 @@ test('review helpers queue superseded events per PR and skip draft payloads', ()
   assert.match(gate, /group: review-gate-\$\{\{ needs\.resolve\.outputs\.pr \}\}\n(\s*#[^\n]*\n)*\s*cancel-in-progress: false\n\s*queue: max/);
   const cancellation = [...(gate + bridge).matchAll(/^\s*cancel-in-progress:\s*(.*?)\s*$/gm)];
   assert.deepEqual(cancellation.map(match => match[1]), ['false', 'false', 'false']);
-  assert.match(gate, /!github\.event\.pull_request \|\| !github\.event\.pull_request\.draft/);
   assert.match(bridge, /if: .*&& !github\.event\.pull_request\.draft/);
+  const pullRequestBridge = fs.readFileSync(path.join(WORKFLOWS, 'pull-request-event-bridge.yml'), 'utf8');
+  assert.match(pullRequestBridge, /!github\.event\.pull_request\.draft \|\| github\.event\.action == 'converted_to_draft'/);
   // CodeQL already implements the same admission policy, including ready events.
   const codeql = fs.readFileSync(path.join(WORKFLOWS, 'codeql.yml'), 'utf8');
   assert.match(codeql, /types: \[.*ready_for_review.*\]/);
@@ -533,10 +534,10 @@ test('normalization consumer requires both jobs skipped for job-level draft admi
 // A draft transition must enter the same publication concurrency group as the
 // running attestation before it can return without publishing a status.
 test('draft conversion and later comments cancel active attestation before shedding the live draft', async () => {
-  const gate = fs.readFileSync(path.join(WORKFLOWS, 'review-gate.yml'), 'utf8');
-  assert.match(gate, /!github\.event\.pull_request\.draft \|\| github\.event\.action == 'converted_to_draft'/);
+  const pullRequestBridge = fs.readFileSync(path.join(WORKFLOWS, 'pull-request-event-bridge.yml'), 'utf8');
+  assert.match(pullRequestBridge, /!github\.event\.pull_request\.draft \|\| github\.event\.action == 'converted_to_draft'/);
   for (const payload of [
-    { action: 'converted_to_draft', pull_request: { number: 42, draft: true } },
+    { workflow_run: { name: 'Pull Request Event Bridge', head_sha: 'b'.repeat(40), pull_requests: [{ number: 42 }] } },
     { issue: { number: 42 } },
     { workflow_run: { head_sha: 'b'.repeat(40), pull_requests: [{ number: 42 }] } },
   ]) {
@@ -573,7 +574,7 @@ test('unresolved fork completions cannot cancel a resolver for another run', asy
   assert.notEqual(group(payload, 101), group({
     workflow_run: { ...current.workflow_run, pull_requests: [{ number: 42 }] },
   }, 100));
-  assert.equal(group({ pull_request: { number: 42 } }, 100),
+  assert.equal(group({ issue: { number: 42 } }, 100),
     group({ workflow_run: { ...current.workflow_run, pull_requests: [{ number: 42 }] } }, 101));
   for (const associated of [[], [OPEN_PR, { ...OPEN_PR, number: 43 }]]) {
     const shed = await runShed(GATE_SHED, { payload, associated });
