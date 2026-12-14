@@ -12,6 +12,7 @@ internal static class AllowedQueryParameters
 
     public static readonly FrozenSet<string> Layer = ODataSystemOptions(
         "$select",
+        "$expand",
         "$format");
 
     public static readonly FrozenSet<string> Feature = ODataSystemOptions(

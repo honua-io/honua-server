@@ -72,6 +72,12 @@ internal sealed partial class ODataQueryHandler(
                 return queryValidation;
             }
 
+            var expandRefusal = ODataRequestValidation.RefuseLayerExpand(context);
+            if (expandRefusal != null)
+            {
+                return expandRefusal;
+            }
+
             var formatValidation = ODataRequestValidation.ValidateFormat(context, _validationService, format);
             if (formatValidation != null)
             {
@@ -241,6 +247,12 @@ internal sealed partial class ODataQueryHandler(
             if (queryValidation != null)
             {
                 return queryValidation;
+            }
+
+            var expandRefusal = ODataRequestValidation.RefuseLayerExpand(context);
+            if (expandRefusal != null)
+            {
+                return expandRefusal;
             }
 
             var formatValidation = ODataRequestValidation.ValidateFormat(context, _validationService, format);

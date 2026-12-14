@@ -103,6 +103,13 @@ internal sealed partial class ODataMetadataService
                             </EntitySet>
                             <EntitySet Name="Features" EntityType="Honua.Feature"/>
                         </EntityContainer>
+                        <Annotations Target="Honua.Container/Layers">
+                            <Annotation Term="Capabilities.ExpandRestrictions">
+                                <Record>
+                                    <PropertyValue Property="Expandable" Bool="false"/>
+                                </Record>
+                            </Annotation>
+                        </Annotations>
                         <Annotations Target="Honua.Container/Features">
                             <Annotation Term="Capabilities.FilterRestrictions">
                                 <Record>
@@ -224,6 +231,11 @@ internal sealed partial class ODataMetadataService
         sb.AppendLine("        <Annotation Term=\"Capabilities.FilterRestrictions\">");
         sb.AppendLine("          <Record>");
         sb.AppendLine("            <PropertyValue Property=\"Filterable\" Bool=\"true\"/>");
+        sb.AppendLine("          </Record>");
+        sb.AppendLine("        </Annotation>");
+        sb.AppendLine("        <Annotation Term=\"Capabilities.ExpandRestrictions\">");
+        sb.AppendLine("          <Record>");
+        sb.AppendLine("            <PropertyValue Property=\"Expandable\" Bool=\"false\"/>");
         sb.AppendLine("          </Record>");
         sb.AppendLine("        </Annotation>");
         sb.AppendLine("      </Annotations>");
