@@ -368,7 +368,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
             {
                 Permissions =
                 [
-                    new PermissionGrantRequest { Service = "features", Layer = "*", Operation = "query" },
+                    new PermissionGrantRequest { Service = WebAppFixture.TestServiceId, Layer = "*", Operation = "query" },
                 ],
             },
             JsonOptions);
@@ -383,7 +383,7 @@ public sealed class ConsoleAccessEndpointsTests : IAsyncLifetime
             grant.Service == "console-access" && grant.Layer == environment && grant.Operation == "environment-membership");
         Assert.DoesNotContain(persisted.Permissions, static grant => grant.Operation == "workspace-membership");
         Assert.Contains(persisted.Permissions, static grant =>
-            grant.Service == "features" && grant.Layer == "*" && grant.Operation == "query");
+            grant.Service == WebAppFixture.TestServiceId && grant.Layer == "*" && grant.Operation == "query");
     }
 
     [IntegrationTest]

@@ -192,8 +192,8 @@ public class RoleEndpointsTests : IAsyncLifetime
         {
             Permissions =
             [
-                new PermissionGrantRequest { Service = "my-service", Layer = "*", Operation = "read" },
-                new PermissionGrantRequest { Service = "my-service", Layer = "layer-1", Operation = "write" },
+                new PermissionGrantRequest { Service = WebAppFixture.TestServiceId, Layer = "*", Operation = "read" },
+                new PermissionGrantRequest { Service = WebAppFixture.TestServiceId, Layer = "layer-1", Operation = "write" },
             ],
         };
 
@@ -249,6 +249,49 @@ public class RoleEndpointsTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains("reserved", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [IntegrationTheory]
+    [Endpoint("PUT /api/v1/admin/roles/{id}/permissions")]
+    [InlineData(WebAppFixture.TestServiceId, "teleport", "operation 'teleport' is not known")]
+    [InlineData("no_such_service", "read", "service 'no_such_service' does not exist")]
+    public async Task SetPermissions_UnknownOperationOrService_ReturnsBadRequestAndStoresNothing(
+        string service, string operation, string expectedMessage)
+    {
+        var role = await CreateRoleAsync($"grant-typo-{Guid.NewGuid():N}");
+        var grants = new SetPermissionsRequest
+        {
+            Permissions = [new PermissionGrantRequest { Service = service, Layer = "*", Operation = operation }],
+        };
+
+        var response = await _client.PutAsJsonAsync($"/api/v1/admin/roles/{role.RoleId}/permissions", grants, _jsonOptions);
+        var after = JsonSerializer.Deserialize<ApiResponse<PermissionGrantResponse[]>>(
+            await (await _client.GetAsync($"/api/v1/admin/roles/{role.RoleId}/permissions")).Content.ReadAsStringAsync(), _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(expectedMessage, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Empty(after!.Data!);
+    }
+
+    [IntegrationTest]
+    [Endpoint("PUT /api/v1/admin/roles/{id}/permissions")]
+    public async Task SetPermissions_ReservedScopesAndOperatorGrants_AreAccepted()
+    {
+        var role = await CreateRoleAsync($"reserved-scopes-{Guid.NewGuid():N}");
+        var grants = new SetPermissionsRequest
+        {
+            Permissions =
+            [
+                new PermissionGrantRequest { Service = "*", Layer = "*", Operation = "query" },
+                new PermissionGrantRequest { Service = "__operations__", Layer = "*", Operation = "approve" },
+                new PermissionGrantRequest { Service = "operator:*", Layer = "*", Operation = "Discover" },
+                new PermissionGrantRequest { Service = "Catalog", Layer = "*", Operation = "read" },
+            ],
+        };
+
+        var response = await _client.PutAsJsonAsync($"/api/v1/admin/roles/{role.RoleId}/permissions", grants, _jsonOptions);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
     [IntegrationTest]
