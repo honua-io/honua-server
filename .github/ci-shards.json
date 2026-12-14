@@ -667,7 +667,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Core Endpoint Queries",
@@ -698,7 +698,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Core Endpoint Mutations",
@@ -729,7 +729,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 1.5
     },
     {
       "name": "Core Attachments",
@@ -764,7 +764,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 2.0
     },
     {
       "name": "Core Related Records and Limits",
@@ -799,7 +799,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Core OGC Features and CRS",
@@ -1079,7 +1079,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Admin & Infrastructure 3",
@@ -1108,7 +1108,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Raster Serving Scene Geometry and Terrain 1",
@@ -1149,7 +1149,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Raster Serving Scene Geometry and Terrain 2",
@@ -1190,7 +1190,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Migration 1",
@@ -1310,7 +1310,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
         "tests/fixtures/toolbox-translation/"
       ],
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Migration 3",
@@ -1370,7 +1370,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs",
         "tests/fixtures/toolbox-translation/"
       ],
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.4
     },
     {
       "name": "File and Raster Import 1",
@@ -1447,7 +1447,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.2
     },
     {
       "name": "File and Raster Import 2",
@@ -1524,7 +1524,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 1.5
     },
     {
       "name": "File and Raster Import 3",
@@ -1632,7 +1632,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.0
     },
     {
       "name": "FeatureServer Replica Management",
@@ -1671,7 +1671,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.2
     },
     {
       "name": "FeatureServer Replica Sync",
@@ -1710,7 +1710,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.1
     },
     {
       "name": "FeatureServer Replica",
@@ -1749,7 +1749,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.3
     },
     {
       "name": "FeatureServer Maintenance and Temporal",
@@ -1781,7 +1781,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.3
     },
     {
       "name": "FeatureServer Editing and Relationships",
@@ -1842,7 +1842,7 @@
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.5
     },
     {
       "name": "FeatureServer Query Services and Replication 1",
@@ -1908,7 +1908,7 @@
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.2
     },
     {
       "name": "FeatureServer Query Services and Replication 2",
@@ -1969,7 +1969,7 @@
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.9
     },
     {
       "name": "FeatureServer Query Services and Replication 3",
@@ -2030,7 +2030,7 @@
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.9
     },
     {
       "name": "FeatureServer Query Services and Replication 4",
@@ -2091,7 +2091,7 @@
         "tests/dotnet/Honua.Protocols.GeoServices.Tests/Source/FeatureServer/EditOwnerSubjectTests.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 1.5
     },
     {
       "name": "OGC API Features 1",
@@ -2139,7 +2139,7 @@
         "src/Honua.Protocols/OgcApi/Features/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Features/"
       ],
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.6
     },
     {
       "name": "WFS 1",
@@ -2171,7 +2171,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 0.8
     },
     {
       "name": "WFS 2",
@@ -2198,7 +2198,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "WFS 3",
@@ -2225,7 +2225,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "WFS 5",
@@ -2252,7 +2252,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 0.3
+      "p90_test_minutes": 0.5
     },
     {
       "name": "WFS 7",
@@ -2279,7 +2279,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.8
     },
     {
       "name": "WFS 8",
@@ -2306,7 +2306,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.6
     },
     {
       "name": "WFS 9",
@@ -2333,7 +2333,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wps20/"
       ],
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.0
     },
     {
       "name": "WFS Endpoints",
@@ -2354,7 +2354,7 @@
         "src/Honua.Protocols/OgcClassic/Wfs20/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wfs20/Wfs20EndpointsTests.cs"
       ],
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.1
     },
     {
       "name": "STAC and API Governance 1",
@@ -2386,7 +2386,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.0
     },
     {
       "name": "STAC and API Governance 2",
@@ -2418,7 +2418,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "OData Core Endpoints",
@@ -2447,7 +2447,7 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataQueryHandlerTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.6
     },
     {
       "name": "OData Core",
@@ -2476,7 +2476,7 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataQueryHandlerTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.3
     },
     {
       "name": "OData Advanced and Filters",
@@ -2506,7 +2506,7 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataTemporalFilteringTests.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OData Pagination and Spatial",
@@ -2562,7 +2562,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "OData Mutations and Batch 1",
@@ -2673,7 +2673,7 @@
         "tests/dotnet/Honua.Protocols.OData.Tests/Source/ODataClientModels.cs",
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
-      "p90_test_minutes": 0.3
+      "p90_test_minutes": 0.2
     },
     {
       "name": "OGC API Maps Basic and Conformance",
@@ -2694,7 +2694,7 @@
         "src/Honua.Protocols/OgcApi/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/"
       ],
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 1.2
     },
     {
       "name": "OGC API Maps Rendering and Records 1",
@@ -2717,7 +2717,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/"
       ],
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 1.1
     },
     {
       "name": "OGC API Maps Rendering and Records 2",
@@ -2740,7 +2740,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/"
       ],
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.1
     },
     {
       "name": "OGC API Maps Rendering and Records 3",
@@ -2763,7 +2763,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Maps/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Records/"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.0
     },
     {
       "name": "OGC API Tiles Coverages and Processes 1",
@@ -2793,7 +2793,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
       ],
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.8
     },
     {
       "name": "OGC API Tiles Coverages and Processes 2",
@@ -2823,7 +2823,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.9
     },
     {
       "name": "OGC API Tiles Coverages and Processes 3",
@@ -2853,7 +2853,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
       ],
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "OGC API Tiles Coverages and Processes 4",
@@ -2883,7 +2883,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Styles/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.9
     },
     {
       "name": "OGC Classic Maps Core",
@@ -2912,7 +2912,7 @@
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/MetadataV2LifecycleRoutingTests.cs",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wms/"
       ],
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "OGC Classic Maps Supporting",
@@ -2943,7 +2943,7 @@
         "src/Honua.Protocols/OgcClassic/Wfs20/",
         "src/Honua.Protocols/OgcClassic/Wmts/"
       ],
-      "p90_test_minutes": 1.5
+      "p90_test_minutes": 1.8
     },
     {
       "name": "OGC Classic WMTS",
@@ -2968,7 +2968,7 @@
         "src/Honua.Protocols/OgcClassic/Wmts/",
         "tests/dotnet/Honua.Protocols.OgcClassic.Tests/Source/Wmts/"
       ],
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 1.1
     },
     {
       "name": "GeoServices MapServer",
@@ -2998,7 +2998,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.9
     },
     {
       "name": "GeoServices MapServer Export",
@@ -3024,7 +3024,7 @@
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
       "_comment": "Source class split for #4533. Preserves original 29-minute test and 39-minute job caps; complete measured timing verification remains required.",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 1.4
     },
     {
       "name": "GeoServices MapServer Identify",
@@ -3083,7 +3083,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 0.9
     },
     {
       "name": "GeoServices GPServer and NAServer 1",
@@ -3143,7 +3143,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices GPServer and NAServer 3",
@@ -3173,7 +3173,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices GPServer SOAP",
@@ -3233,7 +3233,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.0
     },
     {
       "name": "GeoServices GPServer Endpoints",
@@ -3259,7 +3259,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 1",
@@ -3293,7 +3293,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.8
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 2",
@@ -3327,7 +3327,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 0.9
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 3",
@@ -3361,7 +3361,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.3
+      "p90_test_minutes": 0.4
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 4",
@@ -3395,7 +3395,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices Geometry VectorTile and Versioning 5",
@@ -3463,7 +3463,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.1
     },
     {
       "name": "GeoServices Versioning 1",
@@ -3497,7 +3497,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 0.7
     },
     {
       "name": "GeoServices Versioning 2",
@@ -3531,7 +3531,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 2.0
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Security and Authorization 1",
@@ -3597,7 +3597,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Capacity split of Security and Authorization sized from measured per-test durations; the last child is the complement and owns new tests.",
-      "p90_test_minutes": 1.3
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Security and Authorization 3",
@@ -3630,7 +3630,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Combined same-project sibling filter union preserving unchanged test/job budgets, CPU settings, report flags, and affected paths; original members are locked in scripts/ci/fixtures/same-project-packing-contract.json.",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Security and Authorization 5",
@@ -3663,7 +3663,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Combined same-project sibling filter union preserving unchanged test/job budgets, CPU settings, report flags, and affected paths; original members are locked in scripts/ci/fixtures/same-project-packing-contract.json.",
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Security and Authorization 7",
@@ -3743,7 +3743,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "_comment": "Capacity split after run 38245273076 exhausted its 30m test budget while producing output. Excludes only Styling, which is partitioned into the two adjacent children; test bodies, tier predicates and 30m/40m budgets are unchanged.",
-      "p90_test_minutes": 3.2
+      "p90_test_minutes": 3.1
     },
     {
       "name": "Styling Styles Endpoints",
@@ -3782,7 +3782,7 @@
         "tests/dotnet/Honua.Server.Tests/Features/Styling/"
       ],
       "_comment": "Whole-class child of the original caching/file/storage/styling/infrastructure selection. Preserves original tier predicates, CPU policy, path claims and 30m/40m budgets; fixture/assertion behavior is unchanged.",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Styling Depth and Catalog",
@@ -3821,7 +3821,7 @@
         "tests/dotnet/Honua.Server.Tests/Features/Styling/"
       ],
       "_comment": "Whole-class child of the original caching/file/storage/styling/infrastructure selection. Preserves original tier predicates, CPU policy, path claims and 30m/40m budgets; fixture/assertion behavior is unchanged.",
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Operator Eval Harness 1",
@@ -3863,7 +3863,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Operator Eval Harness 2",
@@ -3905,7 +3905,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.6
+      "p90_test_minutes": 2.0
     },
     {
       "name": "gRPC Protocol and Scene 3",
@@ -3965,7 +3965,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.7
     },
     {
       "name": "gRPC Protocol and Scene 5",
@@ -3995,7 +3995,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "gRPC Protocol and Scene 6",
@@ -4025,7 +4025,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.3
+      "p90_test_minutes": 0.8
     },
     {
       "name": "gRPC Protocol and Scene 7",
@@ -4055,7 +4055,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.6
     },
     {
       "name": "MCP Endpoints",
@@ -4088,7 +4088,7 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 0.6
     },
     {
       "name": "MCP and Sessions 1",
@@ -4122,7 +4122,7 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
       "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.6
     },
     {
       "name": "MCP and Sessions 2",
@@ -4156,7 +4156,7 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
       "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Scene",
@@ -4177,7 +4177,7 @@
         "tests/dotnet/Honua.Protocols.Scene.Tests/Source/"
       ],
       "_comment": "Whole-class capacity split after run 38054987297 exhausted its 30m active-output budget. Retains the original Scene classes outside the I3s prefix; the complementary sibling preserves every I3S class. Both inherit the original paths and 30m test / 40m job caps.",
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.6
     },
     {
       "name": "Scene I3S Resources 1",
@@ -4198,7 +4198,7 @@
         "tests/dotnet/Honua.Protocols.Scene.Tests/Source/"
       ],
       "_comment": "Capacity audit of the last three full trunk runs (43348507021, 43471044721, 43540829683): measured TRX interval weights select this cut. Original selection, source triggers and execution budgets are retained. The final child owns unlisted future classes/methods. Child wall time is not yet measured; dispatch rank remains conservative.",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Scene I3S Resources 2",
@@ -4365,7 +4365,7 @@
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
       ],
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.3
     },
     {
       "name": "STAC Protocol 2",
@@ -4385,7 +4385,7 @@
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
       ],
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.9
     },
     {
       "name": "STAC Protocol 3",
@@ -4405,7 +4405,7 @@
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
       ],
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.0
     },
     {
       "name": "STAC Protocol 4",
@@ -4425,7 +4425,7 @@
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
       ],
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 1.2
     },
     {
       "name": "STAC Items and Collections",
@@ -4449,7 +4449,7 @@
         "src/Honua.Protocols/Stac/",
         "tests/dotnet/Honua.Protocols.Stac.Tests/Source/"
       ],
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Geocoding",
@@ -4477,7 +4477,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Admin Operations Endpoints",
@@ -4519,7 +4519,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.6
     },
     {
       "name": "Server Features Admin Runtime Operations",
@@ -4561,7 +4561,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 3.8
+      "p90_test_minutes": 3.9
     },
     {
       "name": "Server Features Admin Layer Publishing",
@@ -4643,7 +4643,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.9
     },
     {
       "name": "Server Features Admin Layer Management 1",
@@ -4683,7 +4683,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Admin Layer Management 2",
@@ -4723,7 +4723,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.6
+      "p90_test_minutes": 2.0
     },
     {
       "name": "Server Features Admin Authentication and Credentials",
@@ -4770,7 +4770,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Server Features Admin OAuth and OIDC",
@@ -4817,7 +4817,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 1.5
     },
     {
       "name": "Server Features Admin API Keys",
@@ -4864,7 +4864,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Admin Client Certificates",
@@ -4954,7 +4954,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Server Features Admin Authorization 2",
@@ -4997,7 +4997,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.3
+      "p90_test_minutes": 1.8
     },
     {
       "name": "Server Features Admin Authorization Matrix",
@@ -5040,7 +5040,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Admin Release Control 1",
@@ -5079,7 +5079,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Admin Release Control 2",
@@ -5118,7 +5118,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Server Features Admin Platform and Connections",
@@ -5154,7 +5154,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.2
     },
     {
       "name": "Server Features Admin Governance and Sharing 1",
@@ -5194,7 +5194,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Admin Governance and Sharing 2",
@@ -5234,7 +5234,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Admin Governance and Sharing 3",
@@ -5274,7 +5274,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Server Features Console Sessions and Access 1",
@@ -5310,7 +5310,7 @@
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Console Sessions and Access 2",
@@ -5346,7 +5346,7 @@
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Console and Alerts 1",
@@ -5382,7 +5382,7 @@
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.7
     },
     {
       "name": "Server Features Console and Alerts 2",
@@ -5418,7 +5418,7 @@
       ],
       "csproj": "tests/dotnet/Honua.Server.Tests/Honua.Server.Tests.csproj",
       "_comment": "Conservative serial spans plus at least four minutes job overhead. Final child also owns future tests; contract proves exact method ownership.",
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.6
     },
     {
       "name": "Server Features Admin Network and Jobs",
@@ -5459,7 +5459,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Admin Catalog and Configuration",
@@ -5510,7 +5510,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.7
     },
     {
       "name": "Server Features Admin Integrations and Automation 1",
@@ -5626,7 +5626,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Server Features Admin Integrations and Automation 3",
@@ -5684,7 +5684,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Admin Integrations and Automation 4",
@@ -5742,7 +5742,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 2.5
+      "p90_test_minutes": 3.0
     },
     {
       "name": "Server Features Admin Alert Endpoints",
@@ -5800,7 +5800,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Streaming Snapshot and Conformance",
@@ -5832,7 +5832,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 1.5
     },
     {
       "name": "Server Features Data Enrichment and Capabilities",
@@ -5882,7 +5882,7 @@
       ],
       "csproj": "",
       "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.6
     },
     {
       "name": "Server Features Sharing 1",
@@ -5932,7 +5932,7 @@
       ],
       "csproj": "",
       "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
-      "p90_test_minutes": 0.3
+      "p90_test_minutes": 0.4
     },
     {
       "name": "Server Features Sharing 2",
@@ -5982,7 +5982,7 @@
       ],
       "csproj": "",
       "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Sharing OAuth and Portal",
@@ -6032,7 +6032,7 @@
       ],
       "csproj": "",
       "_paths_comment": "Narrowed in #3229 to the five owned test namespaces and their source trees, plus the shared Validation/Hosting prefixes and src/Honua.Server/Features/Streaming/ (Capabilities tests bind FeatureStreamOptions via CapabilityManifestOptionsSnapshot). The 33 prefixes dropped here - Studio, Mobile, Collaboration, Reporting, Temporal, Forms, FieldWorkflows and friends, plus the broad tests/dotnet/Honua.Server.Tests/Features/ prefix - were inherited wholesale by the #2422 carve (#2709) and name features this shard runs no tests for. Each remains claimed by 'Server Features Misc', 'Server Features Spec Printing and Static Maps' and its real owner, so nothing becomes unrouted.",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Analytics Studio Export and Reporting 1",
@@ -6083,7 +6083,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.1
     },
     {
       "name": "Server Features Analytics Studio Export and Reporting 2",
@@ -6134,7 +6134,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.0
     },
     {
       "name": "Server Features Analytics Studio Export and Reporting 3",
@@ -6185,7 +6185,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 2.0
+      "p90_test_minutes": 1.9
     },
     {
       "name": "Server Features Collaboration Mobile and Identity 1",
@@ -6221,7 +6221,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 1.5
     },
     {
       "name": "Server Features Collaboration Mobile and Identity 2",
@@ -6257,7 +6257,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Spec Printing and Static Maps 1",
@@ -6332,7 +6332,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Spec Printing and Static Maps 3",
@@ -6407,7 +6407,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "Server Features Streaming Transports",
@@ -6485,7 +6485,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.9
     },
     {
       "name": "Server Features Streaming Endpoints 1",
@@ -6564,7 +6564,7 @@
       ],
       "csproj": "",
       "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Streaming Endpoints 2",
@@ -6643,7 +6643,7 @@
       ],
       "csproj": "",
       "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
-      "p90_test_minutes": 0.5
+      "p90_test_minutes": 0.7
     },
     {
       "name": "Server Features Streaming Endpoints 3",
@@ -6722,7 +6722,7 @@
       ],
       "csproj": "",
       "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Streaming Endpoints 4",
@@ -6801,7 +6801,7 @@
       ],
       "csproj": "",
       "_comment": "Capacity split of Server Features Streaming Endpoints sized from measured per-test durations; the last child is the complement and owns new tests.",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Miscellaneous 1",
@@ -6875,7 +6875,7 @@
         "src/Honua.Db/Postgres/Features/Forms/",
         "src/Honua.Server/Features/Forms/"
       ],
-      "p90_test_minutes": 1.4
+      "p90_test_minutes": 1.7
     },
     {
       "name": "Server Features Miscellaneous 5",
@@ -6979,7 +6979,7 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 0.9
     },
     {
       "name": "Server Features Miscellaneous 6",
@@ -7083,7 +7083,7 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Server Features Miscellaneous 7",
@@ -7187,7 +7187,7 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Server Features Miscellaneous 8",
@@ -7291,7 +7291,7 @@
         "src/Honua.Ai/Features/Protocols/Mcp/Mcp/MapTools/QueryFeaturesTool.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 3.2
+      "p90_test_minutes": 3.3
     },
     {
       "name": "Server Features Packages and Temporal 1",
@@ -7329,7 +7329,7 @@
         "tests/dotnet/Honua.Server.Tests/Features/WorkflowPackages/"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Server Features Packages and Temporal 2",
@@ -7367,7 +7367,7 @@
         "tests/dotnet/Honua.Server.Tests/Features/WorkflowPackages/"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.7
+      "p90_test_minutes": 1.8
     },
     {
       "name": "Server Features Identity",
@@ -7403,7 +7403,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.2
+      "p90_test_minutes": 1.4
     },
     {
       "name": "Migration Source Imports",
@@ -7462,7 +7462,7 @@
         "tests/fixtures/toolbox-translation/"
       ],
       "csproj": "",
-      "p90_test_minutes": 1.7
+      "p90_test_minutes": 1.8
     },
     {
       "name": "Cloud and Streaming Import 1",
@@ -7517,7 +7517,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 2.0
+      "p90_test_minutes": 1.9
     },
     {
       "name": "Cloud and Streaming Import 2",
@@ -7572,7 +7572,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 1.0
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 1",
@@ -7605,7 +7605,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.7
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 2",
@@ -7638,7 +7638,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 1.1
+      "p90_test_minutes": 0.6
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 3",
@@ -7671,7 +7671,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.5
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 4",
@@ -7704,7 +7704,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.4
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 5",
@@ -7737,7 +7737,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.4
+      "p90_test_minutes": 0.3
     },
     {
       "name": "GeoServices Catalog and ImageServer Support 6",
@@ -7770,7 +7770,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 0.5
     },
     {
       "name": "GeoServices ImageServer Rendering and Support 1",
@@ -7803,7 +7803,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 1.0
+      "p90_test_minutes": 1.3
     },
     {
       "name": "GeoServices ImageServer Rendering and Support 2",
@@ -7836,7 +7836,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.9
     },
     {
       "name": "GeoServices ImageServer Rendering and Support 3",
@@ -7869,7 +7869,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.GeoServices.Tests/Honua.Protocols.GeoServices.Tests.csproj",
-      "p90_test_minutes": 0.6
+      "p90_test_minutes": 0.3
     },
     {
       "name": "GeoServices ImageServer Raster Rendering",
@@ -7902,7 +7902,7 @@
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/ImageServerZarrTestFixture.cs",
         "tests/dotnet/Shared/ProtocolUnits/GeoServices/PbfQueryFormatterTests.Shared.cs"
       ],
-      "p90_test_minutes": 1.3
+      "p90_test_minutes": 2.0
     },
     {
       "name": "OData Errors and Conformance",
@@ -7930,7 +7930,7 @@
         "tests/dotnet/Honua.TestKit/Helpers/ODataTestHelpers.cs"
       ],
       "csproj": "tests/dotnet/Honua.Protocols.OData.Tests/Honua.Protocols.OData.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Server Features Capabilities",
@@ -7979,7 +7979,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.9
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Production Mode",
@@ -8038,7 +8038,7 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ],
       "csproj": "tests/dotnet/Honua.Ai.Tests/Honua.Ai.Tests.csproj",
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.8
     },
     {
       "name": "Core Spatial Query and Streaming",
@@ -8070,7 +8070,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
       "csproj": "",
-      "p90_test_minutes": 0.3
+      "p90_test_minutes": 0.4
     },
     {
       "name": "OGC API Tiles Endpoints and CRS",
@@ -8098,7 +8098,7 @@
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Processes/",
         "tests/dotnet/Honua.Protocols.OgcApi.Tests/Source/Tiles/"
       ],
-      "p90_test_minutes": 0.8
+      "p90_test_minutes": 1.3
     },
     {
       "name": "Elevation and Terrain Analysis",
@@ -8139,7 +8139,7 @@
         "tests/dotnet/Shared/SceneUnitSupport/PointCloudSceneFixtures.cs",
         "tests/dotnet/Shared/SceneUnitSupport/SceneExecutorTestStubs.cs"
       ],
-      "p90_test_minutes": 1.3
+      "p90_test_minutes": 1.5
     },
     {
       "name": "Provider and AI Units",
@@ -8430,7 +8430,7 @@
         "tests/dotnet/Honua.Scene.UnitTests/Honua.Scene.UnitTests.csproj",
         "tests/dotnet/Honua.ServiceDefaults.UnitTests/Honua.ServiceDefaults.UnitTests.csproj"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.6
     },
     {
       "name": "SensorThings Unit and Component",
@@ -8522,7 +8522,7 @@
         "tests/dotnet/Honua.Protocols.Scene.UnitTests/Honua.Protocols.Scene.UnitTests.csproj",
         "tests/dotnet/Honua.Protocols.Stac.UnitTests/Honua.Protocols.Stac.UnitTests.csproj"
       ],
-      "p90_test_minutes": 0.7
+      "p90_test_minutes": 0.6
     },
     {
       "name": "Protocol and Host Components",
