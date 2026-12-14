@@ -23,7 +23,8 @@ public static class MetadataV2PathReservations
             }).ToArray()
         };
         var errors = MetadataV2FolderValidation.Validate(candidate);
-        if (errors.Count > 0) throw new InvalidOperationException(string.Join(" ", errors));
+        if (errors.Count > 0)
+            throw new MetadataV2FolderConflictException(string.Join(" ", errors.Distinct(StringComparer.OrdinalIgnoreCase)));
         return candidate;
     }
 
@@ -62,7 +63,7 @@ public static class MetadataV2PathReservations
             if (replacement is not null && (replacement.EffectivePublicName != service.EffectivePublicName ||
                 replacement.Metadata.Name != service.Metadata.Name ||
                 !MetadataV2ServicePaths.SameTenant(replacement.Metadata.Tenant, service.Metadata.Tenant)))
-                throw new InvalidOperationException("Service public names, logical identities and tenants are immutable.");
+                throw new MetadataV2FolderConflictException("Service public names, logical identities and tenants are immutable.");
         }
     }
 
@@ -79,7 +80,7 @@ public static class MetadataV2PathReservations
             }
             var folder = folders[index];
             if (!MetadataV2ServicePaths.SameTenant(oldFolder.Metadata.Tenant, folder.Metadata.Tenant))
-                throw new InvalidOperationException("Folder tenants are immutable.");
+                throw new MetadataV2FolderConflictException("Folder tenants are immutable.");
             folders[index] = folder with
             {
                 PreviousNames = oldFolder.PreviousNames.Append(oldFolder.Metadata.Name)
@@ -101,7 +102,7 @@ public static class MetadataV2PathReservations
         var reserved = aliases[index];
         if (!MetadataV2ServicePaths.SameTenant(reserved.Tenant, path.Tenant) ||
             !reserved.TargetFacetIds.Intersect(path.TargetFacetIds, StringComparer.Ordinal).Any())
-            throw new InvalidOperationException("A permanent public path reservation cannot be rebound.");
+            throw new MetadataV2FolderConflictException("A permanent public path reservation cannot be rebound.");
         aliases[index] = reserved with
         {
             TargetFacetIds = reserved.TargetFacetIds.Concat(path.TargetFacetIds).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),

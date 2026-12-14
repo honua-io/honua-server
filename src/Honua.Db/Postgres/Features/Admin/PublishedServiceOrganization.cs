@@ -8,9 +8,9 @@ namespace Honua.Db.Postgres.Features.Admin;
 
 internal static class PublishedServiceOrganization
 {
+    // Short enough that the refusal, with a 64-character name, is never replaced by a generic message.
     private const string PublicNameRule =
-        "A new service name may use only ASCII letters, digits, '_' and '-' (at most 64 characters), " +
-        "and cannot be a service type such as FeatureServer or MapServer, or 'Utilities' outside a folder.";
+        "use ASCII letters, digits, '_' and '-' (at most 64), and not a service type such as FeatureServer, or 'Utilities' outside a folder.";
 
     // Refuses a new service's public name before any rows are copied for it.
     public static void RequirePublicNameForNewService(MetadataV2Graph graph, string serviceName, LayerPublishRequest request)
@@ -87,5 +87,5 @@ internal static class PublishedServiceOrganization
             throw new LayerPublishingException(LayerPublishingErrorKind.Validation, InvalidPublicNameMessage(leaf));
     }
 
-    private static string InvalidPublicNameMessage(string leaf) => $"Invalid or reserved public service name '{leaf}'. {PublicNameRule}";
+    private static string InvalidPublicNameMessage(string leaf) => $"Service name '{leaf}' is not allowed: {PublicNameRule}";
 }

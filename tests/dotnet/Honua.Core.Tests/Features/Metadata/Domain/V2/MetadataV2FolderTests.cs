@@ -89,7 +89,8 @@ public sealed class MetadataV2FolderTests
     {
         var graph = MetadataV2FolderMutations.Move(Graph(), "Parcels", "folder");
         var delete = () => MetadataV2FolderMutations.Delete(graph, "folder");
-        delete.Should().Throw<InvalidOperationException>();
+        delete.Should().Throw<MetadataV2FolderConflictException>()
+            .WithMessage("Folder 'Survey' still holds services: Parcels. Move them out of the folder, then delete it.");
     }
 
     [UnitTheory]
@@ -111,7 +112,8 @@ public sealed class MetadataV2FolderTests
         var graph = Graph() with { Services = [] };
         var folder = Folder("other", "survey");
         var create = () => MetadataV2FolderMutations.Create(graph, folder with { Metadata = folder.Metadata with { Tenant = "tenant" } });
-        create.Should().Throw<InvalidOperationException>();
+        create.Should().Throw<MetadataV2FolderConflictException>()
+            .WithMessage("Folder name '?urvey' is in use or reserved by another folder.*compared without case.");
     }
 
     [UnitTest]

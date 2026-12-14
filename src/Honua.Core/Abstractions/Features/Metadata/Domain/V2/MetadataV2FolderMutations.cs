@@ -23,13 +23,24 @@ public static class MetadataV2FolderMutations
 
     public static MetadataV2Graph Delete(MetadataV2Graph graph, string folderId)
     {
-        if (graph.Services.Any(s => s.FolderId == folderId))
-            throw new InvalidOperationException("Only empty folders can be deleted. Move their services first.");
+        RequireEmpty(graph, folderId);
         var candidate = graph with
         {
             Folders = graph.Folders.Select(f => f.Metadata.Id == folderId ? f with { Deleted = true } : f).ToArray()
         };
         return MetadataV2PathReservations.Reconcile(graph, candidate);
+    }
+
+    private static void RequireEmpty(MetadataV2Graph graph, string folderId)
+    {
+        const int listed = 10;
+        var held = graph.Services.Where(s => s.FolderId == folderId).Select(s => s.Metadata.Name)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (held.Length == 0) return;
+        var folderName = graph.Folders.FirstOrDefault(f => f.Metadata.Id == folderId)?.Metadata.Name ?? folderId;
+        var names = string.Join(", ", held.Take(listed)) + (held.Length > listed ? $" and {held.Length - listed} more" : string.Empty);
+        throw new MetadataV2FolderConflictException(
+            $"Folder '{folderName}' still holds services: {names}. Move them out of the folder, then delete it.");
     }
 
     private static void ValidateName(string name)
