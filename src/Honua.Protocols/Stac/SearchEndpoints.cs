@@ -155,13 +155,19 @@ internal static partial class SearchEndpoints
 
     private static async Task<IResult> HandleSearchPost(
         HttpContext context,
-        [FromBody] StacSearchRequest request,
         [FromServices] StacSearchDependencies deps)
     {
         using var activity = StacTelemetry.StartActivity(
             StacTelemetry.Operations.SearchPost,
             "/stac/search",
             HttpMethods.Post);
+
+        var (request, bodyError) = await ReadSearchBodyAsync(context).ConfigureAwait(false);
+        if (request is null)
+        {
+            StacTelemetry.SetFailed(activity, "invalid_search_body");
+            return bodyError!;
+        }
 
         if (!TryParseContinuationToken(request.Token, out var postOffset))
         {
