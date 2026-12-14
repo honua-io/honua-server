@@ -78,6 +78,17 @@ internal sealed class DuckDBFeatureStore :
     public IFeatureReader CreateReaderForBinding(FeatureProviderBinding binding)
     {
         ArgumentNullException.ThrowIfNull(binding);
+
+        if (!string.IsNullOrWhiteSpace(binding.StorageMapping.LayerDiscriminatorColumn))
+        {
+            var column = binding.StorageMapping.LayerDiscriminatorColumn.Trim();
+            var value = binding.StorageMapping.LayerDiscriminatorValue?.ToString(CultureInfo.InvariantCulture) ?? "(missing)";
+            throw new InvalidOperationException(
+                $"DuckDB layer {binding.StorageLayerId} declares storage layer discriminator '{column}' = {value}, "
+                + "but this provider cannot enforce a shared-table discriminator. Remove layerDiscriminatorColumn "
+                + "from the Metadata v2 storage binding, or bind the layer to a table or object that contains only this layer's rows.");
+        }
+
         return (binding.StorageMapping.ProviderOptions.ContainsKey(DuckDBProviderOptions.ObjectStorageConnectionId) ||
                 binding.StorageMapping.ProviderOptions.ContainsKey(DuckDBProviderOptions.ObjectStorageKey) ||
                 binding.StorageMapping.ProviderOptions.ContainsKey(DuckDBProviderOptions.ExternalSourcePath))
@@ -90,11 +101,6 @@ internal sealed class DuckDBFeatureStore :
         if (_managedDataAccess is null)
         {
             throw new InvalidOperationException("Managed DuckDB object storage is unavailable.");
-        }
-
-        if (binding.StorageMapping.LayerDiscriminatorColumn is not null)
-        {
-            throw new InvalidOperationException("Managed DuckDB GeoParquet requires one object per publication without a layer discriminator.");
         }
 
         var attributes = binding.Resource.SchemaFields

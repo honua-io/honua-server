@@ -10,6 +10,7 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Abstractions;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Raster.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Helpers;
@@ -513,9 +514,11 @@ internal sealed partial class OgcCoveragesHandler
                 .WithTag("honua.coverage.bbox", rasterQuery.ClipRegion.HasValue)
                 .WithTag("honua.coverage.field_count", selectedBandCount ?? resolution.Raster!.Value.BandCount);
 
+            var effectiveBands = Math.Max(1, selectedBandCount ?? resolution.Raster!.Value.BandCount);
+            var bytesPerSample = RasterWorkEstimators.ResolveBytesPerSample(resolution.Raster!.Value.PixelType);
             var (renderLease, capacityError) = await TryAcquireCoverageRenderLeaseAsync(
                 context,
-                renderSize,
+                (renderSize.Width, renderSize.Height, effectiveBands, bytesPerSample),
                 cancellationToken).ConfigureAwait(false);
             if (capacityError is not null)
             {

@@ -107,16 +107,18 @@ internal sealed partial class AdminAuthSessionStore(
         return sessionId;
     }
 
-    public Task UpdateAuthenticatedSessionAsync(
+    public Task<bool> UpdateAuthenticatedSessionAsync(
         string sessionId,
         AdminAuthAuthenticatedSession session,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
         ArgumentNullException.ThrowIfNull(session);
-        return SetAsync(
+        var stored = StoredSession.Of(session, AdminAuthSessionStoreJsonContext.Default.AdminAuthAuthenticatedSession, session.ExpiresAt);
+        return tokens.TryUpdateAsync(
             new SecurityTokenKey(SecurityTokenKind.AdminSession, sessionId),
-            StoredSession.Of(session, AdminAuthSessionStoreJsonContext.Default.AdminAuthAuthenticatedSession, session.ExpiresAt),
+            stored.Payload,
+            stored.ExpiresAt - _timeProvider.GetUtcNow(),
             cancellationToken);
     }
 

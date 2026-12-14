@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""25-task MCP geospatial agent evaluation CLI and live JSON-RPC runner."""
+"""MCP geospatial agent evaluation CLI and live JSON-RPC runner."""
 
 from __future__ import annotations
 
@@ -241,7 +241,9 @@ def resolve_driver(config: EvalConfig) -> ModelDriver:
         return GoldenReplayDriver()
     if config.model.startswith(("http://", "https://")):
         return HttpModelDriver(HttpDriverConfig(config.model, config.model, config.timeout_seconds))
-    raise ValueError(f"Unsupported live-model driver '{config.model}'. Pass 'golden-replay' or an HTTP driver URL.")
+    from mcp_agent_model_drivers import model_driver
+
+    return model_driver(config.model)
 
 
 def run_eval(config: EvalConfig, driver: ModelDriver | None = None) -> dict[str, Any]:
@@ -266,7 +268,7 @@ def run_eval(config: EvalConfig, driver: ModelDriver | None = None) -> dict[str,
 
 def parse_args(argv: list[str] | None = None) -> EvalConfig:
     """Parse command-line arguments into an EvalConfig."""
-    parser = argparse.ArgumentParser(description="Honua MCP 25-task agent evaluation harness.")
+    parser = argparse.ArgumentParser(description="Honua MCP agent evaluation harness.")
     parser.add_argument("--tasks", type=Path, default=DEFAULT_TASKS_PATH)
     parser.add_argument("--mode", choices=["deterministic", "live-model"], default="deterministic")
     parser.add_argument("--mcp-url", default=None)

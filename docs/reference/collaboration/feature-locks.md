@@ -31,6 +31,7 @@ underlying feature data.
 | Are expected-version tokens enforced on GeoServices `applyEdits`? | **No — not implemented.** Optimistic concurrency on that surface is provided by the server-side precondition path, not by a client-supplied version token. OGC API Features enforces `If-Match`/`412` on `PUT`, merge-`PATCH` and `DELETE`. |
 | Are leases enforced across nodes? | **Yes, with PostgreSQL.** Database-backed hosts share leases; the in-memory fallback is node-local. See [Persistence and node scope](#persistence-and-node-scope). |
 | Is lease authorization configured out of the box? | **No.** The shipped authorizer denies every claim, so until you supply your own no lease is granted at all (see [Authorization](#authorization)). |
+| Does WFS `LockFeature` take a lease? | **No.** WFS 2.0 capabilities report `ImplementsLockingWFS=false`; `LockFeature` and `GetFeatureWithLock` return `OperationNotSupported`, and a `Transaction` carrying `lockId` or `releaseAction` is rejected. A WFS-T `Transaction` still honours Honua leases held by other editors. See [ADR-0091](../../adr/0091-one-write-concurrency-model-across-protocols.md). |
 | Is a lease atomic with the write it guards? | **No.** The check happens immediately before the mutation, not inside the writer transaction. See [What a lease does not promise](#what-a-lease-does-not-promise). |
 
 

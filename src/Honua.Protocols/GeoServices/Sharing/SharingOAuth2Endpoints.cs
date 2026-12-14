@@ -10,6 +10,7 @@ using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -172,7 +173,7 @@ internal static class SharingOAuth2Endpoints
         return Results.Ok();
     }
 
-    private static async Task<IResult> HandleIntrospectAsync(
+    internal static async Task<IResult> HandleIntrospectAsync(
         HttpContext context,
         [FromServices] PortalTokenIntrospectionService introspectionService,
         [FromServices] IOptions<PortalTokenAuthenticationOptions> tokenOptions,
@@ -205,10 +206,10 @@ internal static class SharingOAuth2Endpoints
 
         var result = await introspectionService.IntrospectAsync(token, context.RequestAborted).ConfigureAwait(false);
 
-        // RFC 7662 Â§2.2: an inactive token returns only { "active": false } â€” no
+        // RFC 7662 §2.2: an inactive or cross-tenant token returns only { "active": false } — no
         // other detail is leaked, regardless of whether it was unknown, expired,
-        // revoked, or a forged JWT.
-        if (result is null)
+        // revoked, forged, or outside the caller's tenant scope.
+        if (result is null || !IsIntrospectionVisibleToCaller(context, result))
         {
             return Results.Json(
                 new OAuth2IntrospectionResponse { Active = false },
@@ -227,6 +228,20 @@ internal static class SharingOAuth2Endpoints
         };
 
         return Results.Json(response, SharingRestJsonContext.Default.OAuth2IntrospectionResponse, contentType: JsonContentType);
+    }
+
+    private static bool IsIntrospectionVisibleToCaller(HttpContext context, PortalTokenIntrospection result)
+    {
+        var tenantOptions = context.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (PlatformAdminAuthorization.IsAuthorized(context.User, tenantOptions))
+        {
+            return true;
+        }
+
+        var callerTenant = PlatformAdminAuthorization.ResolveTenantId(context.User, tenantOptions);
+        return !string.IsNullOrWhiteSpace(callerTenant)
+            && !string.IsNullOrWhiteSpace(result.TenantId)
+            && string.Equals(result.TenantId, callerTenant, StringComparison.OrdinalIgnoreCase);
     }
 
     // Active registered clients validate against their own registered redirect URIs.

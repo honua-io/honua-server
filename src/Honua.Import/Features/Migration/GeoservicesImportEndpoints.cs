@@ -34,7 +34,8 @@ internal static partial class GeoservicesImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("GeoservicesImport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         // Discover layers from a GSR service URL
         _ = group.MapPost("/discover", HandleDiscoverService)

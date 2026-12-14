@@ -136,6 +136,16 @@ internal sealed class ImageServerSamplesHandler
                     : StandardErrorHelpers.CreateBadRequest(context, mosaicRuleError);
             }
 
+            if (await ImageServerCatalogSecurity.ValidateMosaicAndTimeAsync(
+                    context,
+                    resolved.Resource,
+                    (timestamp, timeStart, mosaicRule),
+                    "getSamples references a masked catalog field.",
+                    cancellationToken).ConfigureAwait(false) is { } maskError)
+            {
+                return maskError;
+            }
+
             var requestSrid = ImageServerGeometryHelpers.TryParseSrid(ImageServerRequestValues.GetString(values, "sr"));
             var mergeStrategy = mosaicRule.Operation
                 ?? ImageServerV2Lookups.ResolveMergeStrategy(resolved.Resource, mosaicRule: null);

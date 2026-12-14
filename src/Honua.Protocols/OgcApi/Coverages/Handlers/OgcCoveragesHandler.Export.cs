@@ -70,18 +70,29 @@ internal sealed partial class OgcCoveragesHandler
         HttpContext context,
         (int Width, int Height) renderSize,
         CancellationToken cancellationToken)
+        => TryAcquireCoverageRenderLeaseAsync(
+            context,
+            (renderSize.Width, renderSize.Height, 1, 1),
+            cancellationToken);
+
+    internal static Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireCoverageRenderLeaseAsync(
+        HttpContext context,
+        (int Width, int Height, int Bands, int BytesPerSample) renderSpec,
+        CancellationToken cancellationToken)
     {
         var estimate = RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
         {
             Surface = RasterSurface.OgcCoverages,
             Operation = "get-coverage",
-            Width = Math.Max(1, renderSize.Width),
-            Height = Math.Max(1, renderSize.Height),
+            Width = Math.Max(1, renderSpec.Width),
+            Height = Math.Max(1, renderSpec.Height),
+            Bands = Math.Max(1, renderSpec.Bands),
+            BytesPerSample = Math.Max(1, renderSpec.BytesPerSample),
             IncludesDatabaseRead = true
         });
         return TryAcquireCoverageLeaseWithEstimateAsync(
             context,
-            (estimate, renderSize, "ogc-coverages.export"),
+            (estimate, (renderSpec.Width, renderSpec.Height), "ogc-coverages.export"),
             cancellationToken);
     }
 

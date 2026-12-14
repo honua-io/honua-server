@@ -389,7 +389,7 @@ internal sealed partial class StreamingFileImportService : IFileImportService
             else if (format.Value == SupportedFileFormat.FileGdb)
             {
                 fileGdbScratch = await PrepareFileGdbScratchAsync(fileStream, cancellationToken);
-                var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
+                var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath, cancellationToken);
                 if (layers.Length == 0)
                 {
                     return ImportResult.CreateFailure(request.TableName, format.Value, "No features found in file", stopwatch.Elapsed);

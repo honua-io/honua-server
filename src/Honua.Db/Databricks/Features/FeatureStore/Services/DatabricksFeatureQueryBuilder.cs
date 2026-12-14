@@ -247,16 +247,18 @@ internal static class DatabricksFeatureQueryBuilder
             return DatabricksSqlStatement.WithoutParameters("SELECT 1 WHERE FALSE");
         }
 
+        var statistics = query.OutStatistics.Value;
         var parameters = new List<DatabricksSqlParameter>();
         var sql = new StringBuilder("SELECT ");
 
-        var groupByColumns = BuildGroupByColumns(query);
+        var resolvedGroupByColumns = ResolveGroupByColumns(query);
+        var groupByColumns = resolvedGroupByColumns.Select(Dialect.QuoteIdentifier).ToList();
         if (groupByColumns.Count > 0)
         {
             sql.Append(string.Join(", ", groupByColumns)).Append(", ");
         }
 
-        sql.Append(BuildStatisticColumns(query.OutStatistics.Value));
+        sql.Append(BuildStatisticColumns(statistics));
         sql.Append(" FROM ").Append(mapping.QualifiedTable());
         AppendWhere(sql, mapping, query, parameters);
 
@@ -264,6 +266,17 @@ internal static class DatabricksFeatureQueryBuilder
         {
             sql.Append(" GROUP BY ").Append(string.Join(", ", groupByColumns));
         }
+
+        AppendStatisticsHaving(sql, mapping, query, parameters);
+        RelationalFeatureStoreHelpers.AppendStatisticsOrderBy(new StatisticsOrderByRequest
+        {
+            Sql = sql,
+            Statistics = statistics,
+            ResolvedGroupByColumns = resolvedGroupByColumns,
+            Query = query,
+            QuoteAttribute = QuoteValidatedAttribute,
+        });
+        AppendPaging(sql, query);
 
         return new DatabricksSqlStatement(sql.ToString(), parameters);
     }
@@ -412,7 +425,7 @@ internal static class DatabricksFeatureQueryBuilder
         }
     }
 
-    private static List<string> BuildGroupByColumns(FeatureQuery query)
+    private static List<string> ResolveGroupByColumns(FeatureQuery query)
     {
         var columns = new List<string>();
         if (query.GroupByFields is { Length: > 0 } groupBy)
@@ -420,11 +433,45 @@ internal static class DatabricksFeatureQueryBuilder
             foreach (var field in groupBy)
             {
                 DatabricksIdentifier.ValidateIdentifier(field);
-                columns.Add(Dialect.QuoteIdentifier(field));
+                columns.Add(field);
             }
         }
 
         return columns;
+    }
+
+    private static void AppendStatisticsHaving(
+        StringBuilder sql,
+        DatabricksLayerMapping mapping,
+        FeatureQuery query,
+        List<DatabricksSqlParameter> parameters)
+        => RelationalFeatureStoreHelpers.AppendStatisticsHaving(new StatisticsHavingRequest
+        {
+            Sql = sql,
+            FieldScope = new DeclaredFieldScope
+            {
+                LayerId = mapping.LayerId,
+                PrimaryKeyColumn = mapping.PrimaryKeyColumn,
+                GeometryColumn = mapping.GeometryColumn,
+                AttributeColumns = mapping.AttributeColumns,
+            },
+            Query = query,
+            QuoteAttribute = QuoteValidatedAttribute,
+            AddParameter = value =>
+            {
+                var name = "having" + parameters.Count.ToString(CultureInfo.InvariantCulture);
+                var (rendered, type) = RenderParameter(value);
+                parameters.Add(new DatabricksSqlParameter(name, rendered, type));
+                return ":" + name;
+            },
+            FormatStatistic = FormatStatisticExpression,
+            FormatOperator = FormatHavingOperator,
+        });
+
+    private static string QuoteValidatedAttribute(string fieldName)
+    {
+        DatabricksIdentifier.ValidateAttributeName(fieldName);
+        return Dialect.QuoteIdentifier(fieldName);
     }
 
     private static string BuildStatisticColumns(ImmutableArray<StatisticDefinition> statistics)
@@ -436,24 +483,40 @@ internal static class DatabricksFeatureQueryBuilder
             DatabricksIdentifier.ValidateIdentifier(stat.OutStatisticFieldName);
             var fieldExpr = Dialect.QuoteIdentifier(stat.OnStatisticField);
             var alias = Dialect.QuoteIdentifier(stat.OutStatisticFieldName);
-            var statExpr = stat.StatisticType switch
-            {
-                StatisticType.Count => $"COUNT({fieldExpr})",
-                StatisticType.Sum => $"SUM({fieldExpr})",
-                StatisticType.Min => $"MIN({fieldExpr})",
-                StatisticType.Max => $"MAX({fieldExpr})",
-                StatisticType.Avg => $"AVG({fieldExpr})",
-                // Spark SQL exposes sample stddev/variance as STDDEV_SAMP / VAR_SAMP.
-                StatisticType.Stddev => $"STDDEV_SAMP({fieldExpr})",
-                StatisticType.Var => $"VAR_SAMP({fieldExpr})",
-                _ => throw new NotSupportedException(
-                    $"Statistic type '{stat.StatisticType}' is not supported by the Databricks provider."),
-            };
+            var statExpr = FormatStatisticExpression(stat.StatisticType, fieldExpr);
             columns.Add($"{statExpr} AS {alias}");
         }
 
         return string.Join(", ", columns);
     }
+
+    private static string FormatStatisticExpression(StatisticType statisticType, string fieldExpr)
+        => statisticType switch
+        {
+            StatisticType.Count => $"COUNT({fieldExpr})",
+            StatisticType.Sum => $"SUM({fieldExpr})",
+            StatisticType.Min => $"MIN({fieldExpr})",
+            StatisticType.Max => $"MAX({fieldExpr})",
+            StatisticType.Avg => $"AVG({fieldExpr})",
+            // Spark SQL exposes sample stddev/variance as STDDEV_SAMP / VAR_SAMP.
+            StatisticType.Stddev => $"STDDEV_SAMP({fieldExpr})",
+            StatisticType.Var => $"VAR_SAMP({fieldExpr})",
+            _ => throw new NotSupportedException(
+                $"Statistic type '{statisticType}' is not supported by the Databricks provider."),
+        };
+
+    private static string FormatHavingOperator(HavingComparisonOperator op)
+        => op switch
+        {
+            HavingComparisonOperator.Equal => "=",
+            HavingComparisonOperator.NotEqual => "<>",
+            HavingComparisonOperator.GreaterThan => ">",
+            HavingComparisonOperator.GreaterThanOrEqual => ">=",
+            HavingComparisonOperator.LessThan => "<",
+            HavingComparisonOperator.LessThanOrEqual => "<=",
+            _ => throw new NotSupportedException(
+                $"Having operator '{op}' is not supported by the Databricks provider."),
+        };
 
     private static string? TranslateWhere(
         DatabricksLayerMapping mapping,
@@ -572,6 +635,8 @@ internal static class DatabricksFeatureQueryBuilder
         decimal m => (m.ToString(CultureInfo.InvariantCulture), "DECIMAL(38,18)"),
         DateTimeOffset dto => (dto.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
         DateTime dt => (dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "TIMESTAMP"),
+        DateOnly date => (date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "DATE"),
+        TimeOnly time => (time.ToString("HH:mm:ss", CultureInfo.InvariantCulture), "STRING"),
         _ => (value.ToString(), "STRING"),
     };
 
@@ -642,6 +707,23 @@ internal static class DatabricksFeatureQueryBuilder
         {
             throw new NotSupportedException(
                 "Databricks provider does not support TemporalFilter in this slice.");
+        }
+
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the Databricks provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
+
+        if (query.Distinct)
+        {
+            throw new NotSupportedException(
+                "Distinct queries are not supported by the Databricks provider in this slice. " +
+                "Apply distinct deduplication in the calling layer or use a PostGIS-backed layer.");
         }
 
         if (query.SpatialFilter is { } spatial)

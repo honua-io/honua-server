@@ -41,6 +41,8 @@ internal sealed class GeoTiffTagOffsets
 
     public long? TiepointOffset { get; private set; }
 
+    public ulong TiepointCount { get; private set; }
+
     public long? TransformOffset { get; private set; }
 
     public long? GeoKeyOffset { get; private set; }
@@ -56,6 +58,7 @@ internal sealed class GeoTiffTagOffsets
         else if (entry.Tag == TagModelTiepoint && entry.Type == TypeDouble && entry.Count >= 6)
         {
             TiepointOffset = entry.Offset;
+            TiepointCount = entry.Count;
         }
         else if (entry.Tag == TagModelTransformation && entry.Type == TypeDouble && entry.Count >= 16)
         {
@@ -157,7 +160,9 @@ internal static class GdalGeoTiffBoundsGeometry
 
     private static ScaleAndTiepoint? ReadScaleAndTiepoint(ReadOnlySpan<byte> data, BoundsBuildContext context)
     {
-        if (!context.Tags.ScaleOffset.HasValue || !context.Tags.TiepointOffset.HasValue)
+        if (!context.Tags.ScaleOffset.HasValue
+            || !context.Tags.TiepointOffset.HasValue
+            || context.Tags.TiepointCount != 6)
         {
             return null;
         }
@@ -256,6 +261,91 @@ internal static class GdalGeoTiffBoundsGeometry
             EpsgCode = context.EpsgCode,
         });
     }
+
+    internal static bool HasUnresolvedWarpGeoreferencing(ReadOnlySpan<byte> data)
+    {
+        if (GdalRasterDimensionGuard.ClassifyContainer(data) is not GdalRasterDimensionGuard.RasterContainerFormat.Tiff
+            || data.Length < 8)
+        {
+            return false;
+        }
+
+        var order = data[0] == 0x49 ? TiffByteOrder.LittleEndian : TiffByteOrder.BigEndian;
+        var magic = ReadU16(data, 2, order);
+        long entriesStart;
+        int entryCount;
+        int entrySize;
+        if (magic == 42)
+        {
+            var ifdOffset = (long)ReadU32(data, 4, order);
+            if (ifdOffset <= 0 || ifdOffset + 2 > data.Length)
+            {
+                return true;
+            }
+
+            entryCount = ReadU16(data, (int)ifdOffset, order);
+            entriesStart = ifdOffset + 2;
+            entrySize = 12;
+        }
+        else if (magic == 43)
+        {
+            if (data.Length < 16 || ReadU16(data, 4, order) != 8)
+            {
+                return true;
+            }
+
+            var ifdOffset = (long)ReadU64(data, 8, order);
+            if (ifdOffset <= 0 || ifdOffset + 8 > data.Length)
+            {
+                return true;
+            }
+
+            var countRaw = ReadU64(data, (int)ifdOffset, order);
+            if (countRaw > 4096)
+            {
+                return true;
+            }
+
+            entryCount = (int)countRaw;
+            entriesStart = ifdOffset + 8;
+            entrySize = 20;
+        }
+        else
+        {
+            return true;
+        }
+
+        if (entriesStart + ((long)entryCount * entrySize) > data.Length)
+        {
+            return true;
+        }
+
+        for (var i = 0; i < entryCount; i++)
+        {
+            var tag = ReadU16(data, (int)(entriesStart + ((long)i * entrySize)), order);
+            if (tag is 33922 or 34264 or 34735 or 50844)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ushort ReadU16(ReadOnlySpan<byte> data, int offset, TiffByteOrder order)
+        => order == TiffByteOrder.LittleEndian
+            ? BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(offset, 2))
+            : BinaryPrimitives.ReadUInt16BigEndian(data.Slice(offset, 2));
+
+    private static uint ReadU32(ReadOnlySpan<byte> data, int offset, TiffByteOrder order)
+        => order == TiffByteOrder.LittleEndian
+            ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset, 4))
+            : BinaryPrimitives.ReadUInt32BigEndian(data.Slice(offset, 4));
+
+    private static ulong ReadU64(ReadOnlySpan<byte> data, int offset, TiffByteOrder order)
+        => order == TiffByteOrder.LittleEndian
+            ? BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(offset, 8))
+            : BinaryPrimitives.ReadUInt64BigEndian(data.Slice(offset, 8));
 
     private static GeoTiffBounds? ValidateFiniteBounds(GeoTiffBounds candidate)
         => AreFinite(candidate.MinX, candidate.MaxX) && AreFinite(candidate.MinY, candidate.MaxY)

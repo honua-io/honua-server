@@ -2,13 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.ObjectStorage;
 
 namespace Honua.Db.DuckDB.Features.Infrastructure;
 
-internal static class DuckDBOptionsValidator
+internal static partial class DuckDBOptionsValidator
 {
+    [GeneratedRegex(@"^\d+(?:\.\d+)?\s*(?:B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ResourceSizeRegex();
     private static readonly HashSet<string> SupportedFormats = new(StringComparer.OrdinalIgnoreCase)
     {
         "Parquet",
@@ -75,8 +78,12 @@ internal static class DuckDBOptionsValidator
         var errors = new List<string>();
         ValidateLayers(options, errors);
         ValidateObjectStoreOptions(options, errors);
+        ValidateResourceLimits(options, errors);
         return errors;
     }
+
+    internal static bool IsValidResourceSize(string value)
+        => !string.IsNullOrWhiteSpace(value) && ResourceSizeRegex().IsMatch(value.Trim());
 
     public static void ThrowIfInvalid(DuckDBOptions options)
     {
@@ -348,6 +355,26 @@ internal static class DuckDBOptionsValidator
             !string.IsNullOrWhiteSpace(options.Azure.CredentialChain))
         {
             errors.Add("DuckDB:Azure:ConnectionString and DuckDB:Azure:CredentialChain cannot both be configured.");
+        }
+    }
+
+    private static void ValidateResourceLimits(DuckDBOptions options, List<string> errors)
+    {
+        if (!string.IsNullOrWhiteSpace(options.MemoryLimit) && !IsValidResourceSize(options.MemoryLimit))
+        {
+            errors.Add(
+                $"DuckDB:MemoryLimit '{options.MemoryLimit}' is invalid. Expected a positive size such as '512MB' or '2GB'.");
+        }
+
+        if (options.Threads.HasValue && options.Threads.Value <= 0)
+        {
+            errors.Add("DuckDB:Threads must be a positive integer.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.MaxTempDirectorySize) && !IsValidResourceSize(options.MaxTempDirectorySize))
+        {
+            errors.Add(
+                $"DuckDB:MaxTempDirectorySize '{options.MaxTempDirectorySize}' is invalid. Expected a size such as '256MB' or '1GB'.");
         }
     }
 

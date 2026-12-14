@@ -13,13 +13,15 @@ internal sealed partial class McpSessionManager : IHostedService, IAsyncDisposab
     private static readonly TimeSpan PollBudget = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan PollCancelGrace = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan DisposeStopTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MaxRemovalTombstoneTtl = TimeSpan.FromSeconds(30);
 
     internal TimeSpan PollBudgetDuration { get; init; } = PollBudget;
     internal TimeSpan PollCancelGraceDuration { get; init; } = PollCancelGrace;
     internal TimeSpan DisposeStopTimeoutDuration { get; init; } = DisposeStopTimeout;
 
     private readonly ConcurrentDictionary<McpRequestLease, byte> _runningRequests = new();
-    private readonly Dictionary<string, DateTimeOffset> _removedSessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LinkedListNode<RemovedSessionEntry>> _removedSessions = new(StringComparer.Ordinal);
+    private readonly LinkedList<RemovedSessionEntry> _removedSessionOrder = new();
     private readonly object _pollGate = new();
     private readonly CancellationTokenSource _pollLifetime = new();
     private readonly TaskCompletionSource _stopSignalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -301,6 +303,20 @@ internal sealed partial class McpSessionManager : IHostedService, IAsyncDisposab
         }
     }
 
+    private TimeSpan RemovalTombstoneTtl =>
+        _idleTimeout < MaxRemovalTombstoneTtl ? _idleTimeout : MaxRemovalTombstoneTtl;
+
+    internal int RemovedSessionCount
+    {
+        get
+        {
+            lock (_capacityGate)
+            {
+                return _removedSessions.Count;
+            }
+        }
+    }
+
     private void RememberRemoval(string sessionId)
     {
         if (string.IsNullOrEmpty(sessionId))
@@ -309,39 +325,57 @@ internal sealed partial class McpSessionManager : IHostedService, IAsyncDisposab
         }
 
         var now = _timeProvider.GetUtcNow();
+        var cutoff = now - RemovalTombstoneTtl;
         lock (_capacityGate)
         {
-            _removedSessions[sessionId] = now;
-            if (_removedSessions.Count > _maxSessions)
+            EvictExpiredRemovals(cutoff);
+
+            if (_removedSessions.TryGetValue(sessionId, out var existing))
             {
-                ForgetRemovalsBefore(now - _idleTimeout);
+                _removedSessionOrder.Remove(existing);
+                existing.Value = new RemovedSessionEntry(sessionId, now);
+                _removedSessionOrder.AddLast(existing);
+                return;
             }
+
+            while (_removedSessions.Count >= _maxSessions && _removedSessionOrder.First is { } oldest)
+            {
+                _removedSessionOrder.RemoveFirst();
+                _removedSessions.Remove(oldest.Value.SessionId);
+            }
+
+            var node = _removedSessionOrder.AddLast(new RemovedSessionEntry(sessionId, now));
+            _removedSessions[sessionId] = node;
         }
     }
 
     // Caller holds _capacityGate.
-    private void ForgetRemovalsBefore(DateTimeOffset cutoff)
+    private void EvictExpiredRemovals(DateTimeOffset cutoff)
     {
-        foreach (var stale in _removedSessions.Where(pair => pair.Value < cutoff).Select(pair => pair.Key).ToArray())
+        while (_removedSessionOrder.First is { } oldest && oldest.Value.RemovedAt < cutoff)
         {
-            _removedSessions.Remove(stale);
+            _removedSessionOrder.RemoveFirst();
+            _removedSessions.Remove(oldest.Value.SessionId);
         }
     }
 
     // Caller holds _capacityGate.
     private bool WasRemoved(string sessionId, DateTimeOffset now)
     {
-        if (!_removedSessions.TryGetValue(sessionId, out var removedAt))
+        if (!_removedSessions.TryGetValue(sessionId, out var node))
         {
             return false;
         }
 
-        if (removedAt < now - _idleTimeout)
+        if (node.Value.RemovedAt < now - RemovalTombstoneTtl)
         {
+            _removedSessionOrder.Remove(node);
             _removedSessions.Remove(sessionId);
             return false;
         }
 
         return true;
     }
+
+    private readonly record struct RemovedSessionEntry(string SessionId, DateTimeOffset RemovedAt);
 }

@@ -17,9 +17,15 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
         _connectionFactory = connectionFactory ?? throw new ArgumentNullException(nameof(connectionFactory));
     }
 
-    public async Task<string?> GetGeometryColumnTypeAsync(
+    public Task<string?> GetGeometryColumnTypeAsync(
         OracleLayerMapping mapping,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => GetGeometryColumnTypeAsync(mapping, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<string?> GetGeometryColumnTypeAsync(
+        OracleLayerMapping mapping,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mapping);
@@ -28,7 +34,7 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
             return null;
         }
 
-        await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.BindByName = true;
@@ -49,14 +55,20 @@ internal sealed class OracleSpatialMetadataProbe : IOracleSpatialMetadataProbe
         return Convert.ToString(result, CultureInfo.InvariantCulture);
     }
 
-    public async Task<IReadOnlyList<string>> GetArcSdeVersioningColumnsAsync(
+    public Task<IReadOnlyList<string>> GetArcSdeVersioningColumnsAsync(
         OracleLayerMapping mapping,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => GetArcSdeVersioningColumnsAsync(mapping, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<IReadOnlyList<string>> GetArcSdeVersioningColumnsAsync(
+        OracleLayerMapping mapping,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mapping);
 
-        await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
         command.BindByName = true;

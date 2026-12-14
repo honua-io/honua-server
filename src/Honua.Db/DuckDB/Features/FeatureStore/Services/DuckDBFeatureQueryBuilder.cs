@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
+using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.SpatialAnalytics.Domain;
@@ -30,6 +31,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -61,6 +63,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -83,6 +86,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -148,6 +152,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -167,6 +172,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -225,8 +231,9 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery? query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
-        var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var effectiveQuery = query ?? new FeatureQuery();
+        GuardUnsupportedQueryFeatures(effectiveQuery);
+        var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
         var paramIndex = 1;
@@ -261,6 +268,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         TemporalPropertyType propertyType,
         FeatureQuery query)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         ValidateFieldName(fieldName);
 
@@ -286,6 +294,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -326,9 +335,47 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             sb.Append(CultureInfo.InvariantCulture, $" GROUP BY {string.Join(", ", groupByColumns)}");
         }
 
+        AppendStatisticsHavingClause(sb, mapping, query, ref paramIndex, parameters);
         AppendStatisticsOrderByClause(sb, query.OrderBy, query.OutStatistics.Value, query.GroupByFields);
+        AppendPagination(sb, query, ref paramIndex, parameters);
 
         return new ParameterizedQuery(sb.ToString(), parameters);
+    }
+
+    private static void AppendStatisticsHavingClause(
+        StringBuilder sb,
+        DuckDBLayerMapping mapping,
+        FeatureQuery query,
+        ref int paramIndex,
+        List<object> parameters)
+    {
+        var nextParamIndex = paramIndex;
+        RelationalFeatureStoreHelpers.AppendStatisticsHaving(new StatisticsHavingRequest
+        {
+            Sql = sb,
+            FieldScope = new DeclaredFieldScope
+            {
+                LayerId = mapping.LayerId,
+                PrimaryKeyColumn = mapping.ObjectIdColumn,
+                GeometryColumn = mapping.GeometryColumn,
+                AttributeColumns = mapping.AttributeColumns,
+            },
+            Query = query,
+            QuoteAttribute = static field =>
+            {
+                ValidateFieldName(field);
+                return DuckDBExternalSourceSql.QuoteIdentifier(field);
+            },
+            AddParameter = value =>
+            {
+                var marker = "$" + (nextParamIndex++).ToString(CultureInfo.InvariantCulture);
+                parameters.Add(value);
+                return marker;
+            },
+            FormatStatistic = FormatStatisticExpression,
+            FormatOperator = FormatHavingOperator,
+        });
+        paramIndex = nextParamIndex;
     }
 
     private static void AppendStatisticsOrderByClause(
@@ -387,6 +434,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         FeatureQuery query,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -452,6 +500,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         DateBinDefinition dateBin,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -515,6 +564,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         BinDefinition binDefinition,
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -597,6 +647,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
         GeometryStorageType geometryStorageType = GeometryStorageType.Geometry)
     {
         h3Query.RejectSummaryDefinitions();
+        GuardUnsupportedQueryFeatures(query);
 
         if (h3Query.Resolution is < H3AggregationQuery.MinResolution or > H3AggregationQuery.MaxResolution)
         {
@@ -753,6 +804,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     private ParameterizedQuery BuildEncodedGeometrySelectQuery(
         int layerId, FeatureQuery query, string geometryFunction)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -782,6 +834,7 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
     private ParameterizedQuery BuildOptimizedEncodedSelectQuery(
         int layerId, FeatureQuery query, string geometryFunction)
     {
+        GuardUnsupportedQueryFeatures(query);
         var mapping = _layerRegistry.GetRequiredMapping(layerId);
         var sb = new StringBuilder();
         var parameters = new List<object>();
@@ -1132,21 +1185,57 @@ internal sealed partial class DuckDBFeatureQueryBuilder : IFeatureQueryBuilder
             ValidateOutputAlias(stat.OutStatisticFieldName);
             var fieldExpr = DuckDBExternalSourceSql.QuoteIdentifier(stat.OnStatisticField);
             var alias = DuckDBExternalSourceSql.QuoteIdentifier(stat.OutStatisticFieldName);
-            var statExpr = stat.StatisticType switch
-            {
-                StatisticType.Count => $"COUNT({fieldExpr})",
-                StatisticType.Sum => $"SUM({fieldExpr})",
-                StatisticType.Min => $"MIN({fieldExpr})",
-                StatisticType.Max => $"MAX({fieldExpr})",
-                StatisticType.Avg => $"AVG({fieldExpr})",
-                StatisticType.Stddev => $"STDDEV({fieldExpr})",
-                StatisticType.Var => $"VAR_SAMP({fieldExpr})",
-                _ => throw new NotSupportedException($"Unsupported statistic type: {stat.StatisticType}")
-            };
+            var statExpr = FormatStatisticExpression(stat.StatisticType, fieldExpr);
             columns.Add($"{statExpr} AS {alias}");
         }
 
         return string.Join(", ", columns);
+    }
+
+    private static string FormatStatisticExpression(StatisticType statisticType, string fieldExpr)
+        => statisticType switch
+        {
+            StatisticType.Count => $"COUNT({fieldExpr})",
+            StatisticType.Sum => $"SUM({fieldExpr})",
+            StatisticType.Min => $"MIN({fieldExpr})",
+            StatisticType.Max => $"MAX({fieldExpr})",
+            StatisticType.Avg => $"AVG({fieldExpr})",
+            StatisticType.Stddev => $"STDDEV({fieldExpr})",
+            StatisticType.Var => $"VAR_SAMP({fieldExpr})",
+            _ => throw new NotSupportedException($"Unsupported statistic type: {statisticType}")
+        };
+
+    private static string FormatHavingOperator(HavingComparisonOperator op)
+        => op switch
+        {
+            HavingComparisonOperator.Equal => "=",
+            HavingComparisonOperator.NotEqual => "<>",
+            HavingComparisonOperator.GreaterThan => ">",
+            HavingComparisonOperator.GreaterThanOrEqual => ">=",
+            HavingComparisonOperator.LessThan => "<",
+            HavingComparisonOperator.LessThanOrEqual => "<=",
+            _ => throw new NotSupportedException(
+                $"Having operator '{op}' is not supported by the DuckDB provider.")
+        };
+
+    private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
+    {
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the DuckDB provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
+
+        if (query.Distinct)
+        {
+            throw new NotSupportedException(
+                "Distinct queries are not supported by the DuckDB provider in this slice. " +
+                "Apply distinct deduplication in the calling layer or use a PostGIS-backed layer.");
+        }
     }
 
     [GeneratedRegex(@"^[a-zA-Z_][a-zA-Z0-9_]*\z", RegexOptions.CultureInvariant)]

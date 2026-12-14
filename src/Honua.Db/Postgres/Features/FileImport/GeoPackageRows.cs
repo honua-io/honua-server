@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Core.Features.FileImport.Services;
+using Honua.Core.Features.Infrastructure.Validation;
 using Microsoft.Data.Sqlite;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
@@ -72,7 +73,11 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
         NtsGeometry? geometry;
         try
         {
-            geometry = _geometryReader.Read(reader.GetFieldValue<byte[]>(geometryOrdinal));
+            var blob = reader.GetFieldValue<byte[]>(geometryOrdinal);
+            BoundedGeometryNestingGuard.EnsureWkbNestingDepth(
+                ExtractWkbPayload(blob),
+                "GeoPackage WKB geometry");
+            geometry = _geometryReader.Read(blob);
         }
         catch (Exception exception) when (exception is not (OutOfMemoryException or OperationCanceledException))
         {
@@ -88,6 +93,34 @@ internal sealed class GeoPackageRows(int geometryOrdinal, int? layerSrid)
         }
 
         return new GeometryCell(geometry, null);
+    }
+
+    internal static ReadOnlySpan<byte> ExtractWkbPayload(ReadOnlySpan<byte> blob)
+    {
+        // OGC GeoPackage binary geometry header: magic "GP" (2), version (1), flags (1),
+        // srs_id (4), optional envelope (0, 32, 48, or 64 bytes), followed by WKB payload.
+        if (blob.Length < 8 || blob[0] != (byte)'G' || blob[1] != (byte)'P')
+        {
+            throw new ArgumentException("GeoPackage geometry blob has an invalid header.");
+        }
+
+        var envelopeIndicator = (blob[3] >> 1) & 0x07;
+        var envelopeBytes = envelopeIndicator switch
+        {
+            0 => 0,
+            1 => 32,
+            2 or 3 => 48,
+            4 => 64,
+            _ => throw new ArgumentException($"GeoPackage geometry blob has an invalid envelope indicator ({envelopeIndicator}).")
+        };
+
+        var headerLength = 8 + envelopeBytes;
+        if (blob.Length < headerLength)
+        {
+            throw new ArgumentException("GeoPackage geometry blob is truncated inside the header.");
+        }
+
+        return blob[headerLength..];
     }
 
     private static Cell ReadCell(SqliteDataReader reader, int ordinal)

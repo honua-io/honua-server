@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.Raster.Admission;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Monitoring;
@@ -201,14 +202,18 @@ internal static partial class WmsRequestHandlers
         activity?.SetTag("wms.time_applied", layerTemporalFilters is not null);
 
         var effectiveTransparent = transparent && !string.Equals(imageFormat, "jpg", StringComparison.OrdinalIgnoreCase);
+        var rasterLayerCount = renderLayers.Count(static layer => OgcClassicRasterSupport.IsRasterResource(layer.Resource));
         var (renderLease, renderError) = await TryAcquireWmsRenderLeaseAsync(
-            context, (imageWidth, imageHeight), cancellationToken).ConfigureAwait(false);
+            context, (imageWidth, imageHeight), rasterLayerCount, cancellationToken).ConfigureAwait(false);
         if (renderError is not null)
         {
             return renderError;
         }
 
         await using var renderScope = renderLease;
+        var rasterBudget = rasterLayerCount > 0
+            ? new OgcClassicRasterSupport.RasterMapRenderBudget { AdmissionLeaseHeld = true }
+            : null;
 
         if (bboxOutsideCrsBounds)
         {
@@ -267,7 +272,7 @@ internal static partial class WmsRequestHandlers
             {
                 var (drawn, rasterError) = await DrawWmsRasterLayerAsync(
                     context,
-                    (canvas, BuildRasterMapRenderInput(layer, requestedExtent, (requestSrid, imageWidth, imageHeight)), requestedDpi.HasValue),
+                    (canvas, BuildRasterMapRenderInput(layer, requestedExtent, (requestSrid, imageWidth, imageHeight), rasterBudget), requestedDpi.HasValue),
                     cancellationToken).ConfigureAwait(false);
                 if (rasterError is not null)
                 {
@@ -365,7 +370,8 @@ internal static partial class WmsRequestHandlers
     private static OgcClassicRasterSupport.RasterMapRenderInput BuildRasterMapRenderInput(
         WmsLayer layer,
         SkiaMapRenderer.RenderExtent extent,
-        (int RequestSrid, int Width, int Height) viewport)
+        (int RequestSrid, int Width, int Height) viewport,
+        OgcClassicRasterSupport.RasterMapRenderBudget? budget = null)
         => new()
         {
             StorageLayerId = layer.StorageLayerId,
@@ -374,7 +380,8 @@ internal static partial class WmsRequestHandlers
             Extent = extent,
             RequestSrid = viewport.RequestSrid,
             Width = viewport.Width,
-            Height = viewport.Height
+            Height = viewport.Height,
+            Budget = budget
         };
 
     private static Task<(int Drawn, IResult? Error)> DrawWmsRasterLayerAsync(
@@ -410,10 +417,32 @@ internal static partial class WmsRequestHandlers
     private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Error)> TryAcquireWmsRenderLeaseAsync(
         HttpContext context,
         (int Width, int Height) dimensions,
+        int rasterLayerCount,
         CancellationToken cancellationToken)
     {
+        RasterAdmissionDecision? admissionLease = null;
+        if (rasterLayerCount > 0)
+        {
+            var preEstimate = RasterWorkEstimators.ForGridRender(new GridRenderWorkInput
+            {
+                Surface = RasterSurface.Wms,
+                Operation = "get-map",
+                Width = Math.Max(1, dimensions.Width),
+                Height = Math.Max(1, dimensions.Height),
+                Sources = rasterLayerCount,
+                IncludesDatabaseRead = true
+            });
+            var (admitted, admissionError) = RasterAdmissionHttpResults.TryAdmit(context, preEstimate);
+            if (admissionError is not null)
+            {
+                return (null, admissionError);
+            }
+
+            admissionLease = admitted;
+        }
+
         var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireAsync(context, "wms.getmap", cancellationToken)
+            .TryAcquireWithPriorLeaseAsync(context, "wms.getmap", (admissionLease, cancellationToken))
             .ConfigureAwait(false);
         if (heavyError is not null)
         {
@@ -422,7 +451,7 @@ internal static partial class WmsRequestHandlers
 
         var limiter = context.RequestServices.GetRequiredService<RasterRenderCapacityLimiter>();
         var scope = await RasterAdmissionLeaseScope.TryCombineWithRenderLimiterAsync(
-                (limiter, null, heavyLease),
+                (limiter, admissionLease, heavyLease),
                 dimensions,
                 cancellationToken)
             .ConfigureAwait(false);

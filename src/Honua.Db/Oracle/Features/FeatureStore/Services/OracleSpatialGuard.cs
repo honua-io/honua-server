@@ -20,7 +20,7 @@ internal sealed class OracleSpatialGuard
 
     private readonly IOracleSpatialMetadataProbe _probe;
     private readonly ILogger<OracleSpatialGuard> _logger;
-    private readonly ConcurrentDictionary<int, Task<GuardResult>> _cache = new();
+    private readonly ConcurrentDictionary<GuardCacheKey, Task<GuardResult>> _cache = new();
 
     public OracleSpatialGuard(IOracleSpatialMetadataProbe probe, ILogger<OracleSpatialGuard> logger)
     {
@@ -28,17 +28,32 @@ internal sealed class OracleSpatialGuard
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task EnsureStandardSpatialAsync(
+    public Task EnsureStandardSpatialAsync(
         OracleLayerMapping mapping,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => EnsureStandardSpatialAsync(mapping, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task EnsureStandardSpatialAsync(
+        OracleLayerMapping mapping,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(mapping);
 
-        var resultTask = _cache.GetOrAdd(
+        var cacheKey = new GuardCacheKey(
             mapping.LayerId,
-            static (_, state) => state.Self.ProbeAsync(state.Mapping, state.DataConnection, state.Token),
-            (Self: this, Mapping: mapping, DataConnection: dataConnection, Token: cancellationToken));
+            mapping.SchemaName,
+            mapping.TableName,
+            mapping.GeometryColumn,
+            connectionTarget.Connection?.ConnectionId,
+            connectionTarget.Connection?.IsActive ?? true,
+            connectionTarget.RequiredConnectionId);
+
+        var resultTask = _cache.GetOrAdd(
+            cacheKey,
+            static (_, state) => state.Self.ProbeAsync(state.Mapping, state.ConnectionTarget, state.Token),
+            (Self: this, Mapping: mapping, ConnectionTarget: connectionTarget, Token: cancellationToken));
 
         GuardResult result;
         try
@@ -47,7 +62,7 @@ internal sealed class OracleSpatialGuard
         }
         catch
         {
-            _cache.TryRemove(mapping.LayerId, out _);
+            _cache.TryRemove(cacheKey, out _);
             throw;
         }
 
@@ -76,13 +91,19 @@ internal sealed class OracleSpatialGuard
 
     private async Task<GuardResult> ProbeAsync(
         OracleLayerMapping mapping,
-        DataConnection? dataConnection,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
-        var dataType = await _probe.GetGeometryColumnTypeAsync(mapping, dataConnection, cancellationToken).ConfigureAwait(false);
-        var versioning = await _probe.GetArcSdeVersioningColumnsAsync(mapping, dataConnection, cancellationToken).ConfigureAwait(false);
+        string? dataType = null;
+        var isSdo = true;
+        if (!string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            dataType = await _probe.GetGeometryColumnTypeAsync(mapping, connectionTarget, cancellationToken).ConfigureAwait(false);
+            isSdo = string.Equals(dataType, SdoGeometryDataType, StringComparison.OrdinalIgnoreCase);
+        }
 
-        var isSdo = string.Equals(dataType, SdoGeometryDataType, StringComparison.OrdinalIgnoreCase);
+        var versioning = await _probe.GetArcSdeVersioningColumnsAsync(mapping, connectionTarget, cancellationToken).ConfigureAwait(false);
+
         return new GuardResult(isSdo, dataType, versioning);
     }
 
@@ -90,6 +111,15 @@ internal sealed class OracleSpatialGuard
         => string.IsNullOrWhiteSpace(mapping.SchemaName)
             ? mapping.TableName
             : mapping.SchemaName + "." + mapping.TableName;
+
+    private readonly record struct GuardCacheKey(
+        int LayerId,
+        string? SchemaName,
+        string TableName,
+        string? GeometryColumn,
+        Guid? ConnectionId,
+        bool IsActive,
+        string? RequiredConnectionId);
 
     private sealed record GuardResult(bool IsSdoGeometry, string? DataType, IReadOnlyList<string> VersioningColumns);
 }

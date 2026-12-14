@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Shared.Models;
 using Honua.Core.Queries.Filters;
 
 namespace Honua.Db.Redshift.Features.FeatureStore.Services;
@@ -303,11 +304,16 @@ internal static partial class RedshiftFeatureQueryBuilder
 
     private static string BuildExtentGeometryExpression(RedshiftLayerMapping mapping)
     {
-        // Redshift's bounding-box accessors (ST_XMin, …) operate on geometry. Geography layers are
-        // round-tripped through ST_AsBinary/ST_GeomFromWKB to obtain a geometry value.
-        return mapping.GeometryColumnType == RedshiftGeometryColumnType.Geography
-            ? $"ST_GeomFromWKB(ST_AsBinary({mapping.QuotedGeometryColumn!}))"
-            : mapping.QuotedGeometryColumn!;
+        // Redshift's bounding-box accessors (ST_XMin, …) and spatial predicates operate on
+        // geometry. Geography layers are round-tripped through ST_AsBinary/ST_GeomFromWKB with
+        // SRID 4326 so the resulting geometry preserves WGS 84 SRID and matches filter operands.
+        if (mapping.GeometryColumnType == RedshiftGeometryColumnType.Geography)
+        {
+            var srid = mapping.Srid is > 0 ? mapping.Srid.Value : SpatialConstants.DefaultSrid;
+            return $"ST_GeomFromWKB(ST_AsBinary({mapping.QuotedGeometryColumn!}), {srid.ToString(CultureInfo.InvariantCulture)})";
+        }
+
+        return mapping.QuotedGeometryColumn!;
     }
 
     private static void AppendAttributeColumns(StringBuilder sb, FeatureQuery query, IReadOnlyList<string> attributeColumns)
@@ -481,12 +487,22 @@ internal static partial class RedshiftFeatureQueryBuilder
         // Redshift spatial predicates require both operands share the same SRID; otherwise the
         // function raises an error. Mirror the SQL Server / MySQL providers and reject cross-SRID
         // filters up front with a clear, actionable error instead of a runtime failure.
-        if (filter.Srid is > 0 && mapping.Srid.HasValue && filter.Srid.Value != mapping.Srid.Value)
+        if (filter.Srid is > 0)
         {
-            throw new NotSupportedException(
-                $"Cross-SRID spatial filter is not supported by the Redshift provider: " +
-                $"filter SRID {filter.Srid.Value} differs from layer SRID {mapping.Srid.Value}. " +
-                $"Pre-project the filter geometry to SRID {mapping.Srid.Value} before submitting the request.");
+            if (mapping.Srid is not > 0)
+            {
+                throw new NotSupportedException(
+                    $"Cross-SRID spatial filter is not supported by the Redshift provider: " +
+                    $"filter SRID {filter.Srid.Value} cannot be verified because layer {mapping.LayerId} has no configured storage SRID.");
+            }
+
+            if (filter.Srid.Value != mapping.Srid.Value)
+            {
+                throw new NotSupportedException(
+                    $"Cross-SRID spatial filter is not supported by the Redshift provider: " +
+                    $"filter SRID {filter.Srid.Value} differs from layer SRID {mapping.Srid.Value}. " +
+                    $"Pre-project the filter geometry to SRID {mapping.Srid.Value} before submitting the request.");
+            }
         }
 
         var wkbParam = "@p" + parameters.Count.ToString(CultureInfo.InvariantCulture);
@@ -540,6 +556,23 @@ internal static partial class RedshiftFeatureQueryBuilder
         {
             throw new NotSupportedException(
                 "Temporal filters are not supported by the Redshift provider in this slice.");
+        }
+
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the Redshift provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
+
+        if (query.Distinct)
+        {
+            throw new NotSupportedException(
+                "Distinct queries are not supported by the Redshift provider in this slice. " +
+                "Apply distinct deduplication in the calling layer or use a PostGIS-backed layer.");
         }
 
         if (query.OutputSrid.HasValue)

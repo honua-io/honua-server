@@ -220,6 +220,11 @@ internal static partial class FeatureServerEndpoints
         GeoServicesFeature[] features,
         CancellationToken cancellationToken)
     {
+        if (!ApplyEditsIdempotency.TryResolveKey(context, out var appendIdempotencyKey, out var appendIdempotencyError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, appendIdempotencyError!);
+        }
+
         if (!TryReadAppendOptions(values, out var appendOptions, out var optionsError))
         {
             return StandardErrorHelpers.CreateBadRequest(context,
@@ -245,7 +250,8 @@ internal static partial class FeatureServerEndpoints
             return versionError;
         }
 
-        var partition = AppendPartition.AddsOnly(features);
+        MetadataV2Object? callerResource = null;
+        int? upsertStorageLayerId = null;
         if (appendOptions.Upsert)
         {
             if (string.IsNullOrWhiteSpace(appendOptions.UpsertMatchingField))
@@ -255,7 +261,7 @@ internal static partial class FeatureServerEndpoints
                     ["upsertMatchingField is required when upsert is true."]);
             }
 
-            var callerResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
+            callerResource = await HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false);
             if (!IsAppendMatchField(callerResource, appendOptions.UpsertMatchingField))
             {
                 return StandardErrorHelpers.CreateBadRequest(context,
@@ -288,8 +294,8 @@ internal static partial class FeatureServerEndpoints
                 return PublicationEditStore.Refusal(context);
             }
 
-            var storageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);
-            if (storageLayerId is null)
+            upsertStorageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);
+            if (upsertStorageLayerId is null)
             {
                 var layerName = resource.Metadata.Name.Length == 0
                     ? layerId.ToString(CultureInfo.InvariantCulture)
@@ -297,59 +303,142 @@ internal static partial class FeatureServerEndpoints
                 return StandardErrorHelpers.CreateNotFound(context,
                     $"Layer '{layerName}' is not bound to a storage layer.");
             }
+        }
 
-            var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
-            var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
-            var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
-                featureReader,
-                filterService,
-                callerResource,
-                storageLayerId.Value,
-                features,
-                appendOptions.UpsertMatchingField,
-                versionContext,
-                cancellationToken).ConfigureAwait(false);
-            if (matchError is not null)
+        IApplyEditsIdempotencyStore? idempotencyStore = null;
+        ApplyEditsIdempotencyScope? heldReservation = null;
+        string? heldReservationToken = null;
+        if (appendIdempotencyKey is not null)
+        {
+            if (IdempotencyCaller.Resolve(context) is not { } caller)
             {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Invalid upsertMatchingField",
-                    [matchError]);
+                return StandardErrorHelpers.CreateBadRequest(context, IdempotencyCaller.UnbindableCallerMessage);
             }
 
-            var matchingField = resource.SchemaFields.FirstOrDefault(field =>
-                field.Name.Equals(appendOptions.UpsertMatchingField, StringComparison.OrdinalIgnoreCase));
-            partition = PartitionAppendFeatures(
-                features,
-                matches ?? new Dictionary<string, long>(StringComparer.Ordinal),
-                new AppendMatchField(appendOptions.UpsertMatchingField, matchingField?.Type ?? MetadataV2FieldType.String)
-                {
-                    ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
-                });
+            idempotencyStore = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>();
+            var idempotencyScope = new ApplyEditsIdempotencyScope(
+                serviceId,
+                layerId,
+                caller,
+                new ApplyEditsRequestIdentity(
+                    appendIdempotencyKey,
+                    ApplyEditsRequestFingerprint.Of("append", values)));
+
+            var replay = await idempotencyStore.TryGetAppendAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
+            if (replay is not null && !replay.IsFor(idempotencyScope))
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ReusedKeyConflictMessage);
+            }
+
+            if (replay is { } recorded)
+            {
+                return Results.Json(
+                    recorded.Response,
+                    FeatureServerJsonContext.Default.AppendResponse,
+                    contentType: "application/json");
+            }
+
+            var reservationToken = await idempotencyStore.TryReserveAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
+            if (reservationToken is null)
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
+            }
+
+            heldReservation = idempotencyScope;
+            heldReservationToken = reservationToken;
         }
 
-        var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
-        var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
-
-        var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
-        var result = await editsHandler.HandleApplyEditsAsync(
-            serviceId,
-            layerId,
-            request,
-            limitsOptions.Value.Edits,
-            ApplyEditsIdempotency.ForDerivedEdits(context, () => ApplyEditsRequestFingerprint.Of("append", values)),
-            cancellationToken: cancellationToken);
-
-        if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
-            jsonResult.Value != null)
+        var mayHaveCommitted = false;
+        try
         {
-            return Results.Json(
-                CreateAppendResponse(jsonResult.Value, partition),
-                FeatureServerJsonContext.Default.AppendResponse,
-                contentType: "application/json");
-        }
+            var partition = AppendPartition.AddsOnly(features);
+            if (appendOptions.Upsert)
+            {
+                var filterService = context.RequestServices.GetRequiredService<IFilterExpressionService>();
+                var featureReader = context.RequestServices.GetRequiredService<IFeatureReader>();
+                var (matches, matchError) = await LoadAppendUpsertMatchesAsync(
+                    featureReader,
+                    filterService,
+                    callerResource!,
+                    upsertStorageLayerId!.Value,
+                    features,
+                    appendOptions.UpsertMatchingField!,
+                    versionContext,
+                    cancellationToken).ConfigureAwait(false);
+                if (matchError is not null)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context,
+                        "Invalid upsertMatchingField",
+                        [matchError]);
+                }
 
-        // If the edit handler returned a non-JSON error response, pass it through
-        return result;
+                var matchingField = resource.SchemaFields.FirstOrDefault(field =>
+                    field.Name.Equals(appendOptions.UpsertMatchingField, StringComparison.OrdinalIgnoreCase));
+                partition = PartitionAppendFeatures(
+                    features,
+                    matches ?? new Dictionary<string, long>(StringComparer.Ordinal),
+                    new AppendMatchField(appendOptions.UpsertMatchingField!, matchingField?.Type ?? MetadataV2FieldType.String)
+                    {
+                        ObjectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource),
+                    });
+            }
+
+            var editsHandler = context.RequestServices.GetRequiredService<FeatureServerEditsHandler>();
+            var limitsOptions = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>();
+
+            var request = CreateAppendApplyEditsRequest(partition.Adds, partition.Updates, appendOptions.RollbackOnFailure, gdbVersion);
+            mayHaveCommitted = true;
+            var result = await editsHandler.HandleApplyEditsAsync(
+                serviceId,
+                layerId,
+                request,
+                limitsOptions.Value.Edits,
+                new ApplyEditsIdempotencyChoice(null),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult &&
+                jsonResult.Value != null)
+            {
+                var appendResponse = CreateAppendResponse(jsonResult.Value, partition);
+                if (idempotencyStore is not null &&
+                    heldReservation is { } recordScope &&
+                    heldReservationToken is { } recordToken)
+                {
+                    if (HasCommittedEditResult(jsonResult.Value) || (jsonResult.Value.Success && features.Length == 0))
+                    {
+                        await idempotencyStore.SetAppendAsync(recordScope, recordToken, appendResponse, CancellationToken.None)
+                            .ConfigureAwait(false);
+                    }
+                    else if (!HasCommitOutcomeUnknown(jsonResult.Value))
+                    {
+                        mayHaveCommitted = false;
+                    }
+                }
+
+                return Results.Json(
+                    appendResponse,
+                    FeatureServerJsonContext.Default.AppendResponse,
+                    contentType: "application/json");
+            }
+
+            if (ResolveLayerResultStatusCode(result) is >= 400 and < 500)
+            {
+                mayHaveCommitted = false;
+            }
+
+            // If the edit handler returned a non-JSON error response, pass it through
+            return result;
+        }
+        finally
+        {
+            if (idempotencyStore is not null &&
+                heldReservation is { } releaseScope &&
+                heldReservationToken is { } releaseToken &&
+                !mayHaveCommitted)
+            {
+                await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task<IResult> HandleCalculate(

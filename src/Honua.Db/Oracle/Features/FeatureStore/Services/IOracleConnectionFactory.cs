@@ -8,9 +8,16 @@ using Oracle.ManagedDataAccess.Client;
 
 namespace Honua.Db.Oracle.Features.FeatureStore.Services;
 
+internal readonly record struct OracleConnectionTarget(
+    DataConnection? Connection,
+    string? RequiredConnectionId = null);
+
 internal interface IOracleConnectionFactory
 {
     Task<OracleConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken);
+
+    Task<OracleConnection> OpenAsync(OracleConnectionTarget target, CancellationToken cancellationToken)
+        => OpenAsync(target.Connection, cancellationToken);
 }
 
 internal sealed class OracleConnectionFactory : IOracleConnectionFactory
@@ -26,9 +33,12 @@ internal sealed class OracleConnectionFactory : IOracleConnectionFactory
         _connectionResolver = connectionResolver;
     }
 
-    public async Task<OracleConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
+    public Task<OracleConnection> OpenAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
+        => OpenAsync(new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<OracleConnection> OpenAsync(OracleConnectionTarget target, CancellationToken cancellationToken)
     {
-        var connectionString = await ResolveConnectionStringAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        var connectionString = await ResolveConnectionStringAsync(target, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(connectionString))
         {
             throw new InvalidOperationException(
@@ -48,18 +58,50 @@ internal sealed class OracleConnectionFactory : IOracleConnectionFactory
         }
     }
 
-    private async Task<string?> ResolveConnectionStringAsync(DataConnection? dataConnection, CancellationToken cancellationToken)
+    internal async Task<string?> ResolveConnectionStringAsync(
+        OracleConnectionTarget target,
+        CancellationToken cancellationToken)
     {
-        if (dataConnection is { ConnectionId: var id } && id != Guid.Empty && _connectionResolver is not null)
+        var dataConnection = target.Connection;
+        if (dataConnection is null)
         {
-            return await _connectionResolver.ResolveConnectionStringAsync(id, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(target.RequiredConnectionId))
+            {
+                throw new InvalidOperationException(
+                    $"The bound Oracle connection '{target.RequiredConnectionId}' could not be resolved.");
+            }
+
+            return _options.Value.ConnectionString;
         }
 
-        if (dataConnection is { ConnectionString.Length: > 0 } provided && !provided.IsEncrypted)
+        if (!dataConnection.IsActive)
         {
-            return provided.ConnectionString;
+            throw new InvalidOperationException("The bound Oracle connection is inactive.");
         }
 
-        return _options.Value.ConnectionString;
+        if (dataConnection.SecretRef is not null && (_connectionResolver is null || dataConnection.ConnectionId == Guid.Empty))
+        {
+            throw new InvalidOperationException("The bound Oracle connection is unavailable.");
+        }
+
+        if (dataConnection.ConnectionId != Guid.Empty && _connectionResolver is not null)
+        {
+            var resolved = await _connectionResolver
+                .ResolveConnectionStringAsync(dataConnection.ConnectionId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+
+            throw new InvalidOperationException("The bound Oracle connection could not be resolved.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(dataConnection.ConnectionString) && !dataConnection.IsEncrypted)
+        {
+            return dataConnection.ConnectionString;
+        }
+
+        throw new InvalidOperationException("The bound Oracle connection could not be resolved.");
     }
 }

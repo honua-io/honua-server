@@ -94,10 +94,18 @@ internal sealed partial class PortalOAuthTokenService
 
         if (HasIdpRefreshToken(record))
         {
-            await _store.UpdateRefreshTokenAsync(
+            var updated = await _store.UpdateRefreshTokenAsync(
                 input.Request.RefreshToken!,
                 CloneRefreshWithPrincipal(record, principal, nextIdpRefreshToken),
                 cancellationToken).ConfigureAwait(false);
+            if (!updated)
+            {
+                return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
+            }
+        }
+        else if (await _store.GetRefreshTokenAsync(input.Request.RefreshToken, cancellationToken).ConfigureAwait(false) is null)
+        {
+            return PortalOAuthTokenResult.Failure("invalid_grant", "Refresh token has been revoked.");
         }
 
         return await IssueAsync(

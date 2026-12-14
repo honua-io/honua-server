@@ -29,6 +29,9 @@ internal interface ISecurityTokenStore
 {
     Task StoreAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken);
 
+    // Replaces the payload and expiry only while the token is still present and live; returns false if revoked or expired.
+    Task<bool> TryUpdateAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken);
+
     Task<StoredSecurityToken?> FindAsync(SecurityTokenKey key, CancellationToken cancellationToken);
 
     // Returns the token to exactly one caller and deletes it.
