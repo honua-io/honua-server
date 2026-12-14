@@ -31,6 +31,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Xunit;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
@@ -59,6 +60,7 @@ public sealed class WebAppFixture : IAsyncLifetime
     private bool _usePrivateDatabase;
     private const string InstalledSchema = "honua";
     private bool _useInstalledSchema;
+    private bool _productionMode;
     private PostgresFixture? _databaseOwner;
     private Action<KestrelServerOptions>? _configureKestrelListeners;
     private string? _seedPath;
@@ -84,6 +86,8 @@ public sealed class WebAppFixture : IAsyncLifetime
     public const string SharedAdminActorId = "00000000-0000-0000-0000-000000000002";
 
     public const string DevelopmentBypassActorId = "00000000-0000-0000-0000-000000000001";
+
+    public const string ProductionAdminPassword = "Production-Mode-Admin-41!";
     private static readonly TimeSpan _defaultTestClientTimeout = TimeSpan.FromMinutes(5);
 
     public HttpClient Client { get; private set; } = null!;
@@ -95,6 +99,9 @@ public sealed class WebAppFixture : IAsyncLifetime
     public PostgresFixture PostgresFixture => Postgres;
 
     public string? CurrentSchema => _currentSchema;
+
+    // An installed server keeps its default operational schemas; other hosts also serve the fixture schema.
+    private string? OperationalFixtureSchema => _productionMode ? null : _currentSchema;
 
     // HTTP clients always send the fixture schema header, including for isolated hosts.
     // Keep out-of-request graph reads and writes on that same partition so a request-side
@@ -193,17 +200,21 @@ public sealed class WebAppFixture : IAsyncLifetime
                             .BuildAppConfigurationDictionary(
                                 postgres.ConnectionString,
                                 Honua.TestKit.Mixins.WebAppFixturePostgresWiringMixin
-                                    .BuildFixtureOperationalSchemaSettings(_currentSchema)));
+                                    .BuildFixtureOperationalSchemaSettings(OperationalFixtureSchema)));
                     configBuilder.AddInMemoryCollection(_configurationOverrides);
                 });
 
                 builder.ConfigureTestServices(services =>
                 {
-                    Honua.TestKit.Mixins.WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(
-                        services,
-                        postgres.ConnectionString,
-                        () => _currentSchema,
-                        _serviceConfigurations);
+                    var wiring = new IsolatedHostWiring(postgres.ConnectionString, () => _currentSchema, _serviceConfigurations);
+                    if (_productionMode)
+                    {
+                        WebAppFixturePostgresWiringMixin.ConfigureInstalledServerServices(services, wiring);
+                    }
+                    else
+                    {
+                        WebAppFixturePostgresWiringMixin.ConfigureIsolatedTestServices(services, wiring);
+                    }
 
                     // An isolated fixture owns its host, so request overrides can be
                     // installed directly without the shared host's header-based registry.
@@ -510,7 +521,7 @@ public sealed class WebAppFixture : IAsyncLifetime
 
         var settings = new Dictionary<string, string?>(
             WebAppFixturePostgresWiringMixin.BuildAppConfigurationDictionary(
-                connectionString, WebAppFixturePostgresWiringMixin.BuildFixtureOperationalSchemaSettings(_currentSchema)),
+                connectionString, WebAppFixturePostgresWiringMixin.BuildFixtureOperationalSchemaSettings(OperationalFixtureSchema)),
             StringComparer.OrdinalIgnoreCase);
         foreach (var setting in _configurationOverrides.Concat(_bootstrapSettings))
         {
@@ -547,6 +558,25 @@ public sealed class WebAppFixture : IAsyncLifetime
             ? configureEnvironment
             : _configureWebHost + configureEnvironment;
         return this;
+    }
+
+    // A host composed as an installed server runs it: the Production environment and its policy
+    // defaults, no development authentication, the persisted key ring under in-process test key
+    // custody, and the canonical schema of a migrated database read through the real metadata,
+    // audit, API-key and filter services.
+    public WebAppFixture UseProductionMode()
+    {
+        _productionMode = true;
+        return UseEnvironment(Environments.Production)
+            .UseInstalledSchema()
+            .UseInProcessTestKeyCustody()
+            .ConfigureWebHost(static builder =>
+            {
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", ProductionAdminPassword);
+                builder.UseSetting("Public:BaseUrl", "https://localhost");
+            });
     }
 
     public WebAppFixture UsePrivateDatabase()

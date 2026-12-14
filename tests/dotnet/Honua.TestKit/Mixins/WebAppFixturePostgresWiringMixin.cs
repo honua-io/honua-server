@@ -226,26 +226,41 @@ internal static class WebAppFixturePostgresWiringMixin
         });
     }
 
-    internal static void ConfigureIsolatedTestServices(
-        IServiceCollection services,
-        string connectionString,
-        Func<string?> currentSchemaAccessor,
-        IEnumerable<Action<IServiceCollection>> userConfigurations)
+    internal static void ConfigureIsolatedTestServices(IServiceCollection services, IsolatedHostWiring wiring)
     {
+        // The isolated host owns its fixture schema, so configure it as an operational schema
+        // exactly as an operator would: a secure connection whose search path names that
+        // schema then resolves under the unchanged connection policy.
+        AddIsolatedPostgresServices(services, wiring, BuildFixtureOperationalSchemaSettings(wiring.CurrentSchema()));
+
+        // Replace the Postgres-backed Metadata v2 provider with an in-memory fixture so
+        // endpoints read the seeded snapshot without a migrated snapshot row being
+        // present in the test database.
+        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
+        ApplyUserConfigurations(services, wiring);
+    }
+
+    // An installed server keeps its default operational schemas and reads metadata from its database.
+    internal static void ConfigureInstalledServerServices(IServiceCollection services, IsolatedHostWiring wiring)
+    {
+        AddIsolatedPostgresServices(services, wiring, operationalSchemaSettings: null);
+        ApplyUserConfigurations(services, wiring);
+    }
+
+    private static void AddIsolatedPostgresServices(
+        IServiceCollection services,
+        IsolatedHostWiring wiring,
+        IDictionary<string, string?>? operationalSchemaSettings)
+    {
+        var (connectionString, currentSchemaAccessor, _) = wiring;
         RemovePostgresBackedServices(services);
         RemoveBackgroundPollers(services);
 
-        // The isolated host owns its fixture schema, so configure it as an operational schema
-        // exactly as an operator would: a secure connection whose search path names that
-        // schema then resolves under the unchanged connection policy. Drop the composition root's
-        // schema configuration so AddPostgreSqlServices registers this one.
+        // Drop the composition root's schema configuration so AddPostgreSqlServices registers this one.
         services.RemoveAll<Honua.Db.Postgres.Features.Infrastructure.PostgresSchemaConfiguration>();
-        var testConfiguration = BuildPostgresTestConfiguration(
-            connectionString,
-            BuildFixtureOperationalSchemaSettings(currentSchemaAccessor()));
         Honua.Db.Postgres.ServiceCollectionExtensions.AddPostgreSqlServices(
             services,
-            testConfiguration,
+            BuildPostgresTestConfiguration(connectionString, operationalSchemaSettings),
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
 
         OverrideNonMultiplexingDataSource(services, connectionString);
@@ -256,11 +271,6 @@ internal static class WebAppFixturePostgresWiringMixin
         Honua.Infrastructure.Rendering.VectorAwareRasterMapRendererServiceCollectionExtensions
             .AddVectorAwareRasterMapRendering(services);
 
-        // Replace the Postgres-backed Metadata v2 provider with an in-memory fixture so
-        // endpoints read the seeded snapshot without a migrated snapshot row being
-        // present in the test database.
-        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
-
         OverrideDatabaseConnectionProvider(services, currentSchemaAccessor);
         // Job executors open a new scope and publish into the fixture schema. The HTTP
         // test-schema header never reaches that scope, so bind ISchemaContext to the
@@ -268,8 +278,11 @@ internal static class WebAppFixturePostgresWiringMixin
         services.RemoveAll<ISchemaContext>();
         services.AddScoped<ISchemaContext>(_ => new FixtureCurrentSchemaContext(currentSchemaAccessor));
         ShareEphemeralDataProtectionRing(services);
+    }
 
-        foreach (var configure in userConfigurations)
+    private static void ApplyUserConfigurations(IServiceCollection services, IsolatedHostWiring wiring)
+    {
+        foreach (var configure in wiring.UserConfigurations)
         {
             configure(services);
         }
@@ -331,3 +344,8 @@ internal static class WebAppFixturePostgresWiringMixin
         }
     }
 }
+
+internal sealed record IsolatedHostWiring(
+    string ConnectionString,
+    Func<string?> CurrentSchema,
+    IEnumerable<Action<IServiceCollection>> UserConfigurations);
