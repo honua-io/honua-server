@@ -29,6 +29,7 @@ internal static class LegendClassifier
     private const string StepOperator = "step";
     private const string InterpolateOperator = "interpolate";
     private const string GetOperator = "get";
+    private const string CaseOperator = "case";
     private const string WithheldClassLabel = "Default";
 
     // Class values keyed on a withheld field (hidden, or masked for this caller) would disclose that field's values,
@@ -66,6 +67,7 @@ internal static class LegendClassifier
             return fallback;
         }
 
+        items = UnwrapFieldGuard(items);
         var op = items[0].StringValue;
         return op switch
         {
@@ -83,6 +85,19 @@ internal static class LegendClassifier
             }
         };
     }
+
+    // Converted renderers route a missing or non-matching field value to the fallback through
+    // ["case", guard, classifier, fallback]. The classifier inside lists the classes; a swatch still
+    // evaluates the whole expression, so each class draws through the guard as the map does.
+    private static MapLibreExpression[] UnwrapFieldGuard(MapLibreExpression[] items)
+        => items.Length == 4
+            && string.Equals(items[0].StringValue, CaseOperator, StringComparison.Ordinal)
+            && items[2].Kind == MapLibreExpressionKind.Array
+            && items[2].Items is { Length: > 0 } classifier
+            && classifier[0].Kind == MapLibreExpressionKind.String
+            && classifier[0].StringValue is MatchOperator or StepOperator or InterpolateOperator
+                ? classifier
+                : items;
 
     private static LegendClassSet? ClassifyMatch(MapLibreExpression[] items)
     {
