@@ -461,11 +461,11 @@ internal sealed partial class Wfs20Handler
         string requestedType)
     {
         var requested = requestedType.Trim();
-        if (WfsTypeNameBinding.TryParseExpanded(requested, out var namespaceUri, out var expandedLocalName))
+        if (WfsTypeNameBinding.ParseExpanded(requested) is { } expanded)
         {
             return publishedTypes
-                .Where(featureType => string.Equals(featureType.NamespaceUri, namespaceUri, StringComparison.Ordinal)
-                    && string.Equals(featureType.LocalName, expandedLocalName, StringComparison.Ordinal))
+                .Where(featureType => string.Equals(featureType.NamespaceUri, expanded.NamespaceUri, StringComparison.Ordinal)
+                    && string.Equals(featureType.LocalName, expanded.LocalName, StringComparison.Ordinal))
                 .ToArray();
         }
 

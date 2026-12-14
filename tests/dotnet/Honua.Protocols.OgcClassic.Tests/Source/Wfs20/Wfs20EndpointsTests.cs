@@ -1151,6 +1151,7 @@ public sealed partial class Wfs20EndpointsTests
     }
 
     [IntegrationTest]
+    [Operation(Operations.Query)]
     [Endpoint("GET /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
     public async Task Wfs_GetFeature_ClientPrefixBoundByNamespaces_ResolvesThePublishedType()

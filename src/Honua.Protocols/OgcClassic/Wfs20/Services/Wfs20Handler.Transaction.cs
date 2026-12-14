@@ -125,28 +125,17 @@ internal sealed partial class Wfs20Handler
 
             Wfs20Log.TransactionRequested(_logger, prepared.InsertCount, prepared.UpdateCount, prepared.DeleteCount);
 
-            var editResult = await ApplyPreparedTransactionAsync(
+            var applied = await ApplyReplayingStaleSnapshotsAsync(
                 context,
-                prepared,
-                rollbackOnFailure,
+                new StaleSnapshotReplay(root, prepared, rollbackOnFailure),
                 cancellationToken).ConfigureAwait(false);
-            for (var attempt = 1; ReplaysStaleSnapshot(prepared) && StaleSnapshotRetry.ShouldRetry(attempt, editResult); attempt++)
+            if (applied.Refusal is { } refusal)
             {
-                await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt, cancellationToken).ConfigureAwait(false);
-                prepared = await PrepareTransactionAsync(context, root, cancellationToken).ConfigureAwait(false);
-                if (!prepared.IsValid)
-                {
-                    return prepared.ErrorResult!;
-                }
-
-                editResult = prepared.Operations.IsDefaultOrEmpty
-                    ? FeatureEditResult.Success(0, 0, 0)
-                    : await ApplyPreparedTransactionAsync(context, prepared, rollbackOnFailure, cancellationToken).ConfigureAwait(false);
+                return refusal;
             }
 
-            var lostSnapshotRace = EditOperationResult.AnyPreconditionFailure(editResult.UpdateResults);
-            editResult = AsConcurrentChanges(editResult);
-
+            prepared = applied.Prepared;
+            var editResult = applied.Result;
             var committedChangeCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
             if (committedChangeCount > 0 && !editResult.WasRolledBack)
             {
@@ -183,16 +172,6 @@ internal sealed partial class Wfs20Handler
             // triggered the rollback path) or there was a protocol-level error. Returning 400 on
             // a partial success causes clients to retry the whole request, re-inserting the
             // already-committed features and producing duplicates (BH3-010).
-            if (lostSnapshotRace && editResult.WasRolledBack)
-            {
-                Wfs20Log.TransactionRolledBack(_logger, EditOperationResult.ConcurrentChangeMessage);
-                return Wfs20ErrorResults.CreateConflict(
-                    context,
-                    "OperationProcessingFailed",
-                    EditOperationResult.ConcurrentChangeMessage,
-                    "Transaction");
-            }
-
             if (editResult.HasErrors && editResult.WasRolledBack)
             {
                 var firstError = GetFirstTransactionError(editResult);
@@ -1459,7 +1438,7 @@ internal sealed partial class Wfs20Handler
             throw new WfsTransactionException("MissingParameterValue", "Transaction action is missing a feature type name.", "typeName");
         }
 
-        var boundTypeName = WfsTypeNameBinding.Bind(rawTypeName, WfsTypeNameBinding.InScopeOf(action));
+        var boundTypeName = WfsTypeNameBinding.BindExpanded(rawTypeName, WfsTypeNameBinding.InScopeOf(action));
         return ResolveBoundTransactionFeatureType(descriptors, boundTypeName, rawTypeName.Trim());
     }
 
@@ -2442,26 +2421,6 @@ internal sealed partial class Wfs20Handler
             : throw new ArgumentException("rollbackOnFailure must be a boolean value.");
     }
 
-
-    // Every Update and Replace is guarded by the snapshot it was merged from. A transaction that only
-    // changes rows of one layer is read, merged and written again when another writer commits first.
-    private static bool ReplaysStaleSnapshot(TransactionPreparationResult prepared)
-        => prepared.InsertCount == 0 && prepared.ParsedDeleteActions == 0 && prepared.LayerIdCount <= 1;
-
-    // WFS carries no client precondition, so a failed one is the server's snapshot guard losing a race.
-    private static FeatureEditResult AsConcurrentChanges(FeatureEditResult editResult)
-        => EditOperationResult.AnyPreconditionFailure(editResult.UpdateResults)
-            ? editResult with
-            {
-                UpdateResults = [.. editResult.UpdateResults.Select(static result =>
-                    result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode
-                        ? EditOperationResult.Failure(
-                            EditOperationResult.ConcurrentChangeMessage,
-                            EditOperationResult.ConcurrentChangeErrorCode,
-                            result.ObjectId)
-                        : result)],
-            }
-            : editResult;
 
     private static string GetFirstTransactionError(FeatureEditResult editResult)
     {

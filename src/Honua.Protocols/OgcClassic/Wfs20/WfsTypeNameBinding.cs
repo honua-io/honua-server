@@ -8,9 +8,10 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20;
 
 // A client may name a feature type with a prefix of its own, bound to the type's namespace in the
 // request. Binding rewrites such a name into one the endpoint resolves without guessing: a service
-// namespace becomes "<service>:<layer>", any other namespace becomes "{uri}<layer>", and the shared
-// feature namespace leaves the bare layer name. An unbound prefix is kept, so it must name a
-// published service.
+// namespace becomes "<service>:<layer>" and the shared feature namespace leaves the bare layer name.
+// Names in lists are echoed back to clients, so there any other namespace keeps the name as written;
+// a single feature element or action type name may also use "{uri}<layer>". An unbound prefix is kept,
+// so it must name a published service.
 internal static partial class WfsTypeNameBinding
 {
     internal const string FeatureNamespacePrefix = "honua";
@@ -23,37 +24,40 @@ internal static partial class WfsTypeNameBinding
     public static string ServiceNamespaceUri(string servicePrefix)
         => ServiceNamespaceUriPrefix + Uri.EscapeDataString(servicePrefix);
 
-    public static bool TryParseExpanded(string typeName, out string namespaceUri, out string localName)
+    // "{uri}<layer>" names a type by its namespace URI.
+    public static (string NamespaceUri, string LocalName)? ParseExpanded(string typeName)
     {
-        namespaceUri = string.Empty;
-        localName = string.Empty;
         var close = typeName.IndexOf('}', StringComparison.Ordinal);
-        if (!typeName.StartsWith('{') || close < 2 || close == typeName.Length - 1)
-        {
-            return false;
-        }
-
-        namespaceUri = typeName[1..close];
-        localName = typeName[(close + 1)..];
-        return true;
+        return typeName.StartsWith('{') && close >= 2 && close < typeName.Length - 1
+            ? (typeName[1..close], typeName[(close + 1)..])
+            : null;
     }
 
     public static string Bind(string typeName, Func<string, string?> namespaceOfPrefix)
+        => Split(typeName, namespaceOfPrefix) is { } name && QualifyByService(name.NamespaceUri, name.LocalName) is { } bound
+            ? bound
+            : typeName.Trim();
+
+    public static string BindExpanded(string typeName, Func<string, string?> namespaceOfPrefix)
+        => Split(typeName, namespaceOfPrefix) is { } name ? Qualify(name.NamespaceUri, name.LocalName) : typeName.Trim();
+
+    public static string Qualify(string namespaceUri, string localName)
+        => QualifyByService(namespaceUri, localName) ?? $"{{{namespaceUri}}}{localName}";
+
+    private static (string NamespaceUri, string LocalName)? Split(string typeName, Func<string, string?> namespaceOfPrefix)
     {
         var trimmed = typeName.Trim();
         var separator = trimmed.IndexOf(':', StringComparison.Ordinal);
         if (separator <= 0 || separator == trimmed.Length - 1 || trimmed.StartsWith('{'))
         {
-            return trimmed;
+            return null;
         }
 
         var namespaceUri = namespaceOfPrefix(trimmed[..separator]);
-        return string.IsNullOrEmpty(namespaceUri)
-            ? trimmed
-            : Qualify(namespaceUri, trimmed[(separator + 1)..]);
+        return string.IsNullOrEmpty(namespaceUri) ? null : (namespaceUri, trimmed[(separator + 1)..]);
     }
 
-    public static string Qualify(string namespaceUri, string localName)
+    private static string? QualifyByService(string namespaceUri, string localName)
     {
         if (string.Equals(namespaceUri, FeatureNamespaceUri, StringComparison.Ordinal) || namespaceUri.Length == 0)
         {
@@ -65,7 +69,7 @@ internal static partial class WfsTypeNameBinding
             : string.Empty;
         return servicePrefix.Length > 0 && !string.Equals(servicePrefix, FeatureNamespacePrefix, StringComparison.Ordinal)
             ? $"{servicePrefix}:{localName}"
-            : $"{{{namespaceUri}}}{localName}";
+            : null;
     }
 
     // Separators and join parentheses are kept as written.
