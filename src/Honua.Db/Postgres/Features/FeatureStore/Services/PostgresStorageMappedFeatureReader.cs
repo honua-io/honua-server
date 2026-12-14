@@ -795,7 +795,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return "NULL::jsonb";
         }
 
-        var fields = ResolveAttributeFields(query);
+        var fields = GetStatementAttributeFields(sql, query);
         if (fields.Length == 0)
         {
             return "'{}'::jsonb";
@@ -900,11 +900,19 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             or MetadataV2FieldType.DateTime
             or MetadataV2FieldType.Json;
 
+    private MetadataV2Field[] GetStatementAttributeFields(SqlBuilder sql, FeatureQuery query)
+        => sql.AttributeFields ??= ResolveAttributeFields(query);
+
     private MetadataV2Field[] ResolveAttributeFields(FeatureQuery query)
     {
+        if (query.OutFields is { IsDefault: false, IsEmpty: true })
+        {
+            return [];
+        }
+
         var maskedFields = query.EnforcedMaskedFields is { IsDefaultOrEmpty: false } fields
             ? fields.ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : [];
+            : null;
         // A field mapped to its own column only needs a column name QuoteSourceColumn can
         // emit. When the resource declares an attributes JSONB column the name is used
         // solely as a JSON key and an escaped string literal, so requiring
@@ -922,17 +930,12 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                  && (readsPhysicalColumns
                      ? SqlIdentifier.IsQuotableIdentifier(SourceColumnOf(field))
                      : FeatureQueryBuilder.IsValidJsonAttributeKey(field.Name))
-                && !maskedFields.Contains(field.Name))
+                && maskedFields?.Contains(field.Name) != true)
             .ToArray();
 
         if (!query.OutFields.HasValue || query.OutFields.Value.IsDefault)
         {
             return declaredFields;
-        }
-
-        if (query.OutFields.Value.IsEmpty)
-        {
-            return [];
         }
 
         var requested = query.OutFields.Value.ToHashSet(StringComparer.OrdinalIgnoreCase);

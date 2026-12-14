@@ -37,7 +37,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
         if (!query.ExcludeAttributes)
         {
-            var fields = ResolveAttributeFields(query);
+            var fields = GetStatementAttributeFields(sql, query);
             if (string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
             {
                 foreach (var field in fields)

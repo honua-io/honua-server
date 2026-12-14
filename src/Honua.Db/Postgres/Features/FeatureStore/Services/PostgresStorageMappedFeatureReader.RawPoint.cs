@@ -147,7 +147,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             return BuildAttributesJsonbExpression(query, sql);
         }
 
-        var fields = ResolveAttributeFields(query);
+        var fields = GetStatementAttributeFields(sql, query);
         if (fields.Length == 0)
         {
             return "'{}'::jsonb";

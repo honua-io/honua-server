@@ -22,7 +22,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             return false;
         }
 
-        var fields = ResolveAttributeFields(query);
+        var fields = GetStatementAttributeFields(sql, query);
         // JSONB orders keys independently of schema order. Case-colliding keys
         // feed a case-insensitive canonical dictionary, so preserve that old
         // collision behavior rather than overwrite in native projection order.

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -41,6 +42,9 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         public SmallintComparison? SmallintComparison { get; init; }
 
         public bool CountsMatchedKeys { get; init; }
+
+        // One builder per statement. Do not share a projection across requests or field masks.
+        public MetadataV2Field[]? AttributeFields { get; set; }
 
         public string[] NativeAttributeNames { get; set; } = [];
 
