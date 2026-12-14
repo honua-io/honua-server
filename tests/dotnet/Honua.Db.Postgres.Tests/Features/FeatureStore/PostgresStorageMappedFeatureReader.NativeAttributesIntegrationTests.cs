@@ -4,6 +4,7 @@
 using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -19,7 +20,7 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
     public async Task StreamRasterGeometryBatchesAsync_ShortPage_ReleasesConnectionBeforeDrawing()
     {
         var connections = new FixtureConnectionProvider(_fixture.ConnectionString);
-        var reader = CreateReader(connectionProvider: connections);
+        var reader = CreateReader(connectionProvider: connections).Should().BeAssignableTo<IRasterGeometryReader>().Which;
         var query = new FeatureQuery { ExcludeAttributes = true, Offset = 0, OrderBy = [OrderByClause.Asc("objectid")] };
         await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
 
@@ -38,7 +39,8 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
             OrderBy = [new OrderByClause("objectid", ascending: false)]
         };
         using var cancellation = new CancellationTokenSource();
-        await using var stream = CreateReader().StreamRasterGeometryBatchesAsync(query, 1, cancellation.Token).GetAsyncEnumerator();
+        var reader = CreateReader().Should().BeAssignableTo<IRasterGeometryReader>().Which;
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 1, cancellation.Token).GetAsyncEnumerator();
         (await stream.MoveNextAsync()).Should().BeTrue();
         var point = stream.Current.Should().ContainSingle().Which;
         point.Id.Should().Be(2);
