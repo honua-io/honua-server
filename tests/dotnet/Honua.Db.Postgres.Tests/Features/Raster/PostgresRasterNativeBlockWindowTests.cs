@@ -241,12 +241,7 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
             // Longitude 100..160, latitude 2..50. Every 21st row from row 10 is centred
             // at 45.297, 34.621, 22.374 and 8.952 degrees respectively.
             var box = new Envelope(11131949.079327356, 17811118.526923772, 222684.20850554455, 6446275.841017158);
-            var query = CreateQuery(new Window(box, 63, 84), 3857) with
-            {
-                OutputFormat = RasterFormat.PNG,
-                OutputSrid = 3857,
-                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
-            };
+            var query = CreateWebMercatorPngQuery(box);
 
             var copied = await TryCopyAsync(schemaName, rasterId, query);
             copied.Should().NotBeNull();
@@ -323,6 +318,14 @@ public sealed class PostgresRasterNativeBlockWindowTests(PostgresFixture fixture
         var north = North - cells[1] * cell;
         return new Envelope(west, west + cells[2] * cell, north - cells[3] * cell, north);
     }
+
+    private static RasterQuery CreateWebMercatorPngQuery(Envelope box)
+        => CreateQuery(new Window(box, 63, 84), 3857) with
+        {
+            OutputFormat = RasterFormat.PNG,
+            OutputSrid = 3857,
+            ResamplingAlgorithm = ResamplingAlgorithm.Bilinear,
+        };
 
     private static RasterQuery CreateQuery(Window window, int srid)
         => new()

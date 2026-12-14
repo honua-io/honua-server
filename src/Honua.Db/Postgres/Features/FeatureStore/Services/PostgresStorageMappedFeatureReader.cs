@@ -668,38 +668,52 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     private SqlBuilder BuildFeatureSelectCore(FeatureQuery query, bool probeLimit, SmallintComparison? comparison,
         FeatureSelectProjection projection = FeatureSelectProjection.Default)
     {
-        var countsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal;
-        var sql = new SqlBuilder
+        var sql = CreateFeatureSelectBuilder(projection, comparison);
+
+        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
         {
-            SmallintComparison = comparison,
-            CountsMatchedKeys = countsMatchedKeys,
-            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.FirstPageWithTotal or
-                FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
-        };
+            AppendRasterSelect(sql, query, (projection, probeLimit));
+            return sql;
+        }
+
+        AppendFeatureProjection(sql, query, projection);
+        if (query.Distinct)
+        {
+            AppendPagination(sql, query, probeLimit);
+        }
+        else if (projection != FeatureSelectProjection.ManagedSnapshot
+            && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
+        {
+            AppendPagedFeatureSource(sql, query, probeLimit);
+        }
+        else
+        {
+            sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
+            AppendFilter(sql, query);
+            AppendOrderBy(sql, query);
+            if (projection == FeatureSelectProjection.ManagedSnapshot)
+            {
+                AppendPagination(sql, query, probeLimit);
+            }
+        }
+        return sql;
+    }
+
+    private string BuildGeometrySelect(FeatureQuery query, FeatureSelectProjection projection)
+    {
         // Preserve Z/M ordinates through extended WKB when the canonical query requests it (returnZ/
         // returnM); ST_AsBinary emits 2D OGC WKB and silently drops higher ordinates. EWKB is read
         // transparently by the WKB consumers, so 2D-only data is unaffected.
         var geometryEncoder = query.IncludeZ || query.IncludeM ? "ST_AsEWKB" : "ST_AsBinary";
         var readGeometry = !query.ExcludeGeometry || query.IncludeReadStateToken;
-        var geometrySelect = !readGeometry || _geometryColumn == null
+        return !readGeometry || _geometryColumn == null
             ? "NULL::bytea"
             : $"{geometryEncoder}({BuildSelectedGeometryExpression(query, projection)})";
-        if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
-        {
-            if (projection == FeatureSelectProjection.RasterPoints && CanStreamNativeRasterPoints(query))
-            {
-                AppendRasterPointStream(sql, query, geometrySelect);
-                return sql;
-            }
+    }
 
-            var columns = projection == FeatureSelectProjection.RasterPoints
-                ? BuildRasterPointColumns(query, geometrySelect)
-                : $"{geometrySelect} AS geometry";
-            sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {columns}");
-            AppendPagedFeatureSource(sql, query, probeLimit);
-            return sql;
-        }
-
+    private void AppendFeatureProjection(SqlBuilder sql, FeatureQuery query, FeatureSelectProjection projection)
+    {
+        var geometrySelect = BuildGeometrySelect(query, projection);
         if (query.Distinct)
         {
             sql.Append(CultureInfo.InvariantCulture, "SELECT objectid, geometry, attributes FROM (SELECT DISTINCT 0::bigint AS objectid, NULL AS geometry, ");
@@ -710,11 +724,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
                 .Append(geometrySelect).Append(" AS geometry,\n       ");
         }
 
-        if (projection == FeatureSelectProjection.Json || !TryAppendNativeAttributesProjection(query, sql))
-        {
-            sql.Append(CultureInfo.InvariantCulture, BuildAttributesJsonbExpression(query, sql));
-        }
-
+        AppendAttributesProjection(sql, query, projection);
         var distanceSelect = BuildDistanceSelectExpression(query, sql);
         if (query.Distinct)
         {
@@ -727,35 +737,32 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         else
         {
             sql.Append(CultureInfo.InvariantCulture, " AS attributes");
-            if (countsMatchedKeys)
+            if (sql.CountsMatchedKeys)
             {
                 sql.Append(CultureInfo.InvariantCulture, ", page_source.").Append(MatchedTotalColumn);
             }
             sql.Append(CultureInfo.InvariantCulture, distanceSelect);
             AppendNativeAttributeSelect(sql);
             sql.Append(CultureInfo.InvariantCulture, BuildReadStateProjection(projection));
-            if (projection != FeatureSelectProjection.ManagedSnapshot
-                && (query.Limit.HasValue || query.Offset.HasValue || IsNearestNeighborQuery(query)))
-            {
-                AppendPagedFeatureSource(sql, query, probeLimit);
-            }
-            else
-            {
-                sql.Append(CultureInfo.InvariantCulture, $" FROM {BuildFeatureSource(query, sql)}");
-                AppendFilter(sql, query);
-                AppendOrderBy(sql, query);
-                if (projection == FeatureSelectProjection.ManagedSnapshot)
-                {
-                    AppendPagination(sql, query, probeLimit);
-                }
-            }
         }
-        if (query.Distinct)
-        {
-            AppendPagination(sql, query, probeLimit);
-        }
-        return sql;
     }
+
+    private void AppendAttributesProjection(SqlBuilder sql, FeatureQuery query, FeatureSelectProjection projection)
+    {
+        if (projection == FeatureSelectProjection.Json || !TryAppendNativeAttributesProjection(query, sql))
+        {
+            sql.Append(CultureInfo.InvariantCulture, BuildAttributesJsonbExpression(query, sql));
+        }
+    }
+
+    private static SqlBuilder CreateFeatureSelectBuilder(FeatureSelectProjection projection, SmallintComparison? comparison)
+        => new()
+        {
+            SmallintComparison = comparison,
+            CountsMatchedKeys = projection == FeatureSelectProjection.FirstPageWithTotal,
+            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.FirstPageWithTotal or
+                FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
+        };
 
     private string BuildGeometryExpression(FeatureQuery query)
         => BuildGeometryExpression(query, FiniteGeometrySql.IsFinite);
@@ -1475,58 +1482,6 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         return field?.Type ?? (IsObjectIdField(fieldName) ? MetadataV2FieldType.BigInteger : null);
     }
 
-    private bool IsNativePointEnvelope(FeatureQuery query, SpatialFilter filter) =>
-        filter.SpatialRelationship == SpatialRelationship.Intersects &&
-        filter.IsSimpleEnvelope && !filter.AntimeridianSplit && !query.IncludeNullGeometry &&
-        (filter.Srid ?? _advertisedSrid) == _storageSrid && query.SpatialFilterDatumTransformation is null &&
-        _mapping.IsSourceBacked && _resource.ReadGeometryType() == MetadataV2GeometryType.Point;
-
-    private bool CanUseExactPointEnvelope(FeatureQuery query, SpatialFilter filter, int axisDivisor = 32) =>
-        IsNativePointEnvelope(query, filter) &&
-        _resource.ReadSrid() == _storageSrid && _resource.ReadBbox() is { } extent &&
-        IsSelectivePointSpan((filter.EnvelopeMinX, filter.EnvelopeMaxX), (extent.West, extent.East), axisDivisor) &&
-        IsSelectivePointSpan((filter.EnvelopeMinY, filter.EnvelopeMaxY), (extent.South, extent.North), axisDivisor);
-
-    // Coordinate rechecks help small windows but can cost more on dense regional scans.
-    // Limit both axes to 1/32 of the layer, at most 1/1024 of its bounding area.
-    // Published bounds only choose the predicate. Both predicates test each row.
-    private static bool IsSelectivePointSpan((double? Min, double? Max) bounds, (double Min, double Max) extent, int axisDivisor)
-    {
-        if (bounds is not (double min, double max))
-        {
-            return false;
-        }
-
-        var span = max - min;
-        var extentSpan = extent.Max - extent.Min;
-        return double.IsFinite(extentSpan) && span > 0 && span <= extentSpan / axisDivisor;
-    }
-
-    private static PointEnvelopeSql BindEnvelope(SpatialFilter filter, SqlBuilder sql) =>
-        new((sql.AddParameter(filter.EnvelopeMinX!.Value), sql.AddParameter(filter.EnvelopeMinY!.Value)),
-            (sql.AddParameter(filter.EnvelopeMaxX!.Value), sql.AddParameter(filter.EnvelopeMaxY!.Value)));
-
-    private sealed record ViewportParameter(string Hex);
-
-    // A generic plan can rebuild ST_MakeEnvelope for every row it rechecks. Bind one
-    // geometry instead. Unlike a scalar subquery this keeps the bounds visible to
-    // PostGIS selectivity estimates when PostgreSQL chooses a custom plan.
-    private ViewportParameter? CreateViewportParameter(SpatialFilter filter)
-    {
-        if (_storageSrid <= 0 ||
-            filter.EnvelopeMinX is not double west || filter.EnvelopeMaxX is not double east ||
-            filter.EnvelopeMinY is not double south || filter.EnvelopeMaxY is not double north ||
-            !double.IsFinite(east - west) || !double.IsFinite(north - south) || west >= east || south >= north)
-        {
-            return null;
-        }
-
-        var factory = NetTopologySuite.NtsGeometryServices.Instance.CreateGeometryFactory(_storageSrid);
-        var polygon = factory.ToGeometry(new NetTopologySuite.Geometries.Envelope(west, east, south, north));
-        var writer = new NetTopologySuite.IO.WKBWriter(NetTopologySuite.IO.ByteOrder.LittleEndian, handleSRID: true);
-        return new ViewportParameter(Convert.ToHexString(writer.Write(polygon)));
-    }
-
     private string BuildSpatialFilter(FeatureQuery query, SqlBuilder sql)
     {
         var filter = query.SpatialFilter!.Value;
@@ -1536,30 +1491,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
             return $"{geometryColumn} IS NOT NULL";
         }
 
-        if (CanUseExactPointEnvelope(query, filter))
+        if (TryBuildPointEnvelopeFilter(query, sql, geometryColumn) is { } pointPredicate)
         {
-            var bounds = BindEnvelope(filter, sql);
-            return bounds.Intersects(geometryColumn, bounds.MakeEnvelope(_storageSrid), _storageSrid);
-        }
-
-        if (sql.IsFeaturePage && IsNativePointEnvelope(query, filter) &&
-            CreateViewportParameter(filter) is { } viewport)
-        {
-            return $"ST_Intersects({geometryColumn}, {sql.AddParameter(viewport)}::geometry)";
+            return pointPredicate;
         }
 
         var filterGeometry = BuildFilterGeometryExpression(query, sql);
 
         return filter.SpatialRelationship switch
         {
-            // GSR semantics (mirroring the canonical FeatureQueryBuilder path):
-            // esriSpatialRelWithin  => filter geometry is within the feature geometry
-            //                          => ST_Within(filter, feature).
-            // esriSpatialRelContains => filter geometry contains the feature geometry
-            //                          => ST_Contains(filter, feature).
-            // The operands must lead with the filter geometry; reversing them (feature, filter)
-            // makes an envelope/feature .within(bounds) query return 0 because a point feature
-            // can never ST_Contains an enclosing envelope.
+            // GSR Within and Contains describe the filter relative to the feature.
+            // Both predicates must lead with the filter geometry.
             SpatialRelationship.Within => $"ST_Within({filterGeometry}, {geometryColumn})",
             SpatialRelationship.Contains => $"ST_Contains({filterGeometry}, {geometryColumn})",
             SpatialRelationship.EnvelopeIntersects => filter.AntimeridianSplit

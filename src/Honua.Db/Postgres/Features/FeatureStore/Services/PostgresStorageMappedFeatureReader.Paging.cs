@@ -15,6 +15,37 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private void AppendPagedFeatureSource(SqlBuilder sql, FeatureQuery query, bool probeLimit)
     {
+        var (page, innerOrder, ordersByKey) = BuildPageProjection(sql, query);
+        if (sql.CountsMatchedKeys)
+        {
+            AppendFirstPageWithTotalSource(sql, query, page);
+            return;
+        }
+
+        // All user, layer, branch and security filters must precede pagination.
+        var source = BuildFeatureSource(query, sql);
+        var conditions = BuildFilterConditions(sql, query);
+        if (query.Offset is >= MinKeySeekOffset && query.Limit is > 0 and <= MaxKeySeekPageSize &&
+            ordersByKey && innerOrder.Count == 1 && conditions is [] or ["TRUE"] &&
+            _mapping.IsSourceBacked && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
+            query.VersionContext is not { IsDefault: false } &&
+            TryResolveFieldType(_primaryIdFieldName) is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
+        {
+            var limit = query.Limit.Value + (probeLimit ? 1 : 0);
+            AppendKeySeekPage(sql, (query.Offset.Value, limit), page);
+            return;
+        }
+
+        sql.Append(CultureInfo.InvariantCulture, $" FROM (SELECT {string.Join(", ", page.Columns)} FROM {source}");
+        AppendConditions(sql, conditions, "WHERE");
+        sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", innerOrder)}");
+        AppendPagination(sql, query, probeLimit);
+        sql.Append(CultureInfo.InvariantCulture,
+            $") AS page_source ORDER BY {string.Join(", ", page.OuterOrder)}");
+    }
+
+    private (List<string> Columns, HashSet<string> Names) BuildPageColumns(SqlBuilder sql, FeatureQuery query)
+    {
         // Encode geometry and construct attribute JSON only for the page, not for
         // the potentially many rows consumed by OFFSET or a pre-pagination sort.
         // Project explicit raw columns: SELECT * would require privileges on
@@ -51,6 +82,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             }
         }
 
+        return (columns, names);
+    }
+
+    private (PagedSourceColumns Page, List<string> InnerOrder, bool OrdersByKey) BuildPageProjection(
+        SqlBuilder sql, FeatureQuery query)
+    {
+        var (columns, names) = BuildPageColumns(sql, query);
         // Evaluate each typed sort expression once, then refer to its value in
         // both orders. Qualified outer aliases prevent response column names
         // (notably "attributes") from shadowing physical source fields. No SQL
@@ -73,38 +111,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             outerOrder.Add("page_source." + alias + suffix);
         }
 
-        if (sql.CountsMatchedKeys)
-        {
-            AppendFirstPageWithTotalSource(sql, query, new PagedSourceColumns(columns, outerOrder));
-            return;
-        }
-
-        // All user, layer, branch and security filters must precede pagination.
-        var source = BuildFeatureSource(query, sql);
-        var conditions = BuildFilterConditions(sql, query);
-        if (query.Offset is >= MinKeySeekOffset && query.Limit is > 0 and <= MaxKeySeekPageSize &&
-            ordersByKey && innerOrder.Count == 1 && conditions is [] or ["TRUE"] &&
-            _mapping.IsSourceBacked && !string.IsNullOrWhiteSpace(_mapping.SchemaName) &&
-            query.VersionContext is not { IsDefault: false } &&
-            TryResolveFieldType(_primaryIdFieldName) is MetadataV2FieldType.Integer or MetadataV2FieldType.BigInteger)
-        {
-            var limit = query.Limit.Value + (probeLimit ? 1 : 0);
-            AppendKeySeekPage(sql, query.Offset.Value, limit, new PagedSourceColumns(columns, outerOrder));
-            return;
-        }
-
-        sql.Append(CultureInfo.InvariantCulture, $" FROM (SELECT {string.Join(", ", columns)} FROM {source}");
-        AppendConditions(sql, conditions, "WHERE");
-        sql.Append(CultureInfo.InvariantCulture, $" ORDER BY {string.Join(", ", innerOrder)}");
-        AppendPagination(sql, query, probeLimit);
-        sql.Append(CultureInfo.InvariantCulture,
-            $") AS page_source ORDER BY {string.Join(", ", outerOrder)}");
+        return (new PagedSourceColumns(columns, outerOrder), innerOrder, ordersByKey);
     }
 
-    private void AppendKeySeekPage(SqlBuilder sql, int offset, int limit, PagedSourceColumns page)
+    private void AppendKeySeekPage(SqlBuilder sql, (int Offset, int Limit) window, PagedSourceColumns page)
     {
-        var skip = sql.AddParameter(offset);
-        var take = sql.AddParameter(limit);
+        var skip = sql.AddParameter(window.Offset);
+        var take = sql.AddParameter(window.Limit);
         var table = sql.AddParameter(_qualifiedTableName);
         var keyName = sql.AddParameter(_mapping.PrimaryKeyColumn.Trim());
         var key = _primaryKeyColumn;

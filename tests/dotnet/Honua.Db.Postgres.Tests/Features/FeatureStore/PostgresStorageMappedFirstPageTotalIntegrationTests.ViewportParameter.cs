@@ -14,11 +14,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         var reader = CreateReader("points", Reads.OnePass);
         var viewport = Viewport(49, 2);
-        await using (var setup = await _source.OpenConnectionAsync())
-        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup))
-        {
-            await force.ExecuteNonQueryAsync();
-        }
+        await ForceGenericPlanAsync();
 
         foreach (var east in new[] { 49d, Math.BitDecrement(49d), Math.BitIncrement(49d), 49d })
         {
@@ -46,11 +42,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     {
         var reader = CreateReader("points", Reads.OnePass);
         var viewport = Viewport(49, 2);
-        await using (var setup = await _source.OpenConnectionAsync())
-        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup))
-        {
-            await force.ExecuteNonQueryAsync();
-        }
+        await ForceGenericPlanAsync();
 
         // Exercise one prepared statement with adjacent representable doubles around a grid edge.
         foreach (var east in new[] { 49d, Math.BitDecrement(49d), Math.BitIncrement(49d), 49d })
@@ -167,11 +159,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var standard = CreateReader("points", Reads.OnePass);
         _forceCustomPlanForPointViewports = true;
         var reader = CreateReader("points", Reads.OnePass);
-        await using (var setup = await _source.OpenConnectionAsync())
-        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup))
-        {
-            await force.ExecuteNonQueryAsync();
-        }
+        await ForceGenericPlanAsync();
 
         var wide = Viewport(29, 29);
         var page = await reader.QueryPageAsync(1, wide);
@@ -194,5 +182,12 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         plans.GetString(0).Should().Be("force_generic_plan");
         plans.GetInt32(1).Should().Be(1);
         plans.GetInt32(2).Should().Be(4);
+    }
+
+    private async Task ForceGenericPlanAsync()
+    {
+        await using var setup = await _source.OpenConnectionAsync();
+        await using var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup);
+        await force.ExecuteNonQueryAsync();
     }
 }

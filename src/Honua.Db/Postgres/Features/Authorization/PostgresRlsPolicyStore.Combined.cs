@@ -205,17 +205,7 @@ internal sealed partial class PostgresRlsPolicyStore
         var allIds = new HashSet<Guid>();
         do
         {
-            var policy = new FieldMaskPolicy
-            {
-                PolicyId = reader.GetGuid(0),
-                Role = reader.GetString(1),
-                Service = reader.GetString(2),
-                Layer = reader.GetString(3),
-                Attribute = reader.GetString(4),
-                Description = reader.IsDBNull(5) ? null : reader.GetString(5),
-                CreatedAt = reader.GetFieldValue<DateTimeOffset>(6),
-                UpdatedAt = reader.GetFieldValue<DateTimeOffset>(7),
-            };
+            var policy = PostgresFieldMaskPolicyStore.ReadPolicy(reader);
             if (allIds.Add(policy.PolicyId))
             {
                 all.Add(policy);

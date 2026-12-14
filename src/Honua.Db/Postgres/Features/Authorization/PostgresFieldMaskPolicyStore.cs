@@ -146,11 +146,7 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         RegisteredLayerQuery query,
         CancellationToken cancellationToken)
     {
-        if (registry is not PostgresSecureConnectionRegistry postgres
-            || !postgres.SharesPrimaryProvider(_connectionProvider)
-            || string.IsNullOrWhiteSpace(query.ConnectionId)
-            || System.Transactions.Transaction.Current is not null
-            || PostgresMutationTransaction.TryBorrow(_connectionProvider, out _))
+        if (!CanBatchRegistration(registry, query))
         {
             return null;
         }
@@ -174,12 +170,9 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
                 throw new InvalidOperationException("The connection result is missing from the registered layer batch.");
             }
 
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                return new RegisteredLayerPolicies(policies, null);
-            }
-
-            return TryReadRegistration(reader, policies);
+            return await reader.ReadAsync(cancellationToken).ConfigureAwait(false)
+                ? TryReadRegistration(reader, policies)
+                : new RegisteredLayerPolicies(policies, null);
         }
         catch (PostgresException ex) when (ex.SqlState is PostgresErrorCodes.UndefinedTable
             or PostgresErrorCodes.UndefinedColumn or PostgresErrorCodes.InsufficientPrivilege)
@@ -188,6 +181,13 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
             return null;
         }
     }
+
+    private bool CanBatchRegistration(ISecureConnectionRegistry registry, RegisteredLayerQuery query)
+        => registry is PostgresSecureConnectionRegistry postgres
+            && postgres.SharesPrimaryProvider(_connectionProvider)
+            && !string.IsNullOrWhiteSpace(query.ConnectionId)
+            && System.Transactions.Transaction.Current is null
+            && !PostgresMutationTransaction.TryBorrow(_connectionProvider, out _);
 
     private static RegisteredLayerPolicies? TryReadRegistration(
         NpgsqlDataReader reader, IReadOnlyList<FieldMaskPolicy> policies)
@@ -223,20 +223,23 @@ internal sealed class PostgresFieldMaskPolicyStore : IFieldMaskPolicyStore, ILay
         var policies = new List<FieldMaskPolicy>();
         do
         {
-            policies.Add(new FieldMaskPolicy
-            {
-                PolicyId = reader.GetGuid(0),
-                Role = reader.GetString(1),
-                Service = reader.GetString(2),
-                Layer = reader.GetString(3),
-                Attribute = reader.GetString(4),
-                Description = reader.IsDBNull(5) ? null : reader.GetString(5),
-                CreatedAt = reader.GetFieldValue<DateTimeOffset>(6),
-                UpdatedAt = reader.GetFieldValue<DateTimeOffset>(7),
-            });
+            policies.Add(ReadPolicy(reader));
         }
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false));
 
         return policies;
     }
+
+    internal static FieldMaskPolicy ReadPolicy(NpgsqlDataReader reader)
+        => new()
+        {
+            PolicyId = reader.GetGuid(0),
+            Role = reader.GetString(1),
+            Service = reader.GetString(2),
+            Layer = reader.GetString(3),
+            Attribute = reader.GetString(4),
+            Description = reader.IsDBNull(5) ? null : reader.GetString(5),
+            CreatedAt = reader.GetFieldValue<DateTimeOffset>(6),
+            UpdatedAt = reader.GetFieldValue<DateTimeOffset>(7),
+        };
 }

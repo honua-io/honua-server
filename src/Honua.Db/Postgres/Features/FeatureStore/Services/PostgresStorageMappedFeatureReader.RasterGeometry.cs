@@ -83,17 +83,29 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         batch.AddPoint(x, y);
     }
 
+    private void AppendRasterSelect(SqlBuilder sql, FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection)
+    {
+        var (projection, probeLimit) = selection;
+        var geometrySelect = BuildGeometrySelect(query, projection);
+        if (projection == FeatureSelectProjection.RasterPoints && CanStreamNativeRasterPoints(query))
+        {
+            AppendRasterPointStream(sql, query, geometrySelect);
+            return;
+        }
+
+        var columns = projection == FeatureSelectProjection.RasterPoints
+            ? BuildRasterPointColumns(query, geometrySelect)
+            : $"{geometrySelect} AS geometry";
+        sql.Append(CultureInfo.InvariantCulture, $"SELECT {_primaryKeyColumn}::bigint AS objectid, {columns}");
+        AppendPagedFeatureSource(sql, query, probeLimit);
+    }
+
     private async IAsyncEnumerable<int> StreamRasterRowsAsync(
         FeatureQuery query,
         RasterRows batch,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batch.Capacity);
-        if (!query.ExcludeAttributes || query.Distinct || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true })
-        {
-            throw new NotSupportedException("Raster geometry batches require a geometry-only feature query.");
-        }
-
+        ValidateRasterQuery(query, batch);
         query = await ApplyReadSecurityAsync(query, cancellationToken).ConfigureAwait(false);
         int count;
         await using (var budget = await OpenBudgetedConnectionAsync(query, cancellationToken).ConfigureAwait(false))
@@ -124,6 +136,15 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IRasterPointB
         if (count > 0)
         {
             yield return count;
+        }
+    }
+
+    private static void ValidateRasterQuery(FeatureQuery query, RasterRows batch)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(batch.Capacity);
+        if (!query.ExcludeAttributes || query.Distinct || query.IncludeReadStateToken || query.SpatialFilter is { ReturnDistance: true })
+        {
+            throw new NotSupportedException("Raster geometry batches require a geometry-only feature query.");
         }
     }
 

@@ -122,7 +122,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             var rasterId = await InsertGridRasterAsync(
                 schemaName,
                 $"display-{pixelType}",
-                ($"'{pixelType}'::text, 0, NULL", $"{valuesSql}::double precision[][]"));
+                new RasterGrid($"'{pixelType}'::text, 0, NULL", $"{valuesSql}::double precision[][]"));
 
             var exported = await CreateStore(schemaName).ExportImageAsync(
                 LayerId,
@@ -150,7 +150,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             var rasterId = await InsertGridRasterAsync(
                 schemaName,
                 "analytic-16BUI",
-                ("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]::double precision[][]"));
+                new RasterGrid("'16BUI'::text, 0, NULL", "ARRAY[ARRAY[0.0, 3000.0], ARRAY[6000.0, 10000.0]]::double precision[][]"));
 
             var exported = await CreateStore(schemaName).ExportImageAsync(
                 LayerId,
@@ -182,7 +182,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         try
         {
             var id = await InsertGridRasterAsync(schemaName, "framed",
-                ($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
+                new RasterGrid($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
             var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
             {
                 Bands = emptyBands ? [] : null,
@@ -219,7 +219,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         try
         {
             var id = await InsertGridRasterAsync(schemaName, "bilinear",
-                ($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
+                new RasterGrid($"'{pixelType}'::text, 0, {noData}", $"{valuesSql}::double precision[][]"));
             var exported = await CreateStore(schemaName).ExportImageAsync(LayerId, id, new RasterQuery
             {
                 OutputFormat = RasterFormat.PNG,
@@ -260,17 +260,12 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         {
             // One output pixel's four nearest cells are black. A wider filter also sees white.
             var id = await InsertGridRasterAsync(schemaName, "decimate",
-                ("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 0], ARRAY[0, 0]]::double precision[][]"),
-                side: 8, firstCell: firstCell);
-            var query = new RasterQuery
-            {
-                OutputFormat = RasterFormat.PNG,
-                ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((0, 0, 8, 8)), Srid = 4326 },
-                CoverClipExtent = true,
-                OutputWidth = size,
-                OutputHeight = size,
-                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
-            };
+                new RasterGrid("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 0], ARRAY[0, 0]]::double precision[][]")
+                {
+                    Side = 8,
+                    FirstCell = firstCell
+                });
+            var query = CreateDownsampleQuery(size);
 
             var releases = 0;
             var store = CreateStore(schemaName, () => releases++);
@@ -306,7 +301,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         try
         {
             var id = await InsertGridRasterAsync(schemaName, "readonly",
-                ("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 500], ARRAY[1000, -1]]::double precision[][]"));
+                new RasterGrid("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 500], ARRAY[1000, -1]]::double precision[][]"));
             await fixture.ExecuteAsync("ALTER TABLE raster_statistics ADD CONSTRAINT reject_insert CHECK (false)", schemaName);
             var releases = 0;
             var store = CreateStore(schemaName, () => releases++);
@@ -392,20 +387,32 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         => await InsertGridRasterAsync(
             schemaName,
             "distinct-rows",
-            ("'32BF'::text, 0, NULL", "ARRAY[ARRAY[10.0, 20.0], ARRAY[30.0, 40.0]]::double precision[][]"));
+            new RasterGrid("'32BF'::text, 0, NULL", "ARRAY[ARRAY[10.0, 20.0], ARRAY[30.0, 40.0]]::double precision[][]"));
 
     private async Task<long> InsertZeroAndNonZeroNullNoDataRasterAsync(string schemaName)
         => await InsertGridRasterAsync(
             schemaName,
             "null-nodata-zero",
-            ("'8BUI'::text, 0, NULL", "ARRAY[ARRAY[0.0, 200.0], ARRAY[100.0, 200.0]]::double precision[][]"));
+            new RasterGrid("'8BUI'::text, 0, NULL", "ARRAY[ARRAY[0.0, 200.0], ARRAY[100.0, 200.0]]::double precision[][]"));
 
-    private async Task<long> InsertGridRasterAsync(
-        string schemaName,
-        string name,
-        (string BandSpecSql, string ValuesSql) grid,
-        int side = 2,
-        int firstCell = 1)
+    private static RasterQuery CreateDownsampleQuery(int size)
+        => new()
+        {
+            OutputFormat = RasterFormat.PNG,
+            ClipRegion = new RasterClipRegion { Geometry = CreateEnvelopeWkb((0, 0, 8, 8)), Srid = 4326 },
+            CoverClipExtent = true,
+            OutputWidth = size,
+            OutputHeight = size,
+            ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
+        };
+
+    private readonly record struct RasterGrid(string BandSpecSql, string ValuesSql)
+    {
+        public int Side { get; init; } = 2;
+        public int FirstCell { get; init; } = 1;
+    }
+
+    private async Task<long> InsertGridRasterAsync(string schemaName, string name, RasterGrid grid)
     {
         await using var connection = await fixture.GetConnectionAsync(schemaName);
         await using var command = connection.CreateCommand();
@@ -415,9 +422,9 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
                 @name,
                 ST_SetValues(
                     ST_AddBand(
-                        ST_MakeEmptyRaster({side}, {side}, 0, {side}, 1, -1, 0, 0, 4326),
+                        ST_MakeEmptyRaster({grid.Side}, {grid.Side}, 0, {grid.Side}, 1, -1, 0, 0, 4326),
                         {grid.BandSpecSql}),
-                    1, {firstCell}, {firstCell},
+                    1, {grid.FirstCell}, {grid.FirstCell},
                     {grid.ValuesSql}),
                 NULL, NOW(), FALSE, NOW());
             """;

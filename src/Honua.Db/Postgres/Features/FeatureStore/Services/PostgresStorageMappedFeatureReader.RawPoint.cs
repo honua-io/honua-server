@@ -224,6 +224,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
             columns.Add($"{value} AS {name}");
         }
 
+        var safe = BuildCompactPointTypeCheck(types, sourceType);
+        return $"""
+            (SELECT CASE WHEN {safe}
+                THEN pg_catalog.row_to_json(__honua_properties.*)::text
+                ELSE pg_catalog.to_jsonb(__honua_properties.*)::text END
+             FROM (SELECT {string.Join(", ", columns)}) AS __honua_properties)
+            """;
+    }
+
+    private static string BuildCompactPointTypeCheck(List<string> types, string? sourceType)
+    {
         // Physical column types can change behind a prepared query. Check the
         // actual types and fall back for anything requiring JSONB normalization.
         var safe = types.Count == 0 ? "TRUE" : $"""
@@ -238,15 +249,10 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IPagedRawGeoS
         {
             // An uncorrelated scalar subquery checks the live row type once per
             // statement without reading a second row or any unrequested column.
-            safe = $"(SELECT {safe})";
+            return $"(SELECT {safe})";
         }
 
-        return $"""
-            (SELECT CASE WHEN {safe}
-                THEN pg_catalog.row_to_json(__honua_properties.*)::text
-                ELSE pg_catalog.to_jsonb(__honua_properties.*)::text END
-             FROM (SELECT {string.Join(", ", columns)}) AS __honua_properties)
-            """;
+        return safe;
     }
 
     // The GeoServices writer emits a null public id as the numeric object id. A public id that

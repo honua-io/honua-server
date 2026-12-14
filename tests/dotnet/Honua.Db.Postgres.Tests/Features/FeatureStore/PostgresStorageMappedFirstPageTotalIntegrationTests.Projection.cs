@@ -78,15 +78,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
     [IntegrationTest]
     public async Task StreamRasterGeometryBatchesAsync_InBoundsViewport_ProjectsOnlyOrdinaryPointsDirectly()
     {
-        await fixture.ExecuteAsync($$"""
-            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
-            INSERT INTO {{_schema}}.shapes VALUES
-                (1, 'point', ST_GeomFromText('POINT (1 1)', 4326)),
-                (2, 'measured', ST_GeomFromText('POINT ZM (1 1 33 44)', 4326)),
-                (3, 'invalid', ST_SetSRID(ST_MakePoint(1, 1, 'Infinity'::float8), 4326)),
-                (4, 'polar', ST_GeomFromText('MULTIPOINT ((1 1), (1 90))', 4326)),
-                (5, 'clipped', ST_GeomFromText('LINESTRING (1 1, 1 90)', 4326));
-            """);
+        await CreateProjectionShapesAsync();
         var reader = CreateReader("shapes", Reads.OnePass);
         var query = Viewport(49, 2) with
         {
@@ -171,5 +163,18 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         var point = new WKBReader().Read(stream.Current.Single().Geometry!);
         point.Coordinate.X.Should().Be(1);
         point.Coordinate.Y.Should().Be(1);
+    }
+
+    private async Task CreateProjectionShapesAsync()
+    {
+        await fixture.ExecuteAsync($$"""
+            CREATE TABLE {{_schema}}.shapes (id bigint PRIMARY KEY, name text NOT NULL, geom geometry);
+            INSERT INTO {{_schema}}.shapes VALUES
+                (1, 'point', ST_GeomFromText('POINT (1 1)', 4326)),
+                (2, 'measured', ST_GeomFromText('POINT ZM (1 1 33 44)', 4326)),
+                (3, 'invalid', ST_SetSRID(ST_MakePoint(1, 1, 'Infinity'::float8), 4326)),
+                (4, 'polar', ST_GeomFromText('MULTIPOINT ((1 1), (1 90))', 4326)),
+                (5, 'clipped', ST_GeomFromText('LINESTRING (1 1, 1 90)', 4326));
+            """);
     }
 }

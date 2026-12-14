@@ -58,14 +58,7 @@ internal sealed class RasterNativeBlockWindow
     private static string BuildSql(
         string rasterDataTable, string blocksTable, (string? StatisticsTable, bool Projected) png)
     {
-        var (statisticsTable, projected) = png;
-        // Select the matching envelope by source SRID in the same round trip as the block fetch.
-        var alternate = projected ? ", (4326, @westLon, @southLat, @eastLon, @northLat)" : string.Empty;
-        // A 2x2 kernel can miss entire rows or columns beyond 2x reduction. Let GDAL
-        // widen its filter there. Allow for coordinate roundoff at an exact 2x step.
-        var rowHeight = projected ? "(CASE WHEN a.srid = 4326 THEN @maxRowDegrees ELSE @cellHeight END)" : "@cellHeight";
-        var scale = statisticsTable is null ? string.Empty
-            : $"AND a.east - a.west <= rd.scale_x * @columns * 2.000000001 AND {rowHeight} <= -rd.scale_y * 2.000000001";
+        var statisticsTable = png.StatisticsTable;
         const string box = "ST_MakeEnvelope(s.west, s.south, s.east, s.north)";
         // Bilinear interpolation may need a sample across a block edge, outside the frame.
         var search = statisticsTable is null ? box : $"ST_Expand({box}, s.scalex, -s.scaley)";
@@ -77,18 +70,7 @@ internal sealed class RasterNativeBlockWindow
         var pixels = statisticsTable is null ? "ST_AsBinary(b.rast)"
             : "CASE WHEN stats.raster_data_id IS NOT NULL THEN ST_AsBinary(b.rast) END";
         return $"""
-            WITH source AS MATERIALIZED (
-                SELECT rd.id, rd.upper_left_x AS upperleftx, rd.upper_left_y AS upperlefty,
-                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid, a.west, a.south, a.east, a.north
-                FROM {rasterDataTable} rd
-                JOIN (VALUES (@srid, @west, @south, @east, @north){alternate}) a(srid, west, south, east, north)
-                    ON a.srid = rd.srid
-                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                  AND rd.band_count = 1
-                  AND rd.skew_x = 0 AND rd.skew_y = 0 AND rd.scale_x > 0 AND rd.scale_y < 0
-                  {scale}
-                  AND ((a.east - a.west) / rd.scale_x) * ((a.north - a.south) / -rd.scale_y) <= {MaximumCells}
-            )
+            {BuildSourceSql(rasterDataTable, png)}
             SELECT s.upperleftx, s.upperlefty, s.scalex, s.scaley, crs.auth_srid, crs.projected,
                    b.band_nodata, {pixels}{range}
             FROM source s
@@ -102,6 +84,32 @@ internal sealed class RasterNativeBlockWindow
             JOIN {blocksTable} b ON b.raster_data_id = s.id AND b.overview_factor = 1
                 AND b.extent && {search}
             ORDER BY b.id
+            """;
+    }
+
+    private static string BuildSourceSql(string rasterDataTable, (string? StatisticsTable, bool Projected) png)
+    {
+        var (statisticsTable, projected) = png;
+        // Select the matching envelope by source SRID in the same round trip as the block fetch.
+        var alternate = projected ? ", (4326, @westLon, @southLat, @eastLon, @northLat)" : string.Empty;
+        // A 2x2 kernel can miss entire rows or columns beyond 2x reduction. Let GDAL
+        // widen its filter there. Allow for coordinate roundoff at an exact 2x step.
+        var rowHeight = projected ? "(CASE WHEN a.srid = 4326 THEN @maxRowDegrees ELSE @cellHeight END)" : "@cellHeight";
+        var scale = statisticsTable is null ? string.Empty
+            : $"AND a.east - a.west <= rd.scale_x * @columns * 2.000000001 AND {rowHeight} <= -rd.scale_y * 2.000000001";
+        return $"""
+            WITH source AS MATERIALIZED (
+                SELECT rd.id, rd.upper_left_x AS upperleftx, rd.upper_left_y AS upperlefty,
+                       rd.scale_x AS scalex, rd.scale_y AS scaley, rd.srid, a.west, a.south, a.east, a.north
+                FROM {rasterDataTable} rd
+                JOIN (VALUES (@srid, @west, @south, @east, @north){alternate}) a(srid, west, south, east, north)
+                    ON a.srid = rd.srid
+                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+                  AND rd.band_count = 1
+                  AND rd.skew_x = 0 AND rd.skew_y = 0 AND rd.scale_x > 0 AND rd.scale_y < 0
+                  {scale}
+                  AND ((a.east - a.west) / rd.scale_x) * ((a.north - a.south) / -rd.scale_y) <= {MaximumCells}
+            )
             """;
     }
 
@@ -135,6 +143,11 @@ internal sealed class RasterNativeBlockWindow
             return null;
         }
 
+        return ParseWindow(query, columns, rows);
+    }
+
+    private static NativeBlockWindow? ParseWindow(RasterQuery query, int columns, int rows)
+    {
         try
         {
             var clip = FilterParserGeometryGuard.ParseWkbGeometry(query.ClipRegion!.Value.Geometry, "Raster clip region");

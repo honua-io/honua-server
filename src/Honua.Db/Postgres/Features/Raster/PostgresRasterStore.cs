@@ -1392,6 +1392,13 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     0.0, 0.0, fb.srid) AS rast
                 FROM frame_bounds fb
             ),
+            {BuildAlignedFrameCtes(sourceCte, validated)}
+            """;
+    }
+
+    private static string BuildAlignedFrameCtes(string sourceCte, string validated)
+    {
+        return $"""
             frame_data AS MATERIALIZED (
                 SELECT CASE WHEN ST_SRID(s.rast) = ST_SRID(g.rast)
                                  AND ST_ScaleX(s.rast) > 0 AND ST_ScaleY(s.rast) < 0
