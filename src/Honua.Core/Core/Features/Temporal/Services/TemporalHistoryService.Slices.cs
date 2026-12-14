@@ -66,12 +66,14 @@ public sealed partial class TemporalHistoryService
             .Where(group => group.NetOperation == TemporalChangeKind.Insert)
             .Select(group => group.ObjectId)
             .ToHashSet();
-        var page = new DiffPage(
-            serviceId,
-            layerId,
-            await FetchAttributesByIdAsync(storageLayerId, addedIds, cancellationToken).ConfigureAwait(false),
-            await LoadUpdateImagesAsync(UpdatedIn(storageLayerId, (from.Generation, to.Generation), pageGroups), cancellationToken)
-                .ConfigureAwait(false));
+        var page = new DiffPage
+        {
+            ServiceId = serviceId,
+            LayerId = layerId,
+            AttributesById = await FetchAttributesByIdAsync(storageLayerId, addedIds, cancellationToken).ConfigureAwait(false),
+            UpdateImages = await LoadUpdateImagesAsync(UpdatedIn(storageLayerId, (from.Generation, to.Generation), pageGroups), cancellationToken)
+                .ConfigureAwait(false)
+        };
 
         var changes = ImmutableArray.CreateBuilder<TemporalFeatureDiff>(pageGroups.Count);
         foreach (var group in pageGroups)
@@ -302,11 +304,7 @@ public sealed partial class TemporalHistoryService
 
     // The class split covers this page only, without the look-ahead group; Total covers the whole window.
     private static TemporalDiffSummary Summarize(IReadOnlyCollection<TemporalFeatureDiff> changes, int totalChanged)
-    {
-        bool IsUpdate(TemporalFeatureDiff change)
-            => change.PrimaryClass is TemporalDiffChangeClass.AttributeChanged or TemporalDiffChangeClass.GeometryChanged;
-
-        return new TemporalDiffSummary
+        => new()
         {
             Added = changes.Count(change => change.PrimaryClass == TemporalDiffChangeClass.Added),
             Removed = changes.Count(change => change.PrimaryClass == TemporalDiffChangeClass.Removed),
@@ -315,7 +313,9 @@ public sealed partial class TemporalHistoryService
             Updated = changes.Count(change => change.PrimaryClass == TemporalDiffChangeClass.Updated),
             Total = totalChanged
         };
-    }
+
+    private static bool IsUpdate(TemporalFeatureDiff change)
+        => change.PrimaryClass is TemporalDiffChangeClass.AttributeChanged or TemporalDiffChangeClass.GeometryChanged;
 
     private TemporalFeatureDiff BuildFeatureDiff(DiffPage page, ObjectChangeGroup group)
     {
@@ -595,11 +595,16 @@ public sealed partial class TemporalHistoryService
     private static string EncodeGenerationCursor(long generation)
         => generation.ToString(CultureInfo.InvariantCulture);
 
-    private sealed record DiffPage(
-        string ServiceId,
-        int LayerId,
-        IReadOnlyDictionary<long, IReadOnlyDictionary<string, object?>> AttributesById,
-        IReadOnlyDictionary<long, TemporalUpdateImages> UpdateImages);
+    private sealed record DiffPage
+    {
+        public required string ServiceId { get; init; }
+
+        public required int LayerId { get; init; }
+
+        public required IReadOnlyDictionary<long, IReadOnlyDictionary<string, object?>> AttributesById { get; init; }
+
+        public required IReadOnlyDictionary<long, TemporalUpdateImages> UpdateImages { get; init; }
+    }
 
     private sealed record ObjectChangeGroup(
         long ObjectId,

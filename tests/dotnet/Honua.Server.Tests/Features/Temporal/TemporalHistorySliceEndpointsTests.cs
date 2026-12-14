@@ -124,7 +124,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         _store.WindowRows = [new TemporalChangeRecord(5, 200, TemporalChangeKind.Update, changedAt, null)];
         _store.UpdateImages =
         [
-            Images(200, """{"name":"a","score":1}""", """{"name":"a","score":1}""", geometryChanged: true)
+            Images(200, """{"name":"a","score":1}""", """{"name":"a","score":1}""") with { GeometryChanged = true }
         ];
         _store.ChangedCount = 1;
 
@@ -153,7 +153,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         ];
         _store.UpdateImages =
         [
-            Images(200, """{"name":"a","score":1,"cat":"x"}""", """{"name":"a","score":2,"cat":"x"}""", geometryChanged: false)
+            Images(200, """{"name":"a","score":1,"cat":"x"}""", """{"name":"a","score":2,"cat":"x"}""")
         ];
         _store.ChangedCount = 1;
 
@@ -191,7 +191,8 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         change.GetProperty("fieldChanges").GetArrayLength().Should().Be(0);
     }
 
-    private static TemporalUpdateImages Images(long objectId, string before, string after, bool geometryChanged)
+    // Row images with an unchanged geometry.
+    private static TemporalUpdateImages Images(long objectId, string before, string after)
     {
         using var beforeDocument = JsonDocument.Parse(before);
         using var afterDocument = JsonDocument.Parse(after);
@@ -200,7 +201,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
             ObjectId = objectId,
             AttributesBefore = beforeDocument.RootElement.Clone(),
             AttributesAfter = afterDocument.RootElement.Clone(),
-            GeometryChanged = geometryChanged
+            GeometryChanged = false
         };
     }
 
