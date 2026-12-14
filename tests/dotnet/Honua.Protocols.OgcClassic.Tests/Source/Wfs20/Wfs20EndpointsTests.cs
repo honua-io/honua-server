@@ -64,6 +64,13 @@ public sealed partial class Wfs20EndpointsTests
             "name=\"ImplementsTransactionalWFS\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
             RegexOptions.CultureInvariant).Should().BeTrue(content);
         content.Should().Contain(">TRUE<");
+        content.Should().NotContain("Operation name=\"LockFeature\"");
+        content.Should().NotContain("Operation name=\"GetFeatureWithLock\"");
+        content.Should().NotContain(Wfs20Utilities.ConformanceClasses.LockingWfs);
+        Regex.IsMatch(
+            content,
+            "name=\"ImplementsLockingWFS\"[\\s\\S]*?<[^>]*DefaultValue>FALSE</",
+            RegexOptions.CultureInvariant).Should().BeTrue(content);
         content.Should().Contain("SpatialOperator name=\"Intersects\"");
         content.Should().Contain("SpatialOperator name=\"DWithin\"");
         Regex.IsMatch(
@@ -1329,13 +1336,15 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("exceptionCode=\"MissingParameterValue\"");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("GET /wfs")]
-    public async Task Wfs_UnsupportedOperation_ReturnsExceptionReport()
+    [InlineData("LockFeature")]
+    [InlineData("GetFeatureWithLock")]
+    public async Task Wfs_UnsupportedOperation_ReturnsExceptionReport(string operation)
     {
         var response = await _fixture.Client.GetAsync(
-            "/wfs?SERVICE=WFS&REQUEST=LockFeature&VERSION=2.0.0");
+            $"/wfs?SERVICE=WFS&REQUEST={operation}&VERSION=2.0.0");
 
         var content = await response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.NotImplemented, content);
