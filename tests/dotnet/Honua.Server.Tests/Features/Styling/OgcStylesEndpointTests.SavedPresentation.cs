@@ -36,7 +36,7 @@ public sealed partial class OgcStylesEndpointTests
         await using var fixture = await CreateFixtureWithCacheAsync(cache);
         var client = fixture.CreateAdminClient();
         await SeedTestLayerStyleAsync(client);
-        var styleId = fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Id;
+        var styleId = TestLayerStyle.Id(fixture);
         using (var saved = new StringContent(SavedPresentation, Encoding.UTF8, "application/json"))
         {
             (await client.PutAsync($"/api/v1/admin/metadata/layers/{WebAppFixture.TestLayerId}/drawing-info", saved)).Be200Ok();

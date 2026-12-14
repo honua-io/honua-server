@@ -128,9 +128,9 @@ internal sealed class LayerStyleService : ILayerStyleService
                 cancellationToken).ConfigureAwait(false);
         }
 
-        if (!LayerRendererValidation.TryValidate(drawingInfo!.Value, resource, out var rendererError))
+        if (LayerRendererValidation.FindProblem(drawingInfo!.Value, resource) is { } rendererProblem)
         {
-            return new LayerStyleUpdateResult(LayerStyleUpdateStatus.Invalid, null, rendererError);
+            return new LayerStyleUpdateResult(LayerStyleUpdateStatus.Invalid, null, rendererProblem);
         }
 
         var drawingInfoJson = drawingInfo.Value.GetRawText();

@@ -249,8 +249,7 @@ public sealed class CategorisedRendererProtocolTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
     }
 
-    private string TestLayerStyleId()
-        => _fixture.GetCurrentV2GraphSnapshot().Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Id;
+    private string TestLayerStyleId() => TestLayerStyle.Id(_fixture);
 
     private async Task<byte[]> GetPngAsync(string url)
     {

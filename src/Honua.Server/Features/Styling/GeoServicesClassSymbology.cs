@@ -10,7 +10,7 @@ namespace Honua.Server.Features.Styling;
 // MapLibre has no slot for a renderer's class labels or for marker shapes other than circles, so a
 // drawingInfo converted to the canonical MapLibre style would lose them. The style keeps them in its
 // metadata, keyed by class, and the drawingInfo generated back from the style restores them; a class
-// the style no longer draws simply has no entry.
+// the style does not draw has no entry.
 internal static class GeoServicesClassSymbology
 {
     private const string MetadataKey = "honua:geoservicesSymbology";
@@ -22,7 +22,7 @@ internal static class GeoServicesClassSymbology
 
     public static string Record(string mapLibreStyleJson, JsonElement drawingInfo)
     {
-        if (!TryGetRenderer(drawingInfo, out var renderer, out var rendererType)
+        if (RendererOf(drawingInfo) is not (var renderer, var rendererType)
             || BuildSymbology(renderer, rendererType) is not { Count: > 0 } symbology
             || JsonNode.Parse(mapLibreStyleJson) is not JsonObject style)
         {
@@ -60,7 +60,7 @@ internal static class GeoServicesClassSymbology
             {
                 if (ClassKey(info, rendererType) is { } key && classes.TryGetProperty(key, out var authored))
                 {
-                    Apply(authored, info, "label", info["symbol"]);
+                    Apply(authored, new SymbolTarget(info, "label", info["symbol"]));
                 }
             }
         }
@@ -69,11 +69,11 @@ internal static class GeoServicesClassSymbology
         {
             if (rendererType == "simple")
             {
-                Apply(authoredDefault, renderer, "label", renderer["symbol"]);
+                Apply(authoredDefault, new SymbolTarget(renderer, "label", renderer["symbol"]));
             }
             else if (renderer["defaultSymbol"] is JsonObject)
             {
-                Apply(authoredDefault, renderer, "defaultLabel", renderer["defaultSymbol"]);
+                Apply(authoredDefault, new SymbolTarget(renderer, "defaultLabel", renderer["defaultSymbol"]));
             }
         }
 
@@ -138,16 +138,18 @@ internal static class GeoServicesClassSymbology
         return description.Count > 0 ? description : null;
     }
 
-    private static void Apply(JsonElement authored, JsonObject owner, string labelProperty, JsonNode? symbol)
+    private sealed record SymbolTarget(JsonObject Owner, string LabelProperty, JsonNode? Symbol);
+
+    private static void Apply(JsonElement authored, SymbolTarget target)
     {
         if (authored.TryGetProperty(LabelKey, out var label) && label.ValueKind == JsonValueKind.String)
         {
-            owner[labelProperty] = label.GetString();
+            target.Owner[target.LabelProperty] = label.GetString();
         }
 
         if (authored.TryGetProperty(MarkerStyleKey, out var markerStyle)
             && markerStyle.ValueKind == JsonValueKind.String
-            && symbol is JsonObject symbolObject
+            && target.Symbol is JsonObject symbolObject
             && StringOf(symbolObject["type"]) == MarkerSymbolType)
         {
             symbolObject["style"] = markerStyle.GetString();
@@ -197,20 +199,12 @@ internal static class GeoServicesClassSymbology
     private static string ClassBreakKey(double classMaxValue)
         => classMaxValue.ToString("R", CultureInfo.InvariantCulture);
 
-    private static bool TryGetRenderer(JsonElement drawingInfo, out JsonElement renderer, out string rendererType)
-    {
-        rendererType = string.Empty;
-        renderer = default;
-        if (drawingInfo.ValueKind != JsonValueKind.Object
-            || !drawingInfo.TryGetProperty("renderer", out renderer)
-            || renderer.ValueKind != JsonValueKind.Object
-            || !renderer.TryGetProperty("type", out var type)
-            || type.ValueKind != JsonValueKind.String)
-        {
-            return false;
-        }
-
-        rendererType = type.GetString() ?? string.Empty;
-        return true;
-    }
+    private static (JsonElement Renderer, string Type)? RendererOf(JsonElement drawingInfo)
+        => drawingInfo.ValueKind == JsonValueKind.Object
+            && drawingInfo.TryGetProperty("renderer", out var renderer)
+            && renderer.ValueKind == JsonValueKind.Object
+            && renderer.TryGetProperty("type", out var type)
+            && type.ValueKind == JsonValueKind.String
+                ? (renderer, type.GetString() ?? string.Empty)
+                : null;
 }

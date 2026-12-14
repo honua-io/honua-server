@@ -16,6 +16,7 @@ internal static class GeoServicesLayerDrawingInfo
     private const string DrawingInfoEncoding = "esri-drawing-info";
     private static readonly int[] DefaultSymbolRgb = [45, 105, 165];
     private const int DefaultFillAlpha = 64;
+    private static readonly string[] SavedPresentationKeys = ["geoservices:drawingInfo", "drawingInfo"];
 
     // A renderer that names a field withheld from the caller is replaced by the default renderer.
     public static JsonElement? ResolveVisible(
@@ -30,34 +31,17 @@ internal static class GeoServicesLayerDrawingInfo
 
     // The layer's own drawingInfo, without the default renderer a layer that has none advertises.
     public static JsonElement? ResolveAuthored(MetadataV2Object resource, MetadataV2GraphSnapshot snapshot)
-    {
-        if (TryGetSavedPresentation(resource, out var savedPresentation))
-        {
-            return savedPresentation;
-        }
+        => SavedPresentation(resource) ?? AssociatedStyleDrawingInfo(resource, snapshot);
 
-        foreach (var styleResourceId in resource.StyleResourceIds ?? Array.Empty<string>())
-        {
-            if (!snapshot.Index.ResourcesById.TryGetValue(styleResourceId, out var styleResource)
-                || styleResource.Type != MetadataV2ObjectType.Style
-                || styleResource.Style is null)
-            {
-                continue;
-            }
-
-            foreach (var encoding in styleResource.Style.Encodings ?? Array.Empty<MetadataV2StyleEncoding>())
-            {
-                if (string.Equals(encoding.Encoding, DrawingInfoEncoding, StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrWhiteSpace(encoding.Body)
-                    && TryParse(encoding.Body, out var drawingInfo))
-                {
-                    return drawingInfo;
-                }
-            }
-        }
-
-        return null;
-    }
+    private static JsonElement? AssociatedStyleDrawingInfo(MetadataV2Object resource, MetadataV2GraphSnapshot snapshot)
+        => (resource.StyleResourceIds ?? Array.Empty<string>())
+            .Select(styleResourceId => snapshot.Index.ResourcesById.GetValueOrDefault(styleResourceId))
+            .Where(styleResource => styleResource is { Type: MetadataV2ObjectType.Style, Style: not null })
+            .SelectMany(styleResource => styleResource!.Style!.Encodings ?? Array.Empty<MetadataV2StyleEncoding>())
+            .Where(encoding => string.Equals(encoding.Encoding, DrawingInfoEncoding, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(encoding.Body))
+            .Select(encoding => ParseOrNull(encoding.Body!))
+            .FirstOrDefault(drawingInfo => drawingInfo is not null);
 
     private static JsonElement? BuildDefault(MetadataV2Object resource)
     {
@@ -83,32 +67,36 @@ internal static class GeoServicesLayerDrawingInfo
         return JsonSerializer.SerializeToElement(drawingInfo, FeatureServerJsonContext.Default.DictionaryStringObject);
     }
 
-    private static bool TryGetSavedPresentation(MetadataV2Object resource, out JsonElement drawingInfo)
+    private static JsonElement? SavedPresentation(MetadataV2Object resource)
     {
-        if (resource.Extensions is not null
-            && (resource.Extensions.TryGetValue("geoservices:drawingInfo", out drawingInfo)
-                || resource.Extensions.TryGetValue("drawingInfo", out drawingInfo))
-            && drawingInfo.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+        if (resource.Extensions is not { } extensions)
         {
-            return true;
+            return null;
         }
 
-        drawingInfo = default;
-        return false;
+        foreach (var key in SavedPresentationKeys)
+        {
+            if (extensions.TryGetValue(key, out var drawingInfo)
+                && drawingInfo.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+            {
+                return drawingInfo;
+            }
+        }
+
+        return null;
     }
 
-    private static bool TryParse(string json, out JsonElement element)
+    private static JsonElement? ParseOrNull(string json)
     {
         try
         {
             using var document = JsonDocument.Parse(json);
-            element = document.RootElement.Clone();
-            return element.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
+            var element = document.RootElement.Clone();
+            return element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : element;
         }
         catch (JsonException)
         {
-            element = default;
-            return false;
+            return null;
         }
     }
 }

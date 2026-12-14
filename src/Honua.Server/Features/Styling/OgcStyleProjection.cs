@@ -484,9 +484,9 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             (resource, storageLayerId) = (bound.Value.Resource, bound.Value.StorageLayerId);
         }
 
-        if (!LayerRendererValidation.TryValidate(drawingInfo, resource, out var rendererError))
+        if (LayerRendererValidation.FindProblem(drawingInfo, resource) is { } rendererProblem)
         {
-            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, rendererError);
+            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, rendererProblem);
         }
 
         // Convert GSR drawingInfo -> canonical MapLibre server-side (ADR-0002), capturing lossy symbolizers.
@@ -665,9 +665,9 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
                 "The bound layer's geometry type could not be determined, so an Esri drawingInfo update cannot be converted safely.");
         }
 
-        if (!LayerRendererValidation.TryValidate(drawingInfo, resource, out var rendererValidationError))
+        if (LayerRendererValidation.FindProblem(drawingInfo, resource) is { } rendererProblem)
         {
-            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, rendererValidationError);
+            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, rendererProblem);
         }
 
         StandaloneStyleDescriptor.TryInferConsistentGeometryType(drawingInfo, out _, out var hasUnsupportedRendererContent, out _);
