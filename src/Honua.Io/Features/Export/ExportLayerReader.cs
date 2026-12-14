@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -90,9 +91,10 @@ internal static class ExportLayerReader
         var principal = JobSecurityContextCapture.Restore(submitter);
         var hasMultiTenantAdminRole = principal.Identity?.IsAuthenticated == true
             && tenantOptions.MultiTenantAdminRoles.Any(role => !string.IsNullOrWhiteSpace(role) && principal.IsInRole(role));
+        var hasIdentityTenantBinding = HasIdentityTenantBindingClaim(submitter, tenantOptions);
         var hasCrossTenantAuthority = hasMultiTenantAdminRole
-            || (string.IsNullOrWhiteSpace(submitter.TenantId)
-                && PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions));
+            || (job.SubmitterHasPlatformAdminAuthority && !hasIdentityTenantBinding)
+            || (string.IsNullOrWhiteSpace(submitter.TenantId) && !hasIdentityTenantBinding);
         if (hasCrossTenantAuthority)
         {
             return;
@@ -102,6 +104,26 @@ internal static class ExportLayerReader
         {
             throw new InvalidOperationException("The exported layer is no longer accessible to the export submitter.");
         }
+    }
+
+    // TenantContextMiddleware populates submitter.TenantId from DefaultTenantId (e.g. "public") even for
+    // unbound platform-admin API keys, so check the captured identity claims for an explicit tenant binding.
+    private static bool HasIdentityTenantBindingClaim(JobSecurityContext submitter, TenantContextOptions options)
+    {
+        var claimTypes = options.TenantClaimTypes
+            .Where(static claimType => !string.IsNullOrWhiteSpace(claimType))
+            .Append(AdminApiKeyPermission.ApprovedOperationTenantClaim)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var claim in submitter.Claims)
+        {
+            if (!string.IsNullOrWhiteSpace(claim.Value) && claimTypes.Contains(claim.Type))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsTenantAdminLayerVisible(MetadataV2ServiceLayerTriple triple, string? tenantId)

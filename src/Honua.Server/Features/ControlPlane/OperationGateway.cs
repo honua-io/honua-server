@@ -39,6 +39,7 @@ namespace Honua.ControlPlane;
 internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediationGateway
 {
     private static readonly TimeSpan CompletionPersistenceTimeout = TimeSpan.FromSeconds(10);
+    private static readonly string[] DefaultManagedAdminRoles = ["admin", "administrator"];
     private readonly IGuardrailLadder _ladder;
     private readonly IOperationProposalStore _proposalStore;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -597,12 +598,8 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             if (membership is not null)
             {
                 var multiTenantAdminRoles = tenantOptions?.MultiTenantAdminRoles ?? [];
-                var hasPlatformRole = membership.Roles.Any(role =>
-                    multiTenantAdminRoles.Any(allowed =>
-                        !string.IsNullOrWhiteSpace(allowed)
-                        && string.Equals(role, allowed, StringComparison.OrdinalIgnoreCase)));
-                var hasAdminRole = hasPlatformRole
-                    || membership.Roles.Any(static role => string.Equals(role, "admin", StringComparison.OrdinalIgnoreCase));
+                var hasPlatformRole = HasAnyRole(membership.Roles, multiTenantAdminRoles);
+                var hasAdminRole = hasPlatformRole || HasConfiguredAdminRole(scope.ServiceProvider, membership.Roles);
                 if (!membership.IsActive
                     || !hasAdminRole
                     || (multiTenancyEnabled && !string.IsNullOrWhiteSpace(proposal.TenantId) && !hasPlatformRole))
@@ -611,6 +608,45 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
                 }
             }
         }
+    }
+
+    private static bool HasConfiguredAdminRole(IServiceProvider services, IReadOnlyList<string> roles)
+    {
+        if (HasAnyRole(roles, DefaultManagedAdminRoles))
+        {
+            return true;
+        }
+
+        if (services.GetService<IOptions<OidcAuthenticationOptions>>()?.Value.AdminRoles is { Length: > 0 } oidcRoles
+            && HasAnyRole(roles, oidcRoles))
+        {
+            return true;
+        }
+
+        return services.GetService<IOptions<Honua.Core.Features.Authorization.AdminRoleOptions>>()?.Value.AdminRoles is { Length: > 0 } adminRoles
+            && HasAnyRole(roles, adminRoles);
+    }
+
+    private static bool HasAnyRole(IReadOnlyList<string> actualRoles, IReadOnlyList<string> allowedRoles)
+    {
+        foreach (var role in actualRoles)
+        {
+            if (string.IsNullOrWhiteSpace(role))
+            {
+                continue;
+            }
+
+            foreach (var allowed in allowedRoles)
+            {
+                if (!string.IsNullOrWhiteSpace(allowed)
+                    && string.Equals(role, allowed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static bool HasVerifiedRollbackProposerPin(OperationProposal proposal)

@@ -229,7 +229,8 @@ internal static partial class ExportEndpoints
                 ServiceLayerIndex = serviceLayerIndex,
                 StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
                 ObjectIdFieldName = objectIdFieldName,
-                GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null
+                GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null,
+                SubmitterHasPlatformAdminAuthority = HasCrossTenantAdminAuthority(httpContext)
             };
 
             try
@@ -787,4 +788,5 @@ internal sealed record ExportJob(
     public string? StorageBindingId { get; init; }
     public string? ObjectIdFieldName { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
+    public bool SubmitterHasPlatformAdminAuthority { get; init; }
 }

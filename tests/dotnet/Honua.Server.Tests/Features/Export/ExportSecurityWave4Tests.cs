@@ -287,6 +287,92 @@ public sealed class ExportSecurityWave4Tests
         capturedUpload!.TenantId.Should().Be("tenant-a");
     }
 
+    [UnitTest]
+    public async Task HandleExport_UnboundPlatformAdminAsyncPlatformLayerWithDefaultTenantPublic_SucceedsInJobResolution()
+    {
+        var featureReader = Substitute.For<IFeatureReader>();
+        featureReader.CountAsync(1, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>()).Returns(60_000L);
+        var streamingStore = Substitute.For<IStreamingFeatureStore>();
+        var validator = CreateValidator("platform-svc", 0, serviceTenant: null, resourceTenant: null);
+
+        ExportJob? queuedJob = null;
+        var exportJobService = Substitute.For<IExportJobService>();
+        exportJobService.StartAsync(Arg.Any<ExportJob>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                queuedJob = call.Arg<ExportJob>();
+                return Task.FromResult(queuedJob.JobId);
+            });
+
+        var tenantOptions = new TenantContextOptions { Enabled = true, DefaultTenantId = "public" };
+        await using var services = BuildServices(
+            tenantId: "public",
+            multiTenancyEnabled: true,
+            configure: sc => sc
+                .AddSingleton(exportJobService)
+                .AddSingleton(Substitute.For<ICloudFileStorage>())
+                .AddSingleton(validator)
+                .AddSingleton(streamingStore)
+                .AddSingleton<IOptions<TenantContextOptions>>(Options.Create(tenantOptions)));
+
+        var unboundPlatformAdmin = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim(ClaimTypes.NameIdentifier, "platform-api-key"),
+            new Claim(ClaimTypes.Role, "admin"),
+        ], "ApiKey"));
+        var context = CreateHttpContext(services, unboundPlatformAdmin);
+
+        var result = await InvokeHandleExportAsync("platform-svc", 0, context, validator, featureReader, streamingStore);
+        await result.ExecuteAsync(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status202Accepted);
+        queuedJob.Should().NotBeNull();
+        queuedJob!.Submitter!.TenantId.Should().Be("public");
+        queuedJob.SubmitterHasPlatformAdminAuthority.Should().BeTrue();
+
+        var resolvedStream = await ExportLayerReader.ResolveJobStreamAsync(services, queuedJob, CancellationToken.None);
+        resolvedStream.Should().BeSameAs(streamingStore);
+    }
+
+    [UnitTest]
+    public async Task ResolveJobStreamAsync_TenantBoundAdminTargetingPlatformLayer_StillThrowsEvenIfFlagSet()
+    {
+        var validator = CreateValidator("platform-svc", 0, serviceTenant: null, resourceTenant: null);
+        var tenantOptions = new TenantContextOptions { Enabled = true, DefaultTenantId = "public" };
+        await using var services = new ServiceCollection()
+            .AddSingleton(validator)
+            .AddSingleton(Substitute.For<IStreamingFeatureStore>())
+            .AddSingleton<IOptions<TenantContextOptions>>(Options.Create(tenantOptions))
+            .BuildServiceProvider();
+
+        var tenantBoundPrincipal = CreateTenantAdminPrincipal("public");
+        var tenantContext = Substitute.For<ITenantContext>();
+        tenantContext.TenantId.Returns("public");
+        var capturedSubmitter = JobSecurityContextCapture.Capture(tenantBoundPrincipal, new RbacOptions(), tenantContext);
+
+        var job = new ExportJob(
+            JobId: "job-tenant-bound-platform",
+            ServiceName: "platform-svc",
+            StorageLayerId: 1,
+            LayerName: "parcels",
+            Format: "csv",
+            Query: new FeatureQuery(),
+            Fields: [new ExportField("name", ExportFieldType.String, true)],
+            OutputSrid: 4326,
+            TotalFeatures: 60_000,
+            GeometryType: ExportGeometryType.Point,
+            Submitter: capturedSubmitter)
+        {
+            ServiceLayerIndex = 0,
+            SubmitterHasPlatformAdminAuthority = true
+        };
+
+        var act = () => ExportLayerReader.ResolveJobStreamAsync(services, job, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*no longer accessible to the export submitter*");
+    }
+
     private static ServiceProvider BuildServices(
         string? tenantId,
         bool multiTenancyEnabled,

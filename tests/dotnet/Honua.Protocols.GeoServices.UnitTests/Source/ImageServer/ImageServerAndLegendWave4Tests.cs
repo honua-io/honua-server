@@ -25,7 +25,6 @@ using Honua.Protocols.GeoServices.ImageServer.Models;
 using Honua.Protocols.GeoServices.ImageServer.Services;
 using Honua.Protocols.GeoServices.MapServer;
 using Honua.TestKit.Attributes;
-using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -231,7 +230,7 @@ public sealed class ImageServerAndLegendWave4Tests
     [UnitTest]
     public async Task ImageServerHandlers_MaskedCatalogTimeAndMosaicSort_RejectBeforeQueryingStore()
     {
-        var graphProvider = BuildAnonymousGraphWithLayer(1);
+        var graphProvider = ImageServerTestFixtures.BuildGraphWithLayer(1, new AccessPolicy { AllowAnonymous = true });
         var rasterStore = Substitute.For<IRasterStore>();
 
         var exportHandler = new ImageServerExportHandler(
@@ -430,33 +429,6 @@ public sealed class ImageServerAndLegendWave4Tests
             .Returns(maskedFields);
         return CreateAuthorizedContext(path, services => services.AddSingleton(maskSource));
     }
-
-    private static TestMetadataV2GraphProvider BuildAnonymousGraphWithLayer(int layerIndex)
-        => new TestMetadataV2GraphBuilder()
-            .AddResource(
-                $"resource-{layerIndex}",
-                "test-layer",
-                MetadataV2ObjectType.RasterDataset,
-                accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddStorageBinding(
-                $"binding-{layerIndex}",
-                $"resource-{layerIndex}",
-                $"rasters:{layerIndex}",
-                storageLayerId: layerIndex)
-            .AddService(
-                $"service-{layerIndex}",
-                $"image-svc-{layerIndex}",
-                protocols: [ServiceProtocols.ImageServer],
-                accessPolicy: new AccessPolicy { AllowAnonymous = true })
-            .AddPublication(
-                $"publication-{layerIndex}",
-                $"service-{layerIndex}",
-                $"resource-{layerIndex}",
-                layerIndex: layerIndex,
-                serviceLocalId: "test-layer",
-                storageBindingId: $"binding-{layerIndex}",
-                publicationType: MetadataV2LayerType.EsriImageLayer)
-            .BuildProvider();
 
     private static RasterInfo CreateRaster(long id, int bandCount, string pixelType) => new()
     {

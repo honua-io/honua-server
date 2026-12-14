@@ -337,6 +337,157 @@ public sealed class McpPlatformOpsAndRollbackWave4Tests
         canonicalInvoker.ReceivedCalls().Should().BeEmpty();
     }
 
+    [UnitTheory]
+    [InlineData("administrator", false)]
+    [InlineData("release-ops-admin", true)]
+    public async Task OperationGateway_ApplyApprovedRollbackProposal_AllowsConfiguredManagedAdminRolesForUnboundProposer(
+        string managedRole,
+        bool configureCustomOidcRole)
+    {
+        const string proposerActor = "bearer:subject:https%3A%2F%2Fidp.example:alice";
+        var pinnedRequest = BuildRollbackRequest(WorkflowRollbackOperations.Deploy) with
+        {
+            Parameters = new Dictionary<string, string?>(
+                BuildRollbackRequest(WorkflowRollbackOperations.Deploy).Parameters,
+                StringComparer.Ordinal)
+            {
+                [WorkflowRollbackOperations.PlatformAuthorityActorPin] = proposerActor,
+            },
+        };
+        var pinnedPayload = JsonSerializer.Serialize(
+            AdminApiOperationApprovalPayload.From(
+                pinnedRequest,
+                new OperationPolicyContext { PrincipalId = proposerActor, TenantId = null }),
+            AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload);
+        var pinnedPlan = new OperationProposalPlan
+        {
+            Summary = "Rollback deploy",
+            RiskLevel = ProposalRiskLevel.High,
+            ExecutionPayload = pinnedPayload,
+        };
+        var unboundProposal = new OperationProposal
+        {
+            ProposalId = "prop-managed-admin",
+            TenantId = null,
+            OperationId = WorkflowRollbackOperations.Deploy,
+            Kind = OperationClass.Deploy,
+            Status = OperationProposalStatus.AwaitingApproval,
+            RequestedBy = proposerActor,
+            Plan = pinnedPlan,
+            SealedPlanHash = OperationApprovalPlanSeal.Compute(pinnedPlan),
+            CreatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            Version = 1,
+        };
+
+        var canonicalInvoker = Substitute.For<IOperationInvoker>();
+        canonicalInvoker.SubmitAsync(
+                Arg.Any<OperationRequest>(),
+                Arg.Any<OperationPolicyContext>(),
+                Arg.Any<CancellationToken>())
+            .Returns(new OperationHandle
+            {
+                OperationId = WorkflowRollbackOperations.Deploy,
+                OperationInstanceId = "opinst-replay",
+                CorrelationId = "corr-replay",
+                Status = OperationHandleStatus.Completed,
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+        var membershipSource = Substitute.For<IPrincipalMembershipSource>();
+        membershipSource.ResolveMembershipAsync("alice", "https://idp.example", Arg.Any<CancellationToken>())
+            .Returns(new PrincipalMembership(IsActive: true, Roles: [managedRole]));
+
+        var serviceCollection = new ServiceCollection()
+            .AddSingleton<IAuditLog>(new PersistedAuditLog())
+            .AddSingleton(canonicalInvoker)
+            .AddSingleton<IOperationApprovalRequestMapper>(
+                new WorkflowRollbackApprovalRequestMapper(WorkflowRollbackOperations.Deploy))
+            .AddSingleton(Options.Create(new TenantContextOptions { Enabled = true }))
+            .AddSingleton(membershipSource);
+        if (configureCustomOidcRole)
+        {
+            serviceCollection.AddSingleton(Options.Create(new OidcAuthenticationOptions
+            {
+                AdminRoles = [managedRole],
+            }));
+        }
+
+        using var services = serviceCollection.BuildServiceProvider();
+        var humanApprovalVerifier = CreatePassingHumanApprovalVerifier();
+        var gateway = new OperationGateway(
+            Substitute.For<IGuardrailLadder>(),
+            new SingleProposalStore(unboundProposal),
+            services.GetRequiredService<IServiceScopeFactory>(),
+            Substitute.For<IProposalNotifier>(),
+            NullLogger<OperationGateway>.Instance,
+            humanApprovalVerifier: humanApprovalVerifier);
+
+        var approval = new OperationProposalApprovalContext
+        {
+            ApprovedBy = "bearer:subject:https%3A%2F%2Fidp.example:platform-approver",
+            TenantId = string.Empty,
+        };
+
+        var resolved = await gateway.ApplyApprovedProposalAsync("prop-managed-admin", approval, CancellationToken.None);
+
+        resolved.Should().NotBeNull();
+        resolved!.Status.Should().Be(OperationProposalStatus.Succeeded);
+        await canonicalInvoker.Received(1).SubmitAsync(
+            Arg.Any<OperationRequest>(),
+            Arg.Any<OperationPolicyContext>(),
+            Arg.Any<CancellationToken>());
+
+        // Multi-tenant tenant-bound proposals must still require a MultiTenantAdminRoles grant.
+        var tenantBoundProposal = unboundProposal with
+        {
+            ProposalId = "prop-tenant-bound-managed-admin",
+            TenantId = "tenant-a",
+        };
+        var tenantGateway = new OperationGateway(
+            Substitute.For<IGuardrailLadder>(),
+            new SingleProposalStore(tenantBoundProposal),
+            services.GetRequiredService<IServiceScopeFactory>(),
+            Substitute.For<IProposalNotifier>(),
+            NullLogger<OperationGateway>.Instance,
+            humanApprovalVerifier: humanApprovalVerifier);
+
+        var tenantAct = () => tenantGateway.ApplyApprovedProposalAsync(
+            "prop-tenant-bound-managed-admin",
+            approval with { TenantId = "tenant-a" },
+            CancellationToken.None);
+        await tenantAct.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage($"*{PlatformDeployAuthority.DenialMessage}*");
+    }
+
+    private static IOperationHumanApprovalVerifier CreatePassingHumanApprovalVerifier()
+    {
+        var verifier = Substitute.For<IOperationHumanApprovalVerifier>();
+        verifier.VerifyAsync(
+                Arg.Any<OperationProposal>(),
+                Arg.Any<OperationProposalApprovalContext>(),
+                Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                var p = call.Arg<OperationProposal>();
+                var a = call.Arg<OperationProposalApprovalContext>();
+                return Task.FromResult(new OperationHumanApprovalEvidence
+                {
+                    Version = OperationHumanApprovalEvidence.CurrentVersion,
+                    ActorId = a.ApprovedBy,
+                    Channel = OperationHumanApprovalEvidence.InteractiveOidcChannel,
+                    SessionReference = "sess-1",
+                    CapabilityReference = "cap-1",
+                    PlanHash = p.SealedPlanHash ?? string.Empty,
+                    InitiationDigest = "init-1",
+                    BindingDigest = "bind-1",
+                    ProposalVersion = p.Version,
+                    ApprovedAt = DateTimeOffset.UtcNow,
+                });
+            });
+        return verifier;
+    }
+
     private static ClaimsPrincipal CreatePrincipal(string[] roles, string? tenantId)
     {
         var claims = new List<Claim>
