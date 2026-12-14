@@ -5,6 +5,8 @@ A full run covers every merge up to its head, so a selective ("CI affected")
 run at that head or an earlier one only duplicates its jobs on the shared
 runner pool. A starting full run cancels such selective runs; a starting
 selective run cancels itself when a scheduled full run covering its head is in progress.
+A run of the shards PR Gate deferred to trunk is never cancelled: it owes those shards'
+verdict for its merges, and a full run that starts later reports it hours afterwards.
 """
 
 import json
@@ -12,7 +14,7 @@ import os
 import subprocess
 import sys
 
-from trailing_selection import AFFECTED_RUN_TITLE_PREFIX
+from trailing_selection import AFFECTED_RUN_TITLE_PREFIX, DEFERRED_RUN_TITLE_PREFIX
 
 ACTIVE_STATUSES = ("in_progress", "queued", "pending", "waiting", "requested")
 # Runs held by a concurrency group report "pending"; started runs report either
@@ -39,7 +41,8 @@ def active_trunk_runs():
 
 
 def is_selective(run):
-    return (run.get("display_title") or "").startswith(AFFECTED_RUN_TITLE_PREFIX)
+    title = run.get("display_title") or ""
+    return title.startswith(AFFECTED_RUN_TITLE_PREFIX) and not title.startswith(DEFERRED_RUN_TITLE_PREFIX)
 
 
 def is_scheduled_full_run(run):
@@ -83,7 +86,12 @@ def supersede_own_selective_run(runs, own_id, own_head):
             "cancelling this selective run."), [own_id]
 
 
-STRATEGIES = {"full": supersede_from_full_run, "selective": supersede_own_selective_run}
+def keep_deferred_run(runs, own_id, own_head):
+    return "Deferred shard runs are never superseded; this run continues.", []
+
+
+STRATEGIES = {"full": supersede_from_full_run, "selective": supersede_own_selective_run,
+              "deferred": keep_deferred_run}
 
 
 def cancel(run_id):

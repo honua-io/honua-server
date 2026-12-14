@@ -1179,6 +1179,7 @@ internal static class Wfs20DispatcherEndpoint
 
         if (!HttpMethods.IsPost(context.Request.Method))
         {
+            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
             return new WfsRequestParameters(values);
         }
@@ -1192,6 +1193,7 @@ internal static class Wfs20DispatcherEndpoint
                 values[key] = value?.Trim() ?? string.Empty;
             }
 
+            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
             return new WfsRequestParameters(values);
         }
@@ -1215,6 +1217,7 @@ internal static class Wfs20DispatcherEndpoint
 
         if (string.IsNullOrWhiteSpace(body))
         {
+            BindKvpTypeNames(values);
             context.Items[RequestParameterValuesItemKey] = values;
             return new WfsRequestParameters(values);
         }
@@ -1261,12 +1264,13 @@ internal static class Wfs20DispatcherEndpoint
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.UpdateSequence, "updateSequence");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeNames, "typeNames");
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.TypeName, "typeName");
+        BindTypeNames(values, WfsTypeNameBinding.InScopeOf(root));
         CopyAttribute(root, values, Wfs20Utilities.ParameterNames.StoredQueryId, "storedQueryId");
 
         var typeNames = root
             .Elements()
             .Where(element => string.Equals(element.Name.LocalName, "TypeName", StringComparison.OrdinalIgnoreCase))
-            .Select(element => element.Value.Trim())
+            .Select(element => WfsTypeNameBinding.Bind(element.Value, WfsTypeNameBinding.InScopeOf(element)))
             .Where(value => value.Length > 0)
             .ToArray();
         if (typeNames.Length > 0)
@@ -1282,7 +1286,7 @@ internal static class Wfs20DispatcherEndpoint
         {
             context.Items[ParsedXmlQueriesItemKey] = queries
                 .Select(query => new Wfs20XmlQueryParameters(
-                    NormalizeXmlTypeNames(query.Attributes()
+                    NormalizeXmlTypeNames(query, query.Attributes()
                         .FirstOrDefault(attribute =>
                             string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
                             string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
@@ -1307,7 +1311,7 @@ internal static class Wfs20DispatcherEndpoint
                     .Where(attribute =>
                         string.Equals(attribute.Name.LocalName, "typeNames", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(attribute.Name.LocalName, "typeName", StringComparison.OrdinalIgnoreCase))
-                    .Select(attribute => NormalizeXmlTypeNames(attribute.Value) ?? string.Empty))
+                    .Select(attribute => NormalizeXmlTypeNames(query, attribute.Value) ?? string.Empty))
                 .Where(value => value.Length > 0)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
@@ -1440,10 +1444,31 @@ internal static class Wfs20DispatcherEndpoint
         }
     }
 
-    private static string? NormalizeXmlTypeNames(string? typeNames)
+    private static string? NormalizeXmlTypeNames(XElement query, string? typeNames)
         => string.IsNullOrWhiteSpace(typeNames)
             ? null
-            : string.Join(",", typeNames.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            : string.Join(",", typeNames
+                .Split([' ', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(typeName => WfsTypeNameBinding.Bind(typeName, WfsTypeNameBinding.InScopeOf(query))));
+
+    private static void BindKvpTypeNames(Dictionary<string, string> values)
+    {
+        if (WfsTypeNameBinding.FromParameters(values) is { } namespaceOfPrefix)
+        {
+            BindTypeNames(values, namespaceOfPrefix);
+        }
+    }
+
+    private static void BindTypeNames(Dictionary<string, string> values, Func<string, string?> namespaceOfPrefix)
+    {
+        foreach (var name in new[] { Wfs20Utilities.ParameterNames.TypeNames, Wfs20Utilities.ParameterNames.TypeName })
+        {
+            if (values.TryGetValue(name, out var typeNames) && !string.IsNullOrWhiteSpace(typeNames))
+            {
+                values[name] = WfsTypeNameBinding.BindList(typeNames, namespaceOfPrefix)!;
+            }
+        }
+    }
 
     private static string? ParseXmlSortBy(XElement query)
     {

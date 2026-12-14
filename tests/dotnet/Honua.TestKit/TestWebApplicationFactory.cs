@@ -571,7 +571,7 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>
         public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
             string connectionString,
             int layerId,
-            string serviceName,
+            string? serviceName,
             bool enabled,
             CancellationToken cancellationToken = default)
         {

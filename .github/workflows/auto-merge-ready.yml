@@ -1,9 +1,10 @@
 name: auto-merge ready pull requests
 
-# pull_request_target: this job holds the bot App key, so it runs the trunk copy of this file and
-# its ref is trunk, which the bot-app environment's trunk-only deployment rule admits. The key is
-# out of a branch's reach only once it lives in that environment instead of the repository. The
-# job checks out nothing and only calls the API.
+# workflow_run: this job holds the bot App key, so it runs the trunk copy of this file and its ref
+# is trunk, which the bot-app environment's trunk-only deployment rule admits. The key is out of a
+# branch's reach only once it lives in that environment instead of the repository. The job checks
+# out nothing and only calls the API. pull-request-event-bridge.yml carries the pull request
+# events; a bridge run is only a wake-up, so every decision here comes from the live pull request.
 #
 # Trunk-red hold: while the newest completed full CI run on trunk is red, a PR is not armed, so a
 # second break cannot stack on the first. The PR gets the trunk-red-hold label instead;
@@ -12,13 +13,14 @@ name: auto-merge ready pull requests
 # CLIENT_INTEROP_BLOCKS_TRUNK is `true`, a red newest full Real-Client Interop
 # Matrix run on trunk holds PRs the same way.
 on:
-  pull_request_target:
-    types: [opened, ready_for_review, reopened, synchronize, labeled, unlabeled, converted_to_draft, edited]
+  workflow_run:
+    workflows: ["Pull Request Event Bridge"]
+    types: [completed]
 
 permissions: {}
 
 concurrency:
-  group: auto-merge-ready-${{ github.event.pull_request.number }}
+  group: auto-merge-ready-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
   queue: max
 
@@ -26,22 +28,37 @@ jobs:
   enable:
     name: Enable ruleset-governed auto-merge
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.pull_request.user.login != 'dependabot[bot]'
-      && (github.event.pull_request.base.ref == 'trunk' || github.event.action == 'edited')
-      && (!github.event.pull_request.draft || github.event.action == 'converted_to_draft')
-      && (github.event.action != 'edited' || github.event.changes.base != null)
-      && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
-        || github.event.label.name == 'hold' || github.event.label.name == 'train:hold'
-        || github.event.label.name == 'train:escalated' || github.event.label.name == 'trunk-fix'
-        || github.event.label.name == 'trunk-red-hold')
+      github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-24.04' }}
     environment: bot-app
     timeout-minutes: 5
     permissions:
       actions: read
+      pull-requests: read
     steps:
+      - name: Resolve the pull request behind the bridge event
+        id: subject
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          result-encoding: string
+          script: |
+            const run = context.payload.workflow_run;
+            let candidates = run.pull_requests ?? [];
+            if (!candidates.length) {
+              const { data: open } = await github.rest.pulls.list({
+                ...context.repo, state: 'open', head: `${context.repo.owner}:${run.head_branch}`, per_page: 100 });
+              candidates = open.filter(pull => pull.head.sha === run.head_sha);
+            }
+            const trunkCandidates = candidates.filter(pull => pull.base.ref === 'trunk');
+            const subject = candidates.length === 1 ? candidates[0]
+              : trunkCandidates.length === 1 ? trunkCandidates[0] : null;
+            if (subject) return String(subject.number);
+            core.notice(`Bridge run for ${run.head_branch} does not identify exactly one pull request.`);
+            return '';
       - name: Read the newest completed full CI run on trunk
+        if: steps.subject.outputs.result != ''
         id: trunk
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
@@ -66,6 +83,7 @@ jobs:
             core.setOutput('conclusion', newest?.conclusion ?? 'unknown');
             core.setOutput('url', newest?.html_url ?? '');
       - name: Create repository-scoped bot token
+        if: steps.subject.outputs.result != ''
         id: bot
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -77,33 +95,38 @@ jobs:
           permission-pull-requests: write
           permission-workflows: write
       - name: Enable auto-merge for the live pull request
+        if: steps.subject.outputs.result != ''
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
+          PR_NUMBER: ${{ steps.subject.outputs.result }}
           BOT_APP_SLUG: ${{ steps.bot.outputs.app-slug }}
           TRUNK_FULL_RUN_CONCLUSION: ${{ steps.trunk.outputs.conclusion }}
           TRUNK_FULL_RUN_URL: ${{ steps.trunk.outputs.url }}
         with:
           github-token: ${{ steps.bot.outputs.token }}
           script: |
+            const prNumber = Number(process.env.PR_NUMBER);
             const { repository: { pullRequest: pr } } = await github.graphql(`
               query($owner: String!, $repo: String!, $number: Int!) {
                 repository(owner: $owner, name: $repo) {
                   pullRequest(number: $number) {
                     id state isDraft baseRefName mergeStateStatus headRepository { nameWithOwner }
+                    author { login }
                     labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
                     commits { totalCount }
                     autoMergeRequest { mergeMethod enabledBy { login } }
                   }
                 }
-              }`, { ...context.repo, number: context.issue.number });
-            const eventPr = context.payload.pull_request;
-            const eventEligible = !eventPr.draft && !eventPr.labels.some(label =>
-              ['hold', 'train:hold', 'train:escalated'].includes(label.name));
-            const eligible = eventEligible && pr && pr.state === 'OPEN' && !pr.isDraft && pr.baseRefName === 'trunk'
+              }`, { ...context.repo, number: prNumber });
+            const eligible = pr && pr.state === 'OPEN' && !pr.isDraft && pr.baseRefName === 'trunk'
               && pr.headRepository?.nameWithOwner === `${context.repo.owner}/${context.repo.repo}`
               && !pr.labels.pageInfo.hasNextPage
               && !pr.labels.nodes.some(label => ['hold', 'train:hold', 'train:escalated'].includes(label.name));
             const mergeMethod = pr?.commits.totalCount > 1 ? 'MERGE' : 'SQUASH';
+            if (pr?.author?.login === 'dependabot') {
+              core.notice('Dependabot pull requests are left to their own merge flow.');
+              return;
+            }
             // A queued run can start after the PR merged or closed; GitHub keeps
             // autoMergeRequest on it but refuses to disable it, so leave it alone.
             if (pr && pr.state !== 'OPEN') {
@@ -142,7 +165,7 @@ jobs:
             const trunkRed = ['failure', 'timed_out'].includes(process.env.TRUNK_FULL_RUN_CONCLUSION);
             if (trunkRed && !labelled('trunk-fix') && !switchToMerge) {
               if (!labelled('trunk-red-hold')) {
-                await github.rest.issues.addLabels({ ...context.repo, issue_number: context.issue.number,
+                await github.rest.issues.addLabels({ ...context.repo, issue_number: prNumber,
                   labels: ['trunk-red-hold'] });
               }
               core.notice(`Trunk is red (${process.env.TRUNK_FULL_RUN_URL}); auto-merge waits for a green full run. Label a trunk fix trunk-fix.`);

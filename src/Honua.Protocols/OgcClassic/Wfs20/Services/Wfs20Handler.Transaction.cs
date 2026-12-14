@@ -125,12 +125,17 @@ internal sealed partial class Wfs20Handler
 
             Wfs20Log.TransactionRequested(_logger, prepared.InsertCount, prepared.UpdateCount, prepared.DeleteCount);
 
-            var editResult = await ApplyPreparedTransactionAsync(
+            var applied = await ApplyReplayingStaleSnapshotsAsync(
                 context,
-                prepared,
-                rollbackOnFailure,
+                new StaleSnapshotReplay(root, prepared) { RollbackOnFailure = rollbackOnFailure },
                 cancellationToken).ConfigureAwait(false);
+            if (applied.Refusal is { } refusal)
+            {
+                return refusal;
+            }
 
+            prepared = applied.Prepared;
+            var editResult = applied.Result;
             var committedChangeCount = editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount;
             if (committedChangeCount > 0 && !editResult.WasRolledBack)
             {
@@ -495,7 +500,7 @@ internal sealed partial class Wfs20Handler
 
         foreach (var featureElement in featureElements)
         {
-            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
+            var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
             var validationError = await ValidateTransactionLayerWriteAccessAsync(
                 context,
                 (descriptor, descriptors),
@@ -563,7 +568,7 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, updateElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
             (descriptor, descriptors),
@@ -657,7 +662,7 @@ internal sealed partial class Wfs20Handler
                 "typeName");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, typeName, deleteElement);
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
             (descriptor, descriptors),
@@ -745,7 +750,7 @@ internal sealed partial class Wfs20Handler
                 "Replace");
         }
 
-        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement.Name);
+        var descriptor = ResolveTransactionFeatureTypeDescriptor(descriptors, featureElement);
         // Replace modifies an existing feature, so it authorizes as an Update (BH3-001/BH3-014).
         var validationError = await ValidateTransactionLayerWriteAccessAsync(
             context,
@@ -1422,31 +1427,40 @@ internal sealed partial class Wfs20Handler
             .FirstOrDefault() ?? publication;
     }
 
+    // The action's typeName is a QName, so its prefix is resolved against the action's namespaces.
     private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        string rawTypeName)
+        string rawTypeName,
+        XElement action)
     {
         if (string.IsNullOrWhiteSpace(rawTypeName))
         {
             throw new WfsTransactionException("MissingParameterValue", "Transaction action is missing a feature type name.", "typeName");
         }
 
-        var match = MatchRequestedType(descriptors, rawTypeName).SingleOrDefault();
-        if (match is not null)
-        {
-            return match;
-        }
-
-        throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{rawTypeName}'.", "typeName");
+        var boundTypeName = WfsTypeNameBinding.BindExpanded(rawTypeName, WfsTypeNameBinding.InScopeOf(action));
+        return ResolveBoundTransactionFeatureType(descriptors, boundTypeName, rawTypeName.Trim());
     }
 
+    // A feature element's namespace names its type; a namespace that names no published service matches nothing.
     private static WfsFeatureTypeDescriptor ResolveTransactionFeatureTypeDescriptor(
         IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
-        XName featureElementName)
-        => descriptors.FirstOrDefault(descriptor =>
-               string.Equals(descriptor.NamespaceUri, featureElementName.NamespaceName, StringComparison.Ordinal) &&
-               string.Equals(descriptor.LocalName, featureElementName.LocalName, StringComparison.Ordinal))
-           ?? ResolveTransactionFeatureTypeDescriptor(descriptors, featureElementName.LocalName);
+        XElement featureElement)
+    {
+        var name = featureElement.Name;
+        var prefix = featureElement.GetPrefixOfNamespace(name.Namespace);
+        return ResolveBoundTransactionFeatureType(
+            descriptors,
+            WfsTypeNameBinding.Qualify(name.NamespaceName, name.LocalName),
+            string.IsNullOrEmpty(prefix) ? name.LocalName : $"{prefix}:{name.LocalName}");
+    }
+
+    private static WfsFeatureTypeDescriptor ResolveBoundTransactionFeatureType(
+        IReadOnlyList<WfsFeatureTypeDescriptor> descriptors,
+        string boundTypeName,
+        string requestedTypeName)
+        => MatchRequestedType(descriptors, boundTypeName).SingleOrDefault()
+            ?? throw new WfsTransactionException("InvalidValue", $"Unknown feature type '{requestedTypeName}'.", "typeName");
 
 
     private static bool IsFallbackTransactionGeometryProperty(MetadataV2Object resource, string rawName)
