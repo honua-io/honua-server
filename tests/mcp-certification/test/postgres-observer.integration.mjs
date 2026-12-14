@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { promisify } from "node:util";
 import { observerConfiguration, PostgresCancellationObserver, until } from "../postgres-cancellation-observer.mjs";
-import { fixture } from "./cancellation-fixture.mjs";
+import { fixture, fixtureRowsSql, migratedTemplateDatabase } from "./cancellation-fixture.mjs";
 
 test("real PostGIS observer distinguishes blocked work from cessation before blocker release", async () => {
   const database = `mcp_observer_${randomUUID().replaceAll("-", "")}`;
@@ -22,20 +22,11 @@ test("real PostGIS observer distinguishes blocked work from cessation before blo
   let query;
   let queryExit;
   try {
-    await command("createdb", [database]); created = true;
-    await observer.sql(`CREATE EXTENSION postgis;
-      CREATE SCHEMA honua;
-      CREATE TABLE honua.layers (layer_id integer, table_schema text, table_name text, primary_key_column text, geometry_column text);
-      CREATE TABLE honua.service_layers (service_name text, layer_id integer);
-      INSERT INTO honua.layers VALUES (0,'honua','features','objectid','geometry');
-      INSERT INTO honua.service_layers VALUES ('test_service',0);
-      CREATE TABLE honua.features (objectid bigint PRIMARY KEY, layer_id integer NOT NULL,
-        attributes jsonb NOT NULL, geometry geometry(Point,4326) NOT NULL);
-      INSERT INTO honua.features VALUES
-        (21,0,'{"name":"alpha","count":1}',ST_GeomFromText('POINT(-122.49 37.71)',4326)),
-        (22,0,'{"name":"beta","count":2}',ST_GeomFromText('POINT(-122.475 37.72)',4326));
+    await command("createdb", ["--template", migratedTemplateDatabase(process.env), database]); created = true;
+    await observer.sql(`${fixtureRowsSql}
       CREATE TABLE public.features (LIKE honua.features INCLUDING ALL);
-      INSERT INTO public.features VALUES (99,0,'{"name":"decoy","count":0}',ST_GeomFromText('POINT(0 0)',4326));
+      INSERT INTO public.features (objectid, layer_id, attributes, geometry)
+        VALUES (99,0,'{"name":"decoy","count":0}',ST_GeomFromText('POINT(0 0)',4326));
       SELECT true::text`);
     const before = await observer.snapshot(fixture);
     assert.equal(observer.tableSchema, "honua");
