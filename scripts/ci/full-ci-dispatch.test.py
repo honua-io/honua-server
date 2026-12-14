@@ -74,16 +74,17 @@ class DecideTests(unittest.TestCase):
             self.assertFalse(dispatch, status)
             self.assertIn(status, reason)
 
-    def test_running_full_run_at_an_older_head_queues_one_more(self):
-        runs = [run(7, "2026-11-15T03:00:00", status="in_progress", conclusion=None, head_sha=OLD)]
-        dispatch, reason = decide("2026-11-15T07:00:00", runs)
-        self.assertTrue(dispatch)
-        self.assertIn("queues behind full run 7", reason)
+    def test_any_active_full_run_blocks_dispatch(self):
+        for status in ("queued", "in_progress", "waiting", "pending"):
+            runs = [run(7, "2026-11-15T03:00:00", status=status, conclusion=None, head_sha=OLD)]
+            dispatch, reason = decide("2026-11-15T07:00:00", runs)
+            self.assertFalse(dispatch, status)
+            self.assertIn("one full run at a time", reason)
 
-    def test_pending_full_run_at_an_older_head_is_replaced_by_the_newest_head(self):
+    def test_pending_scheduled_run_is_never_replaced(self):
         runs = [run(7, "2026-11-15T03:00:00", status="in_progress", conclusion=None, head_sha="c" * 40),
                 run(8, "2026-11-15T04:00:00", status="pending", conclusion=None, head_sha=OLD)]
-        self.assertTrue(decide("2026-11-15T07:00:00", runs)[0])
+        self.assertFalse(decide("2026-11-15T07:00:00", runs)[0])
 
     def test_active_affected_run_does_not_block(self):
         runs = [run(8, "2026-11-15T06:30:00", event="workflow_dispatch", status="in_progress",
@@ -110,28 +111,14 @@ class DecideTests(unittest.TestCase):
         self.assertTrue(decide("2026-11-15T09:30:00", runs)[0])
 
 
-class CoalescingTests(unittest.TestCase):
-    """A burst of merges starts at most two full runs: the running one and one at the newest head."""
+class OneFullRunAtATimeTests(unittest.TestCase):
+    """Repeated requests while a full run is active start no second one and cancel nothing."""
 
-    def test_burst_of_merges_dispatches_once_per_pending_slot(self):
-        heads = [f"{index:040x}" for index in range(1, 9)]
+    def test_repeated_requests_during_a_full_run_dispatch_nothing(self):
         runs = [run(100, "2026-11-15T15:00:00", status="in_progress", conclusion=None, head_sha=OLD)]
-        started = {OLD}
-        for minute, head in enumerate(heads):
-            snapshot = MODULE.Snapshot(at(f"2026-11-15T16:{minute:02d}:00"), runs, head)
-            dispatch, _ = MODULE.decide(snapshot)
-            if dispatch:
-                # GitHub's concurrency group cancels the pending run a newer dispatch replaces.
-                for row in runs:
-                    if row["status"] == "pending":
-                        row.update(status="completed", conclusion="cancelled")
-                runs.append(run(200 + minute, f"2026-11-15T16:{minute:02d}:30", status="pending",
-                                conclusion=None, head_sha=head, event="workflow_dispatch"))
-        pending = [row for row in runs if row["status"] == "pending"]
-        self.assertEqual(len(pending), 1)
-        self.assertEqual(pending[0]["head_sha"], heads[-1])
-        started.update(row["head_sha"] for row in runs if row.get("conclusion") != "cancelled")
-        self.assertEqual(len(started), 2)
+        for minute in range(8):
+            snapshot = MODULE.Snapshot(at(f"2026-11-15T16:{minute:02d}:00"), runs, f"{minute + 1:040x}")
+            self.assertFalse(MODULE.decide(snapshot)[0], minute)
 
 
 class CoveredBaseTests(unittest.TestCase):
@@ -258,7 +245,7 @@ class RunHistoryTests(unittest.TestCase):
         self.assertIn(1, {row["id"] for row in runs})
         dispatch, reason = MODULE.decide(MODULE.Snapshot(at("2026-11-15T08:00:00"), runs, HEAD))
         self.assertFalse(dispatch)
-        self.assertIn("full run 1 at trunk head", reason)
+        self.assertIn("full run 1 at aaaaaaaaaaaa is in_progress", reason)
 
     def test_head_results_are_read_across_pages(self):
         at_head = self.affected(400, 101, head_sha=HEAD) + [
@@ -368,20 +355,9 @@ class WorkflowTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/full-ci-dispatch.yml").read_text()
         self.workflow = yaml.load(text, Loader=yaml.BaseLoader)
 
-    def test_triggers_on_trunk_push(self):
+    def test_only_a_person_dispatches_it(self):
         on = self.workflow["on"]
-        self.assertEqual(on["push"]["branches"], ["trunk"])
-        self.assertNotIn("schedule", on)
-        self.assertIn("workflow_dispatch", on)
-
-    def test_pushes_are_debounced_before_the_decision(self):
-        steps = self.workflow["jobs"]["dispatch"]["steps"]
-        names = [step.get("name", "") for step in steps]
-        debounce = steps[names.index("Debounce trunk pushes")]
-        self.assertEqual(debounce["if"], "github.event_name == 'push'")
-        self.assertRegex(debounce["run"], r"^sleep \d+$")
-        self.assertLess(names.index("Debounce trunk pushes"),
-                        next(index for index, step in enumerate(steps) if "full-ci-dispatch.py " in step.get("run", "")))
+        self.assertEqual(list(on), ["workflow_dispatch"])
 
     def test_full_runs_share_one_uncancelled_trunk_concurrency_group(self):
         ci = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)

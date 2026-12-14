@@ -121,32 +121,6 @@ internal sealed class PostgresAlertChannelDeliveryStateStore : IAlertChannelDeli
         _ = await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<bool> RecordDeadLetterAsync(AlertCircuitTrip trip, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(trip);
-        const string sql = """
-            INSERT INTO honua.alert_channel_state AS s (channel_type, consecutive_dead_letters, circuit_open_until, updated_at)
-            VALUES (@channel_type,
-                    CASE WHEN @threshold <= 1 THEN 0 ELSE 1 END,
-                    CASE WHEN @threshold <= 1 THEN @open_until END,
-                    now())
-            ON CONFLICT (channel_type) DO UPDATE
-            SET consecutive_dead_letters = CASE WHEN s.consecutive_dead_letters + 1 >= @threshold
-                                                THEN 0 ELSE s.consecutive_dead_letters + 1 END,
-                circuit_open_until = CASE WHEN s.consecutive_dead_letters + 1 >= @threshold
-                                          THEN @open_until ELSE s.circuit_open_until END,
-                updated_at = now()
-            RETURNING consecutive_dead_letters = 0 AND circuit_open_until = @open_until
-            """;
-
-        await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
-        AddChannel(command, trip.Channel);
-        command.Parameters.AddWithValue("threshold", NpgsqlDbType.Integer, trip.Threshold);
-        command.Parameters.AddWithValue("open_until", NpgsqlDbType.TimestampTz, trip.OpenUntil);
-        return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) is true;
-    }
-
     private static void AddChannel(NpgsqlCommand command, AlertChannelType channel)
         => command.Parameters.AddWithValue("channel_type", NpgsqlDbType.Smallint, channel.ToDbValue());
 }

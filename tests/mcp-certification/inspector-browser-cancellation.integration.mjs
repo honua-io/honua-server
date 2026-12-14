@@ -12,7 +12,7 @@ import { chromium } from './browser/node_modules/@playwright/test/index.mjs';
 import { inspectorBrowserCancellation } from './inspector-browser-cancellation.mjs';
 import { openInspectorPublicUi } from './inspector-public-ui.mjs';
 import { observerConfiguration, PostgresCancellationObserver, until } from './postgres-cancellation-observer.mjs';
-import { fixture, queryResult } from './test/cancellation-fixture.mjs';
+import { fixture, fixtureRowsSql, migratedTemplateDatabase, queryResult } from './test/cancellation-fixture.mjs';
 
 const root = new URL('./node_modules/@modelcontextprotocol/inspector/', import.meta.url);
 const installed = JSON.parse(await readFile(new URL('package.json', root)));
@@ -81,17 +81,8 @@ for (const dropCancellation of [false, true]) {
       } catch { response.writeHead(500).end(); }
     });
     try {
-      await admin('createdb', [database]); created = true;
-      await observer.sql(`CREATE EXTENSION postgis; CREATE SCHEMA honua;
-        CREATE TABLE honua.layers (layer_id integer, table_schema text, table_name text, primary_key_column text, geometry_column text);
-        CREATE TABLE honua.service_layers (service_name text, layer_id integer);
-        INSERT INTO honua.layers VALUES (0,'honua','features','objectid','geometry');
-        INSERT INTO honua.service_layers VALUES ('test_service',0);
-        CREATE TABLE honua.features (objectid bigint PRIMARY KEY, layer_id integer NOT NULL,
-          attributes jsonb NOT NULL, geometry geometry(Point,4326) NOT NULL);
-        INSERT INTO honua.features VALUES
-          (21,0,'{"name":"alpha","count":1}',ST_GeomFromText('POINT(-122.49 37.71)',4326)),
-          (22,0,'{"name":"beta","count":2}',ST_GeomFromText('POINT(-122.475 37.72)',4326)); SELECT true::text`);
+      await admin('createdb', ['--template', migratedTemplateDatabase(process.env), database]); created = true;
+      await observer.sql(`${fixtureRowsSql} SELECT true::text`);
       await new Promise((resolve) => peer.listen(0, '127.0.0.1', resolve));
       const operation = inspectorBrowserCancellation({ endpoint: `http://127.0.0.1:${peer.address().port}/mcp`,
         inspectorVersion: installed.version, sourceSha: fixture.sourceSha, fixture, observer, dropCancellation,

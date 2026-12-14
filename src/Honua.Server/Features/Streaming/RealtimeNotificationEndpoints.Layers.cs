@@ -25,8 +25,8 @@ internal static partial class RealtimeNotificationEndpoints
             return Results.BadRequest();
         }
         var initial = await graphs.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-        if (!initial.Index.ServicesById.TryGetValue(identifiers[0]!, out var service) &&
-            !initial.Index.ServicesByName.TryGetValue(identifiers[0]!, out service))
+        var service = ResolveVisibleService(context, initial, identifiers[0]!);
+        if (service is null)
         {
             return Results.NotFound();
         }
@@ -130,13 +130,35 @@ internal static partial class RealtimeNotificationEndpoints
         public required string ServiceId { get; init; }
     }
 
+    private static MetadataV2Service? ResolveVisibleService(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        string identifier)
+    {
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
+        if (snapshot.Index.ServicesById.TryGetValue(identifier, out var byId) &&
+            byId.IsRoutable() &&
+            MetadataV2TenantVisibility.IsVisibleToTenant(byId, tenantId))
+        {
+            return byId;
+        }
+
+        return snapshot.Graph.Services.FirstOrDefault(service =>
+            service.IsRoutable() &&
+            MetadataV2TenantVisibility.IsVisibleToTenant(service, tenantId) &&
+            string.Equals(service.Metadata.Name, identifier, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static async Task<HashSet<int>> ReadableLayersAsync(
         HttpContext context,
         LayerAccessScope scope,
         CancellationToken cancellationToken)
     {
         var readable = new HashSet<int>();
-        if (!scope.Snapshot.Index.ServicesById.TryGetValue(scope.ServiceId, out var service))
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context);
+        if (!scope.Snapshot.Index.ServicesById.TryGetValue(scope.ServiceId, out var service) ||
+            !service.IsRoutable() ||
+            !MetadataV2TenantVisibility.IsVisibleToTenant(service, tenantId))
         {
             return readable;
         }
@@ -145,7 +167,9 @@ internal static partial class RealtimeNotificationEndpoints
         {
             var resource = scope.Snapshot.ResolveResource(publication);
             var layerId = publication.LayerIndex ?? scope.Snapshot.ResolveStorageLayerId(publication);
-            if (resource is not null && layerId.HasValue && scope.Snapshot.IsRoutable(publication) &&
+            if (resource is not null && layerId.HasValue &&
+                scope.Snapshot.IsRoutable(publication) &&
+                TenantScopeHelpers.IsPublicationVisible(context, publication, resource, service) &&
                 await AccessPolicyHelpers.IsResourceAccessibleAsync(
                     context,
                     resource,

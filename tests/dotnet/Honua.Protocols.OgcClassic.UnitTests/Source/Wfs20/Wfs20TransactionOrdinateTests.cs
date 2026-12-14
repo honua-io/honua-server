@@ -66,4 +66,44 @@ public sealed class Wfs20TransactionOrdinateTests
         geometry.EqualsExact(new WKTReader().Read("POLYGON ((0 0, 10 0, 10 10, 0 10, 0 0))")).Should().BeTrue(
             "every edit protocol closes an unclosed ring the way applyEdits does");
     }
+
+    [UnitTheory]
+    [InlineData(" srsDimension=\"3\"")]
+    [InlineData("")]
+    public void ParseTransactionGeometry_PosWithHeight_KeepsZ(string srsDimension)
+    {
+        var geometry = Wfs20Handler.ParseTransactionGeometry(XElement.Parse($"""
+            <gml:Point srsName="urn:ogc:def:crs:EPSG::26910"{srsDimension} xmlns:gml="http://www.opengis.net/gml/3.2">
+              <gml:pos>550000 4180000 50</gml:pos>
+            </gml:Point>
+            """), 26910);
+
+        geometry.Coordinate.Z.Should().Be(50);
+    }
+
+    [UnitTest]
+    public void WriteTransactionWkb_GeometryWithZ_KeepsZ()
+    {
+        var geometry = Wfs20Handler.ParseTransactionGeometry(XElement.Parse("""
+            <gml:LineString srsName="urn:ogc:def:crs:EPSG::26910" srsDimension="3" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <gml:posList>550000 4180000 50 550100 4180100 70.25</gml:posList>
+            </gml:LineString>
+            """), 26910);
+
+        var stored = new WKBReader().Read(Wfs20Handler.WriteTransactionWkb(geometry));
+
+        stored.Coordinates.Select(static coordinate => coordinate.Z).Should().Equal(50, 70.25);
+    }
+
+    [UnitTest]
+    public void WriteTransactionWkb_GeometryWithoutZ_StaysTwoDimensional()
+    {
+        var geometry = Wfs20Handler.ParseTransactionGeometry(XElement.Parse("""
+            <gml:Point srsName="urn:ogc:def:crs:EPSG::26910" xmlns:gml="http://www.opengis.net/gml/3.2">
+              <gml:pos>550000 4180000</gml:pos>
+            </gml:Point>
+            """), 26910);
+
+        double.IsNaN(new WKBReader().Read(Wfs20Handler.WriteTransactionWkb(geometry)).Coordinate.Z).Should().BeTrue();
+    }
 }

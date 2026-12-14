@@ -15,7 +15,6 @@ public sealed partial class AlertChangeGenerationEvaluationTests
     [IntegrationTest(Timeout = 180000)]
     public async Task GetDwellCandidatesAsync_AfterClockMovesBack_SweepsTimersStampedInTheFuture()
     {
-        await EnsureMigrationsAppliedAsync();
         var now = new DateTimeOffset(2026, 12, 13, 8, 0, 0, TimeSpan.Zero);
         await SeedClockRegressionStatesAsync(now);
         try

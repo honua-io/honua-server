@@ -511,11 +511,12 @@ else
   pass "fleet audit excludes suspected hangs from capacity samples"
 
   # A timeout is censored at the cap THAT RECORD ran under. Auditing an old
-  # artifact against a since-raised cap would invent evidence: a timeout at a
-  # 10-minute cap must not be read as proof that 29 minutes were needed.
+  # artifact against a since-raised cap would invent evidence: a timeout at half
+  # the current cap must not be read as proof that the current cap was exceeded.
   rm -f "${audit_dir}"/*.timing.json
-  jq -nc --arg shard "${audit_shard}" \
-    '{shard: $shard, duration_seconds: 600, timed_out: true, timeout_minutes: 10, capacity_status: "capacity_exhausted"}' \
+  old_cap=$(( audit_cap / 2 ))
+  jq -nc --arg shard "${audit_shard}" --argjson cap "${old_cap}" \
+    '{shard: $shard, duration_seconds: ($cap * 60), timed_out: true, timeout_minutes: $cap, capacity_status: "capacity_exhausted"}' \
     > "${audit_dir}/old-cap-timeout.timing.json"
   audit_json="$("${python_bin}" "${REPO_ROOT}/scripts/ci/audit-shard-headroom.py" --timings-dir "${audit_dir}")"
   recommended="$(jq -r --arg s "${audit_shard}" \

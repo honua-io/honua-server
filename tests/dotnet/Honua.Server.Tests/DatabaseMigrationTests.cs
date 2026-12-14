@@ -1264,7 +1264,7 @@ public sealed partial class DatabaseMigrationTests : IAsyncLifetime
         var conflictSeedPath = RepositoryPaths.Resolve("tests", "seed", "mobile-offline-demo-conflict-delta.sql");
 
         // Act
-        // The seeds run idempotent ALTER/INSERT DDL against the literal honua schema. Because
+        // The seeds write rows into the literal honua schema. Because
         // this test owns a dedicated database, that schema is fully private — no advisory lock or
         // cross-collection serialization is required to keep the mutation off the deadlock path.
         await using var connection = await OpenSchemaConnectionAsync();

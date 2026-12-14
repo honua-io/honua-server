@@ -20,50 +20,12 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
 {
     private const string SourceServiceUrl = "https://wmts.example.test/wmts";
 
-    private async Task EnsureTileCacheSchemaAsync()
+    private async Task ClearTileCachesAsync()
     {
-        // This DDL creates the literal, process-global
-        // honua.tile_caches/_entries tables (search_path isolation does not scope them), so apply
-        // it under the shared seed advisory lock to keep parallel [Collection("Database")] tests
-        // off the 40P01 deadlock path racing ACCESS EXCLUSIVE catalog locks on the same global
-        // objects.
-        await fixture.ApplyGlobalSeedSqlAsync("""
-            CREATE SCHEMA IF NOT EXISTS honua;
-            CREATE TABLE IF NOT EXISTS honua.tile_caches (
-                tile_cache_id      TEXT PRIMARY KEY,
-                layer_identifier   TEXT NOT NULL,
-                tile_matrix_set    TEXT NOT NULL,
-                source_service_url TEXT NOT NULL,
-                tile_format        TEXT NOT NULL DEFAULT 'image/png',
-                style_identifier   TEXT NOT NULL DEFAULT 'default',
-                min_zoom           INTEGER NOT NULL,
-                max_zoom           INTEGER NOT NULL,
-                data_type          TEXT NOT NULL DEFAULT 'raster',
-                tileset_title      TEXT,
-                created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                UNIQUE (layer_identifier, tile_matrix_set, style_identifier, tile_format, source_service_url)
-            );
-            ALTER TABLE honua.tile_caches ADD COLUMN IF NOT EXISTS data_type TEXT NOT NULL DEFAULT 'raster';
-            ALTER TABLE honua.tile_caches ADD COLUMN IF NOT EXISTS tileset_title TEXT;
-            CREATE TABLE IF NOT EXISTS honua.tile_cache_entries (
-                tile_cache_id  TEXT NOT NULL REFERENCES honua.tile_caches (tile_cache_id) ON DELETE CASCADE,
-                zoom_level     INTEGER NOT NULL,
-                tile_column    INTEGER NOT NULL,
-                tile_row       INTEGER NOT NULL,
-                content_type   TEXT NOT NULL,
-                content        BYTEA NOT NULL,
-                source_url     TEXT NOT NULL,
-                created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                PRIMARY KEY (tile_cache_id, zoom_level, tile_column, tile_row)
-            );
-            """);
-
-        // Honua.tile_caches/_entries are process-global (not search_path
+        // honua.tile_caches/_entries are process-global (not search_path
         // scoped). These tests assert a first write is Inserted (not AlreadyPresent), so clear
         // the deterministic-cache-id rows up front. The class is one xUnit collection, so its
-        // tests do not run concurrently with each other; this also makes the suite robust against
-        // a reused/persistent database (e.g. HONUA_TEST_DB_URL) where a prior run's rows survive.
+        // tests do not run concurrently with each other.
         await fixture.ApplyGlobalSeedSqlAsync(
             "TRUNCATE TABLE honua.tile_cache_entries, honua.tile_caches RESTART IDENTITY CASCADE;");
     }
@@ -71,7 +33,7 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
     [Fact]
     public async Task WriteTileAsync_Inserts_Then_RepeatedWrite_IsAlreadyPresent()
     {
-        await EnsureTileCacheSchemaAsync();
+        await ClearTileCachesAsync();
 
         var sink = new PostgresOgcTileCacheSink(
             new FixtureConnectionProvider(fixture),
@@ -116,7 +78,7 @@ public sealed class PostgresOgcTileCacheSinkTests(PostgresFixture fixture)
     [Fact]
     public async Task EnsureTileCacheAsync_IsIdempotent_AndExpandsZoomRange()
     {
-        await EnsureTileCacheSchemaAsync();
+        await ClearTileCachesAsync();
 
         var sink = new PostgresOgcTileCacheSink(
             new FixtureConnectionProvider(fixture),

@@ -105,11 +105,24 @@ internal sealed partial class PostgresObservationStore
         return grouped;
     }
 
+    internal static long? ResolveOuterRowLimit(int? maxTotalEntities, int distinctParentCount)
+    {
+        if (!maxTotalEntities.HasValue)
+        {
+            return null;
+        }
+
+        return maxTotalEntities.Value <= 0
+            ? 1L
+            : (long)maxTotalEntities.Value + distinctParentCount + 1;
+    }
+
     private static NpgsqlCommand CreateExpandedRowsCommand(ExpandedBatchContext ctx)
     {
         var orderSql = BindSensingSql(ctx.Query.OrderBySql, ctx.Tables);
         var projection = EntityJsonSql(ctx.Tables, ctx.EntitySet, includeDerivedIntervals: ctx.Query.IncludeDerivedDatastreamIntervals);
-        var outerLimitSql = ctx.Query.MaxTotalEntities > 0 ? "\nLIMIT @maxRows" : string.Empty;
+        var outerRowLimit = ResolveOuterRowLimit(ctx.Query.MaxTotalEntities, ctx.DistinctParents.Length);
+        var outerLimitSql = outerRowLimit.HasValue ? "\nLIMIT @maxRows" : string.Empty;
         var command = new NpgsqlCommand(
             $"""
             SELECT p.parent_id, expanded.entity_json
@@ -127,9 +140,9 @@ internal sealed partial class PostgresObservationStore
         command.Parameters.Add(new NpgsqlParameter("parents", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = ctx.DistinctParents });
         command.Parameters.AddWithValue("skip", ctx.Query.Skip);
         command.Parameters.AddWithValue("top", ctx.Query.Top);
-        if (ctx.Query.MaxTotalEntities > 0)
+        if (outerRowLimit.HasValue)
         {
-            command.Parameters.AddWithValue("maxRows", (long)ctx.Query.MaxTotalEntities + ctx.DistinctParents.Length + 1);
+            command.Parameters.AddWithValue("maxRows", outerRowLimit.Value);
         }
 
         return command;

@@ -187,7 +187,7 @@ internal sealed partial class DeployWorkflowReconciler(
         catch (Exception ex) when (ex is not OperationCanceledException ||
             (!cancellationToken.IsCancellationRequested && !reconciliationCancellation.IsCancellationRequested))
         {
-            await MarkDeployReconciliationFailedAsync(reconciledVersion, ex, cancellationToken).ConfigureAwait(false);
+            await MarkDeployReconciliationFailedAsync(reconciledVersion, ex, reconciliationCancellation).ConfigureAwait(false);
             throw;
         }
     }
@@ -326,8 +326,13 @@ internal sealed partial class DeployWorkflowReconciler(
     private async Task MarkDeployReconciliationFailedAsync(
         WorkflowOperationRecord? operation,
         Exception ex,
-        CancellationToken cancellationToken)
+        CancellationTokenSource reconciliationCancellation)
     {
+        if (reconciliationCancellation.IsCancellationRequested)
+        {
+            return;
+        }
+
         if (operation is { Kind: WorkflowOperationKind.Deploy, Deploy: not null } && !IsTerminal(operation.Status))
         {
             var failedAt = DateTimeOffset.UtcNow;
@@ -340,7 +345,14 @@ internal sealed partial class DeployWorkflowReconciler(
                 ErrorMessage = $"Deploy reconciliation failed due to {ex.GetType().Name}."
             };
 
-            await workflowStore.TrySetAsync(failedOperation, cancellationToken: cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await workflowStore.TrySetAsync(failedOperation, cancellationToken: reconciliationCancellation.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (reconciliationCancellation.IsCancellationRequested)
+            {
+                // Lease or caller cancellation won the race; skip writing stale failure state.
+            }
         }
     }
 
@@ -1079,7 +1091,7 @@ internal sealed partial class DeployWorkflowReconciler(
     private async Task RecordAdmissionRefusalAsync(
         WorkflowOperationRecord? operation, DeployAdmissionBlockedException refusal, CancellationToken cancellationToken)
     {
-        if (operation is null || IsTerminal(operation.Status) || operation.ErrorMessage == refusal.Message)
+        if (cancellationToken.IsCancellationRequested || operation is null || IsTerminal(operation.Status) || operation.ErrorMessage == refusal.Message)
         {
             return;
         }

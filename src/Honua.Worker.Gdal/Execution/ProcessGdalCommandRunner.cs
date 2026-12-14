@@ -50,13 +50,15 @@ internal sealed partial class ProcessGdalCommandRunner(
         // remote virtual-filesystem handlers. Applied by overwriting the inherited
         // environment so a value set on the worker process cannot weaken the policy.
         var remoteInputs = GdalRemoteInputScope.Classify(arguments);
+        var allowVrtOutputProbe = GdalVrtProbeScope.IsAuthorizedProbeInvocation(tool, arguments);
         var hardeningEnv = GdalRuntimeHardening.BuildEnvironment(
             hardening.Value,
             remoteInputs.Remote,
             s3Options.Value,
             azureOptions.Value,
             remoteInputs.S3,
-            remoteInputs.Azure);
+            remoteInputs.Azure,
+            allowVrtOutputProbe: allowVrtOutputProbe);
         ApplyHardenedEnvironment(
             startInfo.Environment,
             hardeningEnv,

@@ -258,7 +258,8 @@ internal sealed class ExportJobExecutor(
     {
         var job = run.Request;
         var layerStream = await ExportLayerReader.ResolveJobStreamAsync(services, job, cancellationToken).ConfigureAwait(false);
-        var features = layerStream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken);
+        var features = ExportObjectIds.Fill(
+            layerStream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken), job.ObjectIdFieldName);
         var crsRegistry = services.GetRequiredService<ICrsRegistry>();
         var crs = await crsRegistry.ResolveBySridAsync(job.OutputSrid, cancellationToken).ConfigureAwait(false);
         var srsName = crs.HasValue ? $"EPSG:{job.OutputSrid}" : null;

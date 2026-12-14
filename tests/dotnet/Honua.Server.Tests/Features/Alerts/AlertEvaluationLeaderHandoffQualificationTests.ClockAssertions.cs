@@ -69,7 +69,7 @@ public sealed partial class AlertEvaluationLeaderHandoffQualificationTests
         await using var command = new NpgsqlCommand(
             """
             SELECT evaluated_at
-            FROM honua.alert_eval_qualification_event
+            FROM public.alert_eval_qualification_event
             WHERE generation = @generation;
             """,
             connection);

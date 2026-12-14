@@ -27,7 +27,7 @@ namespace Honua.Server.Tests;
 [Collection("Database.CoreFeatureStore")]
 public sealed partial class AttachmentEndpointTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = new WebAppFixture().UsePrivateDatabase();
     private const string TestServiceId = "test";
     private const int TestLayerId = 0;
     private const long TestFeatureId = 1;
@@ -39,13 +39,13 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
             TestServiceId,
             ["Query", "Create", "Update", "Delete"]);
         var storage = _fixture.GetService<ICloudFileStorage>();
-        await AttachmentTestData.SeedAsync(_fixture.Postgres, storage, TestLayerId, TestFeatureId, _fixture.CurrentSchema!);
+        await AttachmentTestData.SeedAsync(_fixture.Postgres, storage, TestLayerId, TestFeatureId);
     }
 
     public async Task DisposeAsync()
     {
         var storage = _fixture.GetService<ICloudFileStorage>();
-        await AttachmentTestData.CleanupAsync(_fixture.Postgres, storage, TestLayerId, TestFeatureId, _fixture.CurrentSchema!);
+        await AttachmentTestData.CleanupAsync(_fixture.Postgres, storage, TestLayerId, TestFeatureId);
         await _fixture.DisposeAsync();
     }
 
@@ -56,7 +56,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
     [Endpoint("POST /rest/services/{serviceId}/FeatureServer/{layerId}/applyEdits")]
     public async Task FeatureDelete_CleansOnlyItsFixtureAttachmentsAfterCommit(bool isolatedHost)
     {
-        var target = new WebAppFixture();
+        var target = new WebAppFixture().UsePrivateDatabase();
         var license = new TestLicenseEntitlementService(HonuaEdition.Pro);
         target.ReplaceRequestService<ILicenseEntitlementService>(license)
             .ReplaceRequestService<ILicenseStatusProvider>(license);
@@ -70,7 +70,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
         try
         {
             target.EnableV2ServiceEditingCapabilities(TestServiceId, ["Query", "Create", "Update", "Delete"]);
-            await AttachmentTestData.SeedAsync(target.Postgres, storage, TestLayerId, TestFeatureId, target.CurrentSchema!);
+            await AttachmentTestData.SeedAsync(target.Postgres, storage, TestLayerId, TestFeatureId);
             var targetPath = await GetStoragePathAsync(target, 1);
             var otherPath = await GetStoragePathAsync(1);
             targetPath.Should().NotBe(otherPath);
@@ -112,7 +112,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
 
             await using var connection = await target.Postgres.DataSource.OpenConnectionAsync();
             await using var command = connection.CreateCommand();
-            command.CommandText = $"SELECT count(*) FROM {QuoteSchema(target.CurrentSchema!)}.attachments WHERE layer_id = @layer AND feature_id = @feature";
+            command.CommandText = $"SELECT count(*) FROM honua.attachments WHERE layer_id = @layer AND feature_id = @feature";
             command.Parameters.AddWithValue("layer", TestLayerId);
             command.Parameters.AddWithValue("feature", TestFeatureId);
             (await command.ExecuteScalarAsync()).Should().Be(0L);
@@ -125,7 +125,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
         }
         finally
         {
-            await AttachmentTestData.CleanupAsync(target.Postgres, storage, TestLayerId, TestFeatureId, target.CurrentSchema!);
+            await AttachmentTestData.CleanupAsync(target.Postgres, storage, TestLayerId, TestFeatureId);
             await target.DisposeAsync();
         }
     }
@@ -1148,7 +1148,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
     [Endpoint("GET /rest/services/{serviceId}/FeatureServer/{layerId}/{featureId}/attachments/{attachmentId}")]
     public async Task DownloadAttachment_WithoutCredentials_IsRefusedAndNeverReturnsTheBytes()
     {
-        var fixture = new WebAppFixture().ConfigureWebHost(builder =>
+        var fixture = new WebAppFixture().UsePrivateDatabase().ConfigureWebHost(builder =>
         {
             builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
             builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
@@ -1158,7 +1158,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
         try
         {
             var storage = fixture.GetService<ICloudFileStorage>();
-            await AttachmentTestData.SeedAsync(fixture.Postgres, storage, TestLayerId, TestFeatureId, fixture.CurrentSchema!);
+            await AttachmentTestData.SeedAsync(fixture.Postgres, storage, TestLayerId, TestFeatureId);
 
             try
             {
@@ -1185,7 +1185,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
             }
             finally
             {
-                await AttachmentTestData.CleanupAsync(fixture.Postgres, storage, TestLayerId, TestFeatureId, fixture.CurrentSchema!);
+                await AttachmentTestData.CleanupAsync(fixture.Postgres, storage, TestLayerId, TestFeatureId);
             }
         }
         finally
@@ -1253,7 +1253,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT COUNT(*)
-            FROM {QuoteSchema(_fixture.CurrentSchema!)}.attachments
+            FROM honua.attachments
             WHERE layer_id = @layerId AND feature_id = @featureId
             """;
         command.Parameters.AddWithValue("layerId", TestLayerId);
@@ -1328,12 +1328,6 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
         return infos.Should().ContainSingle(info => info.Id == attachmentId).Subject;
     }
 
-    private static string QuoteSchema(string schema)
-    {
-        using var builder = new Npgsql.NpgsqlCommandBuilder();
-        return builder.QuoteIdentifier(schema);
-    }
-
     private Task<string> GetStoragePathAsync(long attachmentId)
         => GetStoragePathAsync(_fixture, attachmentId);
 
@@ -1341,7 +1335,7 @@ public sealed partial class AttachmentEndpointTests : IAsyncLifetime
     {
         await using var connection = await fixture.Postgres.DataSource.OpenConnectionAsync();
         await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT storage_path FROM {QuoteSchema(fixture.CurrentSchema!)}.attachments WHERE id = @id";
+        command.CommandText = $"SELECT storage_path FROM honua.attachments WHERE id = @id";
         command.Parameters.AddWithValue("id", attachmentId);
         var value = await command.ExecuteScalarAsync();
         value.Should().BeOfType<string>("attachment {0} must have a storage path", attachmentId);

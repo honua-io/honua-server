@@ -4,6 +4,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.FeatureStore.Abstractions;
@@ -90,16 +91,28 @@ internal sealed class ODataCrudHandler(
 
         var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
 
+        MetadataV2Object resource;
+        try
+        {
+            resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return ODataUtilityService.CreateODataError(
+                context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
+        }
+
         var storageLayerId = ODataV2Lookups.ResolveStorageLayerId(
-            layerValidation.Snapshot!, layerValidation.Publication, layerValidation.Resource!)
+            layerValidation.Snapshot!, layerValidation.Publication, resource)
             ?? throw new InvalidOperationException("The layer storage binding is not configured.");
         var reader = await context.RequestServices.GetRequiredService<ODataFeatureProviderResolver>()
             .ResolveReaderAsync(
-                layerValidation.Snapshot!, layerValidation.Service, layerValidation.Resource!,
+                layerValidation.Snapshot!, layerValidation.Service, resource,
                 layerValidation.Publication, storageLayerId, FeatureProviderReadOperation.Query,
                 effectiveToken).ConfigureAwait(false);
         var result = await _crudService.GetFeatureAsync(
-            layerId, objectId, baseUrl, reader, storageLayerId, layerValidation.Resource, effectiveToken);
+            layerId, objectId, baseUrl, reader, storageLayerId, resource, effectiveToken);
         if (result.IsSuccess && result.Data is Dictionary<string, object?> payload)
         {
             if (!string.IsNullOrWhiteSpace(result.ETag))
@@ -170,16 +183,28 @@ internal sealed class ODataCrudHandler(
             return layerValidation.ErrorResult!;
         }
         var baseUrl = ODataUtilityService.GetBaseUrl(context.Request);
+        MetadataV2Object resource;
+        try
+        {
+            resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            return ODataUtilityService.CreateODataError(
+                context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
+        }
+
         var storageLayerId = ODataV2Lookups.ResolveStorageLayerId(
-            layerValidation.Snapshot!, layerValidation.Publication, layerValidation.Resource!)
+            layerValidation.Snapshot!, layerValidation.Publication, resource)
             ?? throw new InvalidOperationException("The layer storage binding is not configured.");
         var reader = await context.RequestServices.GetRequiredService<ODataFeatureProviderResolver>()
             .ResolveReaderAsync(
-                layerValidation.Snapshot!, layerValidation.Service, layerValidation.Resource!,
+                layerValidation.Snapshot!, layerValidation.Service, resource,
                 layerValidation.Publication, storageLayerId, FeatureProviderReadOperation.Query,
                 effectiveToken).ConfigureAwait(false);
         var result = await _crudService.GetFeatureAsync(
-            layerId, objectId, baseUrl, reader, storageLayerId, layerValidation.Resource, effectiveToken);
+            layerId, objectId, baseUrl, reader, storageLayerId, resource, effectiveToken);
         if (!result.IsSuccess)
         {
             return ODataUtilityService.CreateResultFromCrudResult(context, result);
@@ -414,6 +439,10 @@ internal sealed class ODataCrudHandler(
                         mutationFeature: result.MutationFeature,
                         serviceProtocol: ODataProtocolConstants.ProtocolName).ConfigureAwait(false);
                 }
+            }
+            else
+            {
+                ODataBatchContext.RecordMutatedStorageLayerId(context, createStorageLayerId);
             }
             HonuaTelemetry.SetSuccess(activity);
         }
@@ -666,6 +695,10 @@ internal sealed class ODataCrudHandler(
                     serviceProtocol: ODataProtocolConstants.ProtocolName,
                     geometryChanged: replace || payload.GeometrySpecified).ConfigureAwait(false);
             }
+            else
+            {
+                ODataBatchContext.RecordMutatedStorageLayerId(context, updateStorageLayerId);
+            }
             HonuaTelemetry.SetSuccess(activity);
         }
         else
@@ -768,6 +801,10 @@ internal sealed class ODataCrudHandler(
                     CancellationToken.None,
                     mutationFeature: result.MutationFeature,
                     serviceProtocol: ODataProtocolConstants.ProtocolName).ConfigureAwait(false);
+            }
+            else
+            {
+                ODataBatchContext.RecordMutatedStorageLayerId(context, deleteStorageLayerId);
             }
             HonuaTelemetry.SetSuccess(activity);
         }

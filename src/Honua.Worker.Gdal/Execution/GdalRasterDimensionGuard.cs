@@ -426,6 +426,7 @@ internal static class GdalRasterDimensionGuard
     // an offset to the array. Any parse difficulty leaves the identity default in place.
 
     private const int TagModelPixelScale = 33550;
+    private const int TagModelTiepoint = 33922;
     private const int TagModelTransformation = 34264;
     private const int TypeDouble = 12; // 64-bit IEEE double
 
@@ -478,35 +479,30 @@ internal static class GdalRasterDimensionGuard
             return;
         }
 
+        long? scaleOffset = null;
+        var hasTiepoint = false;
         long? transformOffset = null;
         for (var i = 0; i < entryCount; i++)
         {
             var b = (int)(entriesStart + i * EntrySize);
             var tag = ReadU16(data, b, little);
-            if (tag == TagModelPixelScale)
+            var type = ReadU16(data, b + 2, little);
+            var count = ReadU32(data, b + 4, little);
+            if (tag == TagModelPixelScale && type == TypeDouble && count >= 2)
             {
-                if (ReadU16(data, b + 2, little) != TypeDouble || ReadU32(data, b + 4, little) < 2)
-                {
-                    return;
-                }
-                // 4-byte value field holds the offset to the out-of-line DOUBLE array.
-                var arrayOffset = (long)ReadU32(data, b + 8, little);
-                ReadScalePair(data, little, arrayOffset, ref scaleX, ref scaleY);
-                return;
+                scaleOffset = (long)ReadU32(data, b + 8, little);
             }
-
-            if (tag == TagModelTransformation &&
-                ReadU16(data, b + 2, little) == TypeDouble &&
-                ReadU32(data, b + 4, little) >= 16)
+            else if (tag == TagModelTiepoint && type == TypeDouble && count >= 6)
+            {
+                hasTiepoint = true;
+            }
+            else if (tag == TagModelTransformation && type == TypeDouble && count >= 16)
             {
                 transformOffset = (long)ReadU32(data, b + 8, little);
             }
         }
 
-        if (transformOffset.HasValue)
-        {
-            ReadModelTransformationScale(data, little, transformOffset.Value, ref scaleX, ref scaleY);
-        }
+        ResolveGeoTiffScale(data, little, scaleOffset, hasTiepoint, transformOffset, ref scaleX, ref scaleY);
     }
 
     private static void ReadBigTiffPixelScale(ReadOnlySpan<byte> data, bool little, ref double scaleX, ref double scaleY)
@@ -536,42 +532,76 @@ internal static class GdalRasterDimensionGuard
             return;
         }
 
+        long? scaleOffset = null;
+        var hasTiepoint = false;
         long? transformOffset = null;
         for (var i = 0; i < entryCount; i++)
         {
             var b = (int)(entriesStart + i * EntrySize);
             var tag = ReadU16(data, b, little);
-            if (tag == TagModelPixelScale)
+            var type = ReadU16(data, b + 2, little);
+            var count = ReadU64(data, b + 4, little);
+            if (tag == TagModelPixelScale && type == TypeDouble && count >= 2)
             {
-                if (ReadU16(data, b + 2, little) != TypeDouble || ReadU64(data, b + 4, little) < 2)
-                {
-                    return;
-                }
-                // 8-byte value field holds the offset to the out-of-line DOUBLE array.
-                var arrayOffset = (long)ReadU64(data, b + 12, little);
-                ReadScalePair(data, little, arrayOffset, ref scaleX, ref scaleY);
-                return;
+                scaleOffset = (long)ReadU64(data, b + 12, little);
             }
-
-            if (tag == TagModelTransformation &&
-                ReadU16(data, b + 2, little) == TypeDouble &&
-                ReadU64(data, b + 4, little) >= 16)
+            else if (tag == TagModelTiepoint && type == TypeDouble && count >= 6)
+            {
+                hasTiepoint = true;
+            }
+            else if (tag == TagModelTransformation && type == TypeDouble && count >= 16)
             {
                 transformOffset = (long)ReadU64(data, b + 12, little);
             }
         }
 
-        if (transformOffset.HasValue)
+        ResolveGeoTiffScale(data, little, scaleOffset, hasTiepoint, transformOffset, ref scaleX, ref scaleY);
+    }
+
+    private static void ResolveGeoTiffScale(
+        ReadOnlySpan<byte> data,
+        bool little,
+        long? scaleOffset,
+        bool hasTiepoint,
+        long? transformOffset,
+        ref double scaleX,
+        ref double scaleY)
+    {
+        // Match GDAL's GTiff driver: prefer ModelPixelScaleTag only when paired with a
+        // tiepoint and valid positive scales; otherwise fall back to ModelTransformationTag.
+        if (scaleOffset.HasValue && hasTiepoint && TryReadScalePair(data, little, scaleOffset.Value, out var sx, out var sy))
         {
-            ReadModelTransformationScale(data, little, transformOffset.Value, ref scaleX, ref scaleY);
+            scaleX = sx;
+            scaleY = sy;
+            return;
+        }
+
+        if (transformOffset.HasValue && TryReadModelTransformationScale(data, little, transformOffset.Value, out var tx, out var ty))
+        {
+            scaleX = tx;
+            scaleY = ty;
+            return;
+        }
+
+        if (scaleOffset.HasValue && TryReadScalePair(data, little, scaleOffset.Value, out var fallbackSx, out var fallbackSy))
+        {
+            scaleX = fallbackSx;
+            scaleY = fallbackSy;
         }
     }
 
-    private static void ReadModelTransformationScale(ReadOnlySpan<byte> data, bool little, long arrayOffset, ref double scaleX, ref double scaleY)
+    private static bool TryReadModelTransformationScale(
+        ReadOnlySpan<byte> data,
+        bool little,
+        long arrayOffset,
+        out double scaleX,
+        out double scaleY)
     {
+        scaleX = 0d;
+        scaleY = 0d;
         if (arrayOffset < 0 || arrayOffset + (16 * 8) > data.Length)
         {
-            return;
+            return false;
         }
 
         var m0 = ReadDouble(data, (int)arrayOffset, little);
@@ -585,26 +615,36 @@ internal static class GdalRasterDimensionGuard
         {
             scaleX = sx;
             scaleY = sy;
+            return true;
         }
+
+        return false;
     }
 
-    private static void ReadScalePair(ReadOnlySpan<byte> data, bool little, long arrayOffset, ref double scaleX, ref double scaleY)
+    private static bool TryReadScalePair(
+        ReadOnlySpan<byte> data,
+        bool little,
+        long arrayOffset,
+        out double scaleX,
+        out double scaleY)
     {
+        scaleX = 0d;
+        scaleY = 0d;
         if (arrayOffset < 0 || arrayOffset + 16 > data.Length)
         {
-            return;
+            return false;
         }
 
         var sx = ReadDouble(data, (int)arrayOffset, little);
         var sy = ReadDouble(data, (int)arrayOffset + 8, little);
-        if (double.IsFinite(sx) && sx > 0d)
+        if (double.IsFinite(sx) && sx > 0d && double.IsFinite(sy) && sy > 0d)
         {
             scaleX = sx;
-        }
-        if (double.IsFinite(sy) && sy > 0d)
-        {
             scaleY = sy;
+            return true;
         }
+
+        return false;
     }
 
     private static double ReadDouble(ReadOnlySpan<byte> data, int offset, bool little)

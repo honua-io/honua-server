@@ -43,15 +43,14 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private const string FeatureNamespacePrefix = "honua";
-    private const string FeatureNamespaceUri = "http://honua.io/wfs";
-    private const string ServiceNamespaceUriPrefix = FeatureNamespaceUri + "/";
+    private const string FeatureNamespacePrefix = WfsTypeNameBinding.FeatureNamespacePrefix;
+    private const string FeatureNamespaceUri = WfsTypeNameBinding.FeatureNamespaceUri;
+    private const string ServiceNamespaceUriPrefix = WfsTypeNameBinding.ServiceNamespaceUriPrefix;
     private const string GetFeatureByIdStoredQueryId = "urn:ogc:def:query:OGC-WFS::GetFeatureById";
     private const string GetFeatureByIdStoredQueryUri = "http://www.opengis.net/def/query/OGC-WFS/0/GetFeatureById";
     private const string WfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression";
     private const string LegacyWfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFS_QueryExpression";
     private static readonly WKBWriter BboxWkbWriter = new();
-    private static readonly WKBWriter GeometryWkbWriter = new();
     private static readonly SqlFragment FalseSqlFilter = new("FALSE", Array.Empty<object?>());
 
     private readonly ILogger<Wfs20Handler> _logger;
@@ -1272,6 +1271,9 @@ internal sealed partial class Wfs20Handler
     private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, IReadOnlyList<MetadataV2Field> AttributeFields)
     {
         public bool IncludeGeometry { get; init; }
+
+        // A store returns its declared integer primary key as the feature id, so that column is filled from there.
+        public string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
     }
 
     private WfsCsvRow BuildCsvRow(WfsCsvShape shape, Feature feature)
@@ -1279,9 +1281,13 @@ internal sealed partial class Wfs20Handler
         var attributes = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in shape.AttributeFields)
         {
-            attributes[field.Name] = feature.Attributes.TryGetValue(field.Name, out var value)
-                ? ConvertFieldValueToInvariantString(value, field)
-                : null;
+            var value = feature.Attributes.GetValueOrDefault(field.Name);
+            if (IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = feature.Id;
+            }
+
+            attributes[field.Name] = ConvertFieldValueToInvariantString(value, field);
         }
 
         // The CSV geometry column is GeoJSON, which is always longitude,latitude

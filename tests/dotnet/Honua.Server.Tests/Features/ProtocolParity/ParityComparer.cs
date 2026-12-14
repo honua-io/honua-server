@@ -5,16 +5,70 @@ using System.Globalization;
 
 namespace Honua.Server.Tests.Features.ProtocolParity;
 
+// A feature as a write left it: its object id, its name and its single vertex in EPSG:4326.
+public sealed record ParityWrittenFeature(long ObjectId, string Name, ParityVertex Vertex);
+
 // Compares one canonical protocol answer with the seed's expected answer and names every difference.
 public static class ParityComparer
 {
     private const double PlanarTolerance = 1e-5;
+    private const double WrittenPlanarTolerance = 1e-7;
     private const double ElevationTolerance = 1e-3;
     private const int MaxReportedBodyLength = 400;
     private const int BadRequest = 400;
 
     public static IReadOnlyList<string> Differences(ParityLayer layer, ParityQuery query, ParityOutcome outcome)
         => query.ExpectsError() ? RefusalDifferences(outcome) : AnswerDifferences(layer, query, outcome);
+
+    // One feature written through a write protocol, as a read protocol answers it: its name and its single vertex.
+    public static IReadOnlyList<string> WrittenFeatureDifferences(ParityOutcome outcome, ParityWrittenFeature written)
+    {
+        var (objectId, name, expected) = written;
+        if (outcome.Features is not { } features)
+        {
+            var refusal = outcome.Refusal!;
+            return [$"refused the read with status {refusal.Status}: {Truncate(refusal.Body)}"];
+        }
+
+        if (features.SingleOrDefault(candidate => candidate.Id == objectId) is not { } feature)
+        {
+            return [$"returned no feature {objectId} among ids [{string.Join(',', features.Select(static candidate => candidate.Id).Order())}]: {Truncate(outcome.Excerpt)}"];
+        }
+
+        var differences = new List<string>();
+        var actualName = feature.Attributes.GetValueOrDefault(ParityLayer.NameField, ParityNormalizer.MissingField);
+        if (!string.Equals(actualName, name, StringComparison.Ordinal))
+        {
+            differences.Add($"feature {objectId} field '{ParityLayer.NameField}' is {Show(actualName)}, expected {Show(name)}");
+        }
+
+        if (feature.Vertices is not [var got])
+        {
+            differences.Add($"feature {objectId} has vertices {Show(feature.Vertices)}, expected {Show(expected)}");
+        }
+        else if (WrittenVertexDifference(got, expected) is { } vertexDifference)
+        {
+            differences.Add($"feature {objectId} vertex {Show(got)} {vertexDifference}, expected {Show(expected)} (EPSG:4326)");
+        }
+
+        return differences;
+    }
+
+    private static string? WrittenVertexDifference(ParityVertex got, ParityVertex expected)
+    {
+        if (!(Math.Abs(expected.X - got.X) <= WrittenPlanarTolerance && Math.Abs(expected.Y - got.Y) <= WrittenPlanarTolerance))
+        {
+            return "is not where it was written";
+        }
+
+        return (expected.Z, got.Z) switch
+        {
+            (null, null) => null,
+            (null, not null) => "gained a Z the layer does not have",
+            ({ }, null) => "lost its Z",
+            ({ } height, { } z) => Math.Abs(z - height) <= ElevationTolerance ? null : "changed its Z",
+        };
+    }
 
     private static List<string> RefusalDifferences(ParityOutcome outcome)
     {

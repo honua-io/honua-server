@@ -204,7 +204,6 @@ public sealed class GeoServerImportWorkspaceScopingTests
             // names via NormalizeCatalogServiceName so we cannot inject the suffix
             // into the request directly; instead we sandbox the test by cleaning up
             // the rows we expect to see when the run finishes.
-            await EnsureHonuaServicesSchemaAsync(postgresFixture);
 
             // Snapshot which service rows already exist so we can compare deltas.
             var preexisting = await ListServiceNamesAsync(postgresFixture);
@@ -249,56 +248,6 @@ public sealed class GeoServerImportWorkspaceScopingTests
                 // Layer-group rows from this fixture have workspace-qualified names.
                 await CleanupServiceNamesAsync(postgresFixture, "ops-ops-base", "team-b-ops-base");
             }
-        }
-
-        private static async Task EnsureHonuaServicesSchemaAsync(PostgresFixture postgresFixture)
-        {
-            // This DDL creates/ALTERs the literal, process-global
-            // honua.services / honua.migration_data_sources tables (search_path isolation does not
-            // scope them), so apply it under the shared seed advisory lock to keep parallel
-            // [Collection("Database")] tests off the 40P01 deadlock path racing ACCESS EXCLUSIVE
-            // catalog locks on the same global objects.
-            // NOTE: This must remain column-compatible with the canonical
-            // honua.services schema asserted by tests/seed/server.yaml — the
-            // Postgres testcontainer is shared across the suite, so a
-            // CREATE TABLE IF NOT EXISTS without metadata/connection_id would
-            // shadow the seeded schema for any test that runs after this one
-            // and break inserts that reference those columns.
-            await postgresFixture.ApplyGlobalSeedSqlAsync("""
-                CREATE SCHEMA IF NOT EXISTS honua;
-                CREATE TABLE IF NOT EXISTS honua.services (
-                    service_name VARCHAR(64) PRIMARY KEY,
-                    description TEXT NOT NULL DEFAULT '',
-                    srid INT NOT NULL DEFAULT 4326,
-                    max_record_count INT NOT NULL DEFAULT 1000,
-                    supported_formats TEXT[] NOT NULL DEFAULT '{JSON,GeoJSON}',
-                    capabilities TEXT[] NOT NULL DEFAULT '{Query,Extract}',
-                    service_extent GEOMETRY,
-                    metadata JSONB,
-                    connection_id UUID,
-                    created_at TIMESTAMPTZ DEFAULT NOW(),
-                    updated_at TIMESTAMPTZ DEFAULT NOW()
-                );
-                -- honua-server#1568: keep column-compatible with base-schema.sql /
-                -- server.yaml when a peer test created honua.services first under the
-                -- shared seed advisory lock (max_record_count is in the canonical schema).
-                ALTER TABLE honua.services
-                    ADD COLUMN IF NOT EXISTS max_record_count INT NOT NULL DEFAULT 1000;
-                ALTER TABLE honua.services
-                    ADD COLUMN IF NOT EXISTS metadata JSONB;
-                ALTER TABLE honua.services
-                    ADD COLUMN IF NOT EXISTS connection_id UUID;
-                CREATE TABLE IF NOT EXISTS honua.migration_data_sources (
-                    source_kind     VARCHAR(64)  NOT NULL,
-                    source_id       VARCHAR(256) NOT NULL,
-                    data_source_type VARCHAR(64) NOT NULL,
-                    workspace_name  VARCHAR(128),
-                    display_name    TEXT NOT NULL DEFAULT '',
-                    connection_summary TEXT NOT NULL DEFAULT '',
-                    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                    PRIMARY KEY (source_kind, source_id)
-                );
-                """);
         }
 
         private static async Task<HashSet<string>> ListServiceNamesAsync(PostgresFixture postgresFixture)
@@ -520,7 +469,7 @@ public sealed class GeoServerImportWorkspaceScopingTests
         public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
             string connectionString,
             int layerId,
-            string serviceName,
+            string? serviceName,
             bool enabled,
             CancellationToken cancellationToken = default)
             => Task.FromResult<PublishedLayerSummary?>(null);

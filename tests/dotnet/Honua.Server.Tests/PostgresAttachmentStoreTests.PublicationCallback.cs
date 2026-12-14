@@ -64,13 +64,13 @@ public partial class PostgresAttachmentStoreTests
             ObjectKeyOverride = objectKey
         }, null);
         Assert.True(uploaded.Success);
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             UPDATE "{_schemaName}".attachment_upload_sessions
             SET created_at = clock_timestamp() - interval '2 hours', expires_at = clock_timestamp() - interval '1 hour'
             WHERE session_id = '{key.SessionId}';
             """);
         var maintenance = new PostgresAttachmentMaintenance(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore);
+            new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore);
         await maintenance.RunOnceAsync();
         Assert.False(await _fileStorage.ExistsAsync(objectKey));
         await AssertMaintenanceQueuesEmptyAsync(key.SessionId);
@@ -82,13 +82,13 @@ public partial class PostgresAttachmentStoreTests
         var store = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(store, CreateSessionRequest());
         var objectKey = AttachmentUploadObjectKey.ForSession(key.SessionId);
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             UPDATE "{_schemaName}".attachment_upload_sessions
             SET created_at = clock_timestamp() - interval '2 hours', expires_at = clock_timestamp() - interval '1 hour'
             WHERE session_id = '{key.SessionId}';
             """);
         var maintenance = new PostgresAttachmentMaintenance(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore);
+            new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore);
         await maintenance.RunOnceAsync();
         await using var content = new MemoryStream("abcdef"u8.ToArray());
         var uploaded = await _fileStorage.UploadIfMatchAsync(new Honua.Core.Features.Infrastructure.Domain.FileUploadRequest
@@ -99,7 +99,7 @@ public partial class PostgresAttachmentStoreTests
             ObjectKeyOverride = objectKey
         }, null);
         Assert.True(uploaded.Success);
-        await _fixture.ExecuteAsync($"""
+        await _database.ExecuteAsync($"""
             UPDATE "{_schemaName}".attachment_upload_cleanup_ledger
             SET next_attempt_at = clock_timestamp() - interval '1 second'
             WHERE session_id = '{key.SessionId}';
@@ -114,7 +114,7 @@ public partial class PostgresAttachmentStoreTests
     public async Task CommitSession_PublishCallback_RunsOutsideOpenDatabaseConnectionAndTransaction()
     {
         await CreateUploadSessionStoreAsync();
-        var trackingProvider = new TrackingDatabaseConnectionProvider(_fixture.DataSource);
+        var trackingProvider = new TrackingDatabaseConnectionProvider(_database.DataSource);
         var store = new PostgresAttachmentUploadSessionStore(trackingProvider, _schemaName, _attachmentStore);
         var key = await PrepareCommitSessionAsync(store, CreateSessionRequest());
 
@@ -151,13 +151,13 @@ public partial class PostgresAttachmentStoreTests
             Assert.True(uploaded.Success);
 
             // Simulate concurrent parent feature deletion while cloud upload was in flight.
-            await _fixture.ExecuteAsync($"""DELETE FROM "{_schemaName}".features WHERE objectid = {TestFeatureId};""");
+            await _database.ExecuteAsync($"""DELETE FROM "{_schemaName}".features WHERE objectid = {TestFeatureId};""");
             return objectKey;
         }));
 
         Assert.Equal(AttachmentUploadFailure.NotFound, failure.Failure);
 
-        await using var conn = await _fixture.DataSource.OpenConnectionAsync();
+        await using var conn = await _database.DataSource.OpenConnectionAsync();
         await using var cmd = new Npgsql.NpgsqlCommand(
             $"""SELECT count(*) FROM "{_schemaName}".attachment_upload_cleanup_ledger WHERE session_id = @id""",
             conn);
@@ -166,7 +166,7 @@ public partial class PostgresAttachmentStoreTests
 
         // Maintenance immediately drains the orphaned blob because the failure was terminal.
         await new PostgresAttachmentMaintenance(
-            new TestDatabaseConnectionProvider(_fixture.DataSource), _schemaName, _attachmentStore).RunOnceAsync();
+            new TestDatabaseConnectionProvider(_database.DataSource), _schemaName, _attachmentStore).RunOnceAsync();
         Assert.False(await _fileStorage.ExistsAsync(objectKey));
     }
 

@@ -982,7 +982,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     public Task<PublishedLayerSummary?> SetLayerEnabledAsync(
         string connectionString,
         int layerId,
-        string serviceName,
+        string? serviceName,
         bool enabled,
         CancellationToken cancellationToken = default)
         => SetLayerEnabledAsync(connectionString, layerId, serviceName, enabled, null, cancellationToken);
@@ -990,7 +990,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
     public async Task<PublishedLayerSummary?> SetLayerEnabledAsync(
         string connectionString,
         int layerId,
-        string serviceName,
+        string? serviceName,
         bool enabled,
         Guid? connectionId,
         CancellationToken cancellationToken = default)
@@ -1001,9 +1001,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             return null;
         }
 
-        var normalizedService = NormalizeServiceName(serviceName);
-        await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
-
         await using var databases = await OpenPublicationDatabasesAsync(connectionString, connectionId, cancellationToken)
             .ConfigureAwait(false);
         var connection = databases.Catalog;
@@ -1011,6 +1008,12 @@ internal sealed partial class PostgreSqlLayerPublishingService(
 
         await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, [layerId]), cancellationToken)
             .ConfigureAwait(false);
+        if (await ResolveServiceToEnableAsync(transaction, (layerId, serviceName), cancellationToken).ConfigureAwait(false)
+            is not { } normalizedService)
+        {
+            return null;
+        }
+
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             new HashSet<int> { layerId }, connectionId, cancellationToken).ConfigureAwait(false);
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);

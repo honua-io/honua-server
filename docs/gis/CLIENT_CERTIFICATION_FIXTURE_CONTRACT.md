@@ -18,7 +18,7 @@ Expansion (explicitly out of scope here):
 
 | Revision | Value |
 |---|---|
-| `fixtureRevision` | `sha256:677a6c1e381a644c64a26859e32edbf9a3b0f3171883c98cfde63588ff1d668b` |
+| `fixtureRevision` | `sha256:4cad9960b4eaff9e83776d82b53c7515737add047db17e79ec4b829b9fd4302a` |
 | `serverConfigRevision` | `sha256:86d998ea03183b92f43a4f207e94498806c02aa50acdcb685618d6baf1eb71cf` |
 | `authPolicyRevision` | `sha256:362402bd79acee4491ed20df719137acfb23aeabf82de2ca508b60de8d523212` |
 

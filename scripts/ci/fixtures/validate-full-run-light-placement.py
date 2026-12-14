@@ -18,6 +18,7 @@ from shard_time_budget import (  # noqa: E402
     TimeBudgetError,
     light_runners,
     load_light_placement,
+    measured_test_minutes,
     packed_minutes,
     place_light,
 )
@@ -79,6 +80,25 @@ class LightPlacementTests(unittest.TestCase):
         matrix = [shard("long", 9), shard("tight", 1, budget=2), shard("roomy", 1, budget=30)]
         _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1}, 4)
         self.assertEqual([entry["shard_name"] for entry in light], ["roomy"])
+
+    def test_the_budget_check_uses_the_measured_test_run_when_there_is_one(self):
+        matrix = [shard("long", 9), shard("measured", 4, budget=8), shard("unmeasured", 4, budget=8)]
+        _, light = place_light(matrix, {**POLICY, "hosted_parallel": 1, "test_minutes": {"measured": 1.5}}, 4)
+        self.assertEqual([entry["shard_name"] for entry in light], ["measured"])
+
+    def test_measured_test_minutes_reads_the_catalog_p90(self):
+        catalog = {"shards": [{"shard_name": "a", "p90_test_minutes": 1.2}, {"shard_name": "b"},
+                              {"shard_name": "c", "p90_test_minutes": True}]}
+        self.assertEqual(measured_test_minutes(catalog), {"a": 1.2})
+
+    def test_almost_every_catalog_shard_fits_its_test_budget_on_a_light_runner(self):
+        placement = load_light_placement(CATALOG)
+        measured = placement["test_minutes"]
+        ranked = [entry for entry in CATALOG["shards"] if entry.get("dispatch_rank")]
+        fitting = [entry for entry in ranked
+                   if measured.get(entry["shard_name"], entry["dispatch_rank"]) * placement["slowdown"]
+                   <= entry["test_timeout_minutes"] * placement["target_utilization"]]
+        self.assertGreaterEqual(len(fitting) / len(ranked), 0.95)
 
     def test_light_estimate_packs_whole_jobs_onto_runners(self):
         self.assertEqual(packed_minutes([6, 6, 6], 2), 12)

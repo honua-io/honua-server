@@ -20,17 +20,20 @@ internal sealed class WebhookAlertDeliverySink : IAlertDeliverySink
     private readonly AlertOptions _options;
     private readonly AlertDestinationGuard _destinationGuard;
     private readonly ISecretProvider? _secretProvider;
+    private readonly TimeProvider _time;
 
     public WebhookAlertDeliverySink(
         IHttpClientFactory httpClientFactory,
         IOptions<AlertOptions> options,
         AlertDestinationGuard? destinationGuard = null,
-        ISecretProvider? secretProvider = null)
+        ISecretProvider? secretProvider = null,
+        TimeProvider? time = null)
     {
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _destinationGuard = destinationGuard ?? new AlertDestinationGuard();
         _secretProvider = secretProvider;
+        _time = time ?? TimeProvider.System;
     }
 
     public AlertChannelType ChannelType => AlertChannelType.Webhook;
@@ -92,7 +95,7 @@ internal sealed class WebhookAlertDeliverySink : IAlertDeliverySink
             {
                 Content = new StringContent(alertEvent.PayloadJson, Encoding.UTF8, "application/json")
             };
-            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            var timestamp = _time.GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
             var signature = WebhookDeliveryHelper.ComputeSignature(signingSecret.Value!, timestamp, alertEvent.PayloadJson);
 
             // Ops notifications are not linked to an alert rule; emit the ops source

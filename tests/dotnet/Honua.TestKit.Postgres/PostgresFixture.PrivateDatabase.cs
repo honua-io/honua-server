@@ -27,7 +27,6 @@ public sealed partial class PostgresFixture
         END $$;
         """;
 
-    private static int _sharedAttachmentTablesReported;
     private string? _privateDatabaseName;
 
     public bool UsesPrivateDatabase => !string.Equals(_connectionString, SharedState.SharedConnectionString, StringComparison.Ordinal);
@@ -42,24 +41,18 @@ public sealed partial class PostgresFixture
         }
 
         await InitializeAsync().ConfigureAwait(false);
-        var connectionString = await CreateIsolatedDatabaseAsync(ownerName).ConfigureAwait(false);
+        var connectionString = await CreateMigratedDatabaseAsync(ownerName).ConfigureAwait(false);
         var databaseName = new NpgsqlConnectionStringBuilder(connectionString).Database!;
         var privateDataSource = NpgsqlDataSource.Create(connectionString);
-        try
-        {
-            await ExecuteWithInitializationRetryAsync(() => ApplySharedBootstrapSqlAsync(privateDataSource)).ConfigureAwait(false);
-        }
-        catch
-        {
-            await privateDataSource.DisposeAsync().ConfigureAwait(false);
-            await DropDatabaseAsync(databaseName).ConfigureAwait(false);
-            throw;
-        }
 
         _privateDatabaseName = databaseName;
         _connectionString = connectionString;
         DataSource = privateDataSource;
     }
+
+    // For tests that own their PostgreSQL server: the same runner and migration set the template uses.
+    public static Task MigrateWithProductionRunnerAsync(string connectionString, CancellationToken cancellationToken = default)
+        => PostgresTemplateDatabase.MigrateAsync(connectionString, cancellationToken);
 
     // A host and a store harness in one test reach the same private database this way.
     public async Task InitializeOnDatabaseOfAsync(PostgresFixture owner)
@@ -82,26 +75,6 @@ public sealed partial class PostgresFixture
         _connectionString = SharedState.SharedConnectionString;
         DataSource = SharedState.SharedDataSource!;
         await DropDatabaseAsync(databaseName).ConfigureAwait(false);
-    }
-
-    // Every fixture schema on the shared database owns its attachment tables. Attachment tables in
-    // honua make a second authority beside each of them, and attachment writes then fail. The first
-    // fixture to see them fails; the rest of the run already fails on the attachment writes.
-    public async Task RefuseSharedHonuaAttachmentTablesAsync()
-    {
-        if (UsesPrivateDatabase || _connectionString is null)
-        {
-            return;
-        }
-
-        await using var command = DataSource.CreateCommand("SELECT to_regclass('honua.attachments') IS NOT NULL;");
-        if (await command.ExecuteScalarAsync().ConfigureAwait(false) is true
-            && Interlocked.Exchange(ref _sharedAttachmentTablesReported, 1) == 0)
-        {
-            throw new InvalidOperationException(
-                "The shared test database has attachment tables in the honua schema. A test published or migrated " +
-                "into honua on the shared database; give it a private database with WebAppFixture.UsePrivateDatabase.");
-        }
     }
 
     private void RefuseSharedDatabaseMigration(string connectionString)

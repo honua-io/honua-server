@@ -18,8 +18,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests
     {
         const int layerId = 386413;
         const long objectId = 38641301;
-        await EnsureMigrationsAppliedAsync();
-        var features = await FindFeatureTableAsync();
+        var features = RuntimeFeatureTable;
         await CleanupLayerAsync(features, layerId);
         try
         {

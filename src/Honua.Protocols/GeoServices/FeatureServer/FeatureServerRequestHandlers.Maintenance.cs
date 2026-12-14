@@ -3,8 +3,6 @@
 
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
@@ -24,6 +22,7 @@ using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Validation;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
@@ -590,69 +589,137 @@ internal static partial class FeatureServerEndpoints
         var editLimits = context.RequestServices.GetRequiredService<IOptions<LimitsOptions>>().Value.Edits;
         var batchSize = Math.Max(1, Math.Min(editLimits.MaxFeaturesPerEdit, editLimits.MaxEditsPerTransaction));
 
+        IApplyEditsIdempotencyStore? idempotencyStore = null;
+        ApplyEditsIdempotencyScope? heldReservation = null;
+        string? heldReservationToken = null;
+        if (calculateIdempotency.Key is not null)
+        {
+            if (IdempotencyCaller.Resolve(context) is not { } caller)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, IdempotencyCaller.UnbindableCallerMessage);
+            }
+
+            idempotencyStore = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>();
+            var idempotencyScope = new ApplyEditsIdempotencyScope(
+                serviceId,
+                layerId,
+                caller,
+                new ApplyEditsRequestIdentity(calculateIdempotency.Key, calculateIdempotency.RequestFingerprint!));
+
+            var replay = await idempotencyStore.TryGetCalculateAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
+            if (replay is not null && !replay.IsFor(idempotencyScope))
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ReusedKeyConflictMessage);
+            }
+
+            if (replay is { } recorded)
+            {
+                return Results.Json(
+                    recorded.Response,
+                    FeatureServerJsonContext.Default.CalculateResponse,
+                    contentType: "application/json");
+            }
+
+            var reservationToken = await idempotencyStore.TryReserveAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
+            if (reservationToken is null)
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
+            }
+
+            heldReservation = idempotencyScope;
+            heldReservationToken = reservationToken;
+        }
+
         // Each update carries the state token of the row its expressions were evaluated on, so a
         // row that another writer changed, or that stopped matching the where clause, fails the
         // write. The candidates are then re-read and re-evaluated, a bounded number of times.
-        for (var attempt = 1; ; attempt++)
+        var mayHaveCommitted = false;
+        try
         {
-            QueryResult<Feature> queryResult;
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                queryResult = await featureReader.QueryAsync(storageLayerId.Value, query, cancellationToken).ConfigureAwait(false);
-            }
-            catch (MaskedFieldReferenceException ex)
-            {
-                return StandardErrorHelpers.CreateQueryFailure(context, ex, "Failed to query calculate candidates.");
-            }
+                QueryResult<Feature> queryResult;
+                try
+                {
+                    queryResult = await featureReader.QueryAsync(storageLayerId.Value, query, cancellationToken).ConfigureAwait(false);
+                }
+                catch (MaskedFieldReferenceException ex)
+                {
+                    return StandardErrorHelpers.CreateQueryFailure(context, ex, "Failed to query calculate candidates.");
+                }
 
-            if (queryResult.Items.Length == 0)
-            {
-                var emptyCalcResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = 0 };
-                return Results.Json(emptyCalcResponse, FeatureServerJsonContext.Default.CalculateResponse, contentType: "application/json");
-            }
+                if (queryResult.Items.Length == 0)
+                {
+                    var emptyCalcResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = 0 };
+                    if (idempotencyStore is not null && heldReservation is { } emptyScope && heldReservationToken is { } emptyToken)
+                    {
+                        mayHaveCommitted = true;
+                        await idempotencyStore.SetCalculateAsync(emptyScope, emptyToken, emptyCalcResponse, CancellationToken.None).ConfigureAwait(false);
+                    }
 
-            if (queryResult.Items.Length > maxRecordCount || queryResult.HasMoreResults)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    "Too many features match the calculate filter",
-                    [$"The where clause matches more than {maxRecordCount} features; narrow the filter and retry."]);
-            }
+                    return Results.Json(emptyCalcResponse, FeatureServerJsonContext.Default.CalculateResponse, contentType: "application/json");
+                }
 
-            var built = BuildCalculateUpdates(queryResult.Items, new CalculateExpressionPlan(parsedExpressions, objectIdFieldName, versioned ? CalculateRowGuard.VersionManaged : CalculateRowGuard.StateToken));
-            if (built.Error is { } expressionError)
-            {
-                return StandardErrorHelpers.CreateBadRequest(context,
-                    $"Unsupported expression for field '{expressionError.Field}'",
-                    [expressionError.Message]);
-            }
+                if (queryResult.Items.Length > maxRecordCount || queryResult.HasMoreResults)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context,
+                        "Too many features match the calculate filter",
+                        [$"The where clause matches more than {maxRecordCount} features; narrow the filter and retry."]);
+                }
 
-            // Apply the expressions per feature and route the writes through the shared
-            // FeatureServer edit pipeline (attribute validation, attribute rules, plugin
-            // hooks, mutation events, and output-cache invalidation) instead of writing
-            // directly through IFeatureWriter.
-            var outcome = await ApplyCalculateBatchesAsync(
-                context,
-                editsHandler,
-                serviceId,
-                layerId,
-                built.Updates!,
-                gdbVersion,
-                calculateIdempotency,
-                editLimits,
-                batchSize,
-                versioned,
-                cancellationToken).ConfigureAwait(false);
-            if (!outcome.Conflicted)
-            {
-                return outcome.Result;
-            }
+                var built = BuildCalculateUpdates(queryResult.Items, new CalculateExpressionPlan(parsedExpressions, objectIdFieldName, versioned ? CalculateRowGuard.VersionManaged : CalculateRowGuard.StateToken));
+                if (built.Error is { } expressionError)
+                {
+                    return StandardErrorHelpers.CreateBadRequest(context,
+                        $"Unsupported expression for field '{expressionError.Field}'",
+                        [expressionError.Message]);
+                }
 
-            // A keyed calculate is not re-planned: its per-batch receipts belong to the candidate set
-            // read first, so the caller retries the whole request under the same key instead.
-            if (attempt >= CalculateMaxAttempts || calculateIdempotency.Key is not null)
+                // Apply the expressions per feature and route the writes through the shared
+                // FeatureServer edit pipeline (attribute validation, attribute rules, plugin
+                // hooks, mutation events, and output-cache invalidation) instead of writing
+                // directly through IFeatureWriter.
+                mayHaveCommitted = true;
+                var outcome = await ApplyCalculateBatchesAsync(
+                    context,
+                    editsHandler,
+                    serviceId,
+                    layerId,
+                    built.Updates!,
+                    gdbVersion,
+                    editLimits,
+                    batchSize,
+                    versioned,
+                    cancellationToken).ConfigureAwait(false);
+                mayHaveCommitted = outcome.MayHaveCommitted;
+                if (!outcome.Conflicted)
+                {
+                    if (outcome.CommittedResponse is { } committedResponse &&
+                        idempotencyStore is not null &&
+                        heldReservation is { } recordScope &&
+                        heldReservationToken is { } recordToken)
+                    {
+                        await idempotencyStore.SetCalculateAsync(recordScope, recordToken, committedResponse, CancellationToken.None).ConfigureAwait(false);
+                    }
+
+                    return outcome.Result;
+                }
+
+                if (attempt >= CalculateMaxAttempts)
+                {
+                    return StandardErrorHelpers.CreateConflict(context,
+                        "Features matching the calculate filter kept changing during the calculate. Retry the request.");
+                }
+            }
+        }
+        finally
+        {
+            if (idempotencyStore is not null &&
+                heldReservation is { } releaseScope &&
+                heldReservationToken is { } releaseToken &&
+                !mayHaveCommitted)
             {
-                return StandardErrorHelpers.CreateConflict(context,
-                    "Features matching the calculate filter kept changing during the calculate. Retry the request.");
+                await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
             }
         }
     }
@@ -703,7 +770,6 @@ internal static partial class FeatureServerEndpoints
         int layerId,
         CalculateUpdates updates,
         string? gdbVersion,
-        ApplyEditsIdempotencyChoice calculateIdempotency,
         EditLimits editLimits,
         int batchSize,
         bool versioned,
@@ -717,12 +783,19 @@ internal static partial class FeatureServerEndpoints
                 layerId,
                 updates,
                 gdbVersion,
-                calculateIdempotency,
                 editLimits,
                 batchSize,
                 ambient: null,
                 cancellationToken).ConfigureAwait(false);
-            return single.Conflicted ? CalculateOutcome.Conflict(single.Result!) : CalculateOutcome.Final(single.Result!);
+            if (single.Conflicted)
+            {
+                return CalculateOutcome.Conflict(single.Result!);
+            }
+
+            var committed = single.Succeeded
+                ? new CalculateResponse { Success = true, UpdatedFeatureCount = single.UpdatedCount }
+                : null;
+            return CalculateOutcome.Final(single.Result!, single.MayHaveCommitted, committed);
         }
 
         if (versioned)
@@ -746,7 +819,7 @@ internal static partial class FeatureServerEndpoints
                 ["This provider cannot apply a calculate across multiple edit batches in one transaction. Narrow the where clause and retry."]));
         }
 
-        var conflicted = false;
+        var state = new SharedCalculateTransactionState();
         var result = await RunInSharedEditTransactionAsync(
             new SharedEditTransactionWork
             {
@@ -760,36 +833,67 @@ internal static partial class FeatureServerEndpoints
                         layerId,
                         updates,
                         gdbVersion,
-                        calculateIdempotency,
                         editLimits,
                         batchSize,
                         ambient,
                         ct).ConfigureAwait(false);
-                    conflicted = batchResult.Conflicted;
-                    return batchResult.Succeeded
-                        ? SharedEditStage.CommitThenReturn(CalculateSucceeded(batchResult.UpdatedCount))
-                        : SharedEditStage.ReturnWithoutCommit(batchResult.Result!);
+                    state.Conflicted = batchResult.Conflicted;
+                    if (!batchResult.Succeeded)
+                    {
+                        return SharedEditStage.ReturnWithoutCommit(batchResult.Result!);
+                    }
+
+                    state.CommitAttempted = true;
+                    state.CommittedResponse = new CalculateResponse { Success = true, UpdatedFeatureCount = batchResult.UpdatedCount };
+                    return SharedEditStage.CommitThenReturn(CalculateSucceeded(batchResult.UpdatedCount));
                 },
-                CommitOutcomeUnknown = CalculateUpdatedNothing,
+                CommitOutcomeUnknown = () =>
+                {
+                    state.CommitUnknown = true;
+                    state.CommittedResponse = null;
+                    return CalculateUpdatedNothing();
+                },
             },
             cancellationToken).ConfigureAwait(false);
-        return conflicted ? CalculateOutcome.Conflict(result) : CalculateOutcome.Final(result);
+        if (state.Conflicted)
+        {
+            return CalculateOutcome.Conflict(result);
+        }
+
+        if (state.CommitUnknown)
+        {
+            return CalculateOutcome.Final(result, mayHaveCommitted: true);
+        }
+
+        return state.CommitAttempted && state.CommittedResponse is not null
+            ? CalculateOutcome.Final(result, mayHaveCommitted: true, state.CommittedResponse)
+            : CalculateOutcome.Final(result, mayHaveCommitted: false);
     }
 
-    private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded, bool Conflicted)> ApplyCalculateBatchLoopAsync(
+    private sealed class SharedCalculateTransactionState
+    {
+        public bool Conflicted { get; set; }
+
+        public bool CommitAttempted { get; set; }
+
+        public bool CommitUnknown { get; set; }
+
+        public CalculateResponse? CommittedResponse { get; set; }
+    }
+
+    private static async Task<(IResult? Result, int UpdatedCount, bool Succeeded, bool Conflicted, bool MayHaveCommitted)> ApplyCalculateBatchLoopAsync(
         FeatureServerEditsHandler editsHandler,
         string serviceId,
         int layerId,
         CalculateUpdates updates,
         string? gdbVersion,
-        ApplyEditsIdempotencyChoice calculateIdempotency,
         EditLimits editLimits,
         int batchSize,
         AmbientFeatureEditTransaction? ambient,
         CancellationToken cancellationToken)
     {
         var updatedCount = 0;
-        for (int offset = 0, batchIndex = 0; offset < updates.Length; offset += batchSize, batchIndex++)
+        for (var offset = 0; offset < updates.Length; offset += batchSize)
         {
             var batch = updates.Slice(offset..Math.Min(offset + batchSize, updates.Length));
             var applyRequest = new ApplyEditsRequest
@@ -799,33 +903,30 @@ internal static partial class FeatureServerEndpoints
                 GdbVersion = gdbVersion,
                 Preconditions = batch.Preconditions is { } preconditions ? [.. preconditions] : default
             };
-            // A shared Idempotency-Key would make later batches replay batch 1 and skip the write.
-            // Derive a stable per-batch key so a retry replays each batch instead of the first one.
-            // With no header, suppress header reads so the batches do not independently re-read it.
-            var batchKey = calculateIdempotency.Key is null
-                ? new ApplyEditsIdempotencyChoice(null)
-                : calculateIdempotency with { Key = DeriveCalculateBatchKey(calculateIdempotency.Key, batchIndex) };
+            // Operation-level idempotency is already reserved and recorded by HandleCalculate, so suppress per-batch header reads.
             var batchResult = await editsHandler.HandleApplyEditsAsync(
                 serviceId,
                 layerId,
                 applyRequest,
                 editLimits,
-                batchKey,
+                new ApplyEditsIdempotencyChoice(null),
                 ambient,
                 cancellationToken).ConfigureAwait(false);
 
             if (batchResult is not Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult ||
                 jsonResult.Value is null)
             {
+                var statusCode = ResolveLayerResultStatusCode(batchResult);
+                var batchMayHaveCommitted = statusCode is not (>= 400 and < 500);
                 // Nothing from this request stays committed when the batches share a transaction,
                 // so the protocol error can be returned as-is. Independent batches still report a
                 // partial calculate once an earlier batch has committed.
                 if (ambient is not null || updatedCount == 0)
                 {
-                    return (batchResult, 0, false, false);
+                    return (batchResult, 0, false, false, ambient is null && batchMayHaveCommitted);
                 }
 
-                return (CalculateFailure(), updatedCount, false, false);
+                return (CalculateFailure(), updatedCount, false, false, true);
             }
 
             var batchResponse = jsonResult.Value;
@@ -834,12 +935,16 @@ internal static partial class FeatureServerEndpoints
                 var conflicted = batchResponse.UpdateResults?.Any(static r => IsCandidateChanged(r.Error?.Code)) == true;
                 if (ambient is not null)
                 {
-                    return (CalculateFailure(), 0, false, conflicted);
+                    return (CalculateFailure(), 0, false, conflicted, false);
                 }
 
                 var committedBeforeFailure = updatedCount;
-                updatedCount += batchResponse.UpdateResults?.Count(static r => r.Success) ?? 0;
-                return (CalculateFailure(updatedCount), updatedCount, false, conflicted && committedBeforeFailure == 0 && updatedCount == 0);
+                var batchCommitted = batchResponse.UpdateResults?.Count(static r => r.Success) ?? 0;
+                var batchCommitUnknown = batchResponse.UpdateResults?.Any(
+                    static r => r.Error?.Code == GeoServicesEditErrorCodes.CommitOutcomeUnknown) == true;
+                updatedCount += batchCommitted;
+                var mayHaveCommitted = updatedCount > 0 || batchCommitUnknown;
+                return (CalculateFailure(updatedCount), updatedCount, false, conflicted && committedBeforeFailure == 0 && !mayHaveCommitted, mayHaveCommitted);
             }
 
             updatedCount += batchResponse.UpdateResults?.Count(static r => r.Success) ?? 0;
@@ -847,31 +952,19 @@ internal static partial class FeatureServerEndpoints
 
         if (ambient is not null)
         {
-            return (null, updatedCount, true, false);
+            return (null, updatedCount, true, false, false);
         }
 
         return (Results.Json(
             new CalculateResponse { Success = true, UpdatedFeatureCount = updatedCount },
             FeatureServerJsonContext.Default.CalculateResponse,
-            contentType: "application/json"), updatedCount, true, false);
+            contentType: "application/json"), updatedCount, true, false, true);
 
         static IResult CalculateFailure(int updatedCount = 0)
             => Results.Json(
                 new CalculateResponse { Success = false, UpdatedFeatureCount = updatedCount },
                 FeatureServerJsonContext.Default.CalculateResponse,
                 contentType: "application/json");
-    }
-
-    private static string DeriveCalculateBatchKey(string header, int batchIndex)
-    {
-        var suffix = ":batch" + batchIndex.ToString(CultureInfo.InvariantCulture);
-        var combined = header + suffix;
-        if (combined.Length <= ApplyEditsIdempotency.MaxKeyLength)
-        {
-            return combined;
-        }
-
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(combined))).ToLowerInvariant();
     }
 
     private static async Task<IResult> HandleQueryDomains(

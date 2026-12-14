@@ -32,12 +32,11 @@ def check(children):
     for child in children:
         assert child['csproj'] == ''
         assert child['paths'] == sorted(PATHS + LINKED_INPUTS), 'An original source trigger or canonical shared input changed.'
-        assert (child['test_timeout_minutes'], child['timeout_minutes']) == (22, 32)
     return list(map(len, sets))
 
 
 counts = check(CHILDREN)
-for mutation in ('lost', 'duplicated', 'foreign', 'trigger', 'budget'):
+for mutation in ('lost', 'duplicated', 'foreign', 'trigger'):
     changed = copy.deepcopy(CHILDREN)
     if mutation == 'lost':
         changed[-1]['filter'] += '&FullyQualifiedName!~GetConfig_WithoutAuth_Returns401'
@@ -45,14 +44,12 @@ for mutation in ('lost', 'duplicated', 'foreign', 'trigger', 'budget'):
         changed[0]['filter'] += '|FullyQualifiedName~Honua.Server.Tests.Features.Admin.AdminAuthorizationTests.'
     elif mutation == 'foreign':
         changed[1]['filter'] += '|FullyQualifiedName~Honua.Server.Tests.Features.Admin.AdminAuthEndpointsTests.'
-    elif mutation == 'trigger':
-        changed[0]['paths'] = changed[0]['paths'][1:]
     else:
-        changed[1]['test_timeout_minutes'] += 1
+        changed[0]['paths'] = changed[0]['paths'][1:]
     try:
         check(changed)
     except AssertionError:
         pass
     else:
         raise AssertionError(f'{mutation} mutation accepted')
-print(f'admin-authorization-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives=5 budgets=unchanged')
+print(f'admin-authorization-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives=4')

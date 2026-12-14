@@ -15,7 +15,7 @@ namespace Honua.Server.Tests.Features.Protocols.SensorThings;
 [Protocol(TestProtocols.SensorThings)]
 public sealed class SensorThingsPagingEndpointsTests : IAsyncLifetime
 {
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost();
 
     public async Task InitializeAsync() => await _fixture.InitializeAsync();
 

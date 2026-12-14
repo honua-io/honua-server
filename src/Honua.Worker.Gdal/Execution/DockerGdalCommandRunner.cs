@@ -29,13 +29,15 @@ internal sealed partial class DockerGdalCommandRunner(
 
         var opts = options.Value;
         var remoteInputs = GdalRemoteInputScope.Classify(arguments);
+        var allowVrtOutputProbe = GdalVrtProbeScope.IsAuthorizedProbeInvocation(tool, arguments);
         var hardeningEnv = GdalRuntimeHardening.BuildEnvironment(
             hardening.Value,
             remoteInputs.Remote,
             s3Options.Value,
             azureOptions.Value,
             remoteInputs.S3,
-            remoteInputs.Azure);
+            remoteInputs.Azure,
+            allowVrtOutputProbe: allowVrtOutputProbe);
         var referencesRemoteVsi = remoteInputs.Remote;
         var network = referencesRemoteVsi ? opts.RemoteVsiNetwork : opts.Network;
         if (referencesRemoteVsi

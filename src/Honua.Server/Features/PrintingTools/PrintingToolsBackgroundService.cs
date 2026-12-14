@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization;
 using Honua.Infrastructure.Authentication;
 using Honua.Core.Features.Licensing.Abstractions;
@@ -18,17 +19,21 @@ using Honua.Infrastructure.Progress;
 using Honua.Infrastructure.Rendering;
 using Honua.Server.Features.PrintingTools.Models;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Features.PrintingTools;
 
 internal sealed class PrintingToolsBackgroundService : BackgroundService
 {
+    private static readonly TimeSpan DefaultJobTimeout = new ConnectionLimits().RequestTimeout;
+
     private readonly ILicenseOperationPolicy? _licensePolicy;
     private readonly Channel<PrintJob> _channel;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly PrintJobCancellationTokens _cancellationTokens;
     private readonly ILogger<PrintingToolsBackgroundService> _logger;
     private readonly PrintJobTracker? _jobTracker;
+    private readonly IOptions<LimitsOptions>? _limitsOptions;
 
     public PrintingToolsBackgroundService(
         Channel<PrintJob> channel,
@@ -36,7 +41,8 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
         PrintJobCancellationTokens cancellationTokens,
         ILogger<PrintingToolsBackgroundService> logger,
         ILicenseOperationPolicy? licensePolicy = null,
-        PrintJobTracker? jobTracker = null)
+        PrintJobTracker? jobTracker = null,
+        IOptions<LimitsOptions>? limitsOptions = null)
     {
         _licensePolicy = licensePolicy;
         _channel = channel;
@@ -44,6 +50,7 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
         _cancellationTokens = cancellationTokens;
         _logger = logger;
         _jobTracker = jobTracker;
+        _limitsOptions = limitsOptions;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -71,7 +78,8 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
     private async Task ProcessJobAsync(PrintJob job, CancellationToken stoppingToken)
     {
         var licenseCancellation = _licensePolicy?.OperationCancellation ?? CancellationToken.None;
-        using var licensedStopping = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, licenseCancellation);
+        using var timeoutCts = new CancellationTokenSource(ResolveJobTimeout());
+        using var licensedStopping = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, licenseCancellation, timeoutCts.Token);
         using var linkedCts = _cancellationTokens.CreateLinkedTokenSource(job.JobId, licensedStopping.Token);
 
         try
@@ -97,6 +105,11 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
                 }, PrintingToolsRequestHandlers.ResultTtl, CancellationToken.None).ConfigureAwait(false);
             }
         }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+        {
+            PrintingToolsLog.JobFailed(_logger, job.JobId, "Print job timed out.");
+            await PersistTimedOutStateAsync(job.JobId).ConfigureAwait(false);
+        }
         catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
         {
             PrintingToolsLog.JobCancelled(_logger, job.JobId);
@@ -107,6 +120,12 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
             _cancellationTokens.Remove(job.JobId);
             _jobTracker?.Forget(job.JobId);
         }
+    }
+
+    private TimeSpan ResolveJobTimeout()
+    {
+        var configured = _limitsOptions?.Value?.Connections?.RequestTimeout;
+        return configured is { } timeout && timeout > TimeSpan.Zero ? timeout : DefaultJobTimeout;
     }
 
     private async Task ProcessJobCoreAsync(PrintJob job, CancellationToken cancellationToken)
@@ -274,6 +293,11 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
             await PersistFailedProgressAsync(progressStore, progress, RasterRenderCapacityLimiter.CapacityExceededMessage);
             PrintingToolsLog.JobFailed(_logger, job.JobId, RasterRenderCapacityLimiter.CapacityExceededMessage);
         }
+        catch (PrintLayerLimitExceededException ex)
+        {
+            await PersistFailedProgressAsync(progressStore, progress, ex.Message);
+            PrintingToolsLog.JobFailed(_logger, job.JobId, ex.Message);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
@@ -313,6 +337,24 @@ internal sealed class PrintingToolsBackgroundService : BackgroundService
             CurrentPhase = "Print failed"
         };
         return progressStore.SetProgressAsync(progress.JobId, failed, PrintingToolsRequestHandlers.ResultTtl, CancellationToken.None);
+    }
+
+    private async Task PersistTimedOutStateAsync(string jobId)
+    {
+        try
+        {
+            await using var scope = _scopeFactory.CreateAsyncScope();
+            var progressStore = scope.ServiceProvider.GetRequiredService<IUniversalProgressStore>();
+            var existing = await progressStore.GetProgressAsync(jobId, CancellationToken.None).ConfigureAwait(false);
+            if (existing is PrintProgress { Status: not OperationStatus.Completed and not OperationStatus.Cancelled } p)
+            {
+                await PersistFailedProgressAsync(progressStore, p, "Print job timed out.").ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PrintingToolsLog.JobProgressPersistFailed(_logger, jobId, "Print job timed out.", ex);
+        }
     }
 
     private async Task PersistCancelledStateAsync(string jobId)

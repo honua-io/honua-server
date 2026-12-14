@@ -30,19 +30,22 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
     private readonly AlertOptions _options;
     private readonly ILogger<DigestFlushBackgroundService> _logger;
     private readonly AlertDestinationGuard _destinationGuard;
+    private readonly TimeProvider _time;
 
     public DigestFlushBackgroundService(
         IServiceScopeFactory scopeFactory,
         IHttpClientFactory httpClientFactory,
         IOptions<AlertOptions> options,
         ILogger<DigestFlushBackgroundService> logger,
-        AlertDestinationGuard? destinationGuard = null)
+        AlertDestinationGuard? destinationGuard = null,
+        TimeProvider? time = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _destinationGuard = destinationGuard ?? new AlertDestinationGuard();
+        _time = time ?? TimeProvider.System;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -80,7 +83,7 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
             return;
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
 
         await using var scope = _scopeFactory.CreateAsyncScope();
         var editionPolicy = scope.ServiceProvider.GetService<IAlertEditionPolicy>();

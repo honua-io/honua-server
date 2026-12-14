@@ -13,14 +13,18 @@ namespace Honua.Server.Tests.Features.OperationsToolset;
 // tables through.
 internal static class CatalogPublishConnection
 {
-    public static async Task<Guid> CreateAsync(WebAppFixture fixture, string registeredBy)
+    public static Task<Guid> CreateAsync(WebAppFixture fixture, string registeredBy)
+        => CreateAsync(fixture, registeredBy, $"{fixture.CurrentSchema},public");
+
+    // A null search path leaves table resolution to the schema each request names.
+    public static async Task<Guid> CreateAsync(WebAppFixture fixture, string registeredBy, string? searchPath)
     {
         using var scope = fixture.Services.CreateScope();
         var registry = scope.ServiceProvider.GetRequiredService<ISecureConnectionRegistry>();
         var encryption = scope.ServiceProvider.GetRequiredService<IConnectionEncryptionService>();
         var connection = new NpgsqlConnectionStringBuilder(fixture.Postgres.ConnectionString)
         {
-            SearchPath = $"{fixture.CurrentSchema},public"
+            SearchPath = searchPath
         };
         var connectionId = Guid.NewGuid();
         var encrypted = await encryption.EncryptConnectionStringAsync(connectionId, connection.ConnectionString);

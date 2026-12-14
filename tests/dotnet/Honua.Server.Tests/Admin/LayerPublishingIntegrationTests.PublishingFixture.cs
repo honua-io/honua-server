@@ -89,7 +89,6 @@ public sealed partial class LayerPublishingIntegrationTests
         {
             await ClearMissingSridAsync();
             await ServerTestData.SeedAsync(Host.Postgres, Host.CurrentSchema!);
-            await ServerTestData.EnsureFixtureAttachmentsAsync(Host.Postgres, "honua");
             await MigrateMetadataDatabaseAsync();
             // Reseeding clears honua.data_connections, including the fixture test connection.
             await Host.EnsureTestSecureConnectionAsync();

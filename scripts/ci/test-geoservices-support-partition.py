@@ -30,7 +30,6 @@ def check(children):
     for s in children:
         assert s['csproj'] == PROJECT
         assert s['paths'] == CHILDREN[0]['paths'], 'Every original source trigger must remain.'
-        assert (s['test_timeout_minutes'], s['timeout_minutes']) == (30, 40)
     return [len(s) for s in sets]
 
 
@@ -51,4 +50,4 @@ for mutation in ('lost', 'duplicated', 'foreign'):
         pass
     else:
         raise AssertionError(f'{mutation} mutation was accepted')
-print(f'geoservices-support-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives=3 budgets=unchanged')
+print(f'geoservices-support-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives=3')

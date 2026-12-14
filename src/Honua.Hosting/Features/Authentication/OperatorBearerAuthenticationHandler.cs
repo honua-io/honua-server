@@ -3,7 +3,7 @@
 
 using System.Security.Claims;
 using System.Text.Encodings.Web;
-using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Security;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
@@ -43,17 +43,17 @@ internal sealed class OperatorBearerAuthenticationHandler(
         var validation = await _tokenService.TryValidateAsync(token).ConfigureAwait(false);
         if (validation is null)
         {
-            return AuthenticateResult.Fail("The operator bearer is invalid or expired.");
+            return FailOperatorBearer("The operator bearer is invalid or expired.");
         }
 
         if (validation.Binding.Session is { } binding && !await IsSessionLiveAsync(binding).ConfigureAwait(false))
         {
-            return AuthenticateResult.Fail("The operator bearer's session has ended.");
+            return FailOperatorBearer("The operator bearer's session has ended.");
         }
 
         if (validation.Binding.AdminPasswordVersion is { } version && !await IsAdminPasswordCurrentAsync(version).ConfigureAwait(false))
         {
-            return AuthenticateResult.Fail("The administrator password this operator bearer was issued from has changed.");
+            return FailOperatorBearer("The administrator password this operator bearer was issued from has changed.");
         }
 
         return CreateResult(validation, token);
@@ -89,8 +89,18 @@ internal sealed class OperatorBearerAuthenticationHandler(
         }
         catch (ArgumentException)
         {
-            return AuthenticateResult.Fail("The operator bearer is invalid.");
+            return FailOperatorBearer("The operator bearer is invalid.");
         }
+    }
+
+    private AuthenticateResult FailOperatorBearer(string message)
+    {
+        if (!ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(Request.Path))
+        {
+            ApiKeyAuthenticationFailure.MarkRefusedBearerCredential(Context);
+        }
+
+        return AuthenticateResult.Fail(message);
     }
 
     // Fails closed: a session-bound bearer is refused when no session store can confirm the session.
@@ -111,14 +121,33 @@ internal sealed class OperatorBearerAuthenticationHandler(
     }
 
     // Fails closed like the session check: a bearer minted from the administrator password is refused
-    // once the password is rotated or when its authority cannot be read, the rule portal tokens minted from the password follow.
+    // once the password is rotated or when its authority cannot be read.
     private async Task<bool> IsAdminPasswordCurrentAsync(string version)
     {
-        var validator = Context.RequestServices.GetService<IPortalTokenSourceValidator>();
-        return validator is not null
-            && await validator.IsStillValidAsync(
-                new PortalTokenSourceRecord { Kind = PortalCredentialSourceKind.AdminPassword, Version = version },
+        var options = Context.RequestServices.GetService<IOptions<ApiKeyAuthenticationOptions>>();
+        if (options is null)
+        {
+            return false;
+        }
+
+        string? resolved;
+        try
+        {
+            resolved = await PortalCredentialSourceVersion.ResolveAdminPasswordAsync(
+                options.Value,
+                Context.RequestServices.GetService<IConnectionSecretResolver>(),
                 Context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return false;
+        }
+
+        return _tokenService.MatchesAdminPasswordVersionTag(version, resolved);
     }
 
     // Challenge and forbidden handlers guard HasStarted because ASP.NET challenges each scheme in turn and a preceding scheme may already have written the response.

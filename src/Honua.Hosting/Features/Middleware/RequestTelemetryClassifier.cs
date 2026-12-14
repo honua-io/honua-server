@@ -362,7 +362,7 @@ internal static class RequestTelemetryClassifier
 
         if (path.Contains("/GPServer", StringComparison.OrdinalIgnoreCase))
         {
-            return ResolveGpServerOperation(path);
+            return ResolveGpServerOperation(context, path);
         }
 
         if (StartsWithPathSegment(path, "/wps"))
@@ -837,6 +837,16 @@ internal static class RequestTelemetryClassifier
             return "solveServiceArea";
         }
 
+        if (path.Contains("/FindRoutes/execute", StringComparison.OrdinalIgnoreCase))
+        {
+            return "solveRoute";
+        }
+
+        if (path.Contains("/GenerateServiceAreas/execute", StringComparison.OrdinalIgnoreCase))
+        {
+            return "solveServiceArea";
+        }
+
         if (path.Contains("/solve", StringComparison.OrdinalIgnoreCase))
         {
             return "solveRoute";
@@ -855,7 +865,7 @@ internal static class RequestTelemetryClassifier
         return "serviceInfo";
     }
 
-    private static string ResolveGpServerOperation(string path)
+    private static string ResolveGpServerOperation(HttpContext context, string path)
     {
         if (path.Contains("/jobs/", StringComparison.OrdinalIgnoreCase) &&
             path.Contains("/results/", StringComparison.OrdinalIgnoreCase))
@@ -883,16 +893,33 @@ internal static class RequestTelemetryClassifier
         if (gpServerIndex >= 0)
         {
             var suffix = path[(gpServerIndex + "/GPServer".Length)..];
+            if (suffix.Contains("/FindRoutes/execute", StringComparison.OrdinalIgnoreCase))
+            {
+                return "solveRoute";
+            }
+
+            if (suffix.Contains("/GenerateServiceAreas/execute", StringComparison.OrdinalIgnoreCase))
+            {
+                return "solveServiceArea";
+            }
+
             if (suffix.Contains("/execute", StringComparison.OrdinalIgnoreCase))
             {
                 // The generic GPServer adapter only publishes async built-in tasks,
-                // so /execute is not a live operation outside PrintingTools.
+                // so /execute is not a live operation outside PrintingTools and routing web tools.
                 return "unknown";
             }
 
             if (!string.IsNullOrWhiteSpace(suffix) && suffix != "/")
             {
                 return "taskInfo";
+            }
+
+            // SOAP GPServer dispatches Execute/SubmitJob via POST /services/{serviceId}/GPServer.
+            if (HttpMethods.IsPost(context.Request.Method) &&
+                path.StartsWith("/services/", StringComparison.OrdinalIgnoreCase))
+            {
+                return "execute";
             }
         }
 

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Honua.Core.Features.Infrastructure.Logging;
@@ -20,49 +21,64 @@ public static partial class ProviderErrorBodyRedactor
             return string.Empty;
         }
 
-        // Bound the regex input first: a multi-megabyte HTML error page would otherwise hit the match
-        // timeout and lose the whole diagnostic. The slack keeps a value cut at the limit redactable.
+        // Bound the regex input first: scanning a multi-megabyte HTML error page costs time for nothing
+        // that is logged. The slack keeps a value cut at the limit redactable.
         var truncated = body.Length > maxLength * 4;
         var bounded = truncated ? body[..(maxLength * 4)] : body;
 
-        string redacted;
-        try
-        {
-            redacted = AuthorizationRegex().Replace(bounded, CredentialPathRedaction.Redacted);
-            redacted = JwtRegex().Replace(redacted, CredentialPathRedaction.Redacted);
-            redacted = CredentialValueRegex().Replace(redacted, "$1" + CredentialPathRedaction.Redacted);
-            redacted = UriUserInfoRegex().Replace(redacted, "$1" + CredentialPathRedaction.Redacted + "@");
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return CredentialPathRedaction.Redacted;
-        }
+        var redacted = AuthorizationRegex().Replace(bounded, CredentialPathRedaction.Redacted);
+        redacted = JwtRegex().Replace(redacted, CredentialPathRedaction.Redacted);
+        redacted = RedactCredentialValues(redacted);
+        redacted = UriUserInfoRegex().Replace(redacted, "$1" + CredentialPathRedaction.Redacted + "@");
 
         var sanitized = LogValueRedactor.SanitizeForLog(redacted, maxLength);
         return truncated || redacted.Length > maxLength ? sanitized + Ellipsis : sanitized;
     }
 
+    // A key such as ExpiredTokenException names an error, not a credential. The search resumes right after
+    // that key, so a credential written after it, quoted or not, is still found.
+    private static string RedactCredentialValues(string text)
+    {
+        var redacted = new StringBuilder(text.Length);
+        var copied = 0;
+        var match = CredentialValueRegex().Match(text);
+        while (match.Success)
+        {
+            var key = match.Groups["key"];
+            if (key.Value.EndsWith("exception", StringComparison.OrdinalIgnoreCase))
+            {
+                match = CredentialValueRegex().Match(text, key.Index + key.Length);
+                continue;
+            }
+
+            var assignment = match.Groups["assignment"];
+            redacted.Append(text, copied, assignment.Index + assignment.Length - copied).Append(CredentialPathRedaction.Redacted);
+            copied = match.Index + match.Length;
+            match = CredentialValueRegex().Match(text, copied);
+        }
+
+        return redacted.Append(text, copied, text.Length - copied).ToString();
+    }
+
+    // Linear-time patterns: a regex timeout here could only be met by redacting the whole body, and a
+    // stalled thread, not the input, would decide when that happens.
     [GeneratedRegex(
         @"\b(?:Bearer|Basic|SharedKey)\s+[^\s""'<>,]+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        100)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex AuthorizationRegex();
 
     [GeneratedRegex(
-        @"\b((?:[\w-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|credential|signature)[\w-]*|pwd|sig)(?<!exception)[""']?\s*[=:]\s*)(?:""(?:\\.|[^""\\])*(?:""|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s,;&""'<>}]+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        100)]
+        @"\b(?<assignment>(?<key>[\w-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key|credential|signature)[\w-]*|pwd|sig)[""']?\s*[=:]\s*)(?:""(?:\\.|[^""\\])*(?:""|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s,;&""'<>}]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex CredentialValueRegex();
 
     [GeneratedRegex(
         @"\beyJ[\w-]{8,}\.[\w-]+\.[\w-]*",
-        RegexOptions.CultureInvariant,
-        100)]
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex JwtRegex();
 
     [GeneratedRegex(
         @"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@",
-        RegexOptions.CultureInvariant,
-        100)]
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex UriUserInfoRegex();
 }

@@ -44,9 +44,10 @@ node --test test/*.test.mjs
 The wire tests use the actual installed SDK against a deliberately scripted peer;
 their provider observations are synthetic and never candidate evidence. The
 separate integration control uses a disposable owned PostGIS database. Supply
-`HONUA_MCP_OBSERVER_PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, and `PGSERVER_APP_NAME`
-suffixes under `HONUA_MCP_OBSERVER_`, using a role allowed to create/drop that
-disposable database, then run:
+`HONUA_MCP_OBSERVER_PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGSERVER_APP_NAME` and
+`PGTEMPLATE` suffixes under `HONUA_MCP_OBSERVER_`, using a role allowed to create/drop that
+disposable database. `PGTEMPLATE` names a database the server has migrated (run the server once
+with `HONUA_MIGRATE_ONLY=true` against it); each control clones it. Then run:
 
 ```sh
 node --test test/postgres-observer.integration.mjs

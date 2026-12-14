@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Honua.Core.Features.Edit.Receipts;
 using Honua.Infrastructure.Security;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
@@ -29,6 +30,30 @@ internal interface IApplyEditsIdempotencyStore
 
     // Release runs only for a known no-write, compares and deletes this token alone, and takes no cancellation token so a cancelled owner can still free its key; an ambiguous post-dispatch failure stays held because the rows may have committed.
     Task ReleaseAsync(ApplyEditsIdempotencyScope scope, string reservationToken);
+
+    Task<CalculateIdempotencyReceipt?> TryGetCalculateAsync(
+        ApplyEditsIdempotencyScope scope,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<CalculateIdempotencyReceipt?>(null);
+
+    Task<bool> SetCalculateAsync(
+        ApplyEditsIdempotencyScope scope,
+        string reservationToken,
+        CalculateResponse response,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
+
+    Task<ServiceApplyEditsReceipt?> TryGetServiceEditsAsync(
+        ApplyEditsIdempotencyScope scope,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<ServiceApplyEditsReceipt?>(null);
+
+    Task<bool> SetServiceEditsAsync(
+        ApplyEditsIdempotencyScope scope,
+        string reservationToken,
+        ServiceLayerEditResult[] response,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(false);
 }
 
 // The key is scoped to the caller, service, and layer so one caller's key cannot replay another caller's response.
@@ -52,11 +77,27 @@ internal sealed record ApplyEditsReceipt(ApplyEditsResponse Response, string Req
         => string.Equals(RequestFingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
 }
 
+internal sealed record CalculateIdempotencyReceipt(CalculateResponse Response, string RequestFingerprint)
+{
+    public bool IsFor(ApplyEditsIdempotencyScope scope)
+        => string.Equals(RequestFingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
+}
+
+internal sealed record ServiceApplyEditsReceipt(ServiceLayerEditResult[] Response, string RequestFingerprint)
+{
+    public bool IsFor(ApplyEditsIdempotencyScope scope)
+        => string.Equals(RequestFingerprint, scope.RequestFingerprint, StringComparison.Ordinal);
+}
+
 internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempotencyStore
 {
     private const string KeyPrefix = "featureserver:applyedits:idem:";
 
     private const byte ReceiptFormat = 0x02;
+
+    private const byte CalculateReceiptFormat = 0x03;
+
+    private const byte ServiceApplyEditsReceiptFormat = 0x04;
 
     private const int FingerprintLength = 32;
 
@@ -123,6 +164,70 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
     public Task ReleaseAsync(ApplyEditsIdempotencyScope scope, string reservationToken)
         => _payloads.ReleaseAsync(new IdempotencyReservation(BuildKey(scope), reservationToken), ex => LogUnavailable(scope, ex));
 
+    public async Task<CalculateIdempotencyReceipt?> TryGetCalculateAsync(
+        ApplyEditsIdempotencyScope scope,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await _payloads.TryGetAsync(BuildKey(scope), ex => LogUnavailable(scope, ex), cancellationToken)
+            .ConfigureAwait(false);
+        return payload is null
+            ? null
+            : DecodePayload(
+                payload,
+                CalculateReceiptFormat,
+                FeatureServerJsonContext.Default.CalculateResponse,
+                static (response, fingerprint) => new CalculateIdempotencyReceipt(response, fingerprint),
+                static () => new CalculateIdempotencyReceipt(new CalculateResponse(), string.Empty));
+    }
+
+    public Task<bool> SetCalculateAsync(
+        ApplyEditsIdempotencyScope scope,
+        string reservationToken,
+        CalculateResponse response,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        ArgumentException.ThrowIfNullOrEmpty(reservationToken);
+        return _payloads.SetIfAbsentOrOwnedAsync(
+            new IdempotencyReceiptWrite(
+                new IdempotencyReservation(BuildKey(scope), reservationToken),
+                EncodePayload(CalculateReceiptFormat, scope.RequestFingerprint, response, FeatureServerJsonContext.Default.CalculateResponse)),
+            ex => LogUnavailable(scope, ex),
+            cancellationToken);
+    }
+
+    public async Task<ServiceApplyEditsReceipt?> TryGetServiceEditsAsync(
+        ApplyEditsIdempotencyScope scope,
+        CancellationToken cancellationToken = default)
+    {
+        var payload = await _payloads.TryGetAsync(BuildKey(scope), ex => LogUnavailable(scope, ex), cancellationToken)
+            .ConfigureAwait(false);
+        return payload is null
+            ? null
+            : DecodePayload(
+                payload,
+                ServiceApplyEditsReceiptFormat,
+                FeatureServerJsonContext.Default.ServiceLayerEditResultArray,
+                static (response, fingerprint) => new ServiceApplyEditsReceipt(response, fingerprint),
+                static () => new ServiceApplyEditsReceipt([], string.Empty));
+    }
+
+    public Task<bool> SetServiceEditsAsync(
+        ApplyEditsIdempotencyScope scope,
+        string reservationToken,
+        ServiceLayerEditResult[] response,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+        ArgumentException.ThrowIfNullOrEmpty(reservationToken);
+        return _payloads.SetIfAbsentOrOwnedAsync(
+            new IdempotencyReceiptWrite(
+                new IdempotencyReservation(BuildKey(scope), reservationToken),
+                EncodePayload(ServiceApplyEditsReceiptFormat, scope.RequestFingerprint, response, FeatureServerJsonContext.Default.ServiceLayerEditResultArray)),
+            ex => LogUnavailable(scope, ex),
+            cancellationToken);
+    }
+
     private void LogUnavailable(ApplyEditsIdempotencyScope scope, Exception exception)
         => FeatureServerLog.ApplyEditsIdempotencyStoreUnavailable(_logger, scope.ServiceId, scope.LayerId, exception);
 
@@ -138,22 +243,48 @@ internal sealed class DistributedApplyEditsIdempotencyStore : IApplyEditsIdempot
             scope.IdempotencyKey);
 
     internal static byte[] Encode(string requestFingerprint, ApplyEditsResponse response)
-        => [ReceiptFormat, .. Convert.FromHexString(requestFingerprint), .. JsonSerializer.SerializeToUtf8Bytes(response, FeatureServerJsonContext.Default.ApplyEditsResponse)];
+        => EncodePayload(ReceiptFormat, requestFingerprint, response, FeatureServerJsonContext.Default.ApplyEditsResponse);
+
+    private static byte[] EncodePayload<T>(byte format, string requestFingerprint, T response, JsonTypeInfo<T> typeInfo)
+        => [format, .. Convert.FromHexString(requestFingerprint), .. JsonSerializer.SerializeToUtf8Bytes(response, typeInfo)];
 
     // A payload in any other format is unreadable; the key stays occupied, so the request is refused rather than applied twice.
     private static ApplyEditsReceipt? Decode(byte[] payload)
+        => DecodePayload(
+            payload,
+            ReceiptFormat,
+            FeatureServerJsonContext.Default.ApplyEditsResponse,
+            static (response, fingerprint) => new ApplyEditsReceipt(response, fingerprint),
+            static () => new ApplyEditsReceipt(new ApplyEditsResponse(), string.Empty));
+
+    private static bool IsKnownReceiptFormat(byte format)
+        => format is ReceiptFormat or CalculateReceiptFormat or ServiceApplyEditsReceiptFormat;
+
+    private static TReceipt? DecodePayload<T, TReceipt>(
+        byte[] payload,
+        byte expectedFormat,
+        JsonTypeInfo<T> typeInfo,
+        Func<T, string, TReceipt> createReceipt,
+        Func<TReceipt> createCrossFormatMismatch)
+        where T : class
+        where TReceipt : class
     {
-        if (payload.Length <= FingerprintLength + 1 || payload[0] != ReceiptFormat)
+        if (payload.Length <= FingerprintLength + 1 || !IsKnownReceiptFormat(payload[0]))
         {
             return null;
         }
 
+        if (payload[0] != expectedFormat)
+        {
+            return createCrossFormatMismatch();
+        }
+
         try
         {
-            var response = JsonSerializer.Deserialize(payload.AsSpan(FingerprintLength + 1), FeatureServerJsonContext.Default.ApplyEditsResponse);
+            var response = JsonSerializer.Deserialize(payload.AsSpan(FingerprintLength + 1), typeInfo);
             return response is null
                 ? null
-                : new ApplyEditsReceipt(response, Convert.ToHexStringLower(payload.AsSpan(1, FingerprintLength)));
+                : createReceipt(response, Convert.ToHexStringLower(payload.AsSpan(1, FingerprintLength)));
         }
         catch (JsonException)
         {
@@ -170,6 +301,12 @@ internal static class ApplyEditsIdempotency
     public const string HeaderName = "Idempotency-Key";
 
     public const int MaxKeyLength = 200;
+
+    public const string ReusedKeyConflictMessage =
+        "The Idempotency-Key was already used for a different request. Send new edits with a new Idempotency-Key.";
+
+    public const string ConcurrentRequestConflictMessage =
+        "A concurrent request with the same Idempotency-Key is already being processed. Retry after a brief delay.";
 
     public static bool TryResolveKey(HttpContext httpContext, out string? key, out string? error)
     {

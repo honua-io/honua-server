@@ -17,7 +17,7 @@ public sealed class SensorThingsIngestIdentityTests : IAsyncLifetime
 {
     private const int SeededObservationCount = 48;
 
-    private readonly WebAppFixture _fixture = new();
+    private readonly WebAppFixture _fixture = SensorThingsTestData.InstalledHost();
 
     private long _featureId;
     public async Task InitializeAsync()

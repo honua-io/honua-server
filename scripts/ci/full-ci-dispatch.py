@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Dispatch the full ci.yml matrix on trunk after merges, coalesced to one running and one queued run.
+"""Dispatch one full ci.yml run on trunk on request, never beside another full run.
 
-full-ci-dispatch.yml calls this on every trunk push after a short debounce. It dispatches a full run (`full_ci=true`, the same scope as the scheduled
-run) unless trunk head already has an active or finished full run, or a run started now (budgeted at
-90 minutes, the slowest recent full runs) would overlap the 12:00-13:15 UTC runner quiet window.
+full-ci-dispatch.yml calls this when a person dispatches it; merges never do. Full runs otherwise
+come only from ci.yml's twice-daily schedule. It dispatches a full run (`full_ci=true`, the same
+scope as the scheduled run) unless trunk head already has a finished full run, any full run is
+active or pending, or a run started now (budgeted at 90 minutes, the slowest recent full runs)
+would overlap the 12:00-13:15 UTC runner quiet window.
 
-The bound on full runs comes from ci.yml's concurrency group: every full trunk run shares
-`ci-refs/heads/trunk` without cancel-in-progress, so at most one full run is in progress and one
-is pending, and a newer dispatch replaces the pending one before it starts. A burst of merges
-therefore starts at most two full runs (the one already running and one at the newest head), and
-continuous merging starts at most one full run per full-run duration plus one. This script never
-dispatches while a full run at trunk head is active, so it does not churn the pending slot either.
-A routed run uses its own `-routed` group, so it neither queues behind nor replaces a full run.
+Every full trunk run shares ci.yml's `ci-refs/heads/trunk` concurrency group without
+cancel-in-progress, and GitHub cancels a pending run in that group when a newer one is queued.
+Refusing while any full run is active keeps one full run at a time and never replaces a pending
+scheduled run. A routed run uses its own `-routed` group, so it neither queues behind nor replaces
+a full run.
 
 When every path changed since the newest finished full (or routed) run is a CI script or a Python test
 and that run succeeded, the dispatch is routed instead (routed_certification.py): ci.yml runs the
@@ -74,24 +74,21 @@ class Snapshot:
 
 
 def decide(snapshot: Snapshot, policy: Policy = Policy()) -> tuple[bool, str]:
-    """(dispatch, reason) for one trunk push."""
+    """(dispatch, reason) for one dispatch request."""
     if runner_quiet_window.overlaps(snapshot.now):
         return False, f"{runner_quiet_window.refusal()}; ci.yml's 13:23 UTC scheduled run catches up"
     head = snapshot.trunk_head
     full = [run for run in snapshot.runs if is_full_run(run, policy.branch)]
-    at_head = [run for run in full if run.get("head_sha") == head]
-    active = [run for run in at_head if run.get("status") != "completed"]
+    active = [run for run in full if run.get("status") != "completed"]
     if active:
-        return False, f"full run {active[0].get('id')} at trunk head {head[:12]} is {active[0].get('status')}"
+        return False, (f"full run {active[0].get('id')} at {str(active[0].get('head_sha'))[:12]} is "
+                       f"{active[0].get('status')}; one full run at a time")
+    at_head = [run for run in full if run.get("head_sha") == head]
     finished = sorted((run for run in at_head if run.get("conclusion") not in (None, "cancelled")),
                       key=lambda run: parse_time(run["created_at"]), reverse=True)
     if finished:
         return False, (f"trunk head {head[:12]} already has full result {finished[0].get('id')} "
                        f"({finished[0].get('conclusion')})")
-    running = [run for run in full if run.get("status") != "completed"]
-    if running:
-        return True, (f"trunk head {head[:12]} has no full run; it queues behind full run "
-                      f"{running[0].get('id')} ({running[0].get('status')}) and replaces any pending one")
     return True, f"no full run is active and trunk head {head[:12]} has no full result"
 
 
@@ -238,6 +235,21 @@ def wait_for_new_run(target: Target, known: set) -> dict | None:
     return None
 
 
+def describe_dispatch(routing, head: str, reason: str) -> tuple[str, str]:
+    if not routing:
+        return "full", reason
+    return (f"routed over {routing.base[:12]}..{head[:12]}, inheriting run {routing.run_id},",
+            f"trunk head {head[:12]} has no full or routed result; a routed run has its own concurrency group")
+
+
+def full_run_started(target: Target) -> bool:
+    """Routing reads take seconds, and a scheduled run can start meanwhile; look again just before dispatching."""
+    started = [run for run in RunHistory(gh_json, target).active() if is_full_run(run, target.branch)]
+    if started:
+        print(f"::notice::no dispatch: full run {started[0].get('id')} started while routing; one full run at a time")
+    return bool(started)
+
+
 def print_covered_base(target: Target, head: str) -> int:
     since = dt.datetime.now(dt.timezone.utc) - COVERED_BASE_LOOKBACK
     runs = RunHistory(gh_json, target).since(since)
@@ -269,12 +281,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::notice::no dispatch: {reason}")
         return 0
     routing = routing_for(target, head)
-    scope = (f"routed over {routing.base[:12]}..{head[:12]}, inheriting run {routing.run_id},"
-             if routing else "full")
-    if routing:
-        reason = f"trunk head {head[:12]} has no full or routed result; a routed run has its own concurrency group"
+    scope, reason = describe_dispatch(routing, head, reason)
     if args.dry_run:
         print(f"::notice::dry run, would dispatch {scope} {target.workflow} on {target.branch}: {reason}")
+        return 0
+    if full_run_started(target):
         return 0
     dispatch_once(target, routing)
     run = wait_for_new_run(target, {run.get("id") for run in runs})

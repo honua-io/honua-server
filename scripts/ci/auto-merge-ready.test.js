@@ -6,7 +6,9 @@ const vm = require('node:vm');
 const workflow = fs.readFileSync('.github/workflows/auto-merge-ready.yml', 'utf8');
 const stepScript = name => workflow.split(`- name: ${name}\n`)[1].split('          script: |\n')[1]
   .split('\n      - name:')[0].replace(/^            /gm, '');
+const bridge = fs.readFileSync('.github/workflows/pull-request-event-bridge.yml', 'utf8');
 const script = stepScript('Enable auto-merge for the live pull request');
+const subjectScript = stepScript('Resolve the pull request behind the bridge event');
 const trunkScript = stepScript('Read the newest completed full CI run on trunk');
 const ready = () => ({
   id: 'PR_1', state: 'OPEN', isDraft: false, baseRefName: 'trunk', mergeStateStatus: 'BLOCKED',
@@ -26,13 +28,13 @@ async function runWhileTrunkIs(conclusion, pr) {
   trunkConclusion = conclusion;
   try { return await run(pr); } finally { trunkConclusion = 'success'; }
 }
-async function run(pr, mutationError = null, eventPr = { draft: false, labels: [] }) {
+async function run(pr, mutationError = null) {
   const mutations = [];
   const summary = { addHeading() { return this; }, addRaw() { return this; }, async write() {} };
   await vm.runInNewContext(`(async () => {${script}})()`, {
-    context: { payload: { pull_request: eventPr }, repo: { owner: 'honua-io', repo: 'honua-server' }, issue: { number: 42 } },
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { notice() {}, summary },
-    process: { env: { BOT_APP_SLUG: 'honua-io-bot', TRUNK_FULL_RUN_CONCLUSION: trunkConclusion, TRUNK_FULL_RUN_URL: 'https://runs/1' } },
+    process: { env: { PR_NUMBER: '42', BOT_APP_SLUG: 'honua-io-bot', TRUNK_FULL_RUN_CONCLUSION: trunkConclusion, TRUNK_FULL_RUN_URL: 'https://runs/1' } },
     github: { rest: { issues: { async addLabels({ issue_number, labels }) {
       mutations.push({ action: 'label', issue_number, labels: [...labels] });
     } } }, async graphql(query, variables) {
@@ -71,18 +73,24 @@ test('real API errors remain failures', async () => {
 test('bot credentials are scoped and contributor code is never executed', () => {
   assert.match(workflow, /secrets.BOT_APP_ID/);
   assert.match(workflow, /secrets.BOT_APP_PRIVATE_KEY/);
-  assert.match(workflow, /types: \[opened, ready_for_review, reopened, synchronize, labeled, unlabeled, converted_to_draft, edited\]/);
-  assert.doesNotMatch(workflow, /branches:/);
-  assert.match(workflow, /github.event.pull_request.head.repo.full_name == github.repository/);
+  assert.match(bridge, /types: \[opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, edited\]/);
+  assert.doesNotMatch(bridge, /branches:/);
+  assert.match(bridge, /^permissions: \{\}$/m);
+  assert.doesNotMatch(bridge, /secrets\.|actions\/checkout/);
+  // A ' #' inside a plain YAML scalar starts a comment and truncates the shell line.
+  assert.doesNotMatch(bridge, /run: [^|\n]* #/);
+  assert.match(workflow, /github.event.workflow_run.head_repository.full_name == github.repository/);
+  assert.match(workflow, /github.event.workflow_run.conclusion == 'success'/);
   assert.match(workflow, /repositories: \$\{\{ github.event.repository.name \}\}/);
   assert.match(workflow, /permission-contents: write/);
   assert.match(workflow, /permission-pull-requests: write/);
   assert.match(workflow, /permission-workflows: write/);
   assert.match(workflow, /permissions: \{\}/);
-  // pull_request_target runs the trunk copy with a trunk ref, which the bot-app environment's
+  // workflow_run runs the trunk copy with a trunk ref, which the bot-app environment's
   // trunk-only rule admits; with no checkout, contributor code still never runs.
-  assert.match(workflow, /^on:\n  pull_request_target:\n/m);
-  assert.doesNotMatch(workflow, /^  pull_request:/m);
+  assert.match(workflow, /^on:\n  workflow_run:\n    workflows: \["Pull Request Event Bridge"\]\n    types: \[completed\]\n/m);
+  assert.match(bridge, /^name: Pull Request Event Bridge$/m);
+  assert.doesNotMatch(workflow, /^  pull_request(_target)?:/m);
   assert.doesNotMatch(workflow, /actions\/checkout/);
   assert.match(workflow, /cancel-in-progress: false\n  queue: max/);
 });
@@ -116,7 +124,7 @@ test('already mergeable pull requests stay neutral without direct merging', asyn
   }
 });
 test('conflicted pull requests are not armed, but stale admission is still revoked', async () => {
-  // pull_request_target also fires for a PR whose merge ref cannot be built; pull_request did not.
+  // A conflicted PR still reaches this job from a label event raised before the conflict.
   const dirty = ready(); dirty.mergeStateStatus = 'DIRTY';
   assert.deepEqual(await run(dirty), []);
   const held = ready(); held.mergeStateStatus = 'DIRTY'; held.autoMergeRequest = { mergeMethod: 'SQUASH' };
@@ -126,12 +134,35 @@ test('conflicted pull requests are not armed, but stale admission is still revok
 test('the bot key is requested only inside the trunk-only bot-app environment', () => {
   assert.match(workflow, /\n    environment: bot-app\n/);
 });
-test('Dependabot PRs are skipped before requesting unavailable App secrets', () => {
-  assert.match(workflow, /github.event.pull_request.user.login != 'dependabot\[bot\]'/);
+test('Dependabot PRs are never armed or revoked', async () => {
+  assert.deepEqual(await run({ ...ready(), author: { login: 'dependabot' } }), []);
+  assert.deepEqual(await run({ ...ready(), author: { login: 'dependabot' }, isDraft: true,
+    autoMergeRequest: { mergeMethod: 'SQUASH' } }), []);
 });
 
 test('retargeting away from trunk still revokes admission', () => {
-  assert.match(workflow, /\(github\.event\.pull_request\.base\.ref == 'trunk' \|\| github\.event\.action == 'edited'\)/);
+  assert.match(bridge, /\(github\.event\.pull_request\.base\.ref == 'trunk' \|\| github\.event\.action == 'edited'\)/);
+});
+
+test('the bridge event resolves to its linked pull request, else the one open PR on its branch', async () => {
+  const resolve = async (workflowRun, open) => vm.runInNewContext(`(async () => {${subjectScript}})()`, {
+    context: { payload: { workflow_run: workflowRun }, repo: { owner: 'honua-io', repo: 'honua-server' } },
+    core: { notice() {} },
+    github: { rest: { pulls: { async list({ head }) {
+      assert.equal(head, 'honua-io:fix/branch');
+      return { data: open };
+    } } } },
+  });
+  const linked = (number, base = 'trunk') => ({ number, base: { ref: base } });
+  const open = (number, sha, base = 'trunk') => ({ ...linked(number, base), head: { sha } });
+  const run = pullRequests => ({ head_branch: 'fix/branch', head_sha: 'new', pull_requests: pullRequests });
+  assert.equal(await resolve(run([linked(7, 'release/x')]), []), '7');
+  assert.equal(await resolve(run([linked(7, 'release/x'), linked(8)]), []), '8');
+  assert.equal(await resolve(run([linked(7), linked(8)]), []), '');
+  assert.equal(await resolve(run([]), [open(8, 'new')]), '8');
+  assert.equal(await resolve(run([]), [open(8, 'old')]), '');
+  assert.equal(await resolve(run([]), []), '');
+  assert.equal(await resolve(run([]), [open(8, 'new'), open(9, 'new')]), '');
 });
 test('existing merge method survives becoming mergeable or conflicted', async () => {
   for (const mergeStateStatus of ['CLEAN', 'UNSTABLE', 'HAS_HOOKS', 'DIRTY']) {
@@ -152,24 +183,12 @@ test('mergeability computation race stays neutral only for the clean-status API 
   await assert.rejects(run(pr, emptyErrors), /clean status/);
 });
 
-test('draft or held event cannot re-arm admission after live state changes', async () => {
-  for (const eventPr of [
-    { draft: true, labels: [] },
-    ...['hold', 'train:hold', 'train:escalated'].map(name => ({ draft: false, labels: [{ name }] })),
-  ]) {
-    assert.equal((await run(ready(), null, eventPr)).length, 0);
-    const actions = await run({ ...ready(), autoMergeRequest: { mergeMethod: 'SQUASH' } }, null, eventPr);
-    assert.equal(actions.length, 1);
-    assert.equal(actions[0].action, 'disable');
-  }
-});
-
 test('merged or closed pull request with stale admission is left alone', async () => {
   // Queued runs can start after the merge; disabling then fails with "Can't disable auto-merge".
   for (const state of ['MERGED', 'CLOSED']) {
     assert.deepEqual(await run({ ...ready(), state, autoMergeRequest: { mergeMethod: 'SQUASH' } }), []);
-    assert.deepEqual(await run({ ...ready(), state, autoMergeRequest: { mergeMethod: 'SQUASH' } }, null,
-      { draft: false, labels: [{ name: 'hold' }] }), []);
+    assert.deepEqual(await run({ ...ready(), state, autoMergeRequest: { mergeMethod: 'SQUASH' },
+      labels: { nodes: [{ name: 'hold' }], pageInfo: { hasNextPage: false } } }), []);
   }
 });
 
@@ -198,10 +217,10 @@ test('a failed re-arm after switching methods fails the run', async () => {
   await run(fresh, { onEnable: 'Pull request is in clean status' });
 });
 test('label and edit events start a job only when they can change admission', () => {
-  assert.match(workflow, /&& \(github\.event\.action != 'edited' \|\| github\.event\.changes\.base != null\)\n/);
-  assert.match(workflow, /\(\(github\.event\.action != 'labeled' && github\.event\.action != 'unlabeled'\)\n/);
+  assert.match(bridge, /&& \(github\.event\.action != 'edited' \|\| github\.event\.changes\.base != null\)\n/);
+  assert.match(bridge, /\(\(github\.event\.action != 'labeled' && github\.event\.action != 'unlabeled'\)\n/);
   for (const name of ['hold', 'train:hold', 'train:escalated']) {
-    assert.match(workflow, new RegExp(`github\\.event\\.label\\.name == '${name}'`));
+    assert.match(bridge, new RegExp(`github\\.event\\.label\\.name == '${name}'`));
   }
   assert.match(workflow, /BOT_APP_SLUG: \$\{\{ steps\.bot\.outputs\.app-slug \}\}/);
 });
@@ -262,7 +281,7 @@ test('a red full interop nightly holds trunk only while the blocking flag is on'
 });
 test('trunk-fix and trunk-red-hold label events re-evaluate admission', () => {
   for (const name of ['trunk-fix', 'trunk-red-hold']) {
-    assert.match(workflow, new RegExp(`github\\.event\\.label\\.name == '${name}'`));
+    assert.match(bridge, new RegExp(`github\\.event\\.label\\.name == '${name}'`));
   }
   assert.match(workflow, /TRUNK_FULL_RUN_CONCLUSION: \$\{\{ steps\.trunk\.outputs\.conclusion \}\}/);
 });
@@ -273,13 +292,13 @@ test('a green full run on trunk releases every held pull request through the bot
   assert.match(release, /head_branch == 'trunk'/);
   assert.match(release, /github-token: \$\{\{ steps\.bot\.outputs\.token \}\}/);
   assert.doesNotMatch(release, /actions\/checkout/);
-  const releaseScript = release.split('          script: |\n')[1].replace(/^            /gm, '');
+  const releaseScript = release.split('          script: |\n').at(-1).replace(/^            /gm, '');
   const removed = [];
   const summary = { addRaw() { return this; }, async write() {} };
   await vm.runInNewContext(`(async () => {${releaseScript}})()`, {
-    context: { repo: { owner: 'honua-io', repo: 'honua-server' }, payload: { workflow_run: { html_url: 'https://runs/9' } } },
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
     core: { info() {}, summary },
-    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: '' } },
+    process: { env: { CLIENT_INTEROP_BLOCKS_TRUNK: '', GREEN_RUN_URL: 'https://runs/9' } },
     github: {
       async paginate(method, request) {
         assert.equal(request.labels, 'trunk-red-hold');
@@ -289,4 +308,53 @@ test('a green full run on trunk releases every held pull request through the bot
     },
   });
   assert.deepEqual(removed, [[7, 'trunk-red-hold'], [9, 'trunk-red-hold']]);
+});
+
+async function dispatchedRunVerdict(run, newerRuns = []) {
+  const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
+  const verdictScript = release.split('          script: |\n')[1].split('\n\n')[0].replace(/^            /gm, '');
+  const outputs = {};
+  await vm.runInNewContext(`(async () => {${verdictScript}})()`, {
+    context: { repo: { owner: 'honua-io', repo: 'honua-server' } },
+    core: { info() {}, warning() {}, setOutput(name, value) { outputs[name] = value; } },
+    process: { env: { AFTER_RUN: '41' } },
+    github: { rest: { actions: {
+      async getWorkflowRun({ run_id }) {
+        assert.equal(run_id, 41);
+        return { data: run };
+      },
+      async listWorkflowRuns({ workflow_id, branch, status }) {
+        assert.deepEqual([workflow_id, branch, status], ['ci.yml', 'trunk', 'completed']);
+        return { data: { workflow_runs: [...newerRuns, run] } };
+      },
+    } } },
+    setTimeout,
+  });
+  return outputs.release;
+}
+
+const greenDispatchedFullRun = {
+  id: 41, status: 'completed', conclusion: 'success', head_branch: 'trunk', event: 'workflow_dispatch',
+  head_repository: { full_name: 'honua-io/honua-server' }, path: '.github/workflows/ci.yml',
+  display_title: 'CI full ', html_url: 'https://runs/41',
+};
+
+test('a green full run dispatched with the Actions token releases holds through its CI Gate dispatch', async () => {
+  const ci = fs.readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(ci, /gh workflow run trunk-red-hold-release\.yml --repo "\$\{GITHUB_REPOSITORY\}" --ref trunk -f after_run="\$\{GITHUB_RUN_ID\}"/);
+  const release = fs.readFileSync('.github/workflows/trunk-red-hold-release.yml', 'utf8');
+  assert.match(release, /needs\.dispatched-run\.outputs\.release == 'true'/);
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun), 'true');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, display_title: 'CI routed abc' }), 'true');
+});
+
+test('a dispatched run that is red, affected, off trunk or superseded by a red run leaves holds in place', async () => {
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, conclusion: 'failure' }), 'false');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, display_title: 'CI affected a..b' }), 'false');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, head_branch: 'feature' }), 'false');
+  assert.equal(await dispatchedRunVerdict({ ...greenDispatchedFullRun, path: '.github/workflows/pr-gate.yml' }), 'false');
+  const newerRedFullRun = { ...greenDispatchedFullRun, id: 42, conclusion: 'failure', html_url: 'https://runs/42' };
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerRedFullRun]), 'false');
+  const newerCancelledRun = { ...newerRedFullRun, conclusion: 'cancelled' };
+  assert.equal(await dispatchedRunVerdict(greenDispatchedFullRun, [newerCancelledRun]), 'true');
 });

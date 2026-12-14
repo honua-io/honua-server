@@ -23,9 +23,6 @@ public interface IAlertChannelDeliveryStateStore
 
     // A success admitted while the circuit was closed ends the streak without reopening a circuit another task tripped.
     Task ResetDeadLetterStreakAsync(AlertChannelType channel, CancellationToken cancellationToken = default);
-
-    // True when this dead-letter completes the streak and opens the circuit.
-    Task<bool> RecordDeadLetterAsync(AlertCircuitTrip trip, CancellationToken cancellationToken = default);
 }
 
 public enum AlertCircuitAdmission
@@ -40,3 +37,29 @@ public sealed record AlertChannelSendWindow(AlertChannelType Channel, int MaxSen
 public sealed record AlertCircuitProbe(AlertChannelType Channel, DateTimeOffset Now, DateTimeOffset ProbeUntil);
 
 public sealed record AlertCircuitTrip(AlertChannelType Channel, int Threshold, DateTimeOffset OpenUntil);
+
+// A claimed dispatch whose delivery is exhausted. CircuitTrip is the circuit its dead-letter counts toward;
+// none while circuit breaking is off.
+public sealed record AlertDeadLetter
+{
+    public required long DispatchId { get; init; }
+
+    public required Guid ClaimToken { get; init; }
+
+    public required AlertChannelType Channel { get; init; }
+
+    public required DateTimeOffset AttemptedAt { get; init; }
+
+    public string? ErrorMessage { get; init; }
+
+    public AlertCircuitTrip? CircuitTrip { get; init; }
+}
+
+public enum AlertDeadLetterOutcome
+{
+    // Another worker holds the dispatch now; nothing was written.
+    ClaimLost,
+    DeadLettered,
+    // This dead-letter completed the channel's streak and opened its circuit.
+    CircuitOpened,
+}

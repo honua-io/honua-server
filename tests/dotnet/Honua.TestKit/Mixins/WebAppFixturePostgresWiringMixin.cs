@@ -226,42 +226,50 @@ internal static class WebAppFixturePostgresWiringMixin
         });
     }
 
-    internal static void ConfigureIsolatedTestServices(
-        IServiceCollection services,
-        string connectionString,
-        Func<string?> currentSchemaAccessor,
-        IEnumerable<Action<IServiceCollection>> userConfigurations)
+    internal static void ConfigureIsolatedTestServices(IServiceCollection services, IsolatedHostWiring wiring)
     {
+        // The isolated host owns its fixture schema, so configure it as an operational schema
+        // exactly as an operator would: a secure connection whose search path names that
+        // schema then resolves under the unchanged connection policy.
+        AddIsolatedPostgresServices(services, wiring, BuildFixtureOperationalSchemaSettings(wiring.CurrentSchema()));
+
+        // Replace the Postgres-backed Metadata v2 provider with an in-memory fixture so
+        // endpoints read the seeded snapshot without a migrated snapshot row being
+        // present in the test database.
+        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
+        ApplyUserConfigurations(services, wiring);
+    }
+
+    // An installed server keeps its default operational schemas and reads metadata from its database.
+    internal static void ConfigureInstalledServerServices(IServiceCollection services, IsolatedHostWiring wiring)
+    {
+        AddIsolatedPostgresServices(services, wiring, operationalSchemaSettings: null);
+        ApplyUserConfigurations(services, wiring);
+    }
+
+    private static void AddIsolatedPostgresServices(
+        IServiceCollection services,
+        IsolatedHostWiring wiring,
+        IDictionary<string, string?>? operationalSchemaSettings)
+    {
+        var (connectionString, currentSchemaAccessor, _) = wiring;
         RemovePostgresBackedServices(services);
         RemoveBackgroundPollers(services);
 
-        // The isolated host owns its fixture schema, so configure it as an operational schema
-        // exactly as an operator would: a secure connection whose search path names that
-        // schema then resolves under the unchanged connection policy. Drop the composition root's
-        // schema configuration so AddPostgreSqlServices registers this one.
+        // Drop the composition root's schema configuration so AddPostgreSqlServices registers this one.
         services.RemoveAll<Honua.Db.Postgres.Features.Infrastructure.PostgresSchemaConfiguration>();
-        var testConfiguration = BuildPostgresTestConfiguration(
-            connectionString,
-            BuildFixtureOperationalSchemaSettings(currentSchemaAccessor()));
         Honua.Db.Postgres.ServiceCollectionExtensions.AddPostgreSqlServices(
             services,
-            testConfiguration,
+            BuildPostgresTestConfiguration(connectionString, operationalSchemaSettings),
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
-        UseFixtureSchemaGuardBypass(services);
 
         OverrideNonMultiplexingDataSource(services, connectionString);
-        BindFixtureAttachmentStore(services);
 
         // Mirror the production composition root: wrap the provider raster-coverage
         // renderer with the vector-aware styled-render decorator so
         // integration tests exercise the same IRasterMapRenderer the running server uses.
         Honua.Infrastructure.Rendering.VectorAwareRasterMapRendererServiceCollectionExtensions
             .AddVectorAwareRasterMapRendering(services);
-
-        // Replace the Postgres-backed Metadata v2 provider with an in-memory fixture so
-        // endpoints read the seeded snapshot without a migrated snapshot row being
-        // present in the test database.
-        WebAppFixtureMetadataV2Mixin.RegisterDefaultMetadataV2Graph(services);
 
         OverrideDatabaseConnectionProvider(services, currentSchemaAccessor);
         // Job executors open a new scope and publish into the fixture schema. The HTTP
@@ -270,8 +278,11 @@ internal static class WebAppFixturePostgresWiringMixin
         services.RemoveAll<ISchemaContext>();
         services.AddScoped<ISchemaContext>(_ => new FixtureCurrentSchemaContext(currentSchemaAccessor));
         ShareEphemeralDataProtectionRing(services);
+    }
 
-        foreach (var configure in userConfigurations)
+    private static void ApplyUserConfigurations(IServiceCollection services, IsolatedHostWiring wiring)
+    {
+        foreach (var configure in wiring.UserConfigurations)
         {
             configure(services);
         }
@@ -295,10 +306,8 @@ internal static class WebAppFixturePostgresWiringMixin
             services,
             testConfiguration,
             Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest);
-        UseFixtureSchemaGuardBypass(services);
 
         OverrideNonMultiplexingDataSource(services, connectionString, maxPoolSize: 64);
-        BindFixtureAttachmentStore(services);
 
         // Mirror the production composition root: wrap the provider raster-coverage
         // renderer with the vector-aware styled-render decorator so
@@ -334,25 +343,9 @@ internal static class WebAppFixturePostgresWiringMixin
             services.Replace(ServiceDescriptor.Singleton<IDataProtectionProvider>(SharedEphemeralRing));
         }
     }
-
-    private static void BindFixtureAttachmentStore(IServiceCollection services)
-    {
-        services.RemoveAll<PostgresAttachmentStore>();
-        services.AddScoped(serviceProvider => new PostgresAttachmentStore(
-            serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
-            serviceProvider.GetService<ICloudFileStorage>(),
-            serviceProvider.GetRequiredService<ILogger<PostgresAttachmentStore>>(),
-            schemaName: serviceProvider.GetRequiredService<ISchemaContext>().CurrentSchema,
-            orphanLedger: serviceProvider.GetRequiredService<IAttachmentOrphanLedger>(),
-            attachmentLimits: serviceProvider.GetService<IOptions<LimitsOptions>>()?.Value.Attachments
-                ?? new AttachmentLimits(),
-            migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!));
-    }
-
-    private static void UseFixtureSchemaGuardBypass(IServiceCollection services)
-    {
-        services.RemoveAll<IDatabaseSchemaGuard>();
-        services.RemoveAll<Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresCoreSchemaGuard>();
-        services.AddSingleton<IDatabaseSchemaGuard>(Honua.TestKit.FixtureBypassDatabaseSchemaGuard.Instance);
-    }
 }
+
+internal sealed record IsolatedHostWiring(
+    string ConnectionString,
+    Func<string?> CurrentSchema,
+    IEnumerable<Action<IServiceCollection>> UserConfigurations);
