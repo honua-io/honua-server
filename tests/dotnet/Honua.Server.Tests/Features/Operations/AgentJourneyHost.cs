@@ -8,7 +8,6 @@ using FluentAssertions;
 using Honua.ControlPlane;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
-using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
@@ -21,8 +20,6 @@ using Honua.TestKit.Helpers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace Honua.Server.Tests.Features.OperationsToolset;
@@ -58,28 +55,23 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
 
     public static Task<AgentJourneyHost> StartAsync() => StartAsync(new Dictionary<string, string>());
 
-    public static Task<AgentJourneyHost> StartAsync(IReadOnlyDictionary<string, string> settings)
-        => StartCoreAsync(settings, configureServices: null);
-
-    public static Task<AgentJourneyHost> StartWithProductionPolicyAsync(IReadOnlyDictionary<string, string> settings)
-        => StartCoreAsync(settings, ConfigureProductionOperationPolicy);
-
-    private static void ConfigureProductionOperationPolicy(IServiceCollection services)
+    // An installed server: Production policy defaults on a migrated database, with no fixture-applied tables.
+    public static async Task<AgentJourneyHost> StartInProductionModeAsync()
     {
-        services.RemoveAll<IOperationPolicyDecisionPoint>();
-        services.AddSingleton<IOperationPolicyDecisionPoint>(sp =>
+        var fixture = new WebAppFixture().UseProductionMode().WithTestLicense(HonuaEdition.Pro);
+        try
         {
-            var initiation = sp.GetService<OperationInitiationResolver>();
-            return new CanonicalOperationPolicyDecisionPoint(
-                new CanonicalOperationPolicyConfiguration(sp.GetRequiredService<IOptions<OperationPolicyOptions>>(), true),
-                sp.GetRequiredService<IGuardrailLadder>(),
-                initiation is null ? null : initiation.ResolveAsync);
-        });
+            await PostgresJobHost.StartAsync(fixture);
+            return new AgentJourneyHost(fixture, await CatalogPublishConnection.CreateAsync(fixture, nameof(AgentJourneyHost), searchPath: null));
+        }
+        catch
+        {
+            await fixture.DisposeAsync();
+            throw;
+        }
     }
 
-    private static async Task<AgentJourneyHost> StartCoreAsync(
-        IReadOnlyDictionary<string, string> settings,
-        Action<IServiceCollection>? configureServices)
+    public static async Task<AgentJourneyHost> StartAsync(IReadOnlyDictionary<string, string> settings)
     {
         var fixture = new WebAppFixture().WithProductionJobSubstrate()
             .WithTestLicense(HonuaEdition.Pro)
@@ -96,11 +88,7 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
                 builder.UseSetting("HONUA_DEV_AUTH_ALLOW_BYPASS", "false");
                 builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
             })
-            .ConfigureServices(services =>
-            {
-                services.AddJobWorker();
-                configureServices?.Invoke(services);
-            });
+            .ConfigureServices(services => services.AddJobWorker());
         await PostgresJobHost.StartAsync(fixture);
         await JobArtifactImportReceipts.InstallAsync(fixture);
         await Honua.Server.Tests.Admin.McpPublicationFixtureSetup.InstallPromotionStoresAsync(fixture);
@@ -203,8 +191,14 @@ internal sealed class AgentJourneyHost : IAsyncDisposable
             await authority.DeleteAsync(tenantId, principalId);
         }
 
-        await CatalogPublishConnection.DeleteAsync(Fixture, CatalogConnection);
-        await Fixture.DisposeAsync();
+        try
+        {
+            await CatalogPublishConnection.DeleteAsync(Fixture, CatalogConnection);
+        }
+        finally
+        {
+            await Fixture.DisposeAsync();
+        }
     }
 }
 

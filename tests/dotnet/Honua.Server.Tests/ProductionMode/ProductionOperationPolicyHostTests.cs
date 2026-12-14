@@ -6,47 +6,29 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
-using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Operations.Abstractions;
 using Honua.Core.Features.Operations.Domain;
 using Honua.Core.Features.Operations.Policy;
 using Honua.Core.Features.Operations.Services;
-using Honua.Infrastructure.Authentication;
 using Honua.Server.Features.Operations;
-using Honua.Server.Tests.Infrastructure;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Npgsql;
 
-namespace Honua.Server.Tests.Features.OperationsToolset;
+namespace Honua.Server.Tests.ProductionMode;
 
-[Collection("Database")]
 [Protocol(TestProtocols.Admin)]
 [Operation(Operations.Security)]
-public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDatabaseFixtureAdapter>
+public sealed class ProductionOperationPolicyHostTests(ProductionModeHost host) : IClassFixture<ProductionModeHost>
 {
-    private readonly PrivateDatabaseFixtureAdapter _database;
-
-    public ProductionOperationPolicyHostTests(PrivateDatabaseFixtureAdapter database) => _database = database;
-
-    private const string AdminPassword = "ProductionPolicyAdmin123!";
-
     [IntegrationTest]
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     public async Task ProductionHost_AdminWriteKeyIsAllowed_WriteKeyIsDenied()
     {
-        using var factory = CreateProductionFactory(new Dictionary<string, string?>());
-        var services = factory.Services;
+        var services = host.Fixture.Services;
 
         var canonical = services.GetRequiredService<IOperationPolicyDecisionPoint>()
             .Should().BeOfType<CanonicalOperationPolicyDecisionPoint>().Subject;
@@ -72,7 +54,7 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
         denied.Reason.Should().Be("No policy rule matched this caller; Production denies by default.");
 
         // Over HTTP the layer write key is refused by the operation surface before policy.
-        using var client = factory.CreateClient();
+        using var client = host.CreateClient();
         using var submit = new HttpRequestMessage(HttpMethod.Post, $"/api/v1/operations/{ServicePublishOperation.OperationId}/submit")
         {
             Content = JsonContent.Create(new { parameters = new Dictionary<string, string>() }),
@@ -85,12 +67,24 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
     [Endpoint("GET /api/v1/operations")]
     public async Task ProductionHost_BuiltInOptOut_DeniesAdminWriteKey()
     {
-        using var factory = CreateProductionFactory(new Dictionary<string, string?>
+        var fixture = new WebAppFixture().UseProductionMode().OverrideConfiguration(new Dictionary<string, string?>
         {
             ["Operations:Policy:BuiltInProductionRules"] = "false",
         });
-        var services = factory.Services;
+        try
+        {
+            await fixture.InitializeAsync();
+            await AssertAdminWriteKeyDeniedButAdmittedAsync(fixture);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
 
+    private static async Task AssertAdminWriteKeyDeniedButAdmittedAsync(WebAppFixture fixture)
+    {
+        var services = fixture.Services;
         var keys = services.GetRequiredService<IAdminApiKeyStore>();
         var adminWrite = await keys.CreateAsync("policy-admin-write", ["admin:write"], null, "test", CancellationToken.None);
 
@@ -98,7 +92,7 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
         decision.Kind.Should().Be(PolicyDecisionKind.Deny);
 
         // The key itself is still admitted to the operations surface; only the policy denies.
-        using var client = factory.CreateClient();
+        using var client = fixture.CreateClient();
         using var list = new HttpRequestMessage(HttpMethod.Get, "/api/v1/operations");
         list.Headers.Add("X-API-Key", adminWrite.Key);
         (await client.SendAsync(list)).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -110,8 +104,7 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     public async Task ProductionHost_EveryStateChangingOperation_AgentNeedsHumanApproval()
     {
-        using var factory = CreateProductionFactory(new Dictionary<string, string?>());
-        await using var scope = factory.Services.CreateAsyncScope();
+        await using var scope = host.Fixture.Services.CreateAsyncScope();
         var pdp = scope.ServiceProvider.GetRequiredService<IOperationPolicyDecisionPoint>();
         var snapshot = await scope.ServiceProvider.GetRequiredService<IOperationCatalog>().GetSnapshotAsync();
         var changes = snapshot.Operations
@@ -171,8 +164,7 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
     [Endpoint("POST /api/v1/operations/{id}/submit")]
     public async Task ProductionHost_AgentKeySubmittingMetadataPrevalidate_FilesApprovalProposal()
     {
-        using var factory = CreateProductionFactory(new Dictionary<string, string?>());
-        var keys = factory.Services.GetRequiredService<IAdminApiKeyStore>();
+        var keys = host.Fixture.Services.GetRequiredService<IAdminApiKeyStore>();
         var agentKey = await keys.CreateAsync(
             "policy-agent-prevalidate",
             ["agent", "admin:write"],
@@ -180,7 +172,7 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
             "test",
             CancellationToken.None);
 
-        using var client = factory.CreateClient();
+        using var client = host.CreateClient();
         using var submit = new HttpRequestMessage(HttpMethod.Post, "/api/v1/operations/admin.metadata.prevalidate/submit")
         {
             Content = JsonContent.Create(new
@@ -222,38 +214,5 @@ public sealed class ProductionOperationPolicyHostTests : IClassFixture<PrivateDa
             {
                 Roles = authentication.Principal!.FindAll(ClaimTypes.Role).Select(static claim => claim.Value).ToArray(),
             });
-    }
-
-    private WebApplicationFactory<Program> CreateProductionFactory(IDictionary<string, string?> settings)
-        => TestWebApplicationFactory.CreateWithInProcessTestKeyCustody(_database.ConnectionString, builder =>
-        {
-            builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
-            builder.ConfigureAppConfiguration((_, configuration) =>
-            {
-                var values = new Dictionary<string, string?>(settings)
-                {
-                    ["HONUA_ADMIN_PASSWORD"] = AdminPassword,
-                };
-                configuration.AddInMemoryCollection(values);
-            });
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<IDatabaseCompatibilityChecker>();
-                services.AddSingleton<IDatabaseCompatibilityChecker, AlwaysCompatibleDatabaseCompatibilityChecker>();
-                services.RemoveAll<NpgsqlDataSource>();
-                services.AddSingleton(_ => NpgsqlDataSource.Create(_database.ConnectionString));
-            });
-        });
-
-    private sealed class AlwaysCompatibleDatabaseCompatibilityChecker : IDatabaseCompatibilityChecker
-    {
-        public Task<DatabaseCompatibilityResult> CheckCompatibilityAsync(
-            string connectionString,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(DatabaseCompatibilityResult.Compatible(
-                "PostgreSQL test",
-                "3.6.2",
-                "3.6.2",
-                ["postgis", "postgis_raster"]));
     }
 }
