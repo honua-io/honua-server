@@ -15,6 +15,7 @@ internal sealed class DuckDBSpatialBootstrap : IDisposable
     private readonly ImmutableArray<string> _extensions;
     private readonly ImmutableArray<DuckDBBootstrapSqlCommand> _connectionSettingCommands;
     private readonly ImmutableArray<DuckDBExternalSourcePlan> _externalSourcePlans;
+    private readonly DuckDBResourceLimits? _resourceLimits;
     private readonly ILogger<DuckDBSpatialBootstrap> _logger;
     private readonly SemaphoreSlim _installLock = new(1, 1);
     private readonly SemaphoreSlim _prepareLock = new(1, 1);
@@ -35,7 +36,8 @@ internal sealed class DuckDBSpatialBootstrap : IDisposable
         IEnumerable<string> additionalExtensions,
         IEnumerable<DuckDBBootstrapSqlCommand> connectionSettingCommands,
         IEnumerable<DuckDBExternalSourcePlan> externalSourcePlans,
-        ILogger<DuckDBSpatialBootstrap> logger)
+        ILogger<DuckDBSpatialBootstrap> logger,
+        DuckDBResourceLimits? resourceLimits = null)
     {
         _extensionPath = extensionPath;
         _extensions = SpatialExtension
@@ -44,6 +46,7 @@ internal sealed class DuckDBSpatialBootstrap : IDisposable
             .ToImmutableArray();
         _connectionSettingCommands = connectionSettingCommands.ToImmutableArray();
         _externalSourcePlans = externalSourcePlans.ToImmutableArray();
+        _resourceLimits = resourceLimits;
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -135,7 +138,8 @@ internal sealed class DuckDBSpatialBootstrap : IDisposable
             .ConfigureAwait(false);
         var lockdown = DuckDBConnectionLockdown.BuildCommands(
             externalSourcePlans.SelectMany(plan => plan.SourcePaths),
-            tempDirectory);
+            tempDirectory,
+            _resourceLimits);
         foreach (var command in lockdown)
         {
             await ExecuteNonQueryAsync(connection, command, cancellationToken).ConfigureAwait(false);

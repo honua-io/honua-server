@@ -25,7 +25,7 @@ internal sealed partial class Wcs20Handler
 
     private static async Task<(RasterAdmissionLeaseScope? Lease, IResult? Refusal)> TryAcquireCoverageRenderLeaseAsync(
         HttpContext context,
-        (int Width, int Height, int Bands) dimensions,
+        (int Width, int Height, int Bands, int BytesPerSample) dimensions,
         CancellationToken cancellationToken)
     {
         var (admissionLease, admissionRefusal) = TryAdmitWcsCoverage(context, dimensions);
@@ -60,7 +60,7 @@ internal sealed partial class Wcs20Handler
 
     private static (RasterAdmissionDecision? Lease, IResult? Refusal) TryAdmitWcsCoverage(
         HttpContext context,
-        (int Width, int Height, int Bands) dimensions)
+        (int Width, int Height, int Bands, int BytesPerSample) dimensions)
     {
         var policy = context.RequestServices.GetService<IRasterAdmissionPolicy>();
         if (policy is null)
@@ -77,6 +77,7 @@ internal sealed partial class Wcs20Handler
                 Width = Math.Max(1, dimensions.Width),
                 Height = Math.Max(1, dimensions.Height),
                 Bands = Math.Max(1, dimensions.Bands),
+                BytesPerSample = Math.Max(1, dimensions.BytesPerSample),
                 IncludesDatabaseRead = true
             }));
         var decision = policy.Admit(estimate);

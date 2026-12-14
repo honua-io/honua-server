@@ -537,11 +537,18 @@ internal static class NAServerParameterTranslation
         foreach (var name in (ReadOnlySpan<string>)["Weight", "weight", "DemandWeight"])
         {
             if (attributes.TryGetProperty(name, out var value) &&
-                value.ValueKind == JsonValueKind.Number &&
-                value.TryGetDouble(out var parsed) && parsed >= 0)
+                value.ValueKind == JsonValueKind.Number)
             {
-                weight = parsed;
-                return true;
+                if (!value.TryGetDouble(out var parsed) || !double.IsFinite(parsed))
+                {
+                    throw new NAServerParameterException($"'{name}' must be a finite number.");
+                }
+
+                if (parsed >= 0)
+                {
+                    weight = parsed;
+                    return true;
+                }
             }
         }
 
@@ -558,9 +565,10 @@ internal static class NAServerParameterTranslation
                 continue;
             }
 
-            if (!double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+            if (!double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                || !double.IsFinite(parsed))
             {
-                throw new NAServerParameterException($"'{key}' value '{value}' is not a valid number.");
+                throw new NAServerParameterException($"'{key}' value '{value}' is not a valid finite number.");
             }
 
             return parsed > 0 ? parsed : null;
@@ -1277,7 +1285,13 @@ internal static class NAServerParameterTranslation
             return false;
         }
 
-        point = new RoutePoint(x.GetDouble(), y.GetDouble());
+        if (!x.TryGetDouble(out var lon) || !y.TryGetDouble(out var lat) ||
+            !double.IsFinite(lon) || !double.IsFinite(lat))
+        {
+            throw new NAServerParameterException("Point coordinates must be finite numbers.");
+        }
+
+        point = new RoutePoint(lon, lat);
         return true;
     }
 
@@ -1297,7 +1311,12 @@ internal static class NAServerParameterTranslation
                 return false;
             }
 
-            ordinates.Add(ordinate.GetDouble());
+            if (!ordinate.TryGetDouble(out var value) || !double.IsFinite(value))
+            {
+                throw new NAServerParameterException("Point coordinates must be finite numbers.");
+            }
+
+            ordinates.Add(value);
             if (ordinates.Count == 2)
             {
                 break;
@@ -1322,7 +1341,9 @@ internal static class NAServerParameterTranslation
             var ordinates = pair.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (ordinates.Length < 2 ||
                 !double.TryParse(ordinates[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
-                !double.TryParse(ordinates[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+                !double.TryParse(ordinates[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) ||
+                !double.IsFinite(x) ||
+                !double.IsFinite(y))
             {
                 throw new NAServerParameterException(
                     $"'{parameterName}' entry '{pair}' is not a valid 'x,y' point.");

@@ -425,8 +425,9 @@ internal sealed partial class Wcs20Handler
         var renderWidth = Math.Max(1, sliceWidth);
         var renderHeight = Math.Max(1, sliceHeight);
         var renderBands = Math.Max(1, query.Bands?.Length ?? coverage.Coverage.Value.Raster.BandCount);
+        var bytesPerSample = RasterWorkEstimators.ResolveBytesPerSample(coverage.Coverage.Value.Raster.PixelType);
         var (renderLease, capacityRefusal) = await TryAcquireCoverageRenderLeaseAsync(
-            context, (renderWidth, renderHeight, renderBands), cancellationToken).ConfigureAwait(false);
+            context, (renderWidth, renderHeight, renderBands, bytesPerSample), cancellationToken).ConfigureAwait(false);
         if (capacityRefusal is not null)
         {
             return capacityRefusal;
@@ -2435,9 +2436,18 @@ internal sealed partial class Wcs20Handler
         }
 
         var bandCount = Math.Max(raster.BandCount, 1);
-        var selected = new List<int>();
-        foreach (var token in rangeSubset.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        var selected = new List<int>(Math.Min(bandCount, 16));
+        var seenBands = new HashSet<int>();
+        var rangeSpan = rangeSubset.AsSpan();
+        foreach (var segment in rangeSpan.Split(','))
         {
+            var tokenSpan = rangeSpan[segment].Trim();
+            if (tokenSpan.IsEmpty)
+            {
+                continue;
+            }
+
+            var token = tokenSpan.ToString();
             var intervalSeparator = token.IndexOf(':');
             if (intervalSeparator >= 0)
             {
@@ -2451,11 +2461,23 @@ internal sealed partial class Wcs20Handler
 
                 for (var band = low; band <= high; band++)
                 {
+                    if (!seenBands.Add(band) || selected.Count >= bandCount)
+                    {
+                        error = CreateDuplicateRangeSubsetError(token);
+                        return false;
+                    }
+
                     selected.Add(band);
                 }
             }
             else if (TryParseBandField(token, bandCount, out var band))
             {
+                if (!seenBands.Add(band) || selected.Count >= bandCount)
+                {
+                    error = CreateDuplicateRangeSubsetError(token);
+                    return false;
+                }
+
                 selected.Add(band);
             }
             else
@@ -2468,6 +2490,12 @@ internal sealed partial class Wcs20Handler
         bands = selected.Count == 0 ? null : selected.ToArray();
         return true;
     }
+
+    private static WcsParameterError CreateDuplicateRangeSubsetError(string token)
+        => new(
+            Wcs20Utilities.ExceptionCodes.InvalidParameterValue,
+            $"RANGESUBSET field '{token}' duplicates an already selected band.",
+            Wcs20Utilities.Parameters.RangeSubset);
 
     private static bool TryParseBandField(string field, int bandCount, out int band)
     {

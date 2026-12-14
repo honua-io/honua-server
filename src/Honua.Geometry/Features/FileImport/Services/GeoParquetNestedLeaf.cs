@@ -50,6 +50,15 @@ internal sealed class GeoParquetNestedLeaf : GeoParquetNestedColumn
 
     internal async Task<long> ReadAsync(ParquetRowGroupReader rowGroup, CancellationToken cancellationToken)
     {
+        var chunkMeta = rowGroup.GetMetadata(_physical)?.MetaData;
+        if (chunkMeta is not null
+            && (chunkMeta.TotalUncompressedSize < 0
+                || chunkMeta.TotalCompressedSize < 0
+                || chunkMeta.NumValues < 0))
+        {
+            throw new InvalidDataException("GeoParquet nested column contains negative metadata sizes or value counts.");
+        }
+
         _column = await rowGroup.ReadColumnAsync(_physical, cancellationToken).ConfigureAwait(false);
         _levelIndex = 0;
         _valueIndex = 0;

@@ -276,11 +276,15 @@ internal sealed class PortalTokenAuthenticationMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // A GeoServices credential header is judged even beside another credential, so a refused value is never masked;
-        // it never replaces an identity another credential already established.
+        // A GeoServices credential header or unjudged Bearer header is judged even beside another credential, so a refused
+        // value is never masked; it never replaces an identity another credential already established.
         var authenticated = IsAuthenticated(context);
+        var judgeBesideAuthenticated = HasGeoServicesAuthorizationHeader(context)
+            || (!ApiKeyAuthenticationFailure.IsBearerAuthenticated(context)
+                && !ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(context.Request.Path)
+                && ApiKeyAuthenticationFailure.HasAuthorizationBearerHeader(context.Request));
         if (!ScopedJobAuthentication.HasCandidate(context) && _options.CurrentValue.Enabled &&
-            (!authenticated || HasGeoServicesAuthorizationHeader(context)) &&
+            (!authenticated || judgeBesideAuthenticated) &&
             CarriesPortalTokenIndicator(context))
         {
             var result = await context.AuthenticateAsync(PortalTokenAuthenticationExtensions.PortalTokenScheme).ConfigureAwait(false);
@@ -329,7 +333,7 @@ internal sealed class PortalTokenAuthenticationMiddleware(
             return true;
         }
 
-        if (context.Request.Headers.TryGetValue("Authorization", out var auth) && HasBearerPrefix(auth))
+        if (ApiKeyAuthenticationFailure.HasAuthorizationBearerHeader(context.Request))
         {
             // Defer to PortalToken only when no JWT-Bearer scheme is configured —
             // here we accept the cooperative attempt because a portal-token value
@@ -362,12 +366,5 @@ internal sealed class PortalTokenAuthenticationMiddleware(
         // unknown operand must not be mistaken for an invalid request credential.
         return context.Request.Path.StartsWithSegments("/sharing/rest") &&
             !context.Request.Path.StartsWithSegments("/sharing/rest/oauth2");
-    }
-
-    private static bool HasBearerPrefix(Microsoft.Extensions.Primitives.StringValues values)
-    {
-        return values.Any(value =>
-            !string.IsNullOrWhiteSpace(value) &&
-            value.StartsWith(PortalTokenAuthenticationHandler.BearerPrefix, StringComparison.OrdinalIgnoreCase));
     }
 }

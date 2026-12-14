@@ -18,9 +18,11 @@ using Honua.Core.Features.Operations.Services;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Ai.Protocols.Mcp.Models;
 using Honua.Ai.Protocols.Mcp.Mrtr;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Ai.Protocols.Mcp.Tools;
 
@@ -99,11 +101,20 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
 
     private bool IsFolderOperation => FolderToolName(_descriptor.OperationId) is not null;
 
-    // Staged imports read job artifacts and create tables, so they need admin authority like admin.* operations.
+    // Staged imports, admin operations, and control-plane operations require admin authority.
     private bool RequiresAdminAuthorization =>
         IsFolderOperation
         || _descriptor.OperationId.StartsWith("admin.", StringComparison.Ordinal)
-        || _descriptor.OperationId.StartsWith("dataset.stage.", StringComparison.Ordinal);
+        || _descriptor.OperationId.StartsWith("control-plane.", StringComparison.Ordinal)
+        || _descriptor.OperationId.StartsWith("dataset.stage.", StringComparison.Ordinal)
+        || string.Equals(_descriptor.Category, "admin", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(_descriptor.Category, "control-plane", StringComparison.OrdinalIgnoreCase)
+        || _descriptor.Policy.BlastRadiusClass == OperationBlastRadiusClass.DeploymentScope;
+
+    private bool RequiresPlatformAdminAuthorization =>
+        _descriptor.OperationId.StartsWith("control-plane.", StringComparison.Ordinal)
+        || string.Equals(_descriptor.Category, "control-plane", StringComparison.OrdinalIgnoreCase)
+        || _descriptor.Policy.BlastRadiusClass == OperationBlastRadiusClass.DeploymentScope;
 
     private bool RequiresProposalSubmission =>
         _descriptor.ApprovalModel == OperationApprovalModel.OperatorGate
@@ -432,6 +443,25 @@ internal sealed class PublishedOperationTool : IMcpTool, IMcpInputRequiredTool, 
             throw new GeoprocessingAuthorizationException(
                 requiresAuthentication: false,
                 message: "Caller is not authorized to invoke admin operations.");
+        }
+
+        if (RequiresPlatformAdminAuthorization)
+        {
+            var tenantOptions = httpContext.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value;
+            if (!PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions))
+            {
+                var operation = OperationScopeMapping.TryResolve(
+                    new OperationRequest { OperationId = _descriptor.OperationId },
+                    out var resolvedOperation)
+                    ? resolvedOperation
+                    : (OperatorOperation?)null;
+                throw new GeoprocessingAuthorizationException(
+                    requiresAuthentication: false,
+                    message: "Platform administration requires a platform administrator when multi-tenancy is enabled.",
+                    resourceType: OperatorResourceType.Deployment,
+                    operation: operation,
+                    policyCode: "platform_admin_required");
+            }
         }
     }
 

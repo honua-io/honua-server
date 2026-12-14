@@ -12,8 +12,20 @@ internal interface IOracleSpatialMetadataProbe
         DataConnection? dataConnection,
         CancellationToken cancellationToken);
 
+    Task<string?> GetGeometryColumnTypeAsync(
+        OracleLayerMapping mapping,
+        OracleConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
+        => GetGeometryColumnTypeAsync(mapping, connectionTarget.Connection, cancellationToken);
+
     Task<IReadOnlyList<string>> GetArcSdeVersioningColumnsAsync(
         OracleLayerMapping mapping,
         DataConnection? dataConnection,
         CancellationToken cancellationToken);
+
+    Task<IReadOnlyList<string>> GetArcSdeVersioningColumnsAsync(
+        OracleLayerMapping mapping,
+        OracleConnectionTarget connectionTarget,
+        CancellationToken cancellationToken)
+        => GetArcSdeVersioningColumnsAsync(mapping, connectionTarget.Connection, cancellationToken);
 }

@@ -33,6 +33,7 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
     private readonly IDatabricksFeatureDataAccess _dataAccess;
     private readonly LayerReadSecurityResolver _readSecurity;
     private readonly FeatureProviderBinding? _binding;
+    private readonly DatabricksConnectionTarget _connectionTarget;
 
     public DatabricksFeatureStore(
         DatabricksLayerMappingRegistry mappings,
@@ -52,6 +53,7 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
         _dataAccess = dataAccess ?? throw new ArgumentNullException(nameof(dataAccess));
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _binding = binding;
+        _connectionTarget = new DatabricksConnectionTarget(binding?.Connection, binding?.StorageBinding.ConnectionId);
     }
 
     public IFeatureReader CreateReaderForBinding(FeatureProviderBinding binding)
@@ -84,7 +86,13 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
         var statement = DatabricksFeatureQueryBuilder.BuildSelect(mapping, query);
         var features = await _dataAccess.ExecuteSelectAsync(
-            new DatabricksLayerQuery { Mapping = mapping, Statement = statement, DataConnection = _binding?.Connection },
+            new DatabricksLayerQuery
+            {
+                Mapping = mapping,
+                Statement = statement,
+                DataConnection = _connectionTarget.Connection,
+                RequiredConnectionId = _connectionTarget.RequiredConnectionId,
+            },
             cancellationToken).ConfigureAwait(false);
 
         // When a non-empty page is smaller than the requested limit, the result is complete and
@@ -115,14 +123,18 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
     {
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
         var statement = DatabricksFeatureQueryBuilder.BuildObjectIds(mapping, query);
-        return await _dataAccess.ExecuteObjectIdsAsync(statement, cancellationToken, _binding?.Connection).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(_connectionTarget.RequiredConnectionId)
+            ? await _dataAccess.ExecuteObjectIdsAsync(statement, cancellationToken, _connectionTarget.Connection).ConfigureAwait(false)
+            : await _dataAccess.ExecuteObjectIdsAsync(statement, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
     {
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
         var statement = DatabricksFeatureQueryBuilder.BuildCount(mapping, query);
-        return await _dataAccess.ExecuteCountAsync(statement, cancellationToken, _binding?.Connection).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(_connectionTarget.RequiredConnectionId)
+            ? await _dataAccess.ExecuteCountAsync(statement, cancellationToken, _connectionTarget.Connection).ConfigureAwait(false)
+            : await _dataAccess.ExecuteCountAsync(statement, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
@@ -130,7 +142,13 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
         var statement = DatabricksFeatureQueryBuilder.BuildExtent(mapping, query);
         return await _dataAccess.ExecuteExtentAsync(
-            new DatabricksLayerQuery { Mapping = mapping, Statement = statement, DataConnection = _binding?.Connection },
+            new DatabricksLayerQuery
+            {
+                Mapping = mapping,
+                Statement = statement,
+                DataConnection = _connectionTarget.Connection,
+                RequiredConnectionId = _connectionTarget.RequiredConnectionId,
+            },
             cancellationToken).ConfigureAwait(false);
     }
 
@@ -152,7 +170,9 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
     {
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
         var statement = DatabricksFeatureQueryBuilder.BuildStatistics(mapping, query);
-        return await _dataAccess.ExecuteStatisticsAsync(statement, cancellationToken, _binding?.Connection).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(_connectionTarget.RequiredConnectionId)
+            ? await _dataAccess.ExecuteStatisticsAsync(statement, cancellationToken, _connectionTarget.Connection).ConfigureAwait(false)
+            : await _dataAccess.ExecuteStatisticsAsync(statement, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<TemporalExtentResult?> GetTemporalExtentAsync(
@@ -176,7 +196,9 @@ internal sealed class DatabricksFeatureStore : IFeatureDataProvider, IFeatureRea
     {
         var mapping = await ResolveMappingAsync(layerId, cancellationToken).ConfigureAwait(false);
         var statement = DatabricksFeatureQueryBuilder.BuildH3Aggregation(mapping, query, h3Query);
-        return await _dataAccess.ExecuteStatisticsAsync(statement, cancellationToken, _binding?.Connection).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(_connectionTarget.RequiredConnectionId)
+            ? await _dataAccess.ExecuteStatisticsAsync(statement, cancellationToken, _connectionTarget.Connection).ConfigureAwait(false)
+            : await _dataAccess.ExecuteStatisticsAsync(statement, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<DatabricksLayerMapping> ResolveMappingAsync(int layerId, CancellationToken cancellationToken)

@@ -363,12 +363,22 @@ internal static partial class RasterImportEndpoints
         string? stagedFileName = null;
         string? worldFileContent = null;
         string? prjFileContent = null;
+        var sectionCount = 0;
+        var totalFormFieldBytes = 0;
 
         try
         {
             MultipartSection? section;
             while ((section = await reader.ReadNextSectionAsync(cancellationToken)) != null)
             {
+                if (++sectionCount > MultipartParsingHelpers.MaxMultipartSections)
+                {
+                    MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+                    return RasterImportParseResult.Failure(
+                        MultipartParsingHelpers.TooManySectionsMessage,
+                        StatusCodes.Status400BadRequest);
+                }
+
                 if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var contentDisposition))
                 {
                     continue;
@@ -424,7 +434,31 @@ internal static partial class RasterImportEndpoints
 
                 if (MultipartParsingHelpers.HasFormDataContentDisposition(contentDisposition) && !string.IsNullOrWhiteSpace(fieldName))
                 {
-                    fields.Add(fieldName, await MultipartParsingHelpers.ReadFormFieldStringAsync(section, cancellationToken));
+                    if (fields.ContainsField(fieldName))
+                    {
+                        MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+                        return RasterImportParseResult.Failure(ImportRequestFields.RepeatedFieldMessage(fieldName), StatusCodes.Status400BadRequest);
+                    }
+
+                    if (!RasterImportFields.IsKnownField(fieldName))
+                    {
+                        MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+                        return RasterImportParseResult.Failure(ImportRequestFields.UnknownFieldMessage(fieldName), StatusCodes.Status400BadRequest);
+                    }
+
+                    var remainingFormBytes = MultipartParsingHelpers.MaxTotalFormFieldBytes - totalFormFieldBytes;
+                    if (remainingFormBytes <= 0)
+                    {
+                        MultipartParsingHelpers.TryDeleteFile(stagedFilePath);
+                        return RasterImportParseResult.Failure(MultipartParsingHelpers.FormFieldsTooLargeMessage, StatusCodes.Status400BadRequest);
+                    }
+
+                    var (fieldValue, fieldBytes) = await MultipartParsingHelpers.ReadBoundedFormFieldAsync(
+                        section,
+                        remainingFormBytes,
+                        cancellationToken);
+                    totalFormFieldBytes += fieldBytes;
+                    fields.Add(fieldName, fieldValue);
                 }
             }
 

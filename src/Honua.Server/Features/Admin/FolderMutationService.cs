@@ -10,6 +10,8 @@ using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
+using Microsoft.Extensions.Options;
 using OperatorAccessDecision = Honua.Core.Features.Security.Abstractions.AccessDecision;
 
 namespace Honua.Server.Features.Admin;
@@ -17,6 +19,18 @@ namespace Honua.Server.Features.Admin;
 internal static class FolderMutationService
 {
     private const int MaxSaveAttempts = 5;
+
+    internal const string UnscopedFolderForbiddenDetail =
+        "Platform administrator authorization is required for unscoped folder operations.";
+
+    private static readonly FolderMutationFailure UnscopedFolderForbidden =
+        new(StatusCodes.Status403Forbidden, UnscopedFolderForbiddenDetail);
+
+    internal static bool IsUnscopedFolderAuthorized(IServiceProvider services, ClaimsPrincipal principal)
+    {
+        var tenantOptions = services.GetService<IOptions<TenantContextOptions>>()?.Value;
+        return PlatformAdminAuthorization.IsAuthorized(principal, tenantOptions);
+    }
 
     internal static async Task<FolderExecutionResult> ExecuteAsync(
         FolderMutationExecution execution, CancellationToken cancellationToken = default)
@@ -34,7 +48,10 @@ internal static class FolderMutationService
             replay = await AuthorizeReplayAsync(execution, tenant, cancellationToken).ConfigureAwait(false);
             if (replay is null) return new(null, null, new FolderExecutionFailure.Replay());
         }
-        var operatorFailure = await AuthorizeOperatorAsync(replay?.OperatorPrincipal ?? principal, services, cancellationToken).ConfigureAwait(false);
+        var operatorPrincipal = replay?.OperatorPrincipal ?? principal;
+        if (folderTenant is null && !IsUnscopedFolderAuthorized(services, operatorPrincipal))
+            return new(null, null, new FolderExecutionFailure.Mutation(UnscopedFolderForbidden));
+        var operatorFailure = await AuthorizeOperatorAsync(operatorPrincipal, services, cancellationToken).ConfigureAwait(false);
         if (operatorFailure is not null) return new(null, null, operatorFailure);
         if (string.IsNullOrWhiteSpace(execution.ExpectedEtag))
             return new(null, null, new FolderExecutionFailure.Mutation(FolderMutationFailure.MissingPrecondition));
@@ -90,6 +107,8 @@ internal static class FolderMutationService
         var current = await ResolveRequesterAsync(execution, replay, cancellationToken).ConfigureAwait(false);
         if (current.Failure is not null) return new(null, null, new FolderExecutionFailure.Mutation(current.Failure));
         var requester = current.Requester!;
+        if (folderTenant is null && (!IsUnscopedFolderAuthorized(services, operatorPrincipal) || !IsUnscopedFolderAuthorized(services, requester)))
+            return new(null, null, new FolderExecutionFailure.Mutation(UnscopedFolderForbidden));
         for (var attempt = 1; ; attempt++)
         {
             var snapshot = await store.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
@@ -160,6 +179,8 @@ internal static class FolderMutationService
         var folderTenant = execution.Namespace is null ? null : MetadataV2ServicePaths.NormalizeTenant(tenant);
         if (!LayerPublicationNamespace.IsValid(execution.Namespace) || (execution.Namespace is not null && folderTenant is null))
             return new FolderExecutionFailure.Mutation(new(400, "Invalid namespace or unresolved tenant."));
+        if (folderTenant is null && !IsUnscopedFolderAuthorized(services, execution.Principal))
+            return new FolderExecutionFailure.Mutation(UnscopedFolderForbidden);
         var operatorFailure = await AuthorizeOperatorAsync(execution.Principal, services, cancellationToken).ConfigureAwait(false);
         if (operatorFailure is not null) return operatorFailure;
         FolderMutation mutation;

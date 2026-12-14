@@ -35,6 +35,17 @@ internal static class ImageServerCatalogSecurity
         return await ResolveMasksAsync(context, resolved?.Resource, cancellationToken).ConfigureAwait(false);
     }
 
+    public static Task<ImmutableArray<string>> TryResolveMasksAsync(
+        HttpContext context, MetadataV2Object? resource, CancellationToken cancellationToken)
+    {
+        if (resource is null || context.RequestServices.GetService<IFieldMaskSource>() is not { } maskSource)
+        {
+            return Task.FromResult(ImmutableArray<string>.Empty);
+        }
+
+        return maskSource.ResolveAsync(resource, cancellationToken);
+    }
+
     public static async Task<ImmutableArray<string>> TryResolveMasksAsync(
         HttpContext context, int layerId, CancellationToken cancellationToken)
     {
@@ -121,6 +132,57 @@ internal static class ImageServerCatalogSecurity
 
     public static bool IsMasked(ImmutableArray<string> maskedFields, string field)
         => !maskedFields.IsDefaultOrEmpty && maskedFields.Contains(field, StringComparer.OrdinalIgnoreCase);
+
+    public static void ValidateMosaicAndTime(
+        DateTimeOffset? time,
+        DateTimeOffset? timeStart,
+        ImageServerMosaicRule mosaicRule,
+        ImmutableArray<string> maskedFields)
+    {
+        if (maskedFields.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        var orderBy = new List<ImageServerCatalogOrderBy>(2);
+        var canonicalSortField = mosaicRule.ResolveCanonicalSortField();
+        if (!string.IsNullOrWhiteSpace(canonicalSortField))
+        {
+            orderBy.Add(new ImageServerCatalogOrderBy(canonicalSortField, !mosaicRule.Ascending));
+        }
+
+        if (!string.IsNullOrWhiteSpace(mosaicRule.SortField) &&
+            !string.Equals(mosaicRule.SortField, canonicalSortField, StringComparison.OrdinalIgnoreCase))
+        {
+            orderBy.Add(new ImageServerCatalogOrderBy(mosaicRule.SortField, !mosaicRule.Ascending));
+        }
+
+        Validate(new ImageServerCatalogQuery
+        {
+            Time = time,
+            TimeStart = timeStart,
+            OrderBy = orderBy
+        }, maskedFields);
+    }
+
+    public static async Task<IResult?> ValidateMosaicAndTimeAsync(
+        HttpContext context,
+        MetadataV2Object? resource,
+        (DateTimeOffset? Time, DateTimeOffset? TimeStart, ImageServerMosaicRule MosaicRule) filter,
+        string errorMessage,
+        CancellationToken cancellationToken)
+    {
+        var maskedFields = await TryResolveMasksAsync(context, resource, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ValidateMosaicAndTime(filter.Time, filter.TimeStart, filter.MosaicRule, maskedFields);
+            return null;
+        }
+        catch (ImageServerCatalogFilterException)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, errorMessage);
+        }
+    }
 
     public static void Validate(ImageServerCatalogQuery query, ImmutableArray<string> maskedFields)
     {

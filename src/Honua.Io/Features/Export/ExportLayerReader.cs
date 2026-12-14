@@ -1,11 +1,16 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Features.Authorization;
+using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Validation.Abstractions;
+using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.MultiTenancy;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Io.Export;
 
@@ -56,12 +61,109 @@ internal static class ExportLayerReader
             throw new InvalidOperationException("The exported layer is no longer published with the same storage.");
         }
 
+        EnsureJobTenantVisible(services, job, validation.Resource);
+
         return await LayerFeatureReaders.ResolveSourceAsync(services, validation.Resource, cancellationToken).ConfigureAwait(false) switch
         {
             null => services.GetRequiredService<IStreamingFeatureStore>(),
             IStreamingFeatureStore stream => stream,
             _ => throw new InvalidOperationException(UnsupportedProviderMessage)
         };
+    }
+
+    private static void EnsureJobTenantVisible(
+        IServiceProvider services,
+        ExportJob job,
+        MetadataV2ServiceLayerTriple triple)
+    {
+        var tenantOptions = services.GetService<IOptions<TenantContextOptions>>()?.Value;
+        if (tenantOptions is not { Enabled: true })
+        {
+            return;
+        }
+
+        var submitter = job.Submitter ?? JobSecurityScope.Current?.Submitter;
+        if (submitter is null)
+        {
+            throw new InvalidOperationException("The exported layer is no longer accessible to the export submitter.");
+        }
+
+        var principal = JobSecurityContextCapture.Restore(submitter);
+        var hasMultiTenantAdminRole = principal.Identity?.IsAuthenticated == true
+            && tenantOptions.MultiTenantAdminRoles.Any(role => !string.IsNullOrWhiteSpace(role) && principal.IsInRole(role));
+        var hasIdentityTenantBinding = HasIdentityTenantBindingClaim(submitter, tenantOptions);
+        var hasCrossTenantAuthority = hasMultiTenantAdminRole
+            || (job.SubmitterHasPlatformAdminAuthority && !hasIdentityTenantBinding)
+            || (string.IsNullOrWhiteSpace(submitter.TenantId) && !hasIdentityTenantBinding);
+        if (hasCrossTenantAuthority)
+        {
+            return;
+        }
+
+        if (!IsTenantAdminLayerVisible(triple, submitter.TenantId))
+        {
+            throw new InvalidOperationException("The exported layer is no longer accessible to the export submitter.");
+        }
+    }
+
+    // TenantContextMiddleware populates submitter.TenantId from DefaultTenantId (e.g. "public") even for
+    // unbound platform-admin API keys, so check the captured identity claims for an explicit tenant binding.
+    private static bool HasIdentityTenantBindingClaim(JobSecurityContext submitter, TenantContextOptions options)
+    {
+        var claimTypes = options.TenantClaimTypes
+            .Where(static claimType => !string.IsNullOrWhiteSpace(claimType))
+            .Append(AdminApiKeyPermission.ApprovedOperationTenantClaim)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var claim in submitter.Claims)
+        {
+            if (!string.IsNullOrWhiteSpace(claim.Value) && claimTypes.Contains(claim.Type))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsTenantAdminLayerVisible(MetadataV2ServiceLayerTriple triple, string? tenantId)
+    {
+        if (string.IsNullOrWhiteSpace(triple.Service.Metadata.Tenant)
+            || !MetadataV2TenantVisibility.IsVisibleToTenant(triple.Service, tenantId)
+            || !MetadataV2TenantVisibility.IsVisibleToTenant(triple.Publication, triple.Resource, triple.Service, tenantId))
+        {
+            return false;
+        }
+
+        if (triple.Snapshot is null)
+        {
+            return !string.IsNullOrWhiteSpace(triple.Resource.Metadata.Tenant);
+        }
+
+        var hasTenantOwnership = !string.IsNullOrWhiteSpace(triple.Resource.Metadata.Tenant);
+        var sawPublication = false;
+        foreach (var publication in triple.Snapshot.Graph.Publications)
+        {
+            if (!string.Equals(triple.Snapshot.ResolveResource(publication)?.Metadata.Id, triple.Resource.Metadata.Id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            sawPublication = true;
+            triple.Snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service);
+            if (!MetadataV2TenantVisibility.IsVisibleToTenant(publication, triple.Resource, service, tenantId))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(publication.Metadata.Tenant)
+                || !string.IsNullOrWhiteSpace(service?.Metadata.Tenant))
+            {
+                hasTenantOwnership = true;
+            }
+        }
+
+        return sawPublication ? hasTenantOwnership : !string.IsNullOrWhiteSpace(triple.Resource.Metadata.Tenant);
     }
 }
 

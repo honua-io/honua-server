@@ -111,4 +111,15 @@ public static class ZstdCodec
 #else
         => new ZstdSharp.CompressionStream(output, ToZstdLevel(level), leaveOpen: true);
 #endif
+
+    // The caller keeps ownership of input: disposing the returned stream leaves input open.
+    public static Stream CreateDecompressionStream(Stream input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+#if NET11_0_OR_GREATER
+        return new ZstandardStream(input, CompressionMode.Decompress, leaveOpen: true);
+#else
+        return new ZstdSharp.DecompressionStream(input, leaveOpen: true);
+#endif
+    }
 }

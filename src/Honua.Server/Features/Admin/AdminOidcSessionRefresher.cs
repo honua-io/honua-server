@@ -251,9 +251,9 @@ internal sealed class AdminOidcSessionRefresher(
             ExpiresAt = execution.Session.ExpiresAt,
         };
 
-        await sessionStore.UpdateAuthenticatedSessionAsync(execution.Request.SessionId, updated, cancellationToken)
+        var persisted = await sessionStore.UpdateAuthenticatedSessionAsync(execution.Request.SessionId, updated, cancellationToken)
             .ConfigureAwait(false);
-        return updated;
+        return persisted ? updated : null;
     }
 
     private static bool MatchesOriginalIdentity(
