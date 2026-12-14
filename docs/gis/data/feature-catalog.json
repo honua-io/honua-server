@@ -1815,12 +1815,14 @@
         "Honua.Server.Tests.Features.Admin.ScopedAdminKeyOidcEnforcementTests.ApprovedOperationKey_WithOidcEnabled_AllowsOnlyExactOperation",
         "Honua.Server.Tests.Features.Admin.ScopedAdminKeyOidcEnforcementTests.ScopedApproveKey_WithOidcEnabled_IsDeniedGeneralAdminMutation",
         "Honua.Server.Tests.Features.Security.ApiKeyTokenParameterTests.AdminApi_ApiKeyPresentedAsToken_StillRequiresXApiKey",
-        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked"
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.TenantIndependentAuthAndOperationalRouteFamilies_AreCompletelyMarked",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAuthenticationTests.AdminEndpoint_WithoutAValidKey_IsRefused"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.ScopedAdminKeyOidcEnforcementTests.ApprovedOperationKey_WithOidcEnabled_AllowsOnlyExactOperation",
         "Honua.Server.Tests.Features.Admin.ScopedAdminKeyOidcEnforcementTests.ScopedApproveKey_WithOidcEnabled_IsDeniedGeneralAdminMutation",
-        "Honua.Server.Tests.Features.Security.ApiKeyTokenParameterTests.AdminApi_ApiKeyPresentedAsToken_StillRequiresXApiKey"
+        "Honua.Server.Tests.Features.Security.ApiKeyTokenParameterTests.AdminApi_ApiKeyPresentedAsToken_StillRequiresXApiKey",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAuthenticationTests.AdminEndpoint_WithoutAValidKey_IsRefused"
       ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
@@ -7668,7 +7670,7 @@
       "code_location": "src/Honua.Server/EndpointRegistry.cs",
       "proving_tests": [
         "Honua.Server.Tests.Features.OperationsToolset.OperationsEndpointsTests.ListOperations_ReturnsCatalog_WithServicePublishDescriptor",
-        "Honua.Server.Tests.Features.OperationsToolset.ProductionOperationPolicyHostTests.ProductionHost_BuiltInOptOut_DeniesAdminWriteKey"
+        "Honua.Server.Tests.ProductionMode.ProductionOperationPolicyHostTests.ProductionHost_BuiltInOptOut_DeniesAdminWriteKey"
       ],
       "security_tests": [],
       "proof_ledger_surface": "operations-toolset",
@@ -18816,6 +18818,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeatureById_NonNumericQualifiedId_ReturnsInvalidParameterValue",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_BboxInWebMercator_ReturnsFeatures",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_BboxWithoutSrsName_UsesLayerAxisOrder",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_ClientPrefixBoundByNamespaces_ResolvesThePublishedType",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_CqlFilter_FiltersMatchingAndNonMatchingRowsInPostGis",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_DateTimeAttribute_UsesXmlSchemaOffsetLexicalForm",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_DefaultGmlOutput_ReturnsFeatureCollection",
@@ -18841,6 +18844,7 @@
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_PropertyProjection_ControlsOptionalGeometry",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_RejectsSrsNameThatOnlyContainsCrs84",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_ResultTypeHits_ReturnsCountWithoutFeatures",
+        "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_TypeNameOfAnUnpublishedService_IsUnknownRatherThanTheSameNamedLayer",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_UnknownStoredQuery_ReturnsInvalidParameterValueException",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_UnknownTypeNames_ReturnsExceptionReport",
         "Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20.Wfs20EndpointsTests.Wfs_GetFeature_UnknownUnqualifiedResourceId_ReturnsEmptyFeatureCollection",
@@ -20114,7 +20118,8 @@
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_ApiKeyWithDecisionGrant_RequiresHumanSession",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.ApproveProposal_RegisteredOperatorGatedDescriptors_RefusesApiKeyForEveryOperation",
         "Honua.Server.Tests.Features.Admin.ProposalEndpointsTests.Proposals_RequestedByApiKey_ShowTheKeyName",
-        "Honua.Server.Tests.Features.OperationsToolset.AdminAccessInstallerCredentialTests.InstallerCredential_ListsAndResolvesItsEffectivePermissions_ThroughCanonicalOperations"
+        "Honua.Server.Tests.Features.OperationsToolset.AdminAccessInstallerCredentialTests.InstallerCredential_ListsAndResolvesItsEffectivePermissions_ThroughCanonicalOperations",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAuthenticationTests.IssuedKey_IsStoredAuditedAndRevocable"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.CreatedAndRotatedKeys_AreStoredSalted_AndValidateAcrossInstances",
@@ -20123,7 +20128,8 @@
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.KeyMintedOnOneInstance_AuthenticatesOnAnother_AndRevocationAndRotationApplyEverywhere",
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.Restrictions_RoundTripAcrossInstances_AndSurviveRotation",
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_ConcurrentFirstUses_AllAuthenticate_AndRevocationStillDenies",
-        "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_FromEarlierRelease_IsRewrittenSaltedOnFirstUse"
+        "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_FromEarlierRelease_IsRewrittenSaltedOnFirstUse",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAuthenticationTests.IssuedKey_IsStoredAuditedAndRevocable"
       ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
@@ -20143,11 +20149,13 @@
         "Honua.Server.Tests.Features.Admin.AdminApiKeyEndpointsTests.RevokeApiKey_PreventsFurtherAuthentication",
         "Honua.Server.Tests.Features.Admin.PlatformAdminAuthorityEndpointTests.ManageApiKeys_TenantAdmin_RejectsBeforeStoreAccess",
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.KeyMintedOnOneInstance_AuthenticatesOnAnother_AndRevocationAndRotationApplyEverywhere",
-        "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_ConcurrentFirstUses_AllAuthenticate_AndRevocationStillDenies"
+        "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_ConcurrentFirstUses_AllAuthenticate_AndRevocationStillDenies",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAuthenticationTests.IssuedKey_IsStoredAuditedAndRevocable"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.KeyMintedOnOneInstance_AuthenticatesOnAnother_AndRevocationAndRotationApplyEverywhere",
-        "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_ConcurrentFirstUses_AllAuthenticate_AndRevocationStillDenies"
+        "Honua.Server.Tests.Features.Admin.PostgresAdminApiKeyStoreTests.UnsaltedRecord_ConcurrentFirstUses_AllAuthenticate_AndRevocationStillDenies",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAuthenticationTests.IssuedKey_IsStoredAuditedAndRevocable"
       ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
@@ -23155,7 +23163,6 @@
         "Honua.Server.Tests.Features.Console.Publications.McpPublishMapIntegrationTests.ToolsCall_PublishMap_PrivateVisibility_AllowsApprovingOwnerAndRefusesOthers",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ProductionDefaultDenyPolicy_ApprovedAgentKeyImportSucceeds",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedByAPersonWhosePublishesNeedApproval_PublishesTheLayerOnOneApproval",
@@ -23189,16 +23196,19 @@
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.CurrentKeyLookupDenies_ApprovalCannotUseSealedOldAuthority",
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.CurrentKey_HumanApprovalExecutesOnceWithOriginalPrincipal",
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.ExistingRotationSemantics_ActiveSameIdCanStillBeApproved",
-        "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.SubmitThenRevoke_HumanApprovalRefusesBeforeTypedEffect"
+        "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.SubmitThenRevoke_HumanApprovalRefusesBeforeTypedEffect",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.PublishService_UnderProductionDefaults_ApprovedLayerIsQueryable"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ProductionDefaultDenyPolicy_ApprovedAgentKeyImportSucceeds",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport"
+        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.PublishService_UnderProductionDefaults_ApprovedLayerIsQueryable"
       ],
       "proof_ledger_surface": "control-plane-admin",
       "maturity": "implemented",
@@ -24557,12 +24567,12 @@
         "Honua.Server.Tests.Features.OperationsToolset.FolderOperationIntegrationTests.SubmitFolderOperation_PublisherWithServiceWriteAccess_AcceptsProposal",
         "Honua.Server.Tests.Features.OperationsToolset.OperationsEndpointsTests.SubmitOperation_Prevalidate_RequiresWriteCredentialBeforeExecution",
         "Honua.Server.Tests.Features.OperationsToolset.OperationsEndpointsTests.SubmitOperation_ServicePublish_ReturnsCompletedHandle_WithMetadataRevision",
-        "Honua.Server.Tests.Features.OperationsToolset.ProductionOperationPolicyHostTests.ProductionHost_AdminWriteKeyIsAllowed_WriteKeyIsDenied",
-        "Honua.Server.Tests.Features.OperationsToolset.ProductionOperationPolicyHostTests.ProductionHost_AgentKeySubmittingMetadataPrevalidate_FilesApprovalProposal",
-        "Honua.Server.Tests.Features.OperationsToolset.ProductionOperationPolicyHostTests.ProductionHost_EveryStateChangingOperation_AgentNeedsHumanApproval",
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.BootstrapCredential_RestSubmit_RefusesWithoutFilingProposal",
         "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.CurrentKey_HumanApprovalExecutesOnceWithOriginalPrincipal",
-        "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.SubmitThenRevoke_HumanApprovalRefusesBeforeTypedEffect"
+        "Honua.Server.Tests.Features.OperationsToolset.TypedProposalCurrentApiKeyTests.SubmitThenRevoke_HumanApprovalRefusesBeforeTypedEffect",
+        "Honua.Server.Tests.ProductionMode.ProductionOperationPolicyHostTests.ProductionHost_AdminWriteKeyIsAllowed_WriteKeyIsDenied",
+        "Honua.Server.Tests.ProductionMode.ProductionOperationPolicyHostTests.ProductionHost_AgentKeySubmittingMetadataPrevalidate_FilesApprovalProposal",
+        "Honua.Server.Tests.ProductionMode.ProductionOperationPolicyHostTests.ProductionHost_EveryStateChangingOperation_AgentNeedsHumanApproval"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentToolCall_SubmittedOutsideItsTool_IsRefusedWithoutProposal"
@@ -25014,7 +25024,6 @@
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedProposal_ReportsTheIngestedTableToTheAgent",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_LargeApprovedProposal_StatusStaysSmallAndNamesTheTable",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ProductionDefaultDenyPolicy_ApprovedAgentKeyImportSucceeds",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedByAPersonWhosePublishesNeedApproval_PublishesTheLayerOnOneApproval",
@@ -25161,19 +25170,22 @@
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.ProtocolsEnabled_NarrowedAllowlist_Returns404ForDisabledAnd200ForEnabled",
         "Honua.Server.Tests.Features.Protocols.Mcp.McpSurfaceHardeningTests.RequireAuthForDiscovery_RejectsUnauthenticatedToolsServesMetadataAnonymouslyAndEnforcesRfc8707Audience",
         "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_DistributedCacheWithoutRedis_FallsBackToMemoryReplayProtection",
-        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_ReusedBearerToken_IsAdmittedWithinLifetimeButReplaysOnMcpWhenReplayProtectionEnabled"
+        "Honua.Server.Tests.Infrastructure.Authentication.OidcAuthenticationTests.AdminEndpoint_OidcEnabled_ReusedBearerToken_IsAdmittedWithinLifetimeButReplaysOnMcpWhenReplayProtectionEnabled",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.PublishService_UnderProductionDefaults_ApprovedLayerIsQueryable"
       ],
       "security_tests": [
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.AgentAnalysis_ProposedApprovedRunPublished_IsReadableAsLayer",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ApprovedForAnAgentWhoseCeilingExcludesImport_IsRefusedAndWritesNoTable",
-        "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_ProductionDefaultDenyPolicy_ApprovedAgentKeyImportSucceeds",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsDenyImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.IngestDataset_WhereOperatorsRequireTheirOwnApprovalForAgentImports_ApprovingTheToolCallImportsNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentThatIsNotTheSourceJobsSubmitter_IsRefusedAndCopiesNothing",
         "Honua.Server.Tests.Features.OperationsToolset.AgentAnalysisToLayerJourneyTests.PublishResult_ApprovedForAnAgentWhoseCeilingExcludesPublish_IsRefusedBeforeAnyImport",
         "Honua.Server.Tests.Features.OperationsToolset.OperatorJourneyMcpIntegrationTests.AdminKey_ConfiguresThroughMcp_AndNonAdminCreatesNoRow",
         "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.AgentProposal_ImportsOnlyAfterHumanApproval_AndNonAdminIsRefused",
-        "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.Preview_ForbiddenSchemas_ReturnsFailedEnvelopeWithoutPreviewBinding"
+        "Honua.Server.Tests.Features.OperationsToolset.StagedImportMcpIntegrationTests.Preview_ForbiddenSchemas_ReturnsFailedEnvelopeWithoutPreviewBinding",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.IngestDataset_UnderProductionDefaults_ApprovedAgentKeyImportSucceeds",
+        "Honua.Server.Tests.ProductionMode.ProductionModeAgentImportTests.PublishService_UnderProductionDefaults_ApprovedLayerIsQueryable"
       ],
       "proof_ledger_surface": "mcp-operator",
       "maturity": "implemented",
