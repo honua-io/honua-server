@@ -17,8 +17,7 @@ class ClientCompatBootstrapTests(unittest.TestCase):
                  "owslib", "duckdb", "r-sf", "pystac", "multidim-fixture"}
         for lane in lanes:
             with self.subTest(lane=lane):
-                self.assertEqual(services[lane]["depends_on"]["seed"]["condition"],
-                                 "service_completed_successfully")
+                self.assertEqual(services[lane]["depends_on"]["seed"]["condition"], "service_healthy")
                 self.assertEqual(services[lane]["depends_on"]["honua"]["condition"], "service_healthy")
         self.assertNotIn("HONUA_SKIP_MIGRATIONS", services["honua"]["environment"])
         # The shell-free image probes /healthz/ready through its compiled

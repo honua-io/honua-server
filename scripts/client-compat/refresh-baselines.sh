@@ -49,11 +49,9 @@ echo "  Server commit: ${SERVER_COMMIT}"
 rm -rf "$OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"
 
-# Run lanes one at a time. Avoid `up --abort-on-container-exit` here: the
-# one-shot seed dependency exits before honua and the lane start, and Compose
-# treats that as a reason to stop the stack. `run` starts dependencies without
-# using seed completion as an abort signal, so evidence written to /output is
-# preserved for every lane.
+# Run lanes one at a time with `run`, which starts each lane once honua and the
+# seed report healthy. `up --abort-on-container-exit` would stop the stack when
+# the first container exits, before every lane has written its evidence.
 for lane in "${LANES[@]}"; do
     echo
     echo "===> Refreshing lane: $lane"

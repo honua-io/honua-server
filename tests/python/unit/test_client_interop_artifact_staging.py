@@ -110,6 +110,23 @@ class ClientInteropArtifactStagingTests(unittest.TestCase):
         self.assertIn("status == 200 ? 0 : 1", probe)
         self.assertIn('"/healthz/ready"', probe)
 
+    def test_lanes_start_only_after_the_seed_has_finished(self) -> None:
+        compose = (ROOT / "docker/client-compat/compose.yml").read_text(encoding="utf-8")
+        seed = compose.split("\n  seed:\n", 1)[1].split("\n  honua:\n", 1)[0]
+        self.assertIn('test: ["CMD", "test", "-f", "/tmp/seed-complete"]', seed)
+        self.assertNotRegex(compose, r" seed:\n\s+condition: service_completed_successfully")
+        lanes = json.loads((ROOT / "docker/client-compat/lanes.json").read_text(encoding="utf-8"))["lanes"]
+        for lane in lanes:
+            with self.subTest(lane=lane):
+                block = re.split(r"\n  [\w-]+:\n", compose.split(f"\n  {lane}:\n", 1)[1], maxsplit=1)[0]
+                self.assertRegex(block, r"seed:\n\s+condition: service_healthy")
+
+        entrypoint = next(
+            line for line in (ROOT / "docker/client-compat/seed/Dockerfile").read_text(encoding="utf-8").splitlines()
+            if line.startswith("ENTRYPOINT")
+        )
+        self.assertLess(entrypoint.index("geoservices-surfaces.sql"), entrypoint.index("touch /tmp/seed-complete"))
+
     def test_stages_envelopes_from_isolated_v4_artifact_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tmp_path = Path(directory)
