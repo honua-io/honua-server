@@ -75,7 +75,7 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
     // A gRPC call names its method as /package.Service/Method; gRPC reports errors in trailers, not a body.
     private static bool IsGrpcCall(HttpRequest request)
         => request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true
-            && request.Path.Value?.Split('/', 3, StringSplitOptions.RemoveEmptyEntries) is [var service, _]
+            && request.Path.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) is [var service, _]
             && service.Contains('.', StringComparison.Ordinal);
 }
 
