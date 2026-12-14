@@ -133,7 +133,6 @@ test('the bot key is requested only inside the trunk-only bot-app environment', 
   assert.match(workflow, /\n    environment: bot-app\n/);
 });
 test('Dependabot PRs are never armed or revoked', async () => {
-  assert.match(bridge, /github.event.pull_request.user.login != 'dependabot\[bot\]'/);
   assert.deepEqual(await run({ ...ready(), author: { login: 'dependabot' } }), []);
   assert.deepEqual(await run({ ...ready(), author: { login: 'dependabot' }, isDraft: true,
     autoMergeRequest: { mergeMethod: 'SQUASH' } }), []);
@@ -152,10 +151,16 @@ test('the bridge event resolves to its linked pull request, else the one open PR
       return { data: open };
     } } } },
   });
-  assert.equal(await resolve({ head_branch: 'fix/branch', pull_requests: [{ number: 7 }] }, []), '7');
-  assert.equal(await resolve({ head_branch: 'fix/branch', pull_requests: [] }, [{ number: 8 }]), '8');
-  assert.equal(await resolve({ head_branch: 'fix/branch', pull_requests: [] }, []), '');
-  assert.equal(await resolve({ head_branch: 'fix/branch', pull_requests: [] }, [{ number: 8 }, { number: 9 }]), '');
+  const linked = (number, base = 'trunk') => ({ number, base: { ref: base } });
+  const open = (number, sha, base = 'trunk') => ({ ...linked(number, base), head: { sha } });
+  const run = pullRequests => ({ head_branch: 'fix/branch', head_sha: 'new', pull_requests: pullRequests });
+  assert.equal(await resolve(run([linked(7, 'release/x')]), []), '7');
+  assert.equal(await resolve(run([linked(7, 'release/x'), linked(8)]), []), '8');
+  assert.equal(await resolve(run([linked(7), linked(8)]), []), '');
+  assert.equal(await resolve(run([]), [open(8, 'new')]), '8');
+  assert.equal(await resolve(run([]), [open(8, 'old')]), '');
+  assert.equal(await resolve(run([]), []), '');
+  assert.equal(await resolve(run([]), [open(8, 'new'), open(9, 'new')]), '');
 });
 test('existing merge method survives becoming mergeable or conflicted', async () => {
   for (const mergeStateStatus of ['CLEAN', 'UNSTABLE', 'HAS_HOOKS', 'DIRTY']) {

@@ -108,6 +108,12 @@ jobs:
             if (pull.state !== 'open') {
               return shed(`PR #${prNumber} is ${pull.state}; no admission can consume its Review Gate status`);
             }
+            // The pull request bridge also wakes on a retarget away from trunk, which
+            // only auto-merge revocation needs; Review Gate attests trunk PRs.
+            if (context.payload.workflow_run?.name === 'Pull Request Event Bridge'
+                && pull.base.ref !== 'trunk') {
+              return shed(`PR #${prNumber} targets ${pull.base.ref}, not trunk`);
+            }
             // Attempt 1 of PR Gate is the event review-first uses to observe or
             // release a completed admission run, so it always continues. A later
             // attempt does not change review evidence. Shed that attempt when the

@@ -7,7 +7,9 @@ name: Pull Request Event Bridge
 # Those trusted workflows re-read the live pull request and decide from that, so a PR that edits
 # or suppresses this bridge can only delay them, never widen what they arm or attest.
 # GitHub does not raise pull_request events for a PR whose merge ref cannot be built; the bridge
-# fires again when the conflict is resolved and the branch is pushed.
+# fires again when the conflict is resolved and the branch is pushed, and that new head waits for
+# PR Gate, so a hold added meanwhile is applied before the PR can merge. Fork and Dependabot PRs
+# reach the bridge too: Review Gate attests them, and auto-merge-ready leaves them alone.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, edited]
@@ -18,8 +20,6 @@ jobs:
   notify:
     if: >-
       (!github.event.pull_request.draft || github.event.action == 'converted_to_draft')
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && github.event.pull_request.user.login != 'dependabot[bot]'
       && (github.event.pull_request.base.ref == 'trunk' || github.event.action == 'edited')
       && (github.event.action != 'edited' || github.event.changes.base != null)
       && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')

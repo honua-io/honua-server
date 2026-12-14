@@ -435,8 +435,13 @@ class PullRequestLoadTests(unittest.TestCase):
         self.assertFalse(evaluate(condition, event))
         event["event"]["action"] = "converted_to_draft"
         self.assertTrue(evaluate(condition, event))
-        event["event"]["pull_request"]["head"]["repo"]["full_name"] = "fork/repo"
-        self.assertFalse(evaluate(condition, event))
+        trusted = workflow("auto-merge-ready.yml")["jobs"]["enable"]["if"]
+        completion = {"repository": "owner/repo", "event": {"workflow_run": {
+            "event": "pull_request", "conclusion": "success",
+            "head_repository": {"full_name": "owner/repo"}}}}
+        self.assertTrue(evaluate(trusted, completion))
+        completion["event"]["workflow_run"]["head_repository"]["full_name"] = "fork/repo"
+        self.assertFalse(evaluate(trusted, completion))
 
     def test_auto_merge_control_skips_label_and_edit_events_that_cannot_change_admission(self):
         condition = workflow("pull-request-event-bridge.yml")["jobs"]["notify"]["if"]

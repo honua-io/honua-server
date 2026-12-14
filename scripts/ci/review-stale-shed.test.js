@@ -102,8 +102,8 @@ const runShed = async (script, { payload = {}, env = {}, pull, associated = [], 
   };
 };
 
-const OPEN_PR = { number: 42, state: 'open', head: { sha: 'a'.repeat(40) } };
-const MERGED_PR = { number: 42, state: 'closed', head: { sha: 'a'.repeat(40) } };
+const OPEN_PR = { number: 42, state: 'open', base: { ref: 'trunk' }, head: { sha: 'a'.repeat(40) } };
+const MERGED_PR = { number: 42, state: 'closed', base: { ref: 'trunk' }, head: { sha: 'a'.repeat(40) } };
 
 test('late old-head workflow_run still reconciles the current head after cancelling its resolver', async () => {
   const result = await runShed(GATE_SHED, {
@@ -180,6 +180,15 @@ test('review-gate sheds every event whose pull request is already closed', async
     assert.equal(result.superseded, true, `not shed: ${JSON.stringify(payload)}`);
     assert.match(result.notices.join('\n'), /PR #42 is closed/);
   }
+});
+
+test('a pull request bridge event for a PR retargeted away from trunk is shed', async () => {
+  const payload = { workflow_run: { name: 'Pull Request Event Bridge', head_sha: 'a'.repeat(40), pull_requests: [{ number: 42 }] } };
+  const retargeted = await runShed(GATE_SHED, { payload, pull: { ...OPEN_PR, base: { ref: 'release/x' } } });
+  assert.equal(retargeted.superseded, true);
+  assert.match(retargeted.notices.join('\n'), /targets release\/x, not trunk/);
+  const onTrunk = await runShed(GATE_SHED, { payload, pull: OPEN_PR });
+  assert.equal(onTrunk.superseded, false);
 });
 
 test('an issue_comment carries no subject SHA but still reaches the closed check', async () => {

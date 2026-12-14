@@ -45,12 +45,17 @@ jobs:
           result-encoding: string
           script: |
             const run = context.payload.workflow_run;
-            const linked = run.pull_requests?.[0]?.number;
-            if (linked) return String(linked);
-            const { data: open } = await github.rest.pulls.list({
-              ...context.repo, state: 'open', head: `${context.repo.owner}:${run.head_branch}`, per_page: 2 });
-            if (open.length === 1) return String(open[0].number);
-            core.notice(`Branch ${run.head_branch} does not identify exactly one open pull request.`);
+            let candidates = run.pull_requests ?? [];
+            if (!candidates.length) {
+              const { data: open } = await github.rest.pulls.list({
+                ...context.repo, state: 'open', head: `${context.repo.owner}:${run.head_branch}`, per_page: 100 });
+              candidates = open.filter(pull => pull.head.sha === run.head_sha);
+            }
+            const trunkCandidates = candidates.filter(pull => pull.base.ref === 'trunk');
+            const subject = candidates.length === 1 ? candidates[0]
+              : trunkCandidates.length === 1 ? trunkCandidates[0] : null;
+            if (subject) return String(subject.number);
+            core.notice(`Bridge run for ${run.head_branch} does not identify exactly one pull request.`);
             return '';
       - name: Read the newest completed full CI run on trunk
         if: steps.subject.outputs.result != ''
