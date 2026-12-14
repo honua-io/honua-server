@@ -38,7 +38,9 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     private const string NonSpatialWmsLayerName = $"{WebAppFixture.TestServiceId}:{NonSpatialTableName}";
     private const string ProtectedRasterWmsLayerName = $"{WebAppFixture.TestServiceId}:{ProtectedRasterLayerName}";
 
-    private readonly WebAppFixture _fixture = new();
+    // A transparent single-layer PNG must reuse the request's admission lease.
+    private readonly WebAppFixture _fixture = new WebAppFixture().OverrideConfiguration(
+        new Dictionary<string, string?> { ["Limits:Raster:MaxConcurrentPerTenant"] = "1" });
 
     public async Task InitializeAsync()
     {
@@ -133,7 +135,7 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
-    public async Task GetMap_RasterLayer_ReturnsDecodableImageWithRasterPixels()
+    public async Task GetMap_RasterLayerWithOneAdmissionSlot_ReturnsDecodableImageWithRasterPixels()
     {
         var original = _fixture.GetCurrentV2GraphSnapshot().Graph;
         var provider = (TestMetadataV2GraphProvider)_fixture.GetService<IMetadataV2GraphProvider>();

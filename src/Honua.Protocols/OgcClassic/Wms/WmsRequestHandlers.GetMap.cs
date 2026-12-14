@@ -208,7 +208,7 @@ internal static partial class WmsRequestHandlers
         if (singleTransparentPng && OgcClassicRasterSupport.IsRasterResource(renderLayers[0].Resource))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight));
+            var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight), rasterBudget);
             var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
                 context, input, cancellationToken).ConfigureAwait(false);
             if (result.ErrorResult is not null)
@@ -426,7 +426,7 @@ internal static partial class WmsRequestHandlers
         WmsLayer layer,
         SkiaMapRenderer.RenderExtent extent,
         (int RequestSrid, int Width, int Height) viewport,
-        OgcClassicRasterSupport.RasterMapRenderBudget? budget = null)
+        OgcClassicRasterSupport.RasterMapRenderBudget? budget)
         => new()
         {
             StorageLayerId = layer.StorageLayerId,
