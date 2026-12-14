@@ -116,9 +116,11 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {dimensionError}");
         }
 
-        if (ValidateMosaicOutputGrid(sources, opts, job.OperationId) is { } gridFailure)
+        var gridDecision = GdalOutputGridGuard.EvaluateMosaic(sources, opts);
+        if (!gridDecision.IsAdmitted && !gridDecision.RequiresProbe)
         {
-            return gridFailure;
+            Log.InvalidInputs(logger, job.OperationId, gridDecision.Error);
+            return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {gridDecision.Error}");
         }
 
         // 'first' wins is achieved by reversing the source order so the desired
@@ -155,6 +157,23 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
             };
             args.AddRange(inputPaths);
             args.Add(outputPath);
+
+            if (gridDecision.RequiresProbe)
+            {
+                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
+                    runner,
+                    args,
+                    workspace,
+                    opts,
+                    minBytesPerPixel: 1L,
+                    "Invalid mosaic inputs",
+                    cancellationToken).ConfigureAwait(false);
+                if (probeFailure is not null)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
+                    return probeFailure;
+                }
+            }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
 
@@ -210,21 +229,6 @@ internal sealed partial class GdalRasterMosaicJobExecutor(
         {
             GdalScratch.TryCleanup(workspace, logger);
         }
-    }
-
-    private JobExecutionResult? ValidateMosaicOutputGrid(
-        IReadOnlyList<byte[]> sources,
-        GdalWorkerOptions opts,
-        string operationId)
-    {
-        var decision = GdalOutputGridGuard.EvaluateMosaic(sources, opts);
-        if (decision.IsAdmitted)
-        {
-            return null;
-        }
-
-        Log.InvalidInputs(logger, operationId, decision.Error);
-        return JobExecutionResult.InvalidInput($"Invalid mosaic inputs: {decision.Error}");
     }
 
     private static bool TryDecodeSources(

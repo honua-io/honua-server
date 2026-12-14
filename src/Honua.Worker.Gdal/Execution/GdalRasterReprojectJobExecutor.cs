@@ -86,7 +86,7 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
             }
 
             var gridDecision = EvaluateOutputGrid(sourceInput, sourceSrs, targetSrs);
-            if (!gridDecision.IsAdmitted)
+            if (!gridDecision.IsAdmitted && !gridDecision.RequiresProbe)
             {
                 Log.InvalidInputs(logger, job.OperationId, gridDecision.Error);
                 return JobExecutionResult.InvalidInput($"Invalid reprojection inputs: {gridDecision.Error}");
@@ -112,6 +112,23 @@ internal sealed partial class GdalRasterReprojectJobExecutor(
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(outputPath);
+
+            if (gridDecision.RequiresProbe)
+            {
+                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
+                    runner,
+                    args,
+                    workspace,
+                    opts,
+                    minBytesPerPixel: 1L,
+                    "Invalid reprojection inputs",
+                    cancellationToken).ConfigureAwait(false);
+                if (probeFailure is not null)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? gridDecision.Error);
+                    return probeFailure;
+                }
+            }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
 

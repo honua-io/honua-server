@@ -71,7 +71,7 @@ internal sealed partial class MetadataReleaseReconciler(
 
             if (!ReferenceEquals(updated, operation) && !Equals(updated, operation))
             {
-                await PersistReconciledReleaseAsync(operation, updated, token).ConfigureAwait(false);
+                await PersistReconciledReleaseAsync(updated, token).ConfigureAwait(false);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException ||
@@ -83,27 +83,16 @@ internal sealed partial class MetadataReleaseReconciler(
     }
 
     private async Task PersistReconciledReleaseAsync(
-        WorkflowOperationRecord original,
         WorkflowOperationRecord updated,
         CancellationToken cancellationToken)
     {
         var persisted = await workflowStore.TrySetAsync(updated, cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!persisted)
         {
-            var latest = await workflowStore.GetAsync(original.OperationId, cancellationToken).ConfigureAwait(false);
-            if (latest is null ||
-                IsTerminal(latest.Status) ||
-                (original.Status != WorkflowOperationStatus.RollbackRequested &&
-                 latest.Status == WorkflowOperationStatus.RollbackRequested))
-            {
-                return;
-            }
-
-            await workflowStore.TrySetAsync(updated with { Version = latest.Version }, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
+            return;
         }
 
-        Log.MetadataReleaseReconciled(logger, original.OperationId, updated.MetadataRelease!.CurrentStage.ToString(), updated.Status.ToString());
+        Log.MetadataReleaseReconciled(logger, updated.OperationId, updated.MetadataRelease!.CurrentStage.ToString(), updated.Status.ToString());
     }
 
     private async Task<WorkflowOperationRecord> AdvanceForwardAsync(

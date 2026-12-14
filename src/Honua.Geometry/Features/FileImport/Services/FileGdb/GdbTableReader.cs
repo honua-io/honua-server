@@ -605,6 +605,8 @@ internal sealed class GdbTableReader : IDisposable
         var xOrigin = _reader.ReadDouble();
         var yOrigin = _reader.ReadDouble();
         var xyScale = _reader.ReadDouble();
+        GdbGeometryReader.ValidateOriginAndScale(xOrigin, xyScale, "X");
+        GdbGeometryReader.ValidateOriginAndScale(yOrigin, xyScale, "Y");
 
         // Z origin and scale (if hasZ).
         double zOrigin = 0, zScale = 1;
@@ -612,6 +614,7 @@ internal sealed class GdbTableReader : IDisposable
         {
             zOrigin = _reader.ReadDouble();
             zScale = _reader.ReadDouble();
+            GdbGeometryReader.ValidateOriginAndScale(zOrigin, zScale, "Z");
         }
 
         // M origin and scale (if hasM).
@@ -620,6 +623,7 @@ internal sealed class GdbTableReader : IDisposable
         {
             mOrigin = _reader.ReadDouble();
             mScale = _reader.ReadDouble();
+            GdbGeometryReader.ValidateOriginAndScale(mOrigin, mScale, "M");
         }
 
         // Tolerances (field desc version >= 3).

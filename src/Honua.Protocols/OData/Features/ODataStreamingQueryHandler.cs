@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
@@ -14,6 +15,7 @@ using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
@@ -380,7 +382,8 @@ internal sealed partial class ODataStreamingQueryHandler(
                     "$deltatoken does not match the requested layer.");
             }
             var publicLayerId = storageLayerId;
-            var resource = layerValidation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
             var featureReader = await (_featureProviderResolver
                 ?? throw new InvalidOperationException("Feature provider routing is not configured."))
                 .ResolveQueryReaderAsync(
@@ -601,6 +604,18 @@ internal sealed partial class ODataStreamingQueryHandler(
         {
             throw;
         }
+        catch (ResourceAccessDeniedException ex)
+        {
+            Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
+            HonuaTelemetry.RecordException(featureActivity, ex);
+            if (context.Response.HasStarted)
+            {
+                context.Abort();
+                return Results.Empty;
+            }
+
+            return ODataUtilityService.CreateODataError(context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
+        }
         catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {
             Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
@@ -710,7 +725,8 @@ internal sealed partial class ODataStreamingQueryHandler(
 
             var (layerValidation, storageLayerId) = streamingLayer;
             var publicLayerId = storageLayerId;
-            var resource = layerValidation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
             var featureReader = await (_featureProviderResolver
                 ?? throw new InvalidOperationException("Feature provider routing is not configured."))
                 .ResolveReaderAsync(
@@ -754,6 +770,12 @@ internal sealed partial class ODataStreamingQueryHandler(
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            Log.InvalidFeaturesQuery(_logger, layerId ?? 0, ex);
+            HonuaTelemetry.RecordException(featureActivity, ex);
+            return ODataUtilityService.CreateODataError(context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
         }
         catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {

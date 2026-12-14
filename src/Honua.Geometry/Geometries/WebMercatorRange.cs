@@ -21,30 +21,47 @@ public static class WebMercatorRange
         => GeographicSridClassifier.IsGeographicSrid(sourceSrid) && SpatialReferenceExtensions.IsWebMercatorSrid(targetSrid);
 
     // Returns the geometry itself when it is already in range, otherwise the fitted geometry, which may be empty.
-    public static Geometry Fit(Geometry geometry) => Fitted(geometry, AntimeridianCutter.Cut);
+    public static Geometry Fit(Geometry geometry) => Fitted(geometry, AntimeridianCutter.Cut, cutAntimeridian: true);
 
     // For sources whose edges are straight Cartesian segments: no edge is read as the short way across the antimeridian.
-    public static Geometry FitPlanar(Geometry geometry) => Fitted(geometry, KeepEdges);
+    public static Geometry FitPlanar(Geometry geometry) => Fitted(geometry, KeepEdges, cutAntimeridian: false);
 
     private static Geometry KeepEdges(Geometry geometry) => geometry;
 
-    private static Geometry Fitted(Geometry geometry, Func<Geometry, Geometry> cutAtSeam)
+    private static Geometry Fitted(Geometry geometry, Func<Geometry, Geometry> cutAtSeam, bool cutAntimeridian)
     {
         ArgumentNullException.ThrowIfNull(geometry);
-        if (geometry.IsEmpty || InRange(geometry.EnvelopeInternal))
+        if (geometry.IsEmpty
+            || (InRange(geometry.EnvelopeInternal)
+                && (!cutAntimeridian || !AntimeridianCutter.CrossesAntimeridian(geometry))))
         {
             return geometry;
         }
 
         if (geometry.OgcGeometryType == OgcGeometryType.GeometryCollection)
         {
-            return FitMembers((GeometryCollection)geometry, cutAtSeam);
+            return FitMembers((GeometryCollection)geometry, cutAtSeam, cutAntimeridian);
         }
 
-        var wrapped = Wrapped(geometry);
+        var (hasZ, hasM) = AntimeridianCutter.DetectOrdinates(geometry);
+        var wrapped = Wrapped(geometry, hasZ, hasM);
         wrapped.SRID = geometry.SRID;
-        var latitudeRange = Box(geometry.Factory, 0, MaxLatitude);
-        var fitted = SameDimension(cutAtSeam(wrapped).Intersection(latitudeRange), geometry.Dimension);
+        var cut = cutAtSeam(wrapped);
+        Geometry fitted;
+        if (InRange(cut.EnvelopeInternal))
+        {
+            fitted = cut;
+        }
+        else
+        {
+            var latitudeRange = Box(geometry.Factory, 0, MaxLatitude);
+            fitted = SameDimension(cut.Intersection(latitudeRange), geometry.Dimension);
+            if (hasZ || hasM)
+            {
+                fitted = AntimeridianCutter.RestoreOrdinates(fitted, cut, hasZ, hasM);
+            }
+        }
+
         fitted.SRID = geometry.SRID;
         return fitted;
     }
@@ -52,20 +69,20 @@ public static class WebMercatorRange
     private static bool InRange(Envelope envelope)
         => envelope.MinX >= -HalfTurn && envelope.MaxX <= HalfTurn && envelope.MinY >= -MaxLatitude && envelope.MaxY <= MaxLatitude;
 
-    private static Geometry FitMembers(GeometryCollection collection, Func<Geometry, Geometry> cutAtSeam)
+    private static Geometry FitMembers(GeometryCollection collection, Func<Geometry, Geometry> cutAtSeam, bool cutAntimeridian)
     {
         var members = Enumerable.Range(0, collection.NumGeometries).Select(index =>
         {
             var member = collection.GetGeometryN(index).Copy();
             member.SRID = collection.SRID;
-            return Fitted(member, cutAtSeam);
+            return Fitted(member, cutAtSeam, cutAntimeridian);
         }).Where(member => !member.IsEmpty);
         var fitted = collection.Factory.BuildGeometry([.. members]);
         fitted.SRID = collection.SRID;
         return fitted;
     }
 
-    private static Geometry Wrapped(Geometry geometry)
+    private static Geometry Wrapped(Geometry geometry, bool hasZ, bool hasM)
     {
         var envelope = geometry.EnvelopeInternal;
         if (envelope.MinX >= -HalfTurn && envelope.MaxX <= HalfTurn)
@@ -73,11 +90,37 @@ public static class WebMercatorRange
             return geometry.Copy();
         }
 
-        var parts = Enumerable.Range(-1, 3).SelectMany(turn =>
-            Components(geometry.Intersection(Box(geometry.Factory, turn, Pole)))
-                .Where(part => turn == 0 || BeyondSeam(part, turn))
-                .Select(part => Shifted(part, turn)));
-        return geometry.Factory.BuildGeometry([.. parts]).Union();
+        var parts = new List<Geometry>();
+        for (var turn = -1; turn <= 1; turn++)
+        {
+            var clipped = geometry.Intersection(Box(geometry.Factory, turn, Pole));
+            if (clipped.IsEmpty)
+            {
+                continue;
+            }
+
+            if (hasZ || hasM)
+            {
+                clipped = AntimeridianCutter.RestoreOrdinates(clipped, geometry, hasZ, hasM);
+            }
+
+            foreach (var part in Components(clipped))
+            {
+                if (turn == 0 || BeyondSeam(part, turn))
+                {
+                    parts.Add(Shifted(part, turn));
+                }
+            }
+        }
+
+        var combined = geometry.Factory.BuildGeometry(parts);
+        var unioned = combined.Union();
+        if ((hasZ || hasM) && !unioned.IsEmpty)
+        {
+            unioned = AntimeridianCutter.RestoreOrdinates(unioned, combined, hasZ, hasM);
+        }
+
+        return unioned;
     }
 
     private static IEnumerable<Geometry> Components(Geometry geometry)

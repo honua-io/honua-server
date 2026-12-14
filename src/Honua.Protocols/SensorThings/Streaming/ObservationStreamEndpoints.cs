@@ -14,6 +14,7 @@ using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Realtime;
 using Honua.Infrastructure.Security;
+using Honua.Infrastructure.Validation;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Honua.Protocols.SensorThings.Streaming;
@@ -33,6 +34,7 @@ internal static partial class ObservationStreamEndpoints
             .WithName("StaObservationStream")
             .WithSummary("Stream new Observations in real time (SSE or WebSocket)")
             .WithMetadata(WebSocketEndpointMetadata.Instance)
+            .WithMetadata(ObservationStreamResourceAuthorization.Instance)
             .WithDescription(
                 "Opens a real-time stream of newly-ingested Observations. SSE: send " +
                 "Accept: text/event-stream. WebSocket: send an Upgrade request. " +
@@ -56,10 +58,9 @@ internal static partial class ObservationStreamEndpoints
         [FromServices] ObservationStreamSessionManager sessionManager,
         [FromServices] ObservationStreamScope scope)
     {
-        if (!SensorThingsTenantScope.IsResolved(context))
+        if (AuthorizeStreamRead(context) is { } denied)
         {
-            return StandardErrorHelpers.CreateForbidden(context,
-                "Observation subscriptions require a resolved tenant scope.");
+            return denied;
         }
 
         var (cursorValid, after) = ReadCursor(context);
@@ -126,6 +127,30 @@ internal static partial class ObservationStreamEndpoints
         }
 
         return Results.Empty;
+    }
+
+    internal static IResult? AuthorizeStreamRead(HttpContext context)
+    {
+        var denied = AccessPolicyHelpers.RequireAccess(context, layerPolicy: null, servicePolicy: null, AccessScope.Read);
+        if (denied is not null)
+        {
+            return denied;
+        }
+
+        return SensorThingsTenantScope.IsResolved(context)
+            ? null
+            : StandardErrorHelpers.CreateForbidden(context,
+                "Observation subscriptions require a resolved tenant scope.");
+    }
+
+    internal sealed class ObservationStreamResourceAuthorization : ILiveStreamResourceAuthorization
+    {
+        internal static readonly ObservationStreamResourceAuthorization Instance = new();
+
+        public Task<bool> IsAuthorizedAsync(HttpContext check, CancellationToken cancellationToken)
+            => Task.FromResult(
+                AccessPolicyHelpers.EvaluateAccess(check, layerPolicy: null, servicePolicy: null, AccessScope.Read).IsAllowed
+                && SensorThingsTenantScope.IsResolved(check));
     }
 
     private static (bool Valid, long? After) ReadCursor(HttpContext context)

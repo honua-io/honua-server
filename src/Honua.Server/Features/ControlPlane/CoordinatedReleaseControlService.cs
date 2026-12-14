@@ -4,11 +4,11 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Infrastructure.MultiTenancy;
+using Honua.Infrastructure.Security;
 
 namespace Honua.ControlPlane;
 
@@ -16,7 +16,6 @@ internal sealed partial class CoordinatedReleaseControlService(
     IEnumerable<IWorkflowOperationStore> workflowStores,
     OperationHumanApprovalAuthority? approvalAuthority = null)
 {
-    private static readonly Regex UnsafeOperationIdCharacters = new("[^a-z0-9]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private readonly IWorkflowOperationStore? _workflowStore = workflowStores.FirstOrDefault();
 
     public async Task<WorkflowOperationRecord> CreateAsync(
@@ -40,7 +39,7 @@ internal sealed partial class CoordinatedReleaseControlService(
         var now = DateTimeOffset.UtcNow;
         // Default the idempotency key to the package id so the operation id is deterministic and the
         // package-based read endpoint can recompute it without a separate store index.
-        var effectiveIdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey) ? metadataPlan.PackageId : idempotencyKey;
+        var effectiveIdempotencyKey = (string.IsNullOrWhiteSpace(idempotencyKey) ? metadataPlan.PackageId : idempotencyKey).Trim();
         var operationId = CreateOperationId(metadataPlan.PackageId, effectiveIdempotencyKey);
         var requestFingerprint = CreateRequestFingerprint(container, metadataPlan, targetEnvironment);
 
@@ -68,6 +67,8 @@ internal sealed partial class CoordinatedReleaseControlService(
             Audit = new OperationAuditInfo
             {
                 RequestedBy = requestedBy,
+                RequestedByActorId = CanonicalSecurityActor.Resolve(requester) is { IsDurablyRevalidatable: true } actor
+                    ? actor.ActorId : null,
                 TenantId = context.RequesterTenantId,
                 Reason = reason,
                 IdempotencyKey = effectiveIdempotencyKey,
@@ -88,7 +89,7 @@ internal sealed partial class CoordinatedReleaseControlService(
             var existing = await _workflowStore.GetAsync(operationId, cancellationToken).ConfigureAwait(false);
             if (existing != null)
             {
-                EnsureMatchingIdempotentRequest(existing, requestFingerprint);
+                EnsureMatchingIdempotentRequest(existing, effectiveIdempotencyKey, requestFingerprint);
                 return existing;
             }
 
@@ -256,11 +257,15 @@ internal sealed partial class CoordinatedReleaseControlService(
             At = at
         };
 
-    private static void EnsureMatchingIdempotentRequest(WorkflowOperationRecord existing, string requestFingerprint)
+    private static void EnsureMatchingIdempotentRequest(
+        WorkflowOperationRecord existing,
+        string idempotencyKey,
+        string requestFingerprint)
     {
         var existingFingerprint = existing.Audit.RequestFingerprint;
         if (!string.IsNullOrWhiteSpace(existingFingerprint) &&
-            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal))
+            string.Equals(existingFingerprint, requestFingerprint, StringComparison.Ordinal) &&
+            string.Equals(existing.Audit.IdempotencyKey, idempotencyKey, StringComparison.Ordinal))
         {
             return;
         }
@@ -286,21 +291,15 @@ internal sealed partial class CoordinatedReleaseControlService(
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()))).ToLowerInvariant();
     }
 
-    private static string CreateOperationId(string packageId, string? idempotencyKey)
+    internal static string CreateOperationId(string packageId, string? idempotencyKey)
     {
-        var seed = string.IsNullOrWhiteSpace(idempotencyKey) ? packageId : idempotencyKey;
-        var slug = UnsafeOperationIdCharacters.Replace(seed.ToLowerInvariant(), "-").Trim('-');
-        if (string.IsNullOrWhiteSpace(slug))
+        var seed = (string.IsNullOrWhiteSpace(idempotencyKey) ? packageId : idempotencyKey).Trim();
+        if (string.IsNullOrWhiteSpace(seed))
         {
             return $"coordinated-release-{Guid.NewGuid():N}";
         }
 
-        if (slug.Length > 48)
-        {
-            slug = slug[..48].Trim('-');
-        }
-
-        return $"coordinated-release-{slug}";
+        return MetadataReleaseControlService.CreateHashedOperationId("coordinated-release", seed);
     }
 
     private void EnsureDurableStoreConfigured()

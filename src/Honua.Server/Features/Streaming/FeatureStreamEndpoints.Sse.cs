@@ -185,7 +185,7 @@ internal static partial class FeatureStreamEndpoints
         // Snapshot-then-delta: a baseline replaces the delta stream when the subscription is
         // fresh, or when the supplied resume cursor has fallen outside the retained window.
         string? snapshotReason = null;
-        if ((cursor.HasValue || IsSnapshotMode(mode)) && subscriptionFilter is StreamSubscriptionFilter)
+        if (cursor.HasValue || (IsSnapshotMode(mode) && subscriptionFilter is StreamSubscriptionFilter))
         {
             try
             {
@@ -223,6 +223,11 @@ internal static partial class FeatureStreamEndpoints
                     }
                 }
 
+                if (subscriptionFilter is not StreamSubscriptionFilter snapshotFilter)
+                {
+                    return;
+                }
+
                 var snapshotResult = await EmitSnapshotAsync(
                     deps,
                     logger,
@@ -230,7 +235,7 @@ internal static partial class FeatureStreamEndpoints
                     session.SessionId,
                     FeatureStreamSessionManager.DefaultSubscriptionId,
                     defaultGeneration,
-                    (StreamSubscriptionFilter)subscriptionFilter!,
+                    snapshotFilter,
                     snapshotReason,
                     linkedCts.Token).ConfigureAwait(false);
 

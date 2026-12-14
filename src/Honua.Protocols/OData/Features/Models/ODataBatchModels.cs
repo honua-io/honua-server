@@ -62,6 +62,8 @@ public sealed record ODataBatchResponseItem
     public string? AtomicityGroup { get; init; }
 
     internal Feature? MutationFeature { get; init; }
+
+    internal int? StorageLayerId { get; init; }
 }
 
 public sealed class ODataAggregationResult

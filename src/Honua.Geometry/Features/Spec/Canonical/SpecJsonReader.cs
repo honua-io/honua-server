@@ -3,7 +3,6 @@
 
 using System.Collections.Immutable;
 using System.Text.Json;
-using Honua.Core.Features.Infrastructure.Validation;
 using Honua.Core.Features.Spec.Domain;
 using NetTopologySuite.IO;
 
@@ -312,16 +311,9 @@ public static class SpecJsonReader
             wktEl.ValueKind == JsonValueKind.String)
         {
             var wkt = wktEl.GetString() ?? string.Empty;
-            Honua.Core.Queries.Filters.FilterParserGeometryGuard.EnsureGeometryTextSize(wkt, "Canonical spec WKT geometry");
-            BoundedGeometryNestingGuard.EnsureWktNestingDepth(wkt, "Canonical spec WKT geometry");
             try
             {
-                var geometry = new WKTReader().Read(wkt);
-                if (!geometry.IsEmpty)
-                {
-                    Honua.Core.Queries.Filters.FilterParserGeometryGuard.EnsureCoordinateCount(geometry.NumPoints, "Canonical spec WKT geometry");
-                }
-
+                var geometry = Honua.Core.Queries.Filters.FilterParserGeometryGuard.ParseWktGeometry(wkt, "Canonical spec WKT geometry");
                 literal = new GeometryLiteral(
                     SourceSpan.Synthetic,
                     geometry,

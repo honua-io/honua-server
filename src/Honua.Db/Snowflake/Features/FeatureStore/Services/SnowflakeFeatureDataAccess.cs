@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
-using Honua.Core.Features.Security.Domain;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -26,7 +25,7 @@ internal sealed class SnowflakeFeatureDataAccess
         public required string Operation { get; init; }
         public required SnowflakeLayerMapping Mapping { get; init; }
         public required ParameterizedQuery Query { get; init; }
-        public DataConnection? DataConnection { get; init; }
+        public SnowflakeConnectionTarget ConnectionTarget { get; init; }
     }
 
     public SnowflakeFeatureDataAccess(
@@ -43,10 +42,10 @@ internal sealed class SnowflakeFeatureDataAccess
         SnowflakeLayerMapping mapping,
         ParameterizedQuery query,
         IReadOnlyList<string> attributeColumns,
-        DataConnection? dataConnection,
+        SnowflakeConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SnowflakeOperationContext { Operation = "select", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SnowflakeOperationContext { Operation = "select", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             (cmd, ct) => RelationalFeatureStoreHelpers.ReadFeaturesAsync(
                 cmd,
                 new FeatureReadOptions
@@ -63,40 +62,40 @@ internal sealed class SnowflakeFeatureDataAccess
     public Task<long> ExecuteCountAsync(
         SnowflakeLayerMapping mapping,
         ParameterizedQuery query,
-        DataConnection? dataConnection,
+        SnowflakeConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SnowflakeOperationContext { Operation = "count", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SnowflakeOperationContext { Operation = "count", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadCountAsync,
             cancellationToken);
 
     public Task<FeatureExtent?> ExecuteExtentAsync(
         SnowflakeLayerMapping mapping,
         ParameterizedQuery query,
-        DataConnection? dataConnection,
+        SnowflakeConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SnowflakeOperationContext { Operation = "extent", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SnowflakeOperationContext { Operation = "extent", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             (cmd, ct) => RelationalFeatureStoreHelpers.ReadExtentAsync(cmd, mapping.Srid ?? 0, ct),
             cancellationToken);
 
     public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> ExecuteStatisticsAsync(
         SnowflakeLayerMapping mapping,
         ParameterizedQuery query,
-        DataConnection? dataConnection,
+        SnowflakeConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SnowflakeOperationContext { Operation = "statistics", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SnowflakeOperationContext { Operation = "statistics", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadStatisticRowsAsync,
             cancellationToken);
 
     public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
         SnowflakeLayerMapping mapping,
         ParameterizedQuery query,
-        DataConnection? dataConnection,
+        SnowflakeConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
         => ExecuteOperationAsync(
-            new SnowflakeOperationContext { Operation = "objectids", Mapping = mapping, Query = query, DataConnection = dataConnection },
+            new SnowflakeOperationContext { Operation = "objectids", Mapping = mapping, Query = query, ConnectionTarget = connectionTarget },
             RelationalFeatureStoreHelpers.ReadObjectIdsAsync,
             cancellationToken);
 
@@ -111,7 +110,7 @@ internal sealed class SnowflakeFeatureDataAccess
                 ActivityName = $"snowflake.feature.{context.Operation}",
                 DbSystem = "snowflake",
                 LayerId = context.Mapping.LayerId,
-                OpenConnection = ct => _connectionFactory.OpenAsync(context.DataConnection, ct),
+                OpenConnection = ct => _connectionFactory.OpenAsync(context.ConnectionTarget, ct),
                 CreateCommand = conn => CreateCommand(conn, context.Query),
                 Execute = execute,
                 LogFailure = ex => SnowflakeFeatureLog.QueryFailed(_logger, context.Operation, context.Mapping.LayerId, ex),

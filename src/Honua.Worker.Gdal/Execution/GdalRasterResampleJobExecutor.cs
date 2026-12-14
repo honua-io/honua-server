@@ -263,6 +263,14 @@ internal sealed partial class GdalRasterResampleJobExecutor(
                 return true;
             }
 
+            var bounds = GdalGeoTiffBoundsReader.ReadBounds(inlineBytes, dimensions);
+            if (bounds is not null)
+            {
+                scaleX = bounds.ScaleX;
+                scaleY = bounds.ScaleY;
+                return true;
+            }
+
             GdalRasterDimensionGuard.ReadGeoTiffPixelScale(inlineBytes, out scaleX, out scaleY);
             return true;
         }

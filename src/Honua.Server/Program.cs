@@ -1959,7 +1959,8 @@ app.MapServerFeatureEndpoints();
 if (grpcSurfaceEnabled)
 {
     // Configure gRPC feature service endpoint (gRPC-Web enabled via middleware)
-    app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>();
+    Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.ConfigureReadOnlyEndpoints(
+        app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
     Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
     app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
     app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()

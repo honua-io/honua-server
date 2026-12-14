@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
@@ -23,7 +24,8 @@ namespace Honua.Geoprocessing.Execution;
 internal sealed class RoutingJobExecutor(
     IServiceScopeFactory scopeFactory,
     IOptionsMonitor<GeoprocessingExecutorOptions> options,
-    IOptions<RoutingConfiguration> configuration) : IProcessExecutor
+    IOptions<RoutingConfiguration> configuration,
+    IOptions<LimitsOptions>? limitsOptions = null) : IProcessExecutor
 {
     public IReadOnlySet<string> ProcessIds { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -77,7 +79,8 @@ internal sealed class RoutingJobExecutor(
             };
             var cutoff = ReadPositiveDouble(inputs, "cutoff") * minutesPerUnit;
             var capabilities = await routing.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
-            var barriers = ReadBarriers(inputs);
+            var effectiveLimits = limitsOptions?.Value ?? scope.ServiceProvider.GetService<IOptions<LimitsOptions>>()?.Value;
+            var barriers = ReadBarriers(inputs, effectiveLimits);
             var mode = ReadTravelMode(inputs.GetValueOrDefault("travel_mode"));
             var capabilityError = RoutingRequestValidation.ValidateCapabilities(capabilities, barriers, mode);
             if (capabilityError is not null)
@@ -237,7 +240,7 @@ internal sealed class RoutingJobExecutor(
             await context.ReportProgressAsync(100, "Network analysis completed", cancellationToken).ConfigureAwait(false);
             return JobExecutionResult.Succeeded();
         }
-        catch (Exception exception) when (exception is ArgumentException or FormatException or JsonException or NotSupportedException)
+        catch (Exception exception) when (exception is ArgumentException or FormatException or JsonException or NotSupportedException or RoutingSolveBudgetExceededException)
         {
             return JobExecutionResult.Failed(exception.Message) with { IsRetryable = false };
         }
@@ -287,9 +290,24 @@ internal sealed class RoutingJobExecutor(
         return features;
     }
 
-    private List<RouteBarrier> ReadBarriers(Dictionary<string, string> inputs)
+    private List<RouteBarrier> ReadBarriers(Dictionary<string, string> inputs, LimitsOptions? limits)
     {
+        var config = configuration.Value;
+        var configPerBarrier = config.MaxVerticesPerBarrier > 0
+            ? config.MaxVerticesPerBarrier
+            : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
+        var maxVerticesPerBarrier = limits?.Geometry.MaxVerticesPerGeometry is > 0
+            ? Math.Min(configPerBarrier, limits.Geometry.MaxVerticesPerGeometry)
+            : configPerBarrier;
+        var maxTotalBarrierVertices = config.MaxTotalBarrierVertices > 0
+            ? config.MaxTotalBarrierVertices
+            : RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
+        var maxPartsPerBarrier = config.MaxPartsPerBarrier > 0
+            ? config.MaxPartsPerBarrier
+            : RoutingBarrierValidation.DefaultMaxPartsPerBarrier;
+
         List<RouteBarrier> barriers = [];
+        var totalVertices = 0;
         foreach (var (name, kind) in new[] { ("point_barriers", RouteBarrierKind.Point), ("line_barriers", RouteBarrierKind.Line), ("polygon_barriers", RouteBarrierKind.Polygon) })
         {
             if (!inputs.TryGetValue(name, out var value) || string.IsNullOrWhiteSpace(value))
@@ -299,6 +317,7 @@ internal sealed class RoutingJobExecutor(
             Require(FeatureCollectionArtifact.TryParseDataUri(value, out var features, out var error, options.CurrentValue.MaxArtifactBytes), $"{name}: {error}");
             foreach (var feature in features)
             {
+                Require(barriers.Count < config.MaxBarriers, "Barrier count exceeds the configured maximum.");
                 Require(feature.Geometry is { IsEmpty: false }, "Barrier geometry must be nonempty.");
                 var geometry = feature.Geometry!;
                 Require(kind switch
@@ -307,6 +326,13 @@ internal sealed class RoutingJobExecutor(
                     RouteBarrierKind.Line => geometry is LineString or MultiLineString,
                     _ => geometry is Polygon or MultiPolygon,
                 }, "Barrier geometry does not match its declared family.");
+                Require(HasOnlyFiniteCoordinates(geometry), "Barrier geometry coordinates must be finite.");
+                var partCount = CountBarrierParts(geometry);
+                Require(partCount <= maxPartsPerBarrier, $"Barrier part/ring count exceeds the maximum of {maxPartsPerBarrier}.");
+                var vertexCount = geometry.NumPoints;
+                Require(vertexCount <= maxVerticesPerBarrier, $"Barrier vertex count exceeds the maximum of {maxVerticesPerBarrier}.");
+                totalVertices += vertexCount;
+                Require(totalVertices <= maxTotalBarrierVertices, $"Total barrier vertex count exceeds the maximum of {maxTotalBarrierVertices}.");
                 foreach (var attribute in feature.Attributes.GetNames())
                 {
                     if (feature.Attributes[attribute] is null)
@@ -320,16 +346,42 @@ internal sealed class RoutingJobExecutor(
                     else if (attribute.StartsWith("Attr_", StringComparison.OrdinalIgnoreCase))
                     {
                         var adjustment = Number(feature.Attributes[attribute], attribute);
-                        Require(adjustment == 0 || (attribute.Equals("Attr_TravelTime", StringComparison.OrdinalIgnoreCase) && adjustment == 1),
+                        Require(adjustment.CompareTo(0d) == 0 || (attribute.Equals("Attr_TravelTime", StringComparison.OrdinalIgnoreCase) && adjustment.CompareTo(1d) == 0),
                             "Nondefault barrier cost adjustments are not supported.");
                     }
                 }
                 barriers.Add(new RouteBarrier(kind, GeoJsonArtifactCodec.CreateWriter().Write(geometry)));
             }
         }
-        Require(barriers.Count <= configuration.Value.MaxBarriers, "Barrier count exceeds the configured maximum.");
+        Require(barriers.Count <= config.MaxBarriers, "Barrier count exceeds the configured maximum.");
+        var complexityError = RoutingBarrierValidation.ValidateComplexity(
+            barriers, maxVerticesPerBarrier, maxTotalBarrierVertices, maxPartsPerBarrier);
+        Require(complexityError is null, complexityError ?? string.Empty);
         return barriers;
     }
+
+    private static bool HasOnlyFiniteCoordinates(Geometry geometry)
+    {
+        foreach (var coord in geometry.Coordinates)
+        {
+            if (!double.IsFinite(coord.X) || !double.IsFinite(coord.Y))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int CountBarrierParts(Geometry geometry) => geometry switch
+    {
+        Polygon polygon => 1 + polygon.NumInteriorRings,
+        MultiPolygon multiPolygon => Enumerable.Range(0, multiPolygon.NumGeometries)
+            .Sum(i => 1 + ((Polygon)multiPolygon.GetGeometryN(i)).NumInteriorRings),
+        MultiLineString multiLineString => multiLineString.NumGeometries,
+        LineString => 1,
+        _ => 0,
+    };
 
     private static async Task<List<IFeature>> ProjectInputsAsync(FeatureCollection features, int fromSrid, int toSrid, ICoordinateTransformService? transforms, CancellationToken ct)
     {

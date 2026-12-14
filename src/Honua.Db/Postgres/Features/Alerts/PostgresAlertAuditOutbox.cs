@@ -126,6 +126,7 @@ internal sealed class PostgresAlertAuditOutbox : IAlertAuditOutbox
 
     public async Task RecordAttemptFailureAsync(
         long outboxId,
+        Guid claimToken,
         string error,
         DateTimeOffset nextAttemptAt,
         CancellationToken cancellationToken = default)
@@ -137,12 +138,15 @@ internal sealed class PostgresAlertAuditOutbox : IAlertAuditOutbox
                 claimed_until = NULL,
                 claim_token = NULL,
                 next_attempt_at = @next_attempt_at
-            WHERE outbox_id = @outbox_id AND completed_at IS NULL
+            WHERE outbox_id = @outbox_id
+              AND completed_at IS NULL
+              AND claim_token = @claim_token
             """;
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("outbox_id", NpgsqlDbType.Bigint, outboxId);
+        command.Parameters.AddWithValue("claim_token", NpgsqlDbType.Uuid, claimToken);
         command.Parameters.AddWithValue("last_error", NpgsqlDbType.Text, Truncate(error, 512));
         command.Parameters.AddWithValue("next_attempt_at", NpgsqlDbType.TimestampTz, nextAttemptAt);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);

@@ -49,6 +49,7 @@ internal static class CapabilitiesDocumentCacheHelper
     {
         if (cacheKey is null ||
             MetadataDocumentByteCache.HasQueryToken(context.Request) ||
+            MetadataDocumentByteCache.ShouldBypassForCallerScopedReadSecurity(context) ||
             context.RequestServices.GetService<MetadataDocumentByteCache>() is not { } docCache)
         {
             return await buildAsync().ConfigureAwait(false);

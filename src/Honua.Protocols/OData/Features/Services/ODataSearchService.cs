@@ -287,7 +287,9 @@ internal sealed partial class ODataSearchService
         }
 
         var resolvedLayer = await ResolveODataLayerAsync(new(layerId, context), cancellationToken).ConfigureAwait(false);
-        var resource = resolvedLayer.Resource;
+        var resource = context is not null
+            ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resolvedLayer.Resource, cancellationToken).ConfigureAwait(false)
+            : resolvedLayer.Resource;
         // Validate the terminal transform of the $apply pipeline (e.g. the groupby in
         // filter(...)/groupby(...)); leading filter segments are field-validated when their
         // OData filter is translated to SQL during processing.
@@ -699,6 +701,9 @@ internal sealed partial class ODataSearchService
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(resource);
+        var visibleResource = context is not null
+            ? await CallerVisibleSchema.HideMaskedFieldsAsync(context, resource, cancellationToken).ConfigureAwait(false)
+            : resource;
 
         var result = new Dictionary<long, Dictionary<string, object?[]>>();
         var requestedIds = objectIds.ToHashSet();
@@ -706,7 +711,7 @@ internal sealed partial class ODataSearchService
 
         // Parse $expand expression and honor supported expand options, e.g. Rel($select=Name).
         var relationshipOptions = ParseExpandRelationshipOptions(expand);
-        EnsureExpandTargetsExist(relationshipOptions, resource);
+        EnsureExpandTargetsExist(relationshipOptions, visibleResource);
         if (objectIds.Length == 0)
         {
             return result;
@@ -715,7 +720,7 @@ internal sealed partial class ODataSearchService
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
 
         // Find matching relationships
-        foreach (var relationship in resource.Relationships)
+        foreach (var relationship in visibleResource.Relationships)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var sanitizedName = ODataUtilityService.SanitizeIdentifier(relationship.Name);
@@ -758,6 +763,7 @@ internal sealed partial class ODataSearchService
                 continue;
             }
 
+            var relatedHiddenFields = ValidateRelatedSelectFields(related.Resource, expandOptions.SelectFields);
             var relatedAxisOrder = await ODataCrsUtilities.ResolveAxisOrderAsync(
                 _crsRegistry,
                 related.Resource.ReadSrid() ?? 4326,
@@ -782,7 +788,6 @@ internal sealed partial class ODataSearchService
                     $"The $expand result exceeds the OData:MaxPageSize related-row budget ({_maxExpandedRows}). Narrow the parent query or request related features separately.");
             }
 
-            var relatedHiddenFields = ValidateRelatedSelectFields(related.Resource, expandOptions.SelectFields);
             remainingRows -= relatedResult.Items.Length;
             var childGroups = GroupRelatedFeatures(
                 relatedResult.Items,

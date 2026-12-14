@@ -17,6 +17,7 @@ using Honua.Core.Features.Infrastructure.Caching;
 using Honua.Core.Features.Infrastructure.Internal;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Caching;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Services;
@@ -457,7 +458,8 @@ internal sealed partial class ODataQueryHandler(
             {
                 return layerValidation.ErrorResult!;
             }
-            var resource = layerValidation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, layerValidation.Resource!, effectiveToken).ConfigureAwait(false);
             var storageLayerId = ODataV2Lookups.ResolveStorageLayerId(
                 layerValidation.Snapshot!,
                 layerValidation.Publication,
@@ -782,6 +784,12 @@ internal sealed partial class ODataQueryHandler(
             when (ODataUtilityService.GetTimeoutAwareCancellationToken(context).IsCancellationRequested)
         {
             throw;
+        }
+        catch (ResourceAccessDeniedException ex)
+        {
+            Log.InvalidFeaturesQuery(_logger, layerId, ex);
+            HonuaTelemetry.RecordException(featureActivity, ex);
+            return ODataUtilityService.CreateODataError(context, "Forbidden", ex.Message, StatusCodes.Status403Forbidden);
         }
         catch (Exception ex) when (ODataUtilityService.IsInvalidQueryException(ex))
         {

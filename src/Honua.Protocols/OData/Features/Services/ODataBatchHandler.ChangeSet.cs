@@ -695,7 +695,8 @@ internal sealed partial class ODataBatchHandler
                                 requestId,
                                 201,
                                 payload,
-                                headers));
+                                headers,
+                                storageLayerId: layer.StorageLayerId));
                         }
                         else
                         {
@@ -718,7 +719,11 @@ internal sealed partial class ODataBatchHandler
                             {
                                 // A later delete in this atomic group intentionally removed
                                 // the row. The earlier update succeeded without a final body.
-                                responses.Add(CreateSuccessResponse(requestId, StatusCodes.Status204NoContent, null));
+                                responses.Add(CreateSuccessResponse(
+                                    requestId,
+                                    StatusCodes.Status204NoContent,
+                                    null,
+                                    storageLayerId: layer.StorageLayerId));
                                 continue;
                             }
                             var persistedFeature = await layer.Reader.GetAsync(layer.StorageLayerId, persistedObjectId, cancellationToken).ConfigureAwait(false);
@@ -739,7 +744,8 @@ internal sealed partial class ODataBatchHandler
                                 requestId,
                                 200,
                                 payload,
-                                headers));
+                                headers,
+                                storageLayerId: layer.StorageLayerId));
                         }
                         else if (updateResult.IsPreconditionFailure)
                         {
@@ -786,7 +792,8 @@ internal sealed partial class ODataBatchHandler
                                 requestId,
                                 204,
                                 null,
-                                mutationFeature: existingFeature));
+                                mutationFeature: existingFeature,
+                                storageLayerId: layer.StorageLayerId));
                         }
                         else if (deleteResult.IsPreconditionFailure)
                         {

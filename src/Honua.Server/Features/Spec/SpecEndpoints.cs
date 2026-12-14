@@ -145,6 +145,13 @@ internal static class SpecEndpoints
                     $"Canonical spec JSON could not be read: {ex.Message}",
                     SourceSpan.Synthetic));
             }
+            catch (ArgumentException ex)
+            {
+                diagnostics.Add(SpecDiagnostic.Error(
+                    SpecDiagnosticCode.ParseError,
+                    $"Canonical spec JSON could not be read: {ex.Message}",
+                    SourceSpan.Synthetic));
+            }
         }
 
         if (document is not null && !HasErrorDiagnostics(diagnostics))

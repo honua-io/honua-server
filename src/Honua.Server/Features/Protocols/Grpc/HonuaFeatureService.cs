@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using Grpc.Core;
 using Honua.Infrastructure.Validation;
 using Honua.Core.Configuration;
@@ -10,6 +11,7 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Infrastructure.Events.Outbox;
+using Honua.Core.Features.Metadata.Caching;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
@@ -34,6 +36,18 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 {
     private const string GrpcProtocolName = "Grpc";
 
+    private static readonly string[] _readOnlyRpcSuffixes =
+    [
+        "/QueryFeatures",
+        "/QueryFeaturesStream",
+        "/QueryRelatedRecords",
+        "/DescribeService",
+        "/DescribeLayer",
+        "/ListAttachments",
+        "/GetAttachmentUrl",
+        "/DownloadReplicaPage",
+    ];
+
     private static readonly PaginationValidationOptions _grpcPaginationValidation =
         new(MinOffset: 0, MinLimit: 1, OffsetParameterName: "resultOffset", LimitParameterName: "resultRecordCount");
 
@@ -51,6 +65,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
     private readonly int _streamBatchSize;
     private readonly int _maxSendMessageSize;
     private readonly int _maxRecordCount;
+    private readonly long _maxReadOnlyPayloadSize;
 
     public HonuaFeatureService(
         IResourceValidator resourceValidator,
@@ -102,11 +117,39 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         _mutationEventService = mutationEventService;
         _geometryLimits = limitsOptions?.Value?.Geometry ?? new GeometryLimits();
         _editLimits = limitsOptions?.Value?.Edits ?? new EditLimits();
-        _maxRecordCount = limitsOptions?.Value?.Query?.MaxRecordCount ?? 10000;
+        var queryLimits = limitsOptions?.Value?.Query ?? new QueryLimits();
+        _maxRecordCount = queryLimits.MaxRecordCount;
+        _maxReadOnlyPayloadSize = Math.Min(queryLimits.MaxReadOnlyPayloadSize, _editLimits.MaxPayloadSize);
         _streamBatchSize = Math.Max(grpcOptions?.Value?.StreamBatchSize ?? 1000, 1);
         _maxSendMessageSize = grpcOptions?.Value?.MaxSendMessageSize ?? GrpcOptions.DefaultMessageSize;
         _logger = logger;
         _editReceipts = editReceipts;
+    }
+
+    internal static void ConfigureReadOnlyEndpoints(IEndpointConventionBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Add(endpoint =>
+        {
+            if (endpoint is RouteEndpointBuilder { RoutePattern.RawText: { } route }
+                && IsReadOnlyRpcRoute(route))
+            {
+                endpoint.Metadata.Add(ReadOnlyRequestMetadata.Instance);
+            }
+        });
+    }
+
+    private static bool IsReadOnlyRpcRoute(string route)
+    {
+        foreach (var suffix in _readOnlyRpcSuffixes)
+        {
+            if (route.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public override async Task<Proto.QueryFeaturesResponse> QueryFeatures(
@@ -114,6 +157,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         ServerCallContext context)
     {
         EnrichActivity("query", request);
+        EnsureReadOnlyPayloadWithinLimit(request);
 
         var layer = await ValidateGrpcLayerAsync(
             request.ServiceId, request.LayerId, context.CancellationToken).ConfigureAwait(false);
@@ -203,6 +247,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         ServerCallContext context)
     {
         EnrichActivity("query_stream", request);
+        EnsureReadOnlyPayloadWithinLimit(request);
         EnsureStreamingFlagsSupported(request);
 
         var layer = await ValidateGrpcLayerAsync(
@@ -855,6 +900,7 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
         bool streaming = false)
     {
         EnsureAggregationNotRequested(request);
+        EnsureSelectorCountWithinLimit(request, _maxRecordCount);
 
         var whereValidation = _queryValidator.ValidateWhereClause(request.Where);
         if (!whereValidation.IsValid)
@@ -897,9 +943,10 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
 
         var pagination = paginationResult.Value!;
 
-        var query = GrpcConversionHelpers.ToFeatureQuery(request) with
+        var query = GrpcConversionHelpers.ToFeatureQuery(request, _geometryLimits) with
         {
             SqlFilter = whereFilter,
+            SqlFilterSupplementsWhere = request.GlobalIds.Count > 0,
             JsonFields = FeatureQuery.JsonFieldsOf(layer.Resource.SchemaFields),
             SpatialReferenceSrid = layer.SpatialReference.ToSrid(),
             Offset = pagination.Offset,
@@ -1044,6 +1091,29 @@ internal sealed partial class HonuaFeatureService : Proto.FeatureService.Feature
                 => left.Type == right.Type && Equals(left.Value, right.Value),
             _ => false
         };
+
+    private void EnsureReadOnlyPayloadWithinLimit(Proto.QueryFeaturesRequest request)
+    {
+        var size = request.CalculateSize();
+        if (size > _maxReadOnlyPayloadSize)
+        {
+            throw new RpcException(new Status(
+                StatusCode.ResourceExhausted,
+                $"QueryFeatures request payload ({size.ToString(CultureInfo.InvariantCulture)} bytes) exceeds Limits:Query:MaxReadOnlyPayloadSize ({_maxReadOnlyPayloadSize.ToString(CultureInfo.InvariantCulture)} bytes)."));
+        }
+    }
+
+    private static void EnsureSelectorCountWithinLimit(Proto.QueryFeaturesRequest request, int maxRecordCount)
+    {
+        var maxSelectors = Math.Min(maxRecordCount, GrpcConversionHelpers.MaxQueryObjectIds);
+        var selectorCount = (long)request.ObjectIds.Count + request.GlobalIds.Count;
+        if (selectorCount > maxSelectors)
+        {
+            throw new RpcException(new Status(
+                StatusCode.InvalidArgument,
+                $"object_ids and global_ids combined cannot exceed {maxSelectors.ToString(CultureInfo.InvariantCulture)} values."));
+        }
+    }
 
     private static void EnsureAggregationNotRequested(Proto.QueryFeaturesRequest request)
     {

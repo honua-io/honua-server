@@ -88,11 +88,12 @@ public sealed partial class AlertLifecycleAuditAtomicityProofTests : IAsyncLifet
         string route, string auditAction, short expectedStatus)
     {
         var idempotencyKey = $"proof-{route}-{Guid.NewGuid():N}";
+        var suppressUntil = DateTimeOffset.UtcNow.AddHours(1);
 
         // 1. The audit sink fails at exactly the point the lifecycle write has
         //    already reached its persistence boundary.
         _fault.Fail = true;
-        using var response = await PostAsync(route, idempotencyKey);
+        using var response = await PostAsync(route, idempotencyKey, suppressUntil);
         response.StatusCode.Should().Be(HttpStatusCode.OK);
 
         // 2. The lifecycle mutation IS externally observable...
@@ -157,7 +158,7 @@ public sealed partial class AlertLifecycleAuditAtomicityProofTests : IAsyncLifet
         // 7. Retrying the same operator action with the same correlation and
         //    idempotency identity creates ONE logical transition and ONE domain audit
         //    action, not duplicates.
-        using var retry = await PostAsync(route, idempotencyKey);
+        using var retry = await PostAsync(route, idempotencyKey, suppressUntil);
         retry.StatusCode.Should().Be(HttpStatusCode.OK);
         await ReconcileAsync();
 
@@ -211,13 +212,16 @@ public sealed partial class AlertLifecycleAuditAtomicityProofTests : IAsyncLifet
     // Harness
     // -------------------------------------------------------------------------
 
-    private async Task<HttpResponseMessage> PostAsync(string route, string idempotencyKey)
+    private async Task<HttpResponseMessage> PostAsync(
+        string route,
+        string idempotencyKey,
+        DateTimeOffset? suppressUntil = null)
     {
         using var request = new HttpRequestMessage(
             HttpMethod.Post, $"/api/v1/admin/observability/alerts/{_eventId}/{route}");
         request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
         request.Content = JsonContent.Create(route == "suppress"
-            ? new { note = "proof", suppressUntil = DateTimeOffset.UtcNow.AddHours(1) }
+            ? new { note = "proof", suppressUntil = suppressUntil ?? DateTimeOffset.UtcNow.AddHours(1) }
             : (object)new { note = "proof" });
         return await _client.SendAsync(request);
     }

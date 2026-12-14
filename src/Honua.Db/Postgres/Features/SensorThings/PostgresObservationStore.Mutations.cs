@@ -18,6 +18,7 @@ internal sealed partial class PostgresObservationStore
         public required string Set { get; init; }
         public required long Id { get; init; }
         public int Depth { get; init; }
+        public required DeepInsertBudget Budget { get; init; }
     }
 
     private readonly record struct AssociationScope
@@ -148,11 +149,19 @@ internal sealed partial class PostgresObservationStore
         var desired = new HashSet<long>(array.Count);
         foreach (var item in array)
         {
-            desired.Add(await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, "Locations", item, ctx.Depth, ct).ConfigureAwait(false));
+            if (IsEntityIdReferenceNode(item))
+            {
+                ctx.Budget.Charge();
+            }
+
+            desired.Add(await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, "Locations", item, ctx.Depth, ctx.Budget, ct).ConfigureAwait(false));
         }
 
         return desired;
     }
+
+    private static bool IsEntityIdReferenceNode(JsonNode? node)
+        => node is JsonObject obj && obj.Count == 1 && obj["@iot.id"] is not null;
 
     private async Task AddAssociationLinksAsync(
         CollectionMutationContext ctx,
@@ -169,7 +178,12 @@ internal sealed partial class PostgresObservationStore
         var changed = false;
         foreach (var item in binding.Array)
         {
-            var related = await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Relation.Value.Target, item, ctx.Depth, ct).ConfigureAwait(false);
+            if (IsEntityIdReferenceNode(item))
+            {
+                ctx.Budget.Charge();
+            }
+
+            var related = await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Relation.Value.Target, item, ctx.Depth, ctx.Budget, ct).ConfigureAwait(false);
             changed |= await LinkAssociatedEntityAsync(ctx, (scope, related, history), ct).ConfigureAwait(false);
         }
 
@@ -223,13 +237,14 @@ internal sealed partial class PostgresObservationStore
             if (item is not JsonObject child) throw new SensorThingsValidationException("Related entities must be objects.");
             if (child.Count == 1 && child["@iot.id"] is not null)
             {
+                ctx.Budget.Charge();
                 await ReparentRelatedEntityAsync(ctx, (binding.Relation.Value.Target, inverse, child), ct).ConfigureAwait(false);
             }
             else
             {
                 var nested = child.DeepClone().AsObject();
                 nested[inverse] = new JsonObject { ["@iot.id"] = ctx.Id };
-                await InsertEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Relation.Value.Target, nested, ctx.Depth + 1, ct).ConfigureAwait(false);
+                await InsertEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Relation.Value.Target, nested, ctx.Depth + 1, ctx.Budget, ct).ConfigureAwait(false);
             }
         }
     }
@@ -250,7 +265,7 @@ internal sealed partial class PostgresObservationStore
         (string Target, string Inverse, JsonObject Child) binding,
         CancellationToken ct)
     {
-        var related = await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Target, binding.Child, ctx.Depth, ct).ConfigureAwait(false);
+        var related = await ResolveEntityAsync(ctx.Tables, ctx.Connection, ctx.Transaction, binding.Target, binding.Child, ctx.Depth, ctx.Budget, ct).ConfigureAwait(false);
         var column = ForeignKeys(binding.Target).Single(f => f.Navigation == binding.Inverse).Column;
         if (binding.Target == "Observations" && binding.Inverse == "Datastream")
         {
