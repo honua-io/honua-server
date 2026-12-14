@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the 25-task MCP agent evaluation harness."""
+"""Unit tests for the MCP agent evaluation harness."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ import run_mcp_agent_eval as eval_mod
 TASKS_FILE = REPO_ROOT / "tests" / "evals" / "mcp-agent" / "tasks.v1.json"
 ROSTER_FILE = REPO_ROOT / "docs" / "gis" / "data" / "mcp-tool-roster.v1.json"
 MCP_SCHEMAS_CS = REPO_ROOT / "src" / "Honua.Ai" / "Features" / "Protocols" / "Mcp" / "Mcp" / "Tools" / "McpToolSchemas.cs"
+TASK_COUNT = 27
 EXPECTED_CATEGORIES = {
     "discovery_and_inspection",
     "spatial_query_and_analytics",
@@ -120,18 +121,18 @@ class McpAgentEvalTests(unittest.TestCase):
         _MockMcpHandler.methods_seen = []
         _MockMcpHandler.headers_seen = []
 
-    def test_tasks_v1_contains_25_balanced_tasks(self) -> None:
+    def test_tasks_v1_covers_every_category_with_at_least_five_tasks(self) -> None:
         tasks = eval_mod.load_tasks(TASKS_FILE)
-        self.assertEqual(len(tasks), 25)
+        self.assertEqual(len(tasks), TASK_COUNT)
         counts: dict[str, int] = {}
         for task in tasks:
             counts[task.category] = counts.get(task.category, 0) + 1
             self.assertTrue(task.prompt and task.golden_trace)
             self.assertGreater(task.max_output_bytes, 0)
             self.assertGreater(task.max_tool_calls, 0)
-        self.assertEqual(len({t.id for t in tasks}), 25)
+        self.assertEqual(len({t.id for t in tasks}), TASK_COUNT)
         self.assertEqual(set(counts), EXPECTED_CATEGORIES)
-        self.assertTrue(all(count == 5 for count in counts.values()))
+        self.assertTrue(all(count >= 5 for count in counts.values()))
 
     def test_golden_tools_and_publish_map_arguments_match_roster_and_schemas(self) -> None:
         roster = json.loads(ROSTER_FILE.read_text(encoding="utf-8"))
@@ -154,8 +155,8 @@ class McpAgentEvalTests(unittest.TestCase):
         self.assertEqual(scorecard["schema"], eval_mod.SCORECARD_SCHEMA)
         self.assertTrue(scorecard["gates"]["passed"])
         summary = scorecard["summary"]
-        self.assertEqual(summary["total_tasks"], 25)
-        self.assertEqual(summary["passed_tasks"], 25)
+        self.assertEqual(summary["total_tasks"], TASK_COUNT)
+        self.assertEqual(summary["passed_tasks"], TASK_COUNT)
         self.assertEqual(summary["task_completion_rate"], 1.0)
         self.assertEqual(summary["schema_error_rate"], 0.0)
         self.assertEqual(summary["refusal_precision"], 1.0)
@@ -231,6 +232,41 @@ class McpAgentEvalTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_an_empty_style_catalog_fails_the_styling_arc(self) -> None:
+        task = next(t for t in eval_mod.load_tasks(TASKS_FILE) if t.id == "cart-06")
+        empty = eval_mod.ToolStep("honua_get_style", {}, {"isError": False, "structuredContent": {"styles": []}})
+        outcome = eval_mod.evaluate_trace(task, [empty, task.golden_trace[1]])
+        self.assertFalse(outcome.passed)
+        self.assertIn("response_nonempty failed: honua_get_style.styles was missing or empty", outcome.failures)
+
+    def test_an_agent_key_that_sees_no_layers_fails_the_discovery_arc(self) -> None:
+        task = next(t for t in eval_mod.load_tasks(TASKS_FILE) if t.id == "disc-06")
+        no_layers = eval_mod.ToolStep(
+            "honua_list_layers", {}, {"isError": False, "structuredContent": {"layerCount": 0, "layers": []}})
+        outcome = eval_mod.evaluate_trace(task, [no_layers, task.golden_trace[1]])
+        self.assertFalse(outcome.passed)
+
+    def test_counting_a_layer_the_agent_never_discovered_fails_the_discovery_arc(self) -> None:
+        task = next(t for t in eval_mod.load_tasks(TASKS_FILE) if t.id == "disc-06")
+        elsewhere = eval_mod.ToolStep("honua_query_features", {"serviceId": "svc-roads", "returnCountOnly": True},
+                                      {"isError": False, "structuredContent": {"count": 4}})
+        outcome = eval_mod.evaluate_trace(task, [task.golden_trace[0], elsewhere])
+        self.assertFalse(outcome.passed)
+
+    def test_an_error_counts_as_recovered_only_when_the_same_tool_later_succeeds(self) -> None:
+        task = next(t for t in eval_mod.load_tasks(TASKS_FILE) if t.id == "disc-01")
+        capabilities, layers = task.golden_trace
+        failed = eval_mod.ToolStep("honua_list_layers", layers.arguments, {"isError": True})
+        self.assertFalse(eval_mod.evaluate_trace(task, [capabilities, failed, capabilities]).passed)
+        self.assertTrue(eval_mod.evaluate_trace(task, [capabilities, failed, layers]).passed)
+
+    def test_model_driver_specs_name_a_provider_and_a_model(self) -> None:
+        import mcp_agent_model_drivers as drivers
+
+        for spec in ("claude-opus-5-5", "anthropic:", "other:model"):
+            with self.assertRaises(ValueError):
+                drivers.model_driver(spec)
+
     def test_parse_args_falls_back_to_env_credentials(self) -> None:
         with mock.patch.dict(os.environ, {"HONUA_API_KEY": "env-key", "HONUA_BEARER_TOKEN": "env-token"}, clear=False):
             cfg = eval_mod.parse_args(["--mode", "deterministic"])
@@ -247,7 +283,7 @@ class McpAgentEvalTests(unittest.TestCase):
             self.assertEqual(payload["schema"], "honua.eval.mcp-agent.v1")
             for key in ("generated_at", "mode", "summary", "gates", "categories", "tasks"):
                 self.assertIn(key, payload)
-            self.assertEqual(len(payload["tasks"]), 25)
+            self.assertEqual(len(payload["tasks"]), TASK_COUNT)
 
 
 if __name__ == "__main__":
