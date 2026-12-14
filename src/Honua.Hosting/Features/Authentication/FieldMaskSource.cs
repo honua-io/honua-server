@@ -57,21 +57,12 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        var principal = ResolvePrincipal();
-        if (principal is null)
+        if (ResolveCaller() is not { } caller)
         {
-            // No request context and no job-security scope (e.g. tile seeding, an import
-            // worker, a scheduler) — there is no caller whose masks could apply. Geoprocessing
-            // reads never land here: JobSecurityScope is active for the whole job dispatch, so
-            // they either resolve the submitter or fail closed below.
             return ImmutableArray<string>.Empty;
         }
 
-        var roles = RbacRoleClaims.Enumerate(
-            principal,
-            _rbacOptions,
-            _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices);
-
+        var (principal, roles) = caller;
         var layerName = resource.Metadata.Name;
         if (string.IsNullOrWhiteSpace(layerName))
         {
@@ -243,6 +234,19 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
     }
 
     // A job with no submitter snapshot refuses the read rather than returning every attribute unmasked.
+    private (ClaimsPrincipal Principal, List<string> Roles)? ResolveCaller()
+    {
+        // Background reads without a job security scope have no caller. Jobs with a missing submitter fail closed.
+        var principal = ResolvePrincipal();
+        if (principal is null)
+        {
+            return null;
+        }
+
+        var services = _httpContextAccessor.HttpContext?.RequestServices ?? _backgroundServices;
+        return (principal, RbacRoleClaims.Enumerate(principal, _rbacOptions, services));
+    }
+
     private ClaimsPrincipal? ResolvePrincipal()
     {
         var requestPrincipal = _httpContextAccessor.HttpContext?.User;

@@ -57,18 +57,7 @@ internal static partial class RasterMapRenderingPipeline
         var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
         if (draw.DrawsInDevicePixels && visible)
         {
-            var pointCount = await TryRenderAllRasterPointPagesAsync(
-                draw.Canvas,
-                draw.Reader,
-                draw.LayerId,
-                draw.GeometryType,
-                draw.StylePlan,
-                draw.Query,
-                draw.Extent,
-                draw.ImageWidth,
-                draw.ImageHeight,
-                draw.Transform,
-                cancellationToken).ConfigureAwait(false);
+            var pointCount = await TryRenderPointPagesAsync(draw, cancellationToken).ConfigureAwait(false);
             if (pointCount >= 0)
             {
                 return pointCount;
@@ -99,6 +88,20 @@ internal static partial class RasterMapRenderingPipeline
 
         return featureCount;
     }
+
+    private static Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken) =>
+        TryRenderAllRasterPointPagesAsync(
+            draw.Canvas,
+            draw.Reader,
+            draw.LayerId,
+            draw.GeometryType,
+            draw.StylePlan,
+            draw.Query,
+            draw.Extent,
+            draw.ImageWidth,
+            draw.ImageHeight,
+            draw.Transform,
+            cancellationToken);
 
     // Only default and constant symbols can forgo the synthesized object ID attributes.
     private static bool CanReadGeometryOnly(RasterLayerDraw draw) =>

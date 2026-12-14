@@ -135,6 +135,16 @@ public class RasterFeaturePagingTests
             Transform = static (x, y) => new SKPoint((float)x, 100 - (float)y)
         };
 
+        DrawReferencePages(reference, draw);
+
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+
+        count.Should().Be(1026);
+        actual.Pixels.Should().Equal(expected.Pixels);
+    }
+
+    private static void DrawReferencePages(SKCanvas reference, RasterLayerDraw draw)
+    {
         var first = new Feature[1024];
         first[0] = Feature.Create(1, TestGeometries.WkbPoint(20.1, 40.1));
         first[1] = Feature.Create(2, TestGeometries.WkbPoint(20.5, 40.5));
@@ -149,11 +159,6 @@ public class RasterFeaturePagingTests
             RasterMapRenderingPipeline.RenderLayerToCanvas(
                 reference, page, draw.StylePlan.StyleLayers, draw.Transform, draw.GeometryType, draw.Zoom);
         }
-
-        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
-
-        count.Should().Be(1026);
-        actual.Pixels.Should().Equal(expected.Pixels);
     }
 
     private static byte[] EmptyLineString => [1, 2, 0, 0, 0, 0, 0, 0, 0];

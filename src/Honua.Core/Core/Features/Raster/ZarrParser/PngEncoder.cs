@@ -26,13 +26,7 @@ internal static class PngEncoder
         BinaryPrimitives.WriteInt32BigEndian(ihdr[..4], width);
         BinaryPrimitives.WriteInt32BigEndian(ihdr.Slice(4, 4), height);
         ihdr[8] = (byte)bits;
-        ihdr[9] = bands switch
-        {
-            1 => 0, // Grayscale.
-            2 when transparency is null => 4, // Grayscale with explicit alpha.
-            3 => 2, // RGB.
-            _ => throw new ArgumentException("Unsupported PNG band or transparency layout.", nameof(bands)),
-        };
+        ihdr[9] = SampleColorType(bands, transparency);
         WriteChunk(output, "IHDR", ihdr);
         if (transparency is not null)
         {
@@ -53,6 +47,14 @@ internal static class PngEncoder
         WriteChunk(output, "IEND", ReadOnlySpan<byte>.Empty);
         return output.ToArray();
     }
+
+    private static byte SampleColorType(int bands, byte[]? transparency) => bands switch
+        {
+            1 => 0, // Grayscale.
+            2 when transparency is null => 4, // Grayscale with explicit alpha.
+            3 => 2, // RGB.
+            _ => throw new ArgumentException("Unsupported PNG band or transparency layout.", nameof(bands)),
+        };
 
     public static byte[] Encode(byte[] rgba, int width, int height)
     {

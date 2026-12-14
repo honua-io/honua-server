@@ -53,10 +53,13 @@ internal static class RbacRoleClaims
     public static bool IsAdmin(
         ClaimsPrincipal principal,
         RbacOptions options,
-        bool roleClaimSelectionEntitled)
+        LicenseSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return IsAdmin(principal, roleClaimSelectionEntitled ? ResolveCustomClaimType(options) : null);
+        var claimType = snapshot.HasEntitlement(FeatureCatalog.OidcAuthenticationKey)
+            ? ResolveCustomClaimType(options)
+            : null;
+        return IsAdmin(principal, claimType);
     }
 
     private static bool IsAdmin(ClaimsPrincipal principal, string? customClaimType)
