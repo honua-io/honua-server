@@ -147,20 +147,7 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
             response.Content.Headers.ContentType?.MediaType.Should().Be("image/png");
 
             var bytes = await response.Content.ReadAsByteArrayAsync();
-            var store = _fixture.GetService<IRasterStore>();
-            var rasters = await store.QueryRastersAsync(RasterStorageLayerId, new RasterSelectionQuery());
-            var envelope = new GeometryFactory().ToGeometry(new Envelope(-122.5, -122.3, 37.7, 37.9));
-            var exported = await store.ExportImageAsync(RasterStorageLayerId, rasters.Single().Id, new RasterQuery
-            {
-                ClipRegion = new RasterClipRegion { Geometry = new WKBWriter().Write(envelope), Srid = 4326 },
-                CoverClipExtent = true,
-                OutputSrid = 4326,
-                OutputWidth = 64,
-                OutputHeight = 64,
-                OutputFormat = RasterFormat.PNG,
-                ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
-            });
-            bytes.Should().Equal(exported.Data, "an exact-size transparent PNG needs no compositing");
+            await AssertMatchesRasterExportAsync(bytes);
 
             using var bitmap = SKBitmap.Decode(bytes);
             bitmap.Should().NotBeNull();
@@ -177,6 +164,24 @@ public sealed class WmsRasterLayerTests : IAsyncLifetime
         {
             provider.SetGraph(original, schema: _fixture.CurrentSchema);
         }
+    }
+
+    private async Task AssertMatchesRasterExportAsync(byte[] bytes)
+    {
+        var store = _fixture.GetService<IRasterStore>();
+        var rasters = await store.QueryRastersAsync(RasterStorageLayerId, new RasterSelectionQuery());
+        var envelope = new GeometryFactory().ToGeometry(new Envelope(-122.5, -122.3, 37.7, 37.9));
+        var exported = await store.ExportImageAsync(RasterStorageLayerId, rasters.Single().Id, new RasterQuery
+        {
+            ClipRegion = new RasterClipRegion { Geometry = new WKBWriter().Write(envelope), Srid = 4326 },
+            CoverClipExtent = true,
+            OutputSrid = 4326,
+            OutputWidth = 64,
+            OutputHeight = 64,
+            OutputFormat = RasterFormat.PNG,
+            ResamplingAlgorithm = ResamplingAlgorithm.Bilinear
+        });
+        bytes.Should().Equal(exported.Data, "an exact-size transparent PNG needs no compositing");
     }
 
     [IntegrationTest]

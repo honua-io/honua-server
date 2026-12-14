@@ -46,6 +46,31 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
             Interlocked.Increment(ref _editServiceActivations);
             return ActivatorUtilities.CreateInstance<Wfs20EditServices>(provider);
         })));
+        ConfigureCommandTracing();
+        await _fixture.InitializeAsync();
+        var schema = _fixture.CurrentSchema;
+        schema.Should().NotBeNullOrWhiteSpace();
+
+        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
+        await using var create = connection.CreateCommand();
+        create.CommandText = $"""
+            CREATE TABLE {SourceTable} (
+                objectid bigint PRIMARY KEY,
+                name text NOT NULL,
+                geom geometry(Point, 4326) NOT NULL
+            );
+            INSERT INTO {SourceTable} (objectid, name, geom)
+            VALUES (1, '{Marker}', ST_SetSRID(ST_MakePoint(10, 20), 4326)),
+                   (2, 'outside', ST_SetSRID(ST_MakePoint(-10, -20), 4326));
+            """;
+        await create.ExecuteNonQueryAsync();
+
+        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
+            .SetGraph(BuildSourceTableGraph(schema!), schema: schema);
+    }
+
+    private void ConfigureCommandTracing()
+    {
         _fixture.ConfigureServices(services => services.Replace(ServiceDescriptor.Singleton<NpgsqlDataSource>(_ =>
         {
             var builder = new NpgsqlDataSourceBuilder(_fixture.Postgres.ConnectionString);
@@ -67,26 +92,6 @@ public sealed partial class WfsWmsStorageBoundReadTests : IAsyncLifetime
             });
             return builder.Build();
         })));
-        await _fixture.InitializeAsync();
-        var schema = _fixture.CurrentSchema;
-        schema.Should().NotBeNullOrWhiteSpace();
-
-        await using var connection = await _fixture.Postgres.GetConnectionAsync(schema);
-        await using var create = connection.CreateCommand();
-        create.CommandText = $"""
-            CREATE TABLE {SourceTable} (
-                objectid bigint PRIMARY KEY,
-                name text NOT NULL,
-                geom geometry(Point, 4326) NOT NULL
-            );
-            INSERT INTO {SourceTable} (objectid, name, geom)
-            VALUES (1, '{Marker}', ST_SetSRID(ST_MakePoint(10, 20), 4326)),
-                   (2, 'outside', ST_SetSRID(ST_MakePoint(-10, -20), 4326));
-            """;
-        await create.ExecuteNonQueryAsync();
-
-        _fixture.Services.GetRequiredService<TestMetadataV2GraphProvider>()
-            .SetGraph(BuildSourceTableGraph(schema!), schema: schema);
     }
 
     public Task DisposeAsync() => _fixture.DisposeAsync();

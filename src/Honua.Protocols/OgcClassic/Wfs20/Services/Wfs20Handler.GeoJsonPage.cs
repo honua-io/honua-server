@@ -34,38 +34,12 @@ internal sealed partial class Wfs20Handler
             return null;
         }
 
-        var options = format.Options;
-        var properties = new GeoJsonFeatureBaseBuilder.PropertyWritePlan(options.Schema!, options);
-        var members = new OgcGeoJsonMemberWriter
-        {
-            AxisOrder = AxisOrder.EastNorth,
-            GeometryServices = _geometryServices,
-            GeometryType = OgcClassicJsonContext.Default.SimpleGeoJsonGeometry,
-            ValueType = OgcClassicJsonContext.Default.Object
-        };
         PooledByteBuffer? buffer = new PooledByteBuffer();
         try
         {
-            using (var writer = new Utf8JsonWriter(new PageWriter(buffer, cancellationToken)))
+            if (!TryWriteGeoJsonPage(new PageWriter(buffer, cancellationToken), features, format))
             {
-                writer.WriteStartObject();
-                writer.WriteString("type", "FeatureCollection");
-                writer.WriteStartArray("features");
-                foreach (var feature in features)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (feature.Geometry?.Length > MaxBufferedPageBytes)
-                    {
-                        return null;
-                    }
-
-                    writer.WriteStartObject();
-                    writer.WriteString("type", "Feature");
-                    writer.WriteString("id", BuildFeatureId(format.IdPrefix, feature.Id));
-                    members.Write(writer, feature, properties);
-                    writer.WriteEndObject();
-                }
-                WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
+                return null;
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -84,18 +58,55 @@ internal sealed partial class Wfs20Handler
         }
     }
 
+    private bool TryWriteGeoJsonPage(PageWriter page, ImmutableArray<Feature> features, GeoJsonPageFormat format)
+    {
+        var options = format.Options;
+        var properties = new GeoJsonFeatureBaseBuilder.PropertyWritePlan(options.Schema!, options);
+        var members = new OgcGeoJsonMemberWriter
+        {
+            AxisOrder = AxisOrder.EastNorth,
+            GeometryServices = _geometryServices,
+            GeometryType = OgcClassicJsonContext.Default.SimpleGeoJsonGeometry,
+            ValueType = OgcClassicJsonContext.Default.Object
+        };
+
+        using var writer = new Utf8JsonWriter(page);
+        writer.WriteStartObject();
+        writer.WriteString("type", "FeatureCollection");
+        writer.WriteStartArray("features");
+        foreach (var feature in features)
+        {
+            page.ThrowIfCancellationRequested();
+            if (feature.Geometry?.Length > MaxBufferedPageBytes)
+            {
+                return false;
+            }
+
+            writer.WriteStartObject();
+            writer.WriteString("type", "Feature");
+            writer.WriteString("id", BuildFeatureId(format.IdPrefix, feature.Id));
+            members.Write(writer, feature, properties);
+            writer.WriteEndObject();
+        }
+
+        WriteGeoJsonPageFooter(writer, features.Length, format.Crs);
+        return true;
+    }
+
     private sealed class PageBufferFullException : Exception;
 
     // Limit each requested segment before the pool can grow, even for a single wide value.
     private sealed class PageWriter(PooledByteBuffer buffer, CancellationToken cancellationToken) : IBufferWriter<byte>
     {
+        public void ThrowIfCancellationRequested() => cancellationToken.ThrowIfCancellationRequested();
+
         public void Advance(int count) => buffer.Advance(count);
 
         public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
 
         public Memory<byte> GetMemory(int sizeHint = 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfCancellationRequested();
             var remaining = MaxBufferedPageBytes - (int)buffer.Length;
             if (Math.Max(sizeHint, 1) > remaining)
             {

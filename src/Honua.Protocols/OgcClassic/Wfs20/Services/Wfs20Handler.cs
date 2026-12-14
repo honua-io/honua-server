@@ -1301,7 +1301,7 @@ internal sealed partial class Wfs20Handler
     private readonly record struct GmlPage(
         LayerQueryPlan Plan, ImmutableArray<GmlFeature> Features, ImmutableArray<Feature> SourceRows);
 
-    private readonly record struct GmlMember(GmlFeature Feature, Geometry? SourceGeometry);
+    private readonly record struct GmlMember(GmlFeature Feature, Geometry? SourceGeometry, string FeatureId);
 
     private static void WriteGmlPages(XmlWriter writer, List<GmlPage> pages)
     {
@@ -1325,7 +1325,7 @@ internal sealed partial class Wfs20Handler
                     ? reader.Read(bytes)
                     : null;
                 var feature = GmlFeature.Create(row.Id, null, row.Attributes);
-                WriteFeature(writer, projection, new GmlMember(feature, geometry));
+                WriteFeature(writer, projection, projection.CreateMember(feature, geometry));
             }
         }
     }
@@ -1353,9 +1353,12 @@ internal sealed partial class Wfs20Handler
         public string? GeometryName { get; }
         public (MetadataV2Field Field, string LocalName)[] Attributes { get; }
         public bool Standalone { get; init; }
+
+        public GmlMember CreateMember(GmlFeature feature, Geometry? geometry)
+            => new(feature, geometry, BuildFeatureId(Plan.Descriptor, feature.Id));
     }
 
-    private static void WriteMemberGeometry(XmlWriter writer, GmlProjection projection, GmlMember member, string featureId)
+    private static void WriteMemberGeometry(XmlWriter writer, GmlProjection projection, GmlMember member)
     {
         var plan = projection.Plan;
         if (projection.GeometryName is not { } name)
@@ -1368,20 +1371,20 @@ internal sealed partial class Wfs20Handler
             writer.WriteStartElement(plan.Descriptor.NamespacePrefix, name, plan.Descriptor.NamespaceUri);
             // Treat the property as mixed content to keep the inline geometry compact.
             writer.WriteString(string.Empty);
-            WriteGml31Geometry(writer, geometry, projection.SourceFormat, featureId + "-geom");
+            WriteGml31Geometry(writer, geometry, projection.SourceFormat, member.FeatureId + "-geom");
             writer.WriteEndElement();
         }
         else if (!string.IsNullOrWhiteSpace(member.Feature.GeometryGml))
         {
             writer.WriteStartElement(plan.Descriptor.NamespacePrefix, name, plan.Descriptor.NamespaceUri);
             writer.WriteRaw(GeometryMarkup(
-                RelabelCrs84SrsName(member.Feature.GeometryGml, plan.Query, plan.RequestedSrsName), featureId));
+                RelabelCrs84SrsName(member.Feature.GeometryGml, plan.Query, plan.RequestedSrsName), member.FeatureId));
             writer.WriteEndElement();
         }
     }
 
     private static void WriteFeature(XmlWriter writer, GmlProjection projection, GmlFeature feature)
-        => WriteFeature(writer, projection, new GmlMember(feature, null));
+        => WriteFeature(writer, projection, projection.CreateMember(feature, null));
 
     private static void WriteFeature(XmlWriter writer, GmlProjection projection, GmlMember member)
     {
@@ -1401,8 +1404,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteAttributeString("xmlns", "xsi", null, Wfs20Utilities.XsiNamespace);
         }
 
-        var featureId = BuildFeatureId(plan.Descriptor, feature.Id);
-        writer.WriteAttributeString("gml", "id", Wfs20Utilities.GmlNamespace, featureId);
+        writer.WriteAttributeString("gml", "id", Wfs20Utilities.GmlNamespace, member.FeatureId);
 
         // Keep collection members aligned to the application schema; duplicating gml:name/description
         // alongside matching feature properties causes GDAL/OGR to surface list-valued fields.
@@ -1431,7 +1433,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteElementString("gml", "name", Wfs20Utilities.GmlNamespace, gmlName);
         }
 
-        WriteMemberGeometry(writer, projection, member, featureId);
+        WriteMemberGeometry(writer, projection, member);
 
         foreach (var (field, localName) in projection.Attributes)
         {

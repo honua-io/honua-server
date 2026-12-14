@@ -877,20 +877,7 @@ internal sealed partial class Wfs20Handler
                 break;
             case Polygon polygon:
                 format.WriteStart(writer, "Polygon", geometryId);
-                writer.WriteStartElement("gml", "exterior", gmlNamespace);
-                writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
-                WriteGml3PositionList(writer, polygon.ExteriorRing.Coordinates, format);
-                writer.WriteEndElement();
-                writer.WriteEndElement();
-                foreach (var interior in Enumerable.Range(0, polygon.NumInteriorRings).Select(polygon.GetInteriorRingN))
-                {
-                    writer.WriteStartElement("gml", "interior", gmlNamespace);
-                    writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
-                    WriteGml3PositionList(writer, interior.Coordinates, format);
-                    writer.WriteEndElement();
-                    writer.WriteEndElement();
-                }
-
+                WriteGml3PolygonRings(writer, polygon, format);
                 writer.WriteEndElement();
                 break;
             // NTS models MultiPoint, MultiLineString and MultiPolygon as GeometryCollection
@@ -927,6 +914,24 @@ internal sealed partial class Wfs20Handler
                 writer.WriteEndElement();
             }
 
+            writer.WriteEndElement();
+        }
+    }
+
+    private static void WriteGml3PolygonRings(XmlWriter writer, Polygon polygon, Gml3Format format)
+    {
+        WriteRing("exterior", polygon.ExteriorRing);
+        for (var i = 0; i < polygon.NumInteriorRings; i++)
+        {
+            WriteRing("interior", polygon.GetInteriorRingN(i));
+        }
+
+        void WriteRing(string role, LineString ring)
+        {
+            writer.WriteStartElement("gml", role, format.Namespace);
+            writer.WriteStartElement("gml", "LinearRing", format.Namespace);
+            WriteGml3PositionList(writer, ring.Coordinates, format);
+            writer.WriteEndElement();
             writer.WriteEndElement();
         }
     }

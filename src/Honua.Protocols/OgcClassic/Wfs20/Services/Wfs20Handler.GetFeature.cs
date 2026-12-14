@@ -123,43 +123,27 @@ internal sealed partial class Wfs20Handler
                     "typeNames");
             }
 
-            if (TryGetMultiQueryXmlRequest(context, out var xmlQueries))
+            var hasXmlQueries = TryGetMultiQueryXmlRequest(context, out var xmlQueries);
+            if (hasXmlQueries || TryParseMultiQueryKvp(requestedTypes, propertyName, filter, sortBy, srsName, out xmlQueries))
             {
-                WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
-                return await HandleGetFeatureXmlQueriesAsync(
-                    context,
-                    publishedTypes,
-                    xmlQueries,
-                    normalizedFormat,
-                    outputFormat,
-                    maxFeatures,
-                    offset,
-                    sortBy,
-                    bbox,
-                    resourceId,
-                    srsName,
-                    normalizedResultType,
-                    isHitsRequest,
-                    cancellationToken);
-            }
+                if (hasXmlQueries)
+                {
+                    WfsCqlFilterHelper.EnsureSingleExpressionForXmlQueries(WfsCqlFilterHelper.Current);
+                }
 
-            if (TryParseMultiQueryKvp(requestedTypes, propertyName, filter, sortBy, srsName, out var kvpQueries))
-            {
-                return await HandleGetFeatureXmlQueriesAsync(
-                    context,
-                    publishedTypes,
-                    kvpQueries,
-                    normalizedFormat,
-                    outputFormat,
-                    maxFeatures,
-                    offset,
-                    sortBy,
-                    bbox,
-                    resourceId,
-                    srsName,
-                    normalizedResultType,
-                    isHitsRequest,
-                    cancellationToken);
+                var multiQuery = new MultiQueryRequest(publishedTypes, xmlQueries, normalizedFormat)
+                {
+                    OutputFormat = outputFormat,
+                    MaxFeatures = maxFeatures,
+                    Offset = offset,
+                    SortBy = sortBy,
+                    Bbox = bbox,
+                    ResourceId = resourceId,
+                    FallbackSrsName = srsName,
+                    NormalizedResultType = normalizedResultType,
+                    IsHitsRequest = isHitsRequest
+                };
+                return await HandleGetFeatureXmlQueriesAsync(context, multiQuery, cancellationToken);
             }
 
             var requested = SelectRequestedFeatureTypes(
@@ -361,22 +345,29 @@ internal sealed partial class Wfs20Handler
         }
     }
 
+    private readonly record struct MultiQueryRequest(
+        ImmutableArray<WfsFeatureTypeDescriptor> PublishedTypes,
+        IReadOnlyList<Wfs20XmlQueryParameters> Queries,
+        string NormalizedFormat)
+    {
+        public string? OutputFormat { get; init; }
+        public required int MaxFeatures { get; init; }
+        public required int Offset { get; init; }
+        public string? SortBy { get; init; }
+        public string? Bbox { get; init; }
+        public string? ResourceId { get; init; }
+        public string? FallbackSrsName { get; init; }
+        public string? NormalizedResultType { get; init; }
+        public required bool IsHitsRequest { get; init; }
+    }
+
     private async Task<IResult> HandleGetFeatureXmlQueriesAsync(
         HttpContext context,
-        ImmutableArray<WfsFeatureTypeDescriptor> publishedTypes,
-        IReadOnlyList<Wfs20XmlQueryParameters> xmlQueries,
-        string normalizedFormat,
-        string? outputFormat,
-        int maxFeatures,
-        int offset,
-        string? sortBy,
-        string? bbox,
-        string? resourceId,
-        string? fallbackSrsName,
-        string? normalizedResultType,
-        bool isHitsRequest,
+        MultiQueryRequest request,
         CancellationToken cancellationToken)
     {
+        var publishedTypes = request.PublishedTypes;
+        var xmlQueries = request.Queries;
         if (ValidateQueryCount(context, xmlQueries, publishedTypes) is { } queryCountError)
         {
             return queryCountError;
@@ -411,12 +402,12 @@ internal sealed partial class Wfs20Handler
         var planSet = await BuildXmlQueryPlansAsync(
             publishedTypes,
             xmlQueries,
-            sortBy,
-            bbox,
-            resourceId,
-            fallbackSrsName,
-            offset,
-            maxFeatures,
+            request.SortBy,
+            request.Bbox,
+            request.ResourceId,
+            request.FallbackSrsName,
+            request.Offset,
+            request.MaxFeatures,
             cancellationToken);
 
         var selectedTypes = xmlQueries
@@ -443,44 +434,44 @@ internal sealed partial class Wfs20Handler
             var emptyMetadata = BuildFeatureCollectionResponseMetadata(
                 wfsUrl,
                 selectedTypes,
-                outputFormat,
-                maxFeatures.ToString(CultureInfo.InvariantCulture),
-                sortBy,
-                bbox,
+                request.OutputFormat,
+                request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
+                request.SortBy,
+                request.Bbox,
                 xmlQueryFilter,
-                resourceId,
+                request.ResourceId,
                 xmlQueryPropertyName,
-                fallbackSrsName,
-                normalizedResultType,
-                offset,
-                maxFeatures,
+                request.FallbackSrsName,
+                request.NormalizedResultType,
+                request.Offset,
+                request.MaxFeatures,
                 0,
                 0,
                 pagingTypeNames);
-            return isHitsRequest
+            return request.IsHitsRequest
                 ? CreateHitsFeatureCollectionResult(0, emptyMetadata.SchemaLocation)
-                : CreateEmptyFeatureCollectionResult(normalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
+                : CreateEmptyFeatureCollectionResult(request.NormalizedFormat, emptyMetadata.SchemaLocation, emptyMetadata.PagingLinks.Next, emptyMetadata.PagingLinks.Previous);
         }
 
         var responseMetadata = BuildFeatureCollectionResponseMetadata(
             wfsUrl,
             selectedTypes,
-            outputFormat,
-            maxFeatures.ToString(CultureInfo.InvariantCulture),
-            sortBy,
-            bbox,
+            request.OutputFormat,
+            request.MaxFeatures.ToString(CultureInfo.InvariantCulture),
+            request.SortBy,
+            request.Bbox,
             xmlQueryFilter,
-            resourceId,
+            request.ResourceId,
             xmlQueryPropertyName,
-            fallbackSrsName,
-            normalizedResultType,
-            offset,
-            maxFeatures,
+            request.FallbackSrsName,
+            request.NormalizedResultType,
+            request.Offset,
+            request.MaxFeatures,
             planSet.TotalMatched,
-            isHitsRequest ? 0 : planSet.Plans.Sum(plan => plan.Query.Limit ?? 0),
+            request.IsHitsRequest ? 0 : planSet.Plans.Sum(plan => plan.Query.Limit ?? 0),
             pagingTypeNames);
 
-        if (isHitsRequest)
+        if (request.IsHitsRequest)
         {
             return CreateHitsFeatureCollectionResult(
                 planSet.TotalMatched,
@@ -488,7 +479,7 @@ internal sealed partial class Wfs20Handler
                 responseMetadata.PagingLinks.Next);
         }
 
-        return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(normalizedFormat, responseMetadata), cancellationToken);
+        return await FormatPlanSetResultAsync(planSet, new PlanFormatOptions(request.NormalizedFormat, responseMetadata), cancellationToken);
     }
 
     private readonly record struct PlanFormatOptions(string NormalizedFormat, FeatureCollectionResponseMetadata ResponseMetadata);

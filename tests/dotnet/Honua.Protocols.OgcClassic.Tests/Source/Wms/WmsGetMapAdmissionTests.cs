@@ -63,17 +63,7 @@ public sealed class WmsGetMapAdmissionTests
     [InlineData("2")]
     public async Task GetMap_OneActiveAndOneWaiting_HonorsConfiguredQueueLimit(string? queueLimit)
     {
-        var settings = new Dictionary<string, string?>
-        {
-            ["Limits:HeavyWork:MaxConcurrentOperations"] = "1",
-            ["Limits:HeavyWork:AcquireTimeoutMs"] = "5000"
-        };
-        if (queueLimit is not null)
-        {
-            settings["Limits:HeavyWork:MaxQueuedOperations"] = queueLimit;
-        }
-
-        await using var fixture = CreateFixture(settings);
+        await using var fixture = CreateQueueFixture(queueLimit);
         await fixture.InitializeAsync();
         var gate = fixture.Services.GetRequiredService<HeavyWorkAdmissionGate>();
         using var active = await gate.TryAcquireAsync("mapserver.export");
@@ -115,6 +105,21 @@ public sealed class WmsGetMapAdmissionTests
     {
         response.Headers.RetryAfter?.Delta.Should().Be(TimeSpan.FromSeconds(2));
         (await response.Content.ReadAsStringAsync()).Should().Contain("service_unavailable");
+    }
+
+    private static WebAppFixture CreateQueueFixture(string? queueLimit)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["Limits:HeavyWork:MaxConcurrentOperations"] = "1",
+            ["Limits:HeavyWork:AcquireTimeoutMs"] = "5000"
+        };
+        if (queueLimit is not null)
+        {
+            settings["Limits:HeavyWork:MaxQueuedOperations"] = queueLimit;
+        }
+
+        return CreateFixture(settings);
     }
 
     private static WebAppFixture CreateFixture(Dictionary<string, string?> settings)

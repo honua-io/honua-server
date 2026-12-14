@@ -93,26 +93,10 @@ internal static partial class WmsRequestHandlers
         // requested bbox, so the out-of-bounds margin simply paints as background.
         var bboxOutsideCrsBounds = !DoesExtentIntersectCrsBounds(requestedExtent, normalizedCrs);
 
-        if (!TryGetRequiredQueryValue(query, "WIDTH", out var widthValue))
+        var (imageWidth, imageHeight, sizeError) = ReadWmsImageSize(context);
+        if (sizeError is not null)
         {
-            return CreateWmsServiceException(context, "MissingParameterValue", "WIDTH parameter is required.");
-        }
-
-        if (!int.TryParse(widthValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var imageWidth) ||
-            imageWidth <= 0 || imageWidth > WmsMaxImageDimension)
-        {
-            return CreateWmsServiceException(context, "InvalidParameterValue", $"WIDTH must be an integer between 1 and {WmsMaxImageDimension.ToString(CultureInfo.InvariantCulture)}.");
-        }
-
-        if (!TryGetRequiredQueryValue(query, "HEIGHT", out var heightValue))
-        {
-            return CreateWmsServiceException(context, "MissingParameterValue", "HEIGHT parameter is required.");
-        }
-
-        if (!int.TryParse(heightValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var imageHeight) ||
-            imageHeight <= 0 || imageHeight > WmsMaxImageDimension)
-        {
-            return CreateWmsServiceException(context, "InvalidParameterValue", $"HEIGHT must be an integer between 1 and {WmsMaxImageDimension.ToString(CultureInfo.InvariantCulture)}.");
+            return sizeError;
         }
 
         if (!TryGetRequiredQueryValue(query, "FORMAT", out var formatValue))
@@ -137,17 +121,10 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidFormat", "Unsupported EXCEPTIONS format. Only XML exceptions are supported.");
         }
 
-        if (!TryParseWmsTransparent(GetQueryValue(query, "TRANSPARENT"), out var transparent))
+        var (transparent, backgroundColor, backgroundError) = ReadWmsBackground(context);
+        if (backgroundError is not null)
         {
-            return CreateWmsServiceException(context, "InvalidParameterValue", "TRANSPARENT must be TRUE or FALSE.");
-        }
-
-        var backgroundColor = SKColors.White;
-        var backgroundValue = GetQueryValue(query, "BGCOLOR");
-        if (!string.IsNullOrWhiteSpace(backgroundValue) &&
-            !TryParseWmsBackgroundColor(backgroundValue, out backgroundColor))
-        {
-            return CreateWmsServiceException(context, "InvalidParameterValue", "BGCOLOR must be formatted as 0xRRGGBB or #RRGGBB.");
+            return backgroundError;
         }
 
         if (!TryParseCsvTokens(layersParam, allowEmptyTokens: false, out var layerTokens))
@@ -396,6 +373,53 @@ internal static partial class WmsRequestHandlers
         HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
 
         return Results.Bytes(imageBytes, contentType);
+    }
+
+    private static (int Width, int Height, IResult? Error) ReadWmsImageSize(HttpContext context)
+    {
+        var (width, widthError) = ReadDimension("WIDTH");
+        if (widthError is not null)
+        {
+            return (0, 0, widthError);
+        }
+
+        var (height, heightError) = ReadDimension("HEIGHT");
+        return (width, height, heightError);
+
+        (int Dimension, IResult? Error) ReadDimension(string name)
+        {
+            if (!TryGetRequiredQueryValue(context.Request.Query, name, out var value))
+            {
+                return (0, CreateWmsServiceException(context, "MissingParameterValue", $"{name} parameter is required."));
+            }
+
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var dimension) ||
+                dimension <= 0 || dimension > WmsMaxImageDimension)
+            {
+                return (0, CreateWmsServiceException(context, "InvalidParameterValue", $"{name} must be an integer between 1 and {WmsMaxImageDimension.ToString(CultureInfo.InvariantCulture)}."));
+            }
+
+            return (dimension, null);
+        }
+    }
+
+    private static (bool Transparent, SKColor BackgroundColor, IResult? Error) ReadWmsBackground(HttpContext context)
+    {
+        var query = context.Request.Query;
+        if (!TryParseWmsTransparent(GetQueryValue(query, "TRANSPARENT"), out var transparent))
+        {
+            return (false, default, CreateWmsServiceException(context, "InvalidParameterValue", "TRANSPARENT must be TRUE or FALSE."));
+        }
+
+        var backgroundColor = SKColors.White;
+        var backgroundValue = GetQueryValue(query, "BGCOLOR");
+        if (!string.IsNullOrWhiteSpace(backgroundValue) &&
+            !TryParseWmsBackgroundColor(backgroundValue, out backgroundColor))
+        {
+            return (false, default, CreateWmsServiceException(context, "InvalidParameterValue", "BGCOLOR must be formatted as 0xRRGGBB or #RRGGBB."));
+        }
+
+        return (transparent, backgroundColor, null);
     }
 
     private static OgcClassicRasterSupport.RasterMapRenderInput BuildRasterMapRenderInput(
