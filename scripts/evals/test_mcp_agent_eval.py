@@ -246,6 +246,20 @@ class McpAgentEvalTests(unittest.TestCase):
         outcome = eval_mod.evaluate_trace(task, [no_layers, task.golden_trace[1]])
         self.assertFalse(outcome.passed)
 
+    def test_counting_a_layer_the_agent_never_discovered_fails_the_discovery_arc(self) -> None:
+        task = next(t for t in eval_mod.load_tasks(TASKS_FILE) if t.id == "disc-06")
+        elsewhere = eval_mod.ToolStep("honua_query_features", {"serviceId": "svc-roads", "returnCountOnly": True},
+                                      {"isError": False, "structuredContent": {"count": 4}})
+        outcome = eval_mod.evaluate_trace(task, [task.golden_trace[0], elsewhere])
+        self.assertFalse(outcome.passed)
+
+    def test_an_error_counts_as_recovered_only_when_the_same_tool_later_succeeds(self) -> None:
+        task = next(t for t in eval_mod.load_tasks(TASKS_FILE) if t.id == "disc-01")
+        capabilities, layers = task.golden_trace
+        failed = eval_mod.ToolStep("honua_list_layers", layers.arguments, {"isError": True})
+        self.assertFalse(eval_mod.evaluate_trace(task, [capabilities, failed, capabilities]).passed)
+        self.assertTrue(eval_mod.evaluate_trace(task, [capabilities, failed, layers]).passed)
+
     def test_model_driver_specs_name_a_provider_and_a_model(self) -> None:
         import mcp_agent_model_drivers as drivers
 

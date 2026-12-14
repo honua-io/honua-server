@@ -188,7 +188,10 @@
       "max_tool_calls": 4,
       "expected_assertions": [
         {"type": "tool_order", "tools": ["honua_list_layers", "honua_query_features"]},
-        {"type": "response_nonempty", "tool": "honua_list_layers", "field": "layers"}
+        {"type": "response_nonempty", "tool": "honua_list_layers", "field": "layers"},
+        {"type": "arg_from_response", "tool": "honua_query_features", "arg": "serviceId",
+         "source_tool": "honua_list_layers", "source_field": "layers"},
+        {"type": "arg_equals", "tool": "honua_query_features", "arg": "returnCountOnly", "expected": true}
       ],
       "golden_trace": [
         {

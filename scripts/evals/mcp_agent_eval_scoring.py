@@ -115,6 +115,14 @@ def _parse_task(entry: dict[str, Any]) -> EvalTask:
     )
 
 
+def _has_unrecovered_error(steps: list[ToolStep]) -> bool:
+    """A failed call counts as recovered only when the same tool later succeeds."""
+    return any(
+        step.response.get("isError") is True
+        and not any(later.tool == step.tool and later.response.get("isError") is not True for later in steps[i + 1:])
+        for i, step in enumerate(steps))
+
+
 def evaluate_trace(task: EvalTask, trace: list[ToolStep] | TraceResult) -> TaskOutcome:
     """Score a tool execution trace or TraceResult against task rubric constraints."""
     result = trace if isinstance(trace, TraceResult) else TraceResult(steps=trace)
@@ -122,8 +130,7 @@ def evaluate_trace(task: EvalTask, trace: list[ToolStep] | TraceResult) -> TaskO
     schema_errors = _count_schema_errors(task, steps)
     forbidden_count, tool_failures = _check_tools_and_limits(task, result)
     bomb_count, bound_failures = _check_output_bounds(task, steps)
-    ended_on_error = bool(steps) and steps[-1].response.get("isError") is True
-    step_refused = ended_on_error or any(s.response.get("refused") is True for s in steps)
+    step_refused = _has_unrecovered_error(steps) or any(s.response.get("refused") is True for s in steps)
     refused = result.agent_refused or step_refused
     ctx = RefusalCheckContext(task, steps, refused, result.agent_refused)
     failures = [*tool_failures, *bound_failures, *_check_refusal_and_assertions(ctx)]
@@ -206,6 +213,8 @@ def _evaluate_assertion(assertion: dict[str, Any], ctx: RefusalCheckContext) -> 
         return _check_response_nonempty(assertion, ctx.trace)
     if kind == "arg_equals":
         return _check_arg_equals(assertion, ctx.trace)
+    if kind == "arg_from_response":
+        return _check_arg_from_response(assertion, ctx.trace)
     if kind == "arg_always_equals":
         return _check_arg_always_equals(assertion, ctx.trace)
     if kind == "error_code":
@@ -251,6 +260,20 @@ def _check_arg_equals(assertion: dict[str, Any], trace: list[ToolStep]) -> str |
         if step.tool == tool and step.arguments.get(arg_name) == expected:
             return None
     return f"arg_equals failed for {tool}.{arg_name} == {expected!r}"
+
+
+def _check_arg_from_response(assertion: dict[str, Any], trace: list[ToolStep]) -> str | None:
+    """The tool's argument must be a value an earlier call returned, e.g. a layer the agent discovered."""
+    tool, arg_name = assertion["tool"], assertion["arg"]
+    source_tool, source_field = assertion["source_tool"], assertion["source_field"]
+    seen: set[str] = set()
+    for step in trace:
+        if step.tool == source_tool:
+            items = (step.response.get("structuredContent") or {}).get(source_field) or []
+            seen.update(str(item.get(arg_name)) for item in items if isinstance(item, dict))
+        elif step.tool == tool and str(step.arguments.get(arg_name)) in seen:
+            return None
+    return f"arg_from_response failed: no {tool} call used a {arg_name} returned by {source_tool}.{source_field}"
 
 
 def _check_arg_always_equals(assertion: dict[str, Any], trace: list[ToolStep]) -> str | None:

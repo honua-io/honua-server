@@ -67,7 +67,9 @@ jobs:
 
   live:
     name: Live ${{ matrix.arm }}
-    if: github.event_name == 'schedule' || inputs.live
+    if: >-
+      github.repository == 'honua-io/honua-server' && github.ref == 'refs/heads/trunk'
+      && (github.event_name == 'schedule' || inputs.live)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -98,7 +100,10 @@ jobs:
           set -euo pipefail
           [[ -n "$MCP_URL" && -n "$HONUA_API_KEY" ]] \
             || { echo "::error::Set HONUA_EVAL_MCP_URL and HONUA_EVAL_MCP_API_KEY (an admin key that may publish without approval)"; exit 1; }
-          python3 scripts/evals/run_mcp_agent_eval.py --mode live-model --mcp-url "$MCP_URL" --model "$MODEL" \
+          # The tasks span every workflow view, so the arms list the full catalog.
+          [[ "$MCP_URL" == *\?* ]] && separator='&' || separator='?'
+          python3 scripts/evals/run_mcp_agent_eval.py --mode live-model --mcp-url "${MCP_URL}${separator}view=full" \
+            --model "$MODEL" \
             --timeout 60 --scorecard "artifacts/mcp-agent-eval/live-$ARM.json" > /dev/null
       - name: Record the pass rate
         if: always() && hashFiles(format('artifacts/mcp-agent-eval/live-{0}.json', matrix.arm)) != ''
