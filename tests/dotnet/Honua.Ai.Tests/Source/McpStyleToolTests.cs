@@ -135,7 +135,7 @@ public sealed partial class McpStyleToolTests
             .GetProperty("styles").EnumerateArray().ToArray();
         // The catalog styles plus the layer's own default, exactly as OGC API - Styles lists them.
         styles.Select(s => s.GetProperty("styleId").GetString())
-            .Should().BeEquivalentTo(PresetStyleId, "style_parcels", "Parcels Dataset");
+            .Should().BeEquivalentTo(PresetStyleId, "style_parcels", ResourceId);
         styles.Single(s => s.GetProperty("styleId").GetString() == PresetStyleId)
             .GetProperty("uri").GetString().Should().Be($"honua://styles/{PresetStyleId}");
     }

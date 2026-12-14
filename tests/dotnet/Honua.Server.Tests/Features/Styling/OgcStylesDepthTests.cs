@@ -923,19 +923,7 @@ public sealed class OgcStylesDepthTests : IAsyncLifetime
     private async Task<string> SeedAndResolveStyleIdAsync(HttpClient adminClient)
     {
         await SeedTestLayerStyleAsync(adminClient);
-
-        // Every feature collection now publishes a style, so the list is not just the
-        // seeded one: resolve the seeded layer's own style id and prove it is listed.
-        var styleId = _fixture.GetCurrentV2GraphSnapshot()
-            .Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
-
-        var response = await adminClient.GetAsync("/ogc/styles");
-        response.Be200Ok();
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        document.RootElement.GetProperty("styles").EnumerateArray()
-            .Select(style => style.GetProperty("id").GetString())
-            .Should().Contain(styleId);
-        return styleId;
+        return await TestLayerStyle.ListedIdAsync(_fixture, adminClient);
     }
 
     private static async Task SeedTestLayerStyleAsync(HttpClient adminClient)

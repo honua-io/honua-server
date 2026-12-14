@@ -72,7 +72,7 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         var storedOnlyCandidates = new List<(string StyleId, MetadataV2Object Resource, int StorageLayerId)>();
         foreach (var resource in snapshot.Graph.Resources)
         {
-            var styleId = resource.Metadata.Name;
+            var styleId = LayerStyleIds.Of(resource);
             var storageLayerId = snapshot.ResolveStorageLayerId(resource);
             if (string.IsNullOrWhiteSpace(styleId) || !storageLayerId.HasValue || !seen.Add(styleId))
             {
@@ -188,10 +188,10 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             return null;
         }
 
-        // Phase 1 styles are keyed by the collection resource name and live in the
+        // Phase 1 styles are keyed by the collection's catalog id and live in the
         // per-layer store. Read that store directly so an unrelated standalone style
         // with the same global identifier can never shadow the collection style.
-        if (string.Equals(resource.Metadata.Name, styleId, StringComparison.Ordinal))
+        if (string.Equals(LayerStyleIds.Of(resource), styleId, StringComparison.Ordinal))
         {
             var storageLayerId = snapshot.ResolveStorageLayerId(resource);
             if (!storageLayerId.HasValue)
@@ -484,6 +484,11 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             (resource, storageLayerId) = (bound.Value.Resource, bound.Value.StorageLayerId);
         }
 
+        if (LayerRendererValidation.FindProblem(drawingInfo, resource) is { } rendererProblem)
+        {
+            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, rendererProblem);
+        }
+
         // Convert GSR drawingInfo -> canonical MapLibre server-side (ADR-0002), capturing lossy symbolizers.
         var geometryType = resource.Spatial?.GeometryType ?? MetadataV2GeometryType.None;
         var conversion = _geoServicesConverter.Convert(
@@ -660,24 +665,12 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
                 "The bound layer's geometry type could not be determined, so an Esri drawingInfo update cannot be converted safely.");
         }
 
-        if (!StandaloneStyleDescriptor.TryInferConsistentGeometryType(
-                drawingInfo,
-                out var rendererGeometryType,
-                out var hasUnsupportedRendererContent,
-                out var rendererValidationError))
+        if (LayerRendererValidation.FindProblem(drawingInfo, resource) is { } rendererProblem)
         {
-            return new OgcStyleUpdateResult(
-                OgcStyleUpdateStatus.Invalid,
-                rendererValidationError ?? "The renderer is invalid.");
+            return new OgcStyleUpdateResult(OgcStyleUpdateStatus.Invalid, rendererProblem);
         }
 
-        if (rendererGeometryType != MetadataV2GeometryType.None
-            && !UsesSameGeometryFamily(geometryType, rendererGeometryType))
-        {
-            return new OgcStyleUpdateResult(
-                OgcStyleUpdateStatus.Invalid,
-                $"The renderer symbolizes {rendererGeometryType}, but the bound layer uses {geometryType}. Submit a renderer for the bound layer's geometry type.");
-        }
+        StandaloneStyleDescriptor.TryInferConsistentGeometryType(drawingInfo, out _, out var hasUnsupportedRendererContent, out _);
 
         var conversion = _geoServicesConverter.Convert(drawingInfo, descriptor.Id, styleId, geometryType);
 
@@ -707,20 +700,6 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
             ? new OgcStyleUpdateResult(OgcStyleUpdateStatus.Updated, null, warnings) { AssociatedLayerIds = associatedLayerIds }
             : NothingStored(styleId, options);
     }
-
-    private static bool UsesSameGeometryFamily(
-        MetadataV2GeometryType resourceGeometryType,
-        MetadataV2GeometryType rendererGeometryType)
-        => resourceGeometryType switch
-        {
-            MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint =>
-                rendererGeometryType is MetadataV2GeometryType.Point or MetadataV2GeometryType.MultiPoint,
-            MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString =>
-                rendererGeometryType is MetadataV2GeometryType.LineString or MetadataV2GeometryType.MultiLineString,
-            MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon =>
-                rendererGeometryType is MetadataV2GeometryType.Polygon or MetadataV2GeometryType.MultiPolygon,
-            _ => resourceGeometryType == rendererGeometryType
-        };
 
     // Replaces the canonical MapLibre document of an existing catalog style, keeping its
     // descriptive metadata and letting the store increment style_version. The cached
@@ -1153,17 +1132,10 @@ internal sealed partial class OgcStyleProjection : IOgcStyleProjection
         CancellationToken cancellationToken)
     {
         var snapshot = await _graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        foreach (var resource in snapshot.Graph.Resources)
-        {
-            if (!string.Equals(resource.Metadata.Name, styleId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            return (resource, snapshot.ResolveStorageLayerId(resource), snapshot);
-        }
-
-        return (null, null, snapshot);
+        var resource = LayerStyleIds.Resolve(snapshot, styleId);
+        return resource is null
+            ? (null, null, snapshot)
+            : (resource, snapshot.ResolveStorageLayerId(resource), snapshot);
     }
 
     private async Task<(MetadataV2Object? Resource, int? StorageLayerId, MetadataV2GraphSnapshot Snapshot)> ResolveStyledResourceAsync(

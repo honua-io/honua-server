@@ -7,6 +7,7 @@ using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Styling;
 using Honua.Core.Features.Styling.Abstractions;
 using Honua.Core.Features.Styling.Domain;
+using Honua.Infrastructure.Rendering;
 
 namespace Honua.Server.Features.Styling;
 
@@ -146,18 +147,10 @@ internal sealed partial class OgcStyleProjection
             }
         }
 
-        foreach (var resource in found.Snapshot.Graph.Resources)
+        if (LayerStyleIds.Resolve(found.Snapshot, styleId) is { } styledResource
+            && found.Snapshot.ResolveStorageLayerId(styledResource) is { } storageLayerId)
         {
-            if (!string.Equals(resource.Metadata.Name, styleId, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            var storageLayerId = found.Snapshot.ResolveStorageLayerId(resource);
-            if (storageLayerId.HasValue)
-            {
-                found.Add(storageLayerId.Value);
-            }
+            found.Add(storageLayerId);
         }
 
         return found.Associations;

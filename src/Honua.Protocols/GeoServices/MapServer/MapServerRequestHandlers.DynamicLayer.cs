@@ -131,7 +131,7 @@ internal static partial class MapServerEndpoints
             var schemaResource = await ResolveCallerLayerSchemaAsync(
                 context, new(sourceLayer.Resource, readableLayerIds), cancellationToken).ConfigureAwait(false);
             var drawingInfo = ResolveDynamicLayerDrawingInfo(parsedDynamicLayer.DrawingInfoJson)
-                ?? ResolveVisibleMapServerDrawingInfo(sourceLayer.Resource, schemaResource, snapshot);
+                ?? GeoServicesLayerDrawingInfo.ResolveVisible(sourceLayer.Resource, schemaResource, snapshot);
 
             IReadOnlyList<MapServerFieldInfo>? joinedFields = null;
             if (parsedDynamicLayer.Join is { } join && joinRightLayer is not null)

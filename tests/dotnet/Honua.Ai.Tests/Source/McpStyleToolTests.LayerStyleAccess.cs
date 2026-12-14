@@ -20,7 +20,7 @@ namespace Honua.Server.Tests.Features.Protocols.Mcp;
 // A style that is a layer's own style carries that layer's read policy, whichever tool reaches it.
 public sealed partial class McpStyleToolTests
 {
-    private const string RestrictedStyleId = "Restricted Parcels";
+    private const string RestrictedStyleId = "res-restricted";
     private const int RestrictedStorageLayerId = 43;
     private const string PreviousLayerStyleJson = """{"version":8,"sources":{},"layers":[{"id":"old","type":"fill"}]}""";
     private const int CurrentLayerStyleVersion = 7;
@@ -28,7 +28,7 @@ public sealed partial class McpStyleToolTests
     private static TestMetadataV2GraphProvider GraphWithRestrictedLayer() => new TestMetadataV2GraphBuilder()
         .AddResource(ResourceId, LayerStyleId)
         .AddStorageBinding("bind-parcels", ResourceId, "public.parcels", storageLayerId: StorageLayerId)
-        .AddResource("res-restricted", RestrictedStyleId,
+        .AddResource(RestrictedStyleId, "Restricted Parcels",
             accessPolicy: new AccessPolicy { AllowedRoles = ["parcel-auditor"] })
         .AddStorageBinding("bind-restricted", "res-restricted", "public.restricted", storageLayerId: RestrictedStorageLayerId)
         .AddService(ServiceId, ServiceName)

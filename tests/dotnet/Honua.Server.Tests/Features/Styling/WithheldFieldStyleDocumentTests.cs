@@ -141,7 +141,7 @@ public sealed class WithheldFieldStyleDocumentFixture : IAsyncLifetime
         await App.UpdateV2ResourceContingentValueGroupsAsync(WebAppFixture.TestLayerId, [Group(VisibleGroupName, "material"), Group(MaskedGroupName, MaskedField)]);
         await PutStyleAsync();
         var snapshot = App.GetCurrentV2GraphSnapshot();
-        StyleId = snapshot.Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Name;
+        StyleId = snapshot.Index.ResourcesByStorageLayerId[WebAppFixture.TestLayerId].Metadata.Id;
         PublicationId = snapshot.Graph.Publications
             .First(publication => publication.LayerIndex == WebAppFixture.TestLayerId).Metadata.Id;
     }

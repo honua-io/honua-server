@@ -238,6 +238,7 @@ internal static partial class MapServerEndpoints
             {
                 WithheldFields = withheldFields,
                 StyleConverter = geoServicesStyleConverter,
+                Snapshot = snapshot,
                 SwatchWidth = swatchWidth,
                 SwatchHeight = swatchHeight,
                 MaxEntries = layerBudget,
@@ -363,6 +364,8 @@ internal static partial class MapServerEndpoints
 
         public required IGeoServicesStyleConverter StyleConverter { get; init; }
 
+        public required MetadataV2GraphSnapshot Snapshot { get; init; }
+
         public required int SwatchWidth { get; init; }
 
         public required int SwatchHeight { get; init; }
@@ -482,7 +485,7 @@ internal static partial class MapServerEndpoints
             return new LayerLegendResult(classifiedEntries ?? [], error);
         }
 
-        var entries = TryBuildSavedClassifiedRendererEntries(layer, options)
+        var entries = TryBuildAdvertisedClassifiedRendererEntries(layer, options)
             ?? BuildLegendEntries(styleLayers, layer.GeometryType, options);
         return new LayerLegendResult(entries, null);
     }
@@ -567,21 +570,24 @@ internal static partial class MapServerEndpoints
         return entries;
     }
 
-    // Class labels of a saved renderer, only when that renderer is what the map draws; stored data
-    // that cannot be drawn falls back to the drawn style's entries rather than failing the request.
-    private static List<LegendEntry>? TryBuildSavedClassifiedRendererEntries(
+    // The classes of the drawingInfo the layer advertises, with its class labels, so the legend lists
+    // what MapServer and FeatureServer clients read. A saved presentation the map cannot draw, a
+    // renderer naming a withheld field, or one that is not classified falls back to the drawn style's
+    // entries rather than failing the request.
+    private static List<LegendEntry>? TryBuildAdvertisedClassifiedRendererEntries(
         LegendLayerDescriptor layer,
         LegendRenderOptions options)
     {
-        if (!TryGetSavedDrawingInfo(layer.Resource, out var savedDrawingInfo)
-            || GeoServicesWithheldFields.NamesWithheldField(savedDrawingInfo, options.WithheldFields)
-            || ResolveSavedDrawingInfoMapLibreStyle(layer.Resource, layer.StyleLayerId, options.StyleConverter) is null)
+        if (GeoServicesLayerDrawingInfo.ResolveAuthored(layer.Resource, options.Snapshot) is not { } drawingInfo
+            || GeoServicesWithheldFields.NamesWithheldField(drawingInfo, options.WithheldFields)
+            || (TryGetSavedDrawingInfo(layer.Resource, out _)
+                && ResolveSavedDrawingInfoMapLibreStyle(layer.Resource, layer.StyleLayerId, options.StyleConverter) is null))
         {
             return null;
         }
 
         return TryBuildClassifiedRendererEntries(
-                savedDrawingInfo.GetRawText(),
+                drawingInfo.GetRawText(),
                 layer,
                 options,
                 out var entries,
