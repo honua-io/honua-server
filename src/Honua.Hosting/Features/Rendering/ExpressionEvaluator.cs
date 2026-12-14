@@ -847,7 +847,14 @@ internal static partial class ExpressionEvaluator
         color = default;
         var start = value.IndexOf('(');
         var end = value.LastIndexOf(')');
-        if (start < 0 || end < 0)
+        if (start < 0 || end <= start || end != value.Length - 1)
+        {
+            return false;
+        }
+
+        var prefix = value[..start].Trim();
+        if (!prefix.Equals("rgb", StringComparison.OrdinalIgnoreCase) &&
+            !prefix.Equals("rgba", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -881,7 +888,14 @@ internal static partial class ExpressionEvaluator
         color = default;
         var start = value.IndexOf('(');
         var end = value.LastIndexOf(')');
-        if (start < 0 || end < 0)
+        if (start < 0 || end <= start || end != value.Length - 1)
+        {
+            return false;
+        }
+
+        var prefix = value[..start].Trim();
+        if (!prefix.Equals("hsl", StringComparison.OrdinalIgnoreCase) &&
+            !prefix.Equals("hsla", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

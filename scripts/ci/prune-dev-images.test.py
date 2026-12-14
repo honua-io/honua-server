@@ -74,7 +74,8 @@ class WorkflowTests(unittest.TestCase):
         for clause in ("github.event.workflow_run.conclusion == 'success'",
                        "github.event.workflow_run.head_branch == 'trunk'",
                        "github.event.workflow_run.head_repository.full_name == github.repository",
-                       "startsWith(github.event.workflow_run.display_title, 'CI affected ')"):
+                       "startsWith(github.event.workflow_run.display_title, 'CI affected ')",
+                       "!startsWith(github.event.workflow_run.display_title, 'CI affected deferred ')"):
             self.assertIn(clause, condition)
 
     def test_a_newer_green_merge_supersedes_a_running_or_pending_build(self):
@@ -111,6 +112,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(resolve["outputs"]["sha"], "${{ steps.sha.outputs.sha }}")
         find = next(step for step in resolve["steps"] if step.get("id") == "sha")
         self.assertIn('startswith("CI affected ")', find["run"])
+        self.assertIn('startswith("CI affected deferred ") | not', find["run"])
         self.assertIn("status=success", find["run"])
 
     def test_green_affected_trunk_runs_hand_their_sha_over_by_dispatch(self):
@@ -154,6 +156,12 @@ class WorkflowTests(unittest.TestCase):
         prune = self.jobs["prune"]
         self.assertEqual(prune["if"], "github.event_name == 'schedule' && github.event.schedule == '41 5 * * *'")
         self.assertEqual(prune["permissions"], {"contents": "read", "packages": "write"})
+
+    def test_the_prune_checkout_holds_every_file_its_self_test_reads(self):
+        checkout = self.jobs["prune"]["steps"][0]["with"]["sparse-checkout"].split()
+        for path in ("scripts/ci/prune-dev-images.py", "scripts/ci/gh_api.py",
+                     ".github/workflows/dev-image.yml", ".github/workflows/ci.yml"):
+            self.assertIn(path, checkout)
 
 
 if __name__ == "__main__":

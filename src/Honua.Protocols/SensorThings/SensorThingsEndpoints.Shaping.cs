@@ -87,6 +87,7 @@ internal static partial class SensorThingsEndpoints
         var nestedPlan = request.Expansion.NestedPlan
             ?? throw new SensorThingsValidationException("Invalid nested query.");
         var fetchTop = !request.Relationship.Many ? 1 : (request.Expansion.Top == 0 ? 0 : request.Expansion.Top + 1);
+        var effectiveFetchTop = fetchTop > 0 && ctx.Budget.EntitiesRemaining <= 0 ? 1 : fetchTop;
         var skip = !request.Relationship.Many ? 0 : request.Expansion.Skip;
         var includeDerived = IncludeDerivedDatastreamIntervals(request.Relationship.Target, nestedPlan);
         var distinctIds = request.ParentIds.Distinct().ToArray();
@@ -97,14 +98,14 @@ internal static partial class SensorThingsEndpoints
         {
             var single = await ctx.Store.QueryEntitiesAsync(
                 request.Relationship.Target,
-                new(request.Expansion.WhereSql, request.Expansion.WhereParameters, request.Expansion.OrderBySql, skip, fetchTop,
+                new(request.Expansion.WhereSql, request.Expansion.WhereParameters, request.Expansion.OrderBySql, skip, effectiveFetchTop,
                     request.Set, distinctIds[0], request.Expansion.Navigation, request.Expansion.Count, includeDerived),
                 ctx.Http.RequestAborted).ConfigureAwait(false);
             pages = new Dictionary<long, SensorThingsEntityPage>(1) { [distinctIds[0]] = single };
         }
         else
         {
-            var expandedQuery = BuildExpandedQuery(request, (distinctIds, skip, fetchTop, includeDerived, ctx.Budget.EntitiesRemaining));
+            var expandedQuery = BuildExpandedQuery(request, (distinctIds, skip, effectiveFetchTop, includeDerived, ctx.Budget.EntitiesRemaining));
             pages = await ctx.Store.QueryExpandedEntitiesAsync(
                 request.Relationship.Target, expandedQuery, ctx.Http.RequestAborted).ConfigureAwait(false);
         }
@@ -114,7 +115,7 @@ internal static partial class SensorThingsEndpoints
 
     private static SensorThingsExpandedEntityQuery BuildExpandedQuery(
         (string Set, long[] ParentIds, StaExpansion Expansion, SensorThingsRelationship Relationship) request,
-        (long[] DistinctIds, int Skip, int FetchTop, bool IncludeDerived, int MaxTotalEntities) paging) => new()
+        (long[] DistinctIds, int Skip, int FetchTop, bool IncludeDerived, int? MaxTotalEntities) paging) => new()
         {
             WhereSql = request.Expansion.WhereSql,
             Parameters = request.Expansion.WhereParameters,

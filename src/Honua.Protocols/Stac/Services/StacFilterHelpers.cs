@@ -226,12 +226,18 @@ internal static class StacFilterHelpers
         var configured = temporal.StartTimeField;
         if (!string.IsNullOrWhiteSpace(configured))
         {
+            if (resource.IsHiddenSchemaField(configured))
+            {
+                return null;
+            }
+
             // Propagate a distinct configured end field so the shared filter pipeline applies
             // interval-intersection semantics ([start, COALESCE(end, start)]). Ignore an end
             // field that matches the start field to preserve instant semantics.
             var configuredEnd = temporal.EndTimeField;
             if (!string.IsNullOrWhiteSpace(configuredEnd) &&
-                !string.Equals(configuredEnd, configured, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(configuredEnd, configured, StringComparison.OrdinalIgnoreCase) &&
+                !resource.IsHiddenSchemaField(configuredEnd))
             {
                 endTimeField = configuredEnd;
             }
@@ -240,10 +246,11 @@ internal static class StacFilterHelpers
         }
 
         ReadOnlySpan<string> fallbackCandidates = TemporalFieldDefaults.TemporalFallbackFieldNames;
+        var visibleFields = resource.VisibleSchemaFields().ToArray();
 
         foreach (var candidate in fallbackCandidates)
         {
-            var temporalField = resource.SchemaFields.FirstOrDefault(field =>
+            var temporalField = visibleFields.FirstOrDefault(field =>
                 string.Equals(field.Name, candidate, StringComparison.OrdinalIgnoreCase)
                 && field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
                     or MetadataV2FieldType.TimestampOffset);
@@ -252,7 +259,7 @@ internal static class StacFilterHelpers
             {
                 if (string.Equals(temporalField.Name, "start_datetime", StringComparison.OrdinalIgnoreCase))
                 {
-                    endTimeField = resource.SchemaFields.FirstOrDefault(field =>
+                    endTimeField = visibleFields.FirstOrDefault(field =>
                         string.Equals(field.Name, "end_datetime", StringComparison.OrdinalIgnoreCase) &&
                         field.Type is MetadataV2FieldType.Date or MetadataV2FieldType.DateTime or MetadataV2FieldType.Time
                             or MetadataV2FieldType.TimestampOffset)?.Name;

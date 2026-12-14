@@ -1,132 +1,79 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using System.Collections.Concurrent;
+using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Alerts;
 
-// After consecutive dead-letters the channel is skipped and claimed rows are rescheduled instead of dead-lettered again, and the breaker state is per replica.
+// After consecutive dead-letters the channel is skipped and claimed rows are rescheduled instead of
+// dead-lettered again. The streak and the open period are shared by every dispatcher task.
 internal sealed class AlertChannelCircuitBreaker
 {
-    private readonly ConcurrentDictionary<AlertChannelType, ChannelState> _states = new();
+    private readonly IAlertChannelDeliveryStateStore _store;
     private readonly AlertDispatchOptions _dispatch;
+    private readonly TimeProvider _time;
 
-    public AlertChannelCircuitBreaker(IOptions<AlertOptions> options)
+    public AlertChannelCircuitBreaker(
+        IAlertChannelDeliveryStateStore store,
+        IOptions<AlertOptions> options,
+        TimeProvider time)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        _dispatch = options.Value.Dispatch;
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _dispatch = options?.Value.Dispatch ?? throw new ArgumentNullException(nameof(options));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
     }
 
-    private AlertDispatchOptions Dispatch => _dispatch;
+    private bool IsDisabled => _dispatch.CircuitBreakerThreshold <= 0;
 
-    public bool ShouldAttemptDelivery(AlertChannelType channel, DateTimeOffset now)
+    // After the open period one probe is admitted fleet-wide by pushing the next probe window out.
+    public Task<AlertCircuitAdmission> AdmitDeliveryAsync(AlertChannelType channel, CancellationToken cancellationToken)
     {
-        if (Dispatch.CircuitBreakerThreshold <= 0)
+        if (IsDisabled)
         {
-            return true;
+            return Task.FromResult(AlertCircuitAdmission.Closed);
         }
 
-        if (!_states.TryGetValue(channel, out var state))
-        {
-            return true;
-        }
-
-        lock (state.Sync)
-        {
-            if (!state.OpenUntil.HasValue)
-            {
-                return true;
-            }
-
-            if (now < state.OpenUntil.Value)
-            {
-                return false;
-            }
-
-            // Cooldown elapsed: admit exactly one half-open probe by pushing the next probe window out.
-            state.OpenUntil = now + Dispatch.CircuitBreakerCooldown;
-            return true;
-        }
+        var now = _time.GetUtcNow();
+        var probe = new AlertCircuitProbe(channel, now, now + _dispatch.CircuitBreakerCooldown);
+        return _store.TryAdmitDeliveryAsync(probe, cancellationToken);
     }
 
-    public bool IsOpen(AlertChannelType channel, DateTimeOffset now)
+    public async Task<bool> IsOpenAsync(AlertChannelType channel, CancellationToken cancellationToken)
     {
-        if (Dispatch.CircuitBreakerThreshold <= 0)
+        if (IsDisabled)
         {
             return false;
         }
 
-        if (!_states.TryGetValue(channel, out var state))
-        {
-            return false;
-        }
-
-        lock (state.Sync)
-        {
-            return state.OpenUntil.HasValue && now < state.OpenUntil.Value;
-        }
+        var openUntil = await _store.GetCircuitOpenUntilAsync(channel, cancellationToken).ConfigureAwait(false);
+        return openUntil > _time.GetUtcNow();
     }
 
-    public DateTimeOffset NextProbeAt(AlertChannelType channel, DateTimeOffset now)
+    public async Task<DateTimeOffset> NextProbeAtAsync(AlertChannelType channel, CancellationToken cancellationToken)
     {
-        if (_states.TryGetValue(channel, out var state))
-        {
-            lock (state.Sync)
-            {
-                if (state.OpenUntil.HasValue && state.OpenUntil.Value > now)
-                {
-                    return state.OpenUntil.Value;
-                }
-            }
-        }
-
-        return now + Dispatch.CircuitBreakerCooldown;
+        var now = _time.GetUtcNow();
+        var openUntil = await _store.GetCircuitOpenUntilAsync(channel, cancellationToken).ConfigureAwait(false);
+        return openUntil > now ? openUntil.Value : now + _dispatch.CircuitBreakerCooldown;
     }
 
-    public void RecordSuccess(AlertChannelType channel)
+    public Task RecordSuccessAsync(AlertChannelType channel, AlertCircuitAdmission admission, CancellationToken cancellationToken)
     {
-        if (_states.TryGetValue(channel, out var state))
+        if (IsDisabled)
         {
-            lock (state.Sync)
-            {
-                state.ConsecutiveDeadLetters = 0;
-                state.OpenUntil = null;
-            }
-        }
-    }
-
-    public bool RecordDeadLetter(AlertChannelType channel, DateTimeOffset now)
-    {
-        var threshold = Dispatch.CircuitBreakerThreshold;
-        if (threshold <= 0)
-        {
-            return false;
+            return Task.CompletedTask;
         }
 
-        var state = _states.GetOrAdd(channel, static _ => new ChannelState());
-        lock (state.Sync)
-        {
-            state.ConsecutiveDeadLetters++;
-            if (state.ConsecutiveDeadLetters >= threshold)
-            {
-                state.OpenUntil = now + Dispatch.CircuitBreakerCooldown;
-                // Reset the streak so a post-cooldown probe needs a fresh run of failures to re-trip.
-                state.ConsecutiveDeadLetters = 0;
-                return true;
-            }
-
-            return false;
-        }
+        return admission == AlertCircuitAdmission.Probe
+            ? _store.CloseCircuitAsync(channel, cancellationToken)
+            : _store.ResetDeadLetterStreakAsync(channel, cancellationToken);
     }
 
-    private sealed class ChannelState
-    {
-        public object Sync { get; } = new();
-
-        public int ConsecutiveDeadLetters { get; set; }
-
-        public DateTimeOffset? OpenUntil { get; set; }
-    }
+    // The trip a dead-letter on this channel counts toward; none while circuit breaking is off. The streak
+    // restarts when the circuit opens, so a failed probe needs a fresh run of failures to re-trip.
+    public AlertCircuitTrip? DeadLetterTrip(AlertChannelType channel)
+        => IsDisabled
+            ? null
+            : new AlertCircuitTrip(channel, _dispatch.CircuitBreakerThreshold, _time.GetUtcNow() + _dispatch.CircuitBreakerCooldown);
 }

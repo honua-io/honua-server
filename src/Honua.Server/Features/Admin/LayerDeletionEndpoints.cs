@@ -10,7 +10,6 @@ using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
-using Honua.Core.Features.Studio.Abstractions;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Authentication;
@@ -101,14 +100,6 @@ internal static partial class LayerDeletionEndpoints
         var connectionId = await LayerPublishingEndpoints.ResolveConnectionIdAsync(call.ConnectionKey, context).ConfigureAwait(false);
         var connectionString = await services.GetRequiredService<ISecureConnectionResolver>()
             .ResolveConnectionStringAsync(connectionId, context.RequestAborted).ConfigureAwait(false);
-        var migrationResult = await services.GetRequiredService<IDatabaseMigrationRunner>()
-            .RunMigrationsAsync(connectionString, typeof(Program).Assembly, context.RequestAborted).ConfigureAwait(false);
-        if (!migrationResult.Successful)
-        {
-            throw new LayerPublishingException(
-                LayerPublishingErrorKind.Validation, LayerCatalogMigrationFailure.Describe(migrationResult));
-        }
-
         var result = await services.GetRequiredService<ILayerPublishingService>().DeleteAsync(
             connectionString,
             new LayerDeletionRequest
@@ -117,7 +108,6 @@ internal static partial class LayerDeletionEndpoints
                 ConnectionId = connectionId,
                 ManagedConnectionId = await ManagedImportConnection.ResolveOwnerAsync(services, context.RequestAborted)
                     .ConfigureAwait(false),
-                StudioReferences = services.GetService<IStudioSourceReferenceIndex>()
             },
             context.RequestAborted).ConfigureAwait(false);
         return (connectionId, result);

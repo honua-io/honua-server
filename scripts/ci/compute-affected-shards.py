@@ -38,7 +38,7 @@ THE TIME BUDGET
     from the shard map (scripts/ci/shard_time_budget.py): a shard over
     `max_shard_minutes`, or one that would push the selection past
     `max_total_minutes` runner-minutes, is named under `deferred_to_trunk`
-    and left to the next trunk run. When every candidate is deferred the
+    with every shard past the cap, for the trunk runs after the merge. When every candidate is deferred the
     selection skips with `affected_shards_deferred_to_trunk`, which the
     verdict reports as a green `deferred` result naming those shards.
 
@@ -104,6 +104,9 @@ ORDERING ("largest-impact first")
     `test_ownership: unavailable` and the ranking degrades to `path_hits`,
     while preserving the router's authoritative candidate set.
 
+PINNED SHARDS RUN ON TOP OF A CAPPED RUN_ALL
+    See scripts/ci/shard_run_all_pins.py.
+
 CROSS-CUTTING CODE RUNS EVERY SHARD
     A changed file under one of the shard map's `full_shard_paths` (auth,
     the middleware pipeline and the shared serialization contexts) selects every
@@ -143,6 +146,7 @@ def _load_sibling(name: str) -> Any:
 shard_projects = _load_sibling("shard_projects").shard_projects
 protocol_proofs = _load_sibling("protocol_change_proofs")
 time_budget = _load_sibling("shard_time_budget")
+run_all_pins = _load_sibling("shard_run_all_pins")
 apply_time_budget = time_budget.apply_time_budget
 
 
@@ -516,6 +520,17 @@ def count_test_class_hits(
     return hits
 
 
+def resolve_run_all_pins(root: Path, config: dict[str, Any]) -> list[str]:
+    if not config.get(run_all_pins.RUN_ALL_PINS_KEY):
+        return []
+    coverage, classes = load_shard_coverage(root)
+    runner = run_all_pins.ClassRunner(coverage, functools.partial(runnable_methods, root), shard_projects)
+    try:
+        return run_all_pins.resolve(config, classes, runner)
+    except run_all_pins.PinError as error:
+        raise SelectionError(str(error)) from error
+
+
 def count_path_hits(shard: dict[str, Any], changed_files: Sequence[str]) -> int:
     prefixes = tuple(shard.get("paths") or ())
     if not prefixes:
@@ -570,6 +585,7 @@ class SelectionInputs(NamedTuple):
     cap: int
     test_class_hits: dict[str, int] | None = None
     protocol_shards: tuple[str, ...] = ()
+    run_all_pins: tuple[str, ...] = ()
 
 
 def project_scope(projects: list[str] | None) -> str:
@@ -611,6 +627,8 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
     shards = {shard["name"]: shard for shard in config["shards"]}
     candidates, reason = selection_candidates(config, inputs)
     candidates += [name for name in inputs.protocol_shards if name in shards and name not in candidates]
+    pinned = set(inputs.run_all_pins) if inputs.descriptor.get("run_all") else set()
+    candidates += [name for name in sorted(pinned) if name in shards and name not in candidates]
     ranked = []
     for name in candidates:
         shard = shards[name]
@@ -620,6 +638,7 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
         ranked.append({
             "name": name,
             "protocol_required": name in inputs.protocol_shards,
+            "run_all_pinned": name in pinned,
             "test_class_hits": (inputs.test_class_hits or {}).get(name, 0),
             "path_hits": count_path_hits(shard, changed_files),
             "priority_source_hits": count_priority_source_hits(name, changed_files, config),
@@ -639,8 +658,10 @@ def ranked_candidates(config: dict[str, Any], changed_files: Sequence[str],
 
 def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
                      inputs: SelectionInputs) -> dict[str, Any]:
+    pinned = [entry for entry in ranked if entry["run_all_pinned"]]
+    ranked = [entry for entry in ranked if not entry["run_all_pinned"]]
     limit = selection_limit(ranked, inputs.cap)
-    selected = ranked[:limit]
+    selected = ranked[:limit] + pinned
     return {
         "contract": CONTRACT,
         "skip": not selected,
@@ -655,13 +676,14 @@ def selection_result(ranked: list[dict[str, Any]], changed_files: Sequence[str],
         ),
         "cap": inputs.cap,
         "protocol_proofs": list(inputs.protocol_shards),
+        "run_all_pins": [entry["name"] for entry in pinned],
         "changed_file_count": len(changed_files),
-        "candidate_count": len(ranked),
+        "candidate_count": len(pinned) + len(ranked),
         "selected": selected,
         "shards": [entry["name"] for entry in selected],
         "dropped": [entry["name"] for entry in ranked[limit:]],
         "time_budget": None,
-        "deferred_to_trunk": [],
+        "deferred_to_trunk": [time_budget.deferred_entry(entry, time_budget.OVER_CAP_REASON) for entry in ranked[limit:]],
         **time_budget.projected_minutes(selected),
     }
 
@@ -681,8 +703,11 @@ def client_lanes_for(config: dict[str, Any], shard_names: Sequence[str]) -> list
 
 
 def selection_limit(ranked: Sequence[dict[str, Any]], cap: int) -> int:
-    """Protocol change proofs run on top of the cap, so they never displace owners of changed tests."""
-    return cap + sum(1 for entry in ranked if entry["protocol_required"])
+    """Protocol change proofs run on top of the cap, so they never displace owners of changed tests.
+
+    Run-all pins are outside the cap altogether and are not counted here.
+    """
+    return cap + sum(1 for entry in ranked if entry["protocol_required"] and not entry.get("run_all_pinned"))
 
 
 def select(config: dict[str, Any], changed_files: Sequence[str],
@@ -815,8 +840,10 @@ def selection_rows(result: dict[str, Any]) -> list[str]:
 
 def candidates_line(result: dict[str, Any]) -> str:
     proofs = ", ".join(f"`{name}`" for name in result.get("protocol_proofs") or []) or "none"
+    pins = ", ".join(f"`{name}`" for name in result.get("run_all_pins") or []) or "none"
     return (f"- Candidates: `{result['candidate_count']}`, cap `{result['cap']}`, selected `{len(result['shards'])}`; "
-            f"protocol change proofs, run on top of the cap: {proofs}")
+            f"protocol change proofs, run on top of the cap: {proofs}; "
+            f"run-all pins, outside the cap and time budget: {pins}")
 
 
 def client_lanes_lines(result: dict[str, Any]) -> list[str]:
@@ -866,8 +893,8 @@ def render_summary(result: dict[str, Any]) -> str:
             f"Dropped by the cap ({len(result['dropped'])}): "
             + ", ".join(f"`{name}`" for name in result["dropped"]),
             "",
-            "The trailing matrix still runs these per trunk tip. The cap is what "
-            + "keeps this lane a bounded detector instead of a second full fan-out.",
+            "They are named under `deferred_to_trunk` for the trunk runs after merge. "
+            + "The cap is what keeps this lane a bounded detector instead of a second full fan-out.",
         ]
     if result["deferred_to_trunk"]:
         lines += [""] + time_budget.deferred_summary(result)
@@ -977,7 +1004,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     inputs = SelectionInputs(descriptor, affected_projects,
                              len(config["shards"]) if budget else args.cap,
                              count_test_class_hits(root, config, changed_files),
-                             tuple(proofs.server_shards))
+                             tuple(proofs.server_shards),
+                             tuple(resolve_run_all_pins(root, config)))
     if full_shard_triggers(config, changed_files):
         return emit(select_full(config, changed_files, inputs), config, args)
     result = select(config, changed_files, inputs)

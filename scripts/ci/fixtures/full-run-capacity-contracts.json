@@ -38,7 +38,7 @@
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
       "csproj": "tests/dotnet/Honua.Ai.Tests/Honua.Ai.Tests.csproj",
-      "filter": "(((FullyQualifiedName~Honua.Server.Tests.Features.Protocols.Mcp|FullyQualifiedName~Honua.Server.Tests.Features.AiBuilder|FullyQualifiedName~Honua.Server.Tests.Features.Reporting|FullyQualifiedName~Honua.Ai.Tests.Capabilities|FullyQualifiedName~Honua.Ai.Tests.DatabaseCollectionContractTests|FullyQualifiedName~Honua.Server.Tests.Features.StudioAiProxy)&FullyQualifiedName!~McpBearerAuthenticationTests&FullyQualifiedName!~McpProtectedResourceMetadataTests&FullyQualifiedName!~McpScopeAuthorizationTests&FullyQualifiedName!~McpAuthorizationHelperTests&FullyQualifiedName!~McpStyle&FullyQualifiedName!~ServicePublish&FullyQualifiedName!~StudioMcpOwnership))&FullyQualifiedName!~Honua.Server.Tests.Features.Protocols.Mcp.McpEndpointIntegrationTests",
+      "filter": "(((FullyQualifiedName~Honua.Server.Tests.Features.Protocols.Mcp|FullyQualifiedName~Honua.Server.Tests.Features.AiBuilder|FullyQualifiedName~Honua.Server.Tests.Features.Reporting|FullyQualifiedName~Honua.Ai.Tests.Capabilities|FullyQualifiedName~Honua.Ai.Tests.DatabaseCollectionContractTests)&FullyQualifiedName!~McpBearerAuthenticationTests&FullyQualifiedName!~McpProtectedResourceMetadataTests&FullyQualifiedName!~McpScopeAuthorizationTests&FullyQualifiedName!~McpAuthorizationHelperTests&FullyQualifiedName!~McpStyle&FullyQualifiedName!~ServicePublish))&FullyQualifiedName!~Honua.Server.Tests.Features.Protocols.Mcp.McpEndpointIntegrationTests",
       "paths": [
         "src/Honua.Ai/",
         "src/Honua.Core/Core/Features/Publishing/",
@@ -55,8 +55,7 @@
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpSessionSharedStoreTests.Shared.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTaxonomyAlignmentTests.Shared.cs",
         "tests/dotnet/Shared/ProtocolUnits/Ai/McpTelemetryCollectionDefinition.cs",
-        "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs",
-        "tests/dotnet/Shared/ProtocolUnits/Ai/StudioAiProxyTestHttp.cs"
+        "tests/dotnet/Shared/ProtocolUnits/Ai/McpTestFactory.cs"
       ]
     },
     "children": [
@@ -506,7 +505,7 @@
       "max_cpu_count": "",
       "upload_operator_eval_report": false,
       "upload_odata_evidence": false,
-      "filter": "(((((FullyQualifiedName!~Honua.Server.Tests.Features.&FullyQualifiedName!~Honua.Server.Tests.Import.&FullyQualifiedName!~Honua.Server.Tests.Performance.&FullyQualifiedName!~Honua.Server.Tests.Comprehensive.&FullyQualifiedName!~Honua.Server.Tests.Admin.&FullyQualifiedName!~Honua.Server.Tests.Infrastructure.&FullyQualifiedName!~Honua.Server.Tests.Cloud.&FullyQualifiedName!~Honua.Server.Tests.Features.Protocols.Cog&FullyQualifiedName!~Honua.Server.Tests.Contract.&FullyQualifiedName!~Honua.Server.Tests.AdminEndpointTests&FullyQualifiedName!~FeatureServerEndpointTests&FullyQualifiedName!~AttachmentEndpointTests&FullyQualifiedName!~PostgresAttachmentStoreTests&FullyQualifiedName!~QueryRelatedRecordsEndpointTests&FullyQualifiedName!~OgcFeaturesEndpointTests&FullyQualifiedName!~LimitsEnforcementTests)|((FullyQualifiedName~Honua.Server.Tests.Cloud.|FullyQualifiedName~Honua.Server.Tests.Contract.)|(FullyQualifiedName~Honua.Server.Tests.Performance.)|(FullyQualifiedName~Honua.Server.Tests.Comprehensive.)))&FullyQualifiedName!~Honua.Server.Tests.CrsTransformationCorrectnessTests)&FullyQualifiedName!~Honua.Server.Tests.AdvancedSpatialQueryTests)&FullyQualifiedName!~Honua.Server.Tests.Comprehensive.ApiSurfaceComplianceTests)&FullyQualifiedName!~Honua.Server.Tests.Comprehensive.TestQualityValidationTests&FullyQualifiedName!~Honua.Server.Tests.PatchConcurrencyTests",
+      "filter": "(((((FullyQualifiedName!~Honua.Server.Tests.Features.&FullyQualifiedName!~Honua.Server.Tests.Import.&FullyQualifiedName!~Honua.Server.Tests.Performance.&FullyQualifiedName!~Honua.Server.Tests.Comprehensive.&FullyQualifiedName!~Honua.Server.Tests.Admin.&FullyQualifiedName!~Honua.Server.Tests.Infrastructure.&FullyQualifiedName!~Honua.Server.Tests.Cloud.&FullyQualifiedName!~Honua.Server.Tests.Features.Protocols.Cog&FullyQualifiedName!~Honua.Server.Tests.Contract.&FullyQualifiedName!~Honua.Server.Tests.AdminEndpointTests&FullyQualifiedName!~FeatureServerEndpointTests&FullyQualifiedName!~AttachmentEndpointTests&FullyQualifiedName!~PostgresAttachmentStoreTests&FullyQualifiedName!~QueryRelatedRecordsEndpointTests&FullyQualifiedName!~OgcFeaturesEndpointTests&FullyQualifiedName!~LimitsEnforcementTests&FullyQualifiedName!~Honua.Server.Tests.ProductionMode.)|((FullyQualifiedName~Honua.Server.Tests.Cloud.|FullyQualifiedName~Honua.Server.Tests.Contract.)|(FullyQualifiedName~Honua.Server.Tests.Performance.)|(FullyQualifiedName~Honua.Server.Tests.Comprehensive.)))&FullyQualifiedName!~Honua.Server.Tests.CrsTransformationCorrectnessTests)&FullyQualifiedName!~Honua.Server.Tests.AdvancedSpatialQueryTests)&FullyQualifiedName!~Honua.Server.Tests.Comprehensive.ApiSurfaceComplianceTests)&FullyQualifiedName!~Honua.Server.Tests.Comprehensive.TestQualityValidationTests&FullyQualifiedName!~Honua.Server.Tests.PatchConcurrencyTests",
       "paths": [
         "src/Honua.Core/Core/Features/Metadata/",
         "src/Honua.Core/Core/Features/Publishing/",

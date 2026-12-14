@@ -18,6 +18,8 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         public required string ServiceName { get; init; }
 
+        public Guid? SourceConnectionId { get; init; }
+
         public required string SourceSchema { get; init; }
 
         public required string PublishedTable { get; init; }
@@ -50,8 +52,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
         public TablePublishValidationCheck? InvalidGeometryCheck { get; init; }
 
+        // Runs in the source transaction.
         public required Func<NpgsqlTransaction, Task> RequireSourceSchemaUnchanged { get; init; }
 
+        // Runs in the catalog transaction.
         public required Func<NpgsqlTransaction, Task> RequireSourceTableUnpublished { get; init; }
     }
 
@@ -68,13 +72,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
     // Only this short transaction retries when another catalog change commits meanwhile; the rows stay copied.
     // Each attempt rechecks a pinned publication's target against its new snapshot.
     private async Task<PublishedLayerSummary> CommitPublicationCatalogAsync(
-        NpgsqlConnection connection, PublicationCatalogPlan plan, CancellationToken cancellationToken)
+        PublicationDatabases databases, PublicationCatalogPlan plan, CancellationToken cancellationToken)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                return await CommitPublicationCatalogOnceAsync(connection, plan, cancellationToken).ConfigureAwait(false);
+                return await CommitPublicationCatalogOnceAsync(databases, plan, cancellationToken).ConfigureAwait(false);
             }
             catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.SerializationFailure
                 && attempt < MetadataGraphConflictAttempts)
@@ -88,12 +92,16 @@ internal sealed partial class PostgreSqlLayerPublishingService
         }
     }
 
+    // A source in another database is read in its own repeatable-read transaction, which holds the source table's
+    // lock until the catalog rows commit.
     private async Task<PublishedLayerSummary> CommitPublicationCatalogOnceAsync(
-        NpgsqlConnection connection, PublicationCatalogPlan plan, CancellationToken cancellationToken)
+        PublicationDatabases databases, PublicationCatalogPlan plan, CancellationToken cancellationToken)
     {
-        await using var transaction = await connection.BeginTransactionAsync(
-            System.Data.IsolationLevel.RepeatableRead, cancellationToken).ConfigureAwait(false);
-        await plan.RequireSourceSchemaUnchanged(transaction).ConfigureAwait(false);
+        var connection = databases.Catalog;
+        await using var transactions = await databases.BeginAsync(System.Data.IsolationLevel.RepeatableRead, cancellationToken)
+            .ConfigureAwait(false);
+        var transaction = transactions.Catalog;
+        await plan.RequireSourceSchemaUnchanged(transactions.Source.Transaction).ConfigureAwait(false);
         await RequirePublicationScopeUnchangedAsync(transaction, plan, cancellationToken).ConfigureAwait(false);
         await using var connectionLease = await AcquireConnectionPublishLeaseAsync(
                 transaction, plan.Request.ConnectionId, cancellationToken)
@@ -104,7 +112,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
             .ConfigureAwait(false);
         await plan.RequireSourceTableUnpublished(transaction).ConfigureAwait(false);
 
-        var dataExtent = await WriteLayerCatalogRowsAsync(transaction, plan, cancellationToken).ConfigureAwait(false);
+        var dataExtent = await WriteLayerCatalogRowsAsync(transactions, plan, cancellationToken).ConfigureAwait(false);
         var metadataMutation = await ProjectPublishedLayerMetadataAsync(
                 transaction, new PublicationCatalogWrite { Plan = plan, DataExtent = dataExtent, ServiceCreated = serviceCreated }, cancellationToken)
             .ConfigureAwait(false);
@@ -120,8 +128,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<LayerDataExtent> WriteLayerCatalogRowsAsync(
-        NpgsqlTransaction transaction, PublicationCatalogPlan plan, CancellationToken cancellationToken)
+        PublicationTransactions transactions, PublicationCatalogPlan plan, CancellationToken cancellationToken)
     {
+        var transaction = transactions.Catalog;
         var connection = transaction.Connection!;
         await InsertLayerAsync(transaction, plan, cancellationToken).ConfigureAwait(false);
         await InsertFieldsAsync(connection, transaction, plan.LayerId, plan.Fields, cancellationToken).ConfigureAwait(false);
@@ -132,10 +141,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 .ConfigureAwait(false);
         }
 
-        var refreshedExtent = await RefreshLayerExtentAsync(connection, transaction, plan.LayerId, cancellationToken).ConfigureAwait(false);
+        var refreshedExtent = await RefreshLayerExtentAsync(transaction, transactions.Source, plan.LayerId, cancellationToken).ConfigureAwait(false);
         var timeColumns = TimeColumnsForPublish(plan.Request, plan.Fields);
         var timeSpan = refreshedExtent is { Source: var refreshedLayer } && timeColumns is not null
-            ? await ReadLayerTimeSpanAsync(transaction, new LayerTimeScan(refreshedLayer, timeColumns), cancellationToken)
+            ? await ReadLayerTimeSpanAsync(transactions.Source.Transaction, new LayerTimeScan(refreshedLayer, timeColumns), cancellationToken)
                 .ConfigureAwait(false)
             : null;
 

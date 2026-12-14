@@ -25,7 +25,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 "Schema or table contains invalid characters.");
         }
 
-        var layer = await ReadLayerFieldRewriteTargetAsync(connectionString, layerId, cancellationToken)
+        await using var databases = await OpenPublicationDatabasesAsync(connectionString, request.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        var layer = await ReadLayerFieldRewriteTargetAsync(databases, layerId, cancellationToken)
             .ConfigureAwait(false);
         if (layer is null
             || !string.Equals(layer.Schema, request.Schema, StringComparison.OrdinalIgnoreCase)
@@ -82,7 +84,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 "Primary key must be an integer column.");
         }
 
-        var exactLayerDateTimeFields = await ReadExactLayerDateTimeFieldsAsync(connectionString, layerId, cancellationToken)
+        var exactLayerDateTimeFields = await ReadExactLayerDateTimeFieldsAsync(databases.Catalog, layerId, cancellationToken)
             .ConfigureAwait(false);
         var fields = WithPublishableFieldNames(
             WithExactFieldTypes(
@@ -100,11 +102,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 ? tableInfo.GeometryType
                 : request.GeometryType;
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        var connection = databases.Catalog;
         var sourceGeometry = new SourceGeometryColumn
         {
-            Connection = connection,
+            Connection = databases.Source,
             Schema = request.Schema,
             Table = request.Table,
             Column = geometryColumn,
@@ -335,7 +336,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
     }
 
     private async Task<LayerFieldRewriteTarget?> ReadLayerFieldRewriteTargetAsync(
-        string connectionString,
+        PublicationDatabases databases,
         int layerId,
         CancellationToken cancellationToken)
     {
@@ -352,13 +353,13 @@ internal sealed partial class PostgreSqlLayerPublishingService
                 enabled,
                 COALESCE(storage_options ->> 'managedStore', 'false') = 'true' AS managed_store
             FROM {LayersTable}
-            WHERE layer_id = @layerId;
+            WHERE layer_id = @layerId
+              AND source_connection_id IS NOT DISTINCT FROM @sourceConnectionId;
             """;
 
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var command = new NpgsqlCommand(sql, connection);
+        await using var command = new NpgsqlCommand(sql, databases.Catalog);
         command.Parameters.AddWithValue("@layerId", layerId);
+        AddSourceConnectionParameter(command, databases.ForeignConnectionId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false) || reader.GetBoolean(9))
         {
@@ -379,12 +380,10 @@ internal sealed partial class PostgreSqlLayerPublishingService
 
     // Null when the layer has no exact fields; otherwise the fields it kept as DateTime.
     private async Task<string[]?> ReadExactLayerDateTimeFieldsAsync(
-        string connectionString,
+        NpgsqlConnection connection,
         int layerId,
         CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(BuildRewriteFieldTypePolicySql(LayerFieldsTable), connection);
         command.Parameters.AddWithValue("@layerId", layerId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);

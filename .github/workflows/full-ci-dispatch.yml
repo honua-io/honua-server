@@ -1,18 +1,13 @@
 name: Full CI dispatch
 
-# Runs the full ci.yml matrix on trunk after merges, coalesced. Every trunk push waits a short
-# debounce, then dispatches one full run unless trunk head already has an active or finished one.
-# A merge range of CI scripts and tests only, after a green full verdict, dispatches a routed run
-# instead (scripts/ci/routed_certification.py): affected lanes plus the always-run gates.
-# ci.yml's trunk concurrency group keeps at most one full run in progress and one pending, and a
-# newer dispatch replaces the pending run, so a burst of merges starts at most two full runs.
-# This workflow's own group keeps one dispatcher running and one pending, so a burst also runs at
-# most two dispatchers. Nothing is dispatched in the 12:00-13:15 UTC runner quiet window; ci.yml's
-# 13:23 UTC scheduled run catches up merges that landed inside it, and its 07:23 UTC run stays as
-# the backstop. Set repository variable HONUA_FULL_CI_DISPATCH=off to stop this workflow.
+# Starts one full ci.yml run on trunk on request, unless trunk head already has an active or finished
+# full run. Full runs are scheduled twice daily (ci.yml) and otherwise start only when a person asks:
+# merges dispatch no full run, so the full matrix never queues behind itself or replaces a pending
+# scheduled run. A range of CI scripts and tests only, after a green full verdict, gets a routed run
+# instead (scripts/ci/routed_certification.py): affected lanes plus the always-run gates. Nothing is
+# dispatched in the 12:00-13:15 UTC runner quiet window. Set repository variable
+# HONUA_FULL_CI_DISPATCH=off to stop this workflow.
 on:
-  push:
-    branches: [trunk]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -52,12 +47,6 @@ jobs:
 
       - name: Self-test the dispatch decision
         run: python3 scripts/ci/full-ci-dispatch.test.py
-
-      # Merges that land within the debounce share one dispatch: the pushes behind this one wait
-      # as a single pending dispatcher, and the run dispatched here already takes the newest head.
-      - name: Debounce trunk pushes
-        if: github.event_name == 'push'
-        run: sleep 240
 
       - name: Dispatch the full matrix unless trunk head has one
         env:

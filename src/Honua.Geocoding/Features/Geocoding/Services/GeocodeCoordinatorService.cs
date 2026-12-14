@@ -472,25 +472,6 @@ internal sealed class GeocodeCoordinatorService : IGeocodeCoordinatorService
             return unavailable;
         }
 
-        // Enforce the batch cap (provider + licensing) against the effective batch-capable provider
-        // before any work, then the per-minute request rate. Both reuse the shared limit enforcer so
-        // advertised limits stay consistent across protocol adapters and this canonical pipeline.
-        var batchPrimary = providers.FirstOrDefault(static p => p.Capabilities.SupportsBatch);
-        if (batchPrimary is not null)
-        {
-            var batchDecision = _limitEnforcer.CheckBatch(batchPrimary.Name, batchPrimary.Capabilities, request.Queries.Count);
-            if (!batchDecision.Allowed)
-            {
-                GeocodeCoordinatorLog.BatchSizeRejected(_logger, batchPrimary.Name, request.Queries.Count, batchDecision.EffectiveLimit ?? 0);
-                var rejection = batchDecision.Reason ?? "Batch size exceeds the maximum allowed batch size.";
-                activity?.SetStatus(ActivityStatusCode.Error, rejection);
-                return GeocodeResults.Failure<IReadOnlyList<GeocodeCandidate>>(
-                    rejection,
-                    batchPrimary.Name,
-                    attemptedProviders: [batchPrimary.Name]);
-            }
-        }
-
         var attemptedProviders = new List<string>();
         Exception? lastException = null;
         GeocodeResult<IReadOnlyList<GeocodeCandidate>>? lastThrottleResult = null;

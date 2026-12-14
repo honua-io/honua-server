@@ -123,6 +123,8 @@ internal static partial class FeatureServerEndpoints
         public required EditLimits EditLimits { get; init; }
 
         public bool IdsFromFilter { get; init; }
+
+        public string? FilterFingerprint { get; init; }
     }
 
     private sealed class DeleteBatches(FeatureServerEditsHandler editsHandler, DeleteFeaturesCall call)

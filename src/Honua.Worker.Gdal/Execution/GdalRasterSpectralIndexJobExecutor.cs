@@ -132,9 +132,19 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
                     using var stageLinked = CancellationTokenSource.CreateLinkedTokenSource(
                         cancellationToken,
                         stageTimeoutCts.Token);
-                    var stageResult = await GdalRasterDriverAllowlist
-                        .RunAsync(runner, "gdal_translate", stageArgs, opts, workspace, stageLinked.Token)
-                        .ConfigureAwait(false);
+                    GdalCommandResult stageResult;
+                    try
+                    {
+                        stageResult = await GdalRasterDriverAllowlist
+                            .RunAsync(runner, "gdal_translate", stageArgs, opts, workspace, stageLinked.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (stageTimeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    {
+                        Log.ToolTimedOut(logger, job.OperationId, opts.ToolTimeout);
+                        return JobExecutionResult.Failed(
+                            $"gdal_translate timed out after {opts.ToolTimeout} while staging raster source '{roles[i]}'.");
+                    }
                     if (!stageResult.Succeeded || !File.Exists(inputPath))
                     {
                         return JobExecutionResult.Failed(
@@ -263,5 +273,9 @@ internal sealed partial class GdalRasterSpectralIndexJobExecutor(
         [LoggerMessage(9351, LogLevel.Warning,
             "GDAL spectral-index executor rejected job {OperationId}: {Reason}")]
         public static partial void InvalidInputs(ILogger logger, string operationId, string reason);
+
+        [LoggerMessage(9352, LogLevel.Error,
+            "GDAL spectral-index executor timed out job {OperationId} after {Timeout}")]
+        public static partial void ToolTimedOut(ILogger logger, string operationId, TimeSpan timeout);
     }
 }

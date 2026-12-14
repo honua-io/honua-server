@@ -13,6 +13,7 @@ using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Security;
 using Honua.Geoprocessing;
 using Honua.Geoprocessing.CustomCode;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Models;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,7 +30,9 @@ internal static class CustomCodeArtifactEndpoints
     private const int MaximumUploadAttempts = 3;
     private const int MaxConcurrentTempSpools = 4;
     private static readonly TimeSpan WeightsPresignedUrlLifetime = TimeSpan.FromSeconds(60);
-    private static readonly SemaphoreSlim TempSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
+    private static readonly TimeSpan DownloadSpoolAcquireTimeout = TimeSpan.FromSeconds(5);
+    private static readonly SemaphoreSlim UploadSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
+    private static readonly SemaphoreSlim DownloadSpoolSemaphore = new(MaxConcurrentTempSpools, MaxConcurrentTempSpools);
 
     public static void MapCustomCodeArtifactEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -37,6 +40,7 @@ internal static class CustomCodeArtifactEndpoints
             // UploadAsync validates the dedicated callback credential and current job
             // attempt before reading bytes; ordinary user/admin auth cannot grant upload.
             .AllowAnonymous()
+            .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("UploadCustomCodeArtifact")
             .WithSummary("Upload an immutable output using a job and attempt bound callback credential")
@@ -63,6 +67,7 @@ internal static class CustomCodeArtifactEndpoints
             // Authenticated strictly by the redeemed job+attempt callback credential;
             // keeps model weight URLs and credentials completely out of AWS Batch container overrides.
             .AllowAnonymous()
+            .WithMetadata(new EndpointValidatesApiKeyHeader())
             .WithTags("Geoprocessing")
             .WithName("DownloadPackModelWeights")
             .WithSummary("Stream release-pinned model weights using a redeemed job-attempt capability credential")
@@ -288,7 +293,7 @@ internal static class CustomCodeArtifactEndpoints
         // cloud upload. Reservations stay charged on any failure, so repeated interrupted requests
         // cannot bypass the per-job byte and count caps.
         UploadResult uploaded;
-        await TempSpoolSemaphore.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+        await UploadSpoolSemaphore.WaitAsync(context.RequestAborted).ConfigureAwait(false);
         try
         {
             await using var spool = PrivateTempFile.CreateScratch("honua-custom-code-upload-", null, 64 * 1024);
@@ -340,7 +345,7 @@ internal static class CustomCodeArtifactEndpoints
         }
         finally
         {
-            TempSpoolSemaphore.Release();
+            UploadSpoolSemaphore.Release();
         }
         if (!uploaded.Success)
         {
@@ -470,9 +475,14 @@ internal static class CustomCodeArtifactEndpoints
 
         // Verify the stored content before returning any bytes. A changed bucket/account
         // under the same provider must not serve unrelated content with the original ETag.
-        // Bound concurrent /tmp spooling to protect Lambda/container scratch space.
+        // Use a dedicated download semaphore with a bounded wait so slow client downloads cannot
+        // starve worker artifact uploads.
         await using var cloudStream = stream;
-        await TempSpoolSemaphore.WaitAsync(context.RequestAborted).ConfigureAwait(false);
+        if (!await DownloadSpoolSemaphore.WaitAsync(DownloadSpoolAcquireTimeout, context.RequestAborted).ConfigureAwait(false))
+        {
+            return Problem(context, 503, "Artifact download capacity is currently saturated; retry shortly.");
+        }
+
         var semaphoreOwnedByStream = false;
         try
         {
@@ -511,7 +521,7 @@ internal static class CustomCodeArtifactEndpoints
                 verified.Position = 0;
                 context.Response.Headers["X-Content-Type-Options"] = "nosniff";
 #pragma warning disable CA2000 // Ownership transfers directly to Results.Stream, which disposes it after streaming.
-                var guarded = new SemaphoreReleasingStream(verified, TempSpoolSemaphore);
+                var guarded = new SemaphoreReleasingStream(verified, DownloadSpoolSemaphore);
 #pragma warning restore CA2000
                 var result = Results.Stream(guarded, "application/octet-stream", name,
                     entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue('"' + artifact.Sha256 + '"'));
@@ -531,7 +541,7 @@ internal static class CustomCodeArtifactEndpoints
         {
             if (!semaphoreOwnedByStream)
             {
-                TempSpoolSemaphore.Release();
+                DownloadSpoolSemaphore.Release();
             }
         }
     }

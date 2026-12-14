@@ -124,7 +124,7 @@ internal sealed partial class HonuaFeatureService
     }
 
     private static void PopulateServicePage(Proto.DescribeServiceResponse response,
-        IReadOnlyList<GrpcLayerContext> layers, MetadataPage page)
+        List<GrpcLayerContext> layers, MetadataPage page)
     {
         var (request, revision, offset) = page;
         var pageSize = request.PageSize == 0 ? 100 : request.PageSize;

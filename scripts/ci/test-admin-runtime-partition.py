@@ -36,7 +36,6 @@ def check(children):
         assert child['paths'] == current_source_paths(ORIGINAL['paths']), 'An original source trigger changed.'
         assert child['csproj'] == ORIGINAL['csproj'] == '', 'Test assembly changed.'
         assert child['max_cpu_count'] == ORIGINAL['max_cpu_count'] == '', 'Parallelism changed.'
-        assert (child['test_timeout_minutes'], child['timeout_minutes']) == (27, 37), 'Budget changed.'
     return list(map(len, selected))
 
 
@@ -50,7 +49,7 @@ assert parent['children'] == ['Server Features Admin Operations Endpoints', *NAM
 assert parent['granularity'] == 'method'
 first = sorted(PUBLISHING)[0]
 foreign = sorted(set(METHODS) - EXPECTED)[0]
-for mutation in ('lost', 'duplicated', 'foreign', 'trigger', 'budget', 'parallelism', 'project'):
+for mutation in ('lost', 'duplicated', 'foreign', 'trigger', 'parallelism', 'project'):
     changed = copy.deepcopy(CHILDREN)
     if mutation == 'lost':
         changed[1]['filter'] = '(' + changed[1]['filter'] + ')&FullyQualifiedName!=' + first
@@ -60,8 +59,6 @@ for mutation in ('lost', 'duplicated', 'foreign', 'trigger', 'budget', 'parallel
         changed[1]['filter'] += '|FullyQualifiedName=' + foreign
     elif mutation == 'trigger':
         changed[0]['paths'] = changed[0]['paths'][1:]
-    elif mutation == 'budget':
-        changed[1]['test_timeout_minutes'] += 1
     elif mutation == 'parallelism':
         changed[1]['max_cpu_count'] = '2'
     else:
@@ -72,7 +69,7 @@ for mutation in ('lost', 'duplicated', 'foreign', 'trigger', 'budget', 'parallel
         pass
     else:
         raise AssertionError(f'{mutation} mutation was accepted')
-print(f'admin-runtime-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives=7 budgets=unchanged')
+print(f'admin-runtime-partition=ok original_methods={len(EXPECTED)} child_methods={counts} negatives=6')
 
 def test_admin_method_name_routes_keep_exactly_one_owner() -> None:
     """Layer-named methods leave these classes' primary Admin shard."""

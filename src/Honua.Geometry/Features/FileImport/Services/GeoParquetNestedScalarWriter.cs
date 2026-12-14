@@ -20,6 +20,7 @@ internal sealed class GeoParquetNestedScalarWriter
     private const long NanosecondsPerSecond = 1_000_000_000;
     private const long NanosecondsPerTick = 100;
     private const long SecondsPerDay = 86_400;
+    private const int MaxDecimalPrecision = 1000;
 
     private readonly (int Precision, int Scale)? _decimal;
     private readonly long? _timestampUnitsPerSecond;
@@ -37,7 +38,7 @@ internal sealed class GeoParquetNestedScalarWriter
         }
         else if (annotated.ConvertedType == ConvertedType.DECIMAL)
         {
-            _decimal = (annotated.Precision ?? int.MaxValue, annotated.Scale ?? 0);
+            _decimal = (annotated.Precision ?? 0, annotated.Scale ?? 0);
         }
         _timestampUnitsPerSecond = logical?.TIMESTAMP is { } timestamp
             ? UnitsPerSecond(timestamp.Unit)
@@ -136,8 +137,16 @@ internal sealed class GeoParquetNestedScalarWriter
 
     private static string FormatDecimal(BigInteger unscaled, (int Precision, int Scale) declared)
     {
+        if (declared.Precision <= 0 ||
+            declared.Precision > MaxDecimalPrecision ||
+            declared.Scale < 0 ||
+            declared.Scale > declared.Precision)
+        {
+            throw new InvalidDataException("GeoParquet decimal column has an invalid precision or scale.");
+        }
+
         var digits = BigInteger.Abs(unscaled).ToString(CultureInfo.InvariantCulture);
-        if (digits.Length > declared.Precision || declared.Scale < 0)
+        if (digits.Length > declared.Precision)
         {
             throw new InvalidDataException("GeoParquet decimal value does not fit its declared precision and scale.");
         }

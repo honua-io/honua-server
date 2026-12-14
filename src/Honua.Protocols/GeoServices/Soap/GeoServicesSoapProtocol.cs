@@ -5,6 +5,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Schema;
 using System.Xml.Linq;
+using Honua.Infrastructure.Authentication;
 
 namespace Honua.Protocols.GeoServices.Soap;
 
@@ -17,6 +18,17 @@ internal static class GeoServicesSoapProtocol
     private const string XmlSchemaNamespace = "http://www.w3.org/2001/XMLSchema";
     private const string XmlSchemaInstanceNamespace = "http://www.w3.org/2001/XMLSchema-instance";
     private const int MaxRequestCharacters = 1_048_576;
+    private const string RefusedCredentialMessage = "Authentication failed.";
+
+    // A refused API key gets a SOAP 401 fault in the SOAP version the request asked for, as an anonymous caller is challenged.
+    internal static readonly ApiKeyRefusalResponder ApiKeyRefusal = new(static context =>
+    {
+        AuthenticationChallenge.AppendCredentialChallenges(context);
+        return CreateSoapFault(
+            RefusedCredentialMessage,
+            StatusCodes.Status401Unauthorized,
+            RequestedSoapNamespace(context.Request)).ExecuteAsync(context);
+    });
 
     internal static async Task<(XElement? Operation, XNamespace? SoapNamespace, IResult? ErrorResult)> TryReadSoapRequestAsync(
         HttpContext context)

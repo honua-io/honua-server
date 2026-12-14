@@ -1,7 +1,9 @@
 'use strict';
 
-// Opens, updates and closes one issue per failing scheduled workflow job across the
-// organisation's repositories. Called by .github/workflows/scheduled-failure-issues.yml.
+// Keeps one rolling issue per failing scheduled workflow job across the organisation's
+// repositories: opened on the first failure, a comment per later failing run, closed on green and
+// reopened (not duplicated) when the job fails again. A workflow listed in `stopTheLine` also keeps
+// one owner issue for the whole red run. Called by .github/workflows/scheduled-failure-issues.yml.
 // Plain REST calls only; no model is involved. This repository is public, so logs and the
 // job summary never name a private repository.
 
@@ -21,6 +23,7 @@ const PRIVATE_LABEL = 'a private repository';
 const markerFor = key => `<!-- ${LABEL} key=${key} -->`;
 const runMarkerFor = run => `<!-- ${LABEL} run=${run.id} -->`;
 const jobKeyOf = (path, name) => `${path}::${name.replace(/\s+/g, '_')}`;
+const titleOf = (workflowName, jobName) => `Scheduled run failing: ${workflowName} / ${jobName}`;
 const keyOf = body => (String(body || '').match(/<!-- scheduled-failure key=(\S+) -->/) || [])[1];
 const fileOf = path => path.split('/').pop();
 const isoSeconds = date => date.toISOString().replace(/\.\d+Z$/, 'Z');
@@ -35,14 +38,19 @@ function ownerFor(config, repo, path) {
 
 // Automation dispatches that carry a workflow's scheduled work. Each rule names the ref
 // (`default` for the default branch, otherwise a pattern) and optionally the run-title pattern of
-// a complete run, so partial runs (honua-server "CI affected") never count.
+// a complete run, so partial runs (honua-server "CI affected") never count. The dispatching
+// `actor` must match the rule's `actor` pattern, a bot account unless the rule says otherwise:
+// an orchestrator that dispatches with a person's token is recognised by its ref and title.
+const BOT_ACTOR = '\\[bot\\]$';
+// `actor` is who dispatched the run; a person's rerun changes only `triggering_actor`.
+const dispatchedByRuleActor = (rule, run) => new RegExp(rule.actor || BOT_ACTOR).test(run.actor?.login || '');
+const onRuleRef = (rule, run, defaultBranch) =>
+  (rule.ref === 'default' ? run.head_branch === defaultBranch : new RegExp(rule.ref).test(run.head_branch || ''));
+
 function isRuledBotDispatch({ config, repo, defaultBranch }, run) {
   const rule = config.dispatchWorkflows?.[repo]?.[fileOf(run.path)];
-  if (run.event !== 'workflow_dispatch' || !rule) return false;
-  // `actor` is who dispatched the run; a person's rerun changes only `triggering_actor`.
-  if (!/\[bot\]$/.test(run.actor?.login || '')) return false;
-  const onRef = rule.ref === 'default' ? run.head_branch === defaultBranch : new RegExp(rule.ref).test(run.head_branch || '');
-  return onRef && new RegExp(rule.title || '').test(run.display_title || '');
+  if (run.event !== 'workflow_dispatch' || !rule || !dispatchedByRuleActor(rule, run)) return false;
+  return onRuleRef(rule, run, defaultBranch) && new RegExp(rule.title || '').test(run.display_title || '');
 }
 
 function isSweptRun(ctx, run) {
@@ -135,14 +143,16 @@ async function failedJobs(ctx, run) {
 function issueBody({ run, job, jobs, lane, key, due, workflowName }) {
   const others = jobs.filter(other => other.name !== job.name).map(other => `\`${other.name}\``);
   const lines = [
-    `The scheduled workflow **${workflowName}** failed in job \`${job.name}\`.`,
+    job.stopTheLine
+      ? `The full run of **${workflowName}** is red. Stop the line: only fixes or reverts for the failing jobs merge into their area until a full run is green.`
+      : `The scheduled workflow **${workflowName}** failed in job \`${job.name}\`.`,
     '',
     `- Run: ${run.html_url} (${run.created_at}, ${run.event}, \`${shortSha(run)}\`)`,
     `- Job: ${job.html_url}`,
     `- Owner lane: \`${lane.lane}\``,
     `- Due: ${due}`,
   ];
-  if (others.length) lines.push(`- Other failed jobs in this run: ${others.join(', ')}`);
+  if (others.length) lines.push(`- ${job.stopTheLine ? 'Failed jobs' : 'Other failed jobs in this run'}: ${others.join(', ')}`);
   lines.push('', 'Fix the cause, or quarantine it with a ticket. This issue closes itself when this job, or the',
     'whole workflow, succeeds in a later scheduled run; each new failing run adds a comment.',
     '', markerFor(key), runMarkerFor(run));
@@ -201,7 +211,7 @@ const claimText = (ctx, { lane, run, due }) =>
   `claimed: ${lane.lane} ${isoSeconds(ctx.now)} - auto-assigned owner of ${fileOf(run.path)} (due ${due})`;
 
 // An issue whose claim comment failed after it was opened gets the claim on a later sweep.
-async function recordFailure(ctx, { issue, run, job, lane, due }) {
+async function recordFailure(ctx, { issue, run, job, jobs, lane, due }) {
   const comments = await commentsOf(ctx, issue);
   if (!comments.some(item => item.body?.startsWith('claimed: '))) {
     const claim = claimText(ctx, { lane, run, due });
@@ -209,7 +219,10 @@ async function recordFailure(ctx, { issue, run, job, lane, due }) {
     comments.push({ body: claim });
   }
   if (await mentionsRun(ctx, issue, run)) return;
-  const body = `Failed again: ${run.html_url} (${run.created_at}, \`${shortSha(run)}\`), job ${job.html_url}.\n\n${runMarkerFor(run)}`;
+  const failing = job.stopTheLine
+    ? `, failed jobs ${jobs.filter(other => !other.stopTheLine).map(other => `\`${other.name}\``).join(', ')}`
+    : `, job ${job.html_url}`;
+  const body = `Failed again: ${run.html_url} (${run.created_at}, \`${shortSha(run)}\`)${failing}.\n\n${runMarkerFor(run)}`;
   await comment(ctx, issue.number, body);
   comments.push({ body });
   ctx.report.updated.push(ref(ctx, issue.number));
@@ -221,7 +234,7 @@ async function openIssue(ctx, args) {
   const body = issueBody(args);
   const { data: issue } = await github.request('POST /repos/{owner}/{repo}/issues', {
     owner, repo, labels: args.labels, body,
-    title: `Scheduled run failing: ${args.workflowName} / ${args.job.name}`,
+    title: titleOf(args.workflowName, args.job.name),
   });
   report.opened.push(ref(ctx, issue.number));
   const claim = claimText(ctx, args);
@@ -241,6 +254,37 @@ async function workflowNameOf(ctx, run) {
   return workflowNames.get(run.workflow_id);
 }
 
+// The newest closed issue for a job is its rolling issue, unless someone retired it as not planned.
+// Issues closed inside the run window are already known; older ones are found by exact title.
+const isRollingCandidate = (issue, key) => issue.state !== 'open' && issue.state_reason !== 'not_planned'
+  && !issue.pull_request && issue.user?.type === 'Bot' && keyOf(issue.body) === key;
+
+async function closedRollingIssue(ctx, { issues, key, title }) {
+  const known = issues.filter(issue => isRollingCandidate(issue, key)).sort((a, b) => b.number - a.number)[0];
+  if (known) return known;
+  const { github, owner, repo } = ctx;
+  try {
+    const found = await github.paginate('GET /search/issues', {
+      q: `repo:${owner}/${repo} is:issue is:closed label:${LABEL} in:title "${title.replace(/"/g, '')}"`,
+      sort: 'created', order: 'desc', per_page: 20,
+    });
+    return found.filter(issue => issue.title === title && isRollingCandidate(issue, key))
+      .sort((a, b) => b.number - a.number)[0];
+  } catch (error) {
+    ctx.core?.warning(`rolling issue search failed (${error.status || 'error'}); opening a new issue`);
+    return undefined;
+  }
+}
+
+async function reopenIssue(ctx, issue) {
+  const { github, owner, repo, report } = ctx;
+  await github.request('PATCH /repos/{owner}/{repo}/issues/{issue_number}', {
+    owner, repo, issue_number: issue.number, state: 'open',
+  });
+  report.reopened.push(ref(ctx, issue.number));
+  return { ...issue, state: 'open', state_reason: 'reopened' };
+}
+
 // A run already recorded on a closed issue (closed by hand or by a fix PR) is not filed again.
 async function recordedOnClosed(ctx, { issues, key, run }) {
   for (const issue of issues.filter(item => item.state !== 'open' && keyOf(item.body) === key)) {
@@ -249,8 +293,15 @@ async function recordedOnClosed(ctx, { issues, key, run }) {
   return false;
 }
 
+const stopTheLineJob = (ctx, path, run) => {
+  const name = ctx.config.stopTheLine?.[ctx.repo]?.[fileOf(path)];
+  return name ? { name, html_url: run.html_url, stopTheLine: true } : null;
+};
+
 async function fileRunFailures(ctx, { path, run, issues }) {
-  const jobs = await failedJobs(ctx, run);
+  const failed = await failedJobs(ctx, run);
+  const owner = stopTheLineJob(ctx, path, run);
+  const jobs = owner ? [owner, ...failed] : failed;
   const lane = ownerFor(ctx.config, ctx.repo, path);
   const labels = ['bug', lane.area, LABEL].filter(Boolean);
   const due = isoSeconds(new Date(ctx.now.getTime() + DUE_HOURS * HOUR));
@@ -260,11 +311,19 @@ async function fileRunFailures(ctx, { path, run, issues }) {
     const existing = issues.find(issue => issue.state === 'open' && keyOf(issue.body) === key);
     if (await recordedOnClosed(ctx, { issues, key, run })) continue;
     if (existing) {
-      await recordFailure(ctx, { issue: existing, run, job, lane, due });
-    } else if (budget > 0) {
-      budget -= 1;
+      await recordFailure(ctx, { issue: existing, run, job, jobs, lane, due });
+    } else if (budget > 0 || job.stopTheLine) {
+      if (!job.stopTheLine) budget -= 1;
       const workflowName = await workflowNameOf(ctx, run);
-      issues.push(await openIssue(ctx, { run, job, jobs, lane, key, due, labels, workflowName }));
+      const closed = await closedRollingIssue(ctx, { issues, key, title: titleOf(workflowName, job.name) });
+      if (closed) {
+        const reopened = await reopenIssue(ctx, closed);
+        const known = issues.indexOf(closed);
+        issues.splice(known < 0 ? issues.length : known, known < 0 ? 0 : 1, reopened);
+        await recordFailure(ctx, { issue: reopened, run, job, jobs, lane, due });
+      } else {
+        issues.push(await openIssue(ctx, { run, job, jobs, lane, key, due, labels, workflowName }));
+      }
     }
   }
 }
@@ -361,8 +420,8 @@ async function sweep({ github, core, config, owner, now = new Date() }) {
     .filter(repo => !(config.skipRepos || []).includes(repo.name))
     .sort((a, b) => a.name.localeCompare(b.name));
   redactLogs(github, repos.filter(repo => repo.private).map(repo => repo.name));
-  const report = { opened: [], updated: [], closed: [], errors: [] };
-  const shared = { github, owner, config, now, report, labelCache: new Set() };
+  const report = { opened: [], reopened: [], updated: [], closed: [], errors: [] };
+  const shared = { github, core, owner, config, now, report, labelCache: new Set() };
   for (const repo of repos) {
     const label = repo.private ? PRIVATE_LABEL : repo.name;
     const ctx = {

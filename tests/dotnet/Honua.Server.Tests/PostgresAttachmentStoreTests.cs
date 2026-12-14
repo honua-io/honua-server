@@ -1,8 +1,6 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
-using DbUp.ScriptProviders;
-using Honua.Db.Postgres.Features.Infrastructure.Migrations;
 using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.Attachments.Abstractions;
@@ -15,6 +13,7 @@ using Honua.Infrastructure.Security;
 using Honua.Server.Tests.Infrastructure;
 using Honua.Protocols.GeoServices.FeatureServer;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
+using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
 using Microsoft.AspNetCore.Http;
@@ -35,6 +34,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
     private readonly ITestOutputHelper _output;
     private PostgresAttachmentStore _attachmentStore = null!;
     private LocalFileStorage _fileStorage = null!;
+    private MigratedDatabase _database = null!;
     private string _schemaName = null!;
     private string _tempStoragePath = null!;
     private const int TestLayerId = 1;
@@ -48,7 +48,8 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        _schemaName = await _fixture.CreateIsolatedSchemaAsync(nameof(PostgresAttachmentStoreTests));
+        _database = await _fixture.Postgres.LeaseMigratedDatabaseAsync(nameof(PostgresAttachmentStoreTests));
+        _schemaName = "honua";
         // Guid.NewGuid().ToString() is never rooted, so GetTempPath() is never dropped.
         _tempStoragePath = Path.Join(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(_tempStoragePath);
@@ -63,8 +64,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
             NullLogger<LocalFileStorage>.Instance,
             progressStore);
 
-        // Create attachment store with the isolated schema
-        var connectionProvider = new TestDatabaseConnectionProvider(_fixture.DataSource);
+        var connectionProvider = new TestDatabaseConnectionProvider(_database.DataSource);
         _attachmentStore = new PostgresAttachmentStore(
             connectionProvider,
             _fileStorage,
@@ -73,28 +73,12 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
             migrationContract: Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!,
             schemaOptions: new AttachmentStoreSchemaOptions(null, _schemaName));
 
-        // Use the exact production attachment migrations instead of an incomplete
-        // hand-authored import shape. The schema remains isolated per test.
-        var contract = Honua.Server.Startup.ServerCoreSchemaMigrations.Manifest.Attachments!;
-        var assembly = typeof(Program).Assembly;
-        var scripts = new AttachmentSchemaScriptProvider(
-            new EmbeddedScriptProvider(assembly,
-                name => name == contract.CreateMigration || name == contract.ImportMigration ||
-                    name.EndsWith("182_CreateAttachmentNativeMetadata.sql", StringComparison.Ordinal) ||
-                    name.EndsWith("206_CreateAttachmentCleanupRetries.sql", StringComparison.Ordinal)),
-            _schemaName, assembly, contract);
-        foreach (var script in scripts.GetScripts(null!))
-        {
-            await _fixture.ExecuteAsync(script.Contents.Replace("$HonuaSchema$", $"\"{_schemaName}\"", StringComparison.Ordinal));
-        }
-
-        _output.WriteLine($"Created isolated schema: {_schemaName}");
         _output.WriteLine($"Created temp storage: {_tempStoragePath}");
     }
 
     public async Task DisposeAsync()
     {
-        await _fixture.DropSchemaAsync(_schemaName);
+        await _database.DisposeAsync();
 
         // Clean up temporary files
         if (Directory.Exists(_tempStoragePath))
@@ -428,9 +412,9 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
     {
         // Reject the metadata INSERT in the valid owned family after real object upload.
         // A missing configured schema can legitimately resolve to a legacy family.
-        await _fixture.ExecuteAsync($"ALTER TABLE {_schemaName}.attachments ADD CONSTRAINT ck_test_metadata_insert CHECK (filename <> 'orphan.txt');");
+        await _database.ExecuteAsync($"ALTER TABLE {_schemaName}.attachments ADD CONSTRAINT ck_test_metadata_insert CHECK (filename <> 'orphan.txt');");
         var brokenStore = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             _fileStorage,
             NullLogger<PostgresAttachmentStore>.Instance,
             schemaName: _schemaName,
@@ -455,11 +439,11 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
     [Fact]
     public async Task UploadAsync_WhenInsertAndCompensatingDeleteBothFail_RecordsAnOrphan()
     {
-        await _fixture.ExecuteAsync($"ALTER TABLE {_schemaName}.attachments ADD CONSTRAINT ck_test_metadata_insert CHECK (filename <> 'unreachable.txt');");
+        await _database.ExecuteAsync($"ALTER TABLE {_schemaName}.attachments ADD CONSTRAINT ck_test_metadata_insert CHECK (filename <> 'unreachable.txt');");
         var ledger = new RecordingOrphanLedger();
         var storage = new DeleteFailingFileStorage(_fileStorage);
         var brokenStore = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             storage,
             NullLogger<PostgresAttachmentStore>.Instance,
             schemaName: _schemaName,
@@ -495,7 +479,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
         var ledger = new RecordingOrphanLedger();
         var storage = new DeleteFailingFileStorage(_fileStorage);
         var store = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             storage,
             NullLogger<PostgresAttachmentStore>.Instance,
             schemaName: _schemaName,
@@ -522,7 +506,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
     {
         var ledger = new RecordingOrphanLedger();
         var store = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             _fileStorage,
             NullLogger<PostgresAttachmentStore>.Instance,
             schemaName: _schemaName,
@@ -542,7 +526,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
     {
         var ledger = new RecordingOrphanLedger();
         var store = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             _fileStorage,
             NullLogger<PostgresAttachmentStore>.Instance,
             schemaName: _schemaName,
@@ -578,7 +562,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
                 throw new OperationCanceledException(cancellation.Token);
             });
         var store = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             storage,
             NullLogger<PostgresAttachmentStore>.Instance,
             schemaName: _schemaName,
@@ -609,7 +593,7 @@ public partial class PostgresAttachmentStoreTests : IAsyncLifetime
         const int limit = 3;
         const long featureId = 990613;
         var store = new PostgresAttachmentStore(
-            new TestDatabaseConnectionProvider(_fixture.DataSource),
+            new TestDatabaseConnectionProvider(_database.DataSource),
             _fileStorage,
             NullLogger<PostgresAttachmentStore>.Instance,
             _schemaName,

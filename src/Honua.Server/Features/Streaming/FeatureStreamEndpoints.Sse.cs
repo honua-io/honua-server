@@ -185,7 +185,7 @@ internal static partial class FeatureStreamEndpoints
         // Snapshot-then-delta: a baseline replaces the delta stream when the subscription is
         // fresh, or when the supplied resume cursor has fallen outside the retained window.
         string? snapshotReason = null;
-        if ((cursor.HasValue || IsSnapshotMode(mode)) && subscriptionFilter is StreamSubscriptionFilter)
+        if (cursor.HasValue || (IsSnapshotMode(mode) && subscriptionFilter is StreamSubscriptionFilter))
         {
             try
             {
@@ -208,9 +208,10 @@ internal static partial class FeatureStreamEndpoints
                 if (cursor.HasValue)
                 {
                     var head = await eventStore.GetCurrentCursorAsync(linkedCts.Token).ConfigureAwait(false);
-                    await WriteSseResetAsync(context.Response, new FeatureStreamResetFrame { Reason = RealtimeResetReasons.Retention, Head = FeatureStreamCursor.Format(head) }, linkedCts.Token)
+                    var resetReason = ResetReasonFor(snapshotReason);
+                    await WriteSseResetAsync(context.Response, new FeatureStreamResetFrame { Reason = resetReason, Head = FeatureStreamCursor.Format(head) }, linkedCts.Token)
                         .ConfigureAwait(false);
-                    session.Lifecycle?.RecordReset(RealtimeResetReasons.Retention);
+                    session.Lifecycle?.RecordReset(resetReason);
                     var snapshotScopeError = ValidateSnapshotScope(FeatureStreamSubscriptionMode.Snapshot, subscriptionFilter);
                     if (snapshotScopeError is not null)
                     {
@@ -222,6 +223,11 @@ internal static partial class FeatureStreamEndpoints
                     }
                 }
 
+                if (subscriptionFilter is not StreamSubscriptionFilter snapshotFilter)
+                {
+                    return;
+                }
+
                 var snapshotResult = await EmitSnapshotAsync(
                     deps,
                     logger,
@@ -229,7 +235,7 @@ internal static partial class FeatureStreamEndpoints
                     session.SessionId,
                     FeatureStreamSessionManager.DefaultSubscriptionId,
                     defaultGeneration,
-                    (StreamSubscriptionFilter)subscriptionFilter!,
+                    snapshotFilter,
                     snapshotReason,
                     linkedCts.Token).ConfigureAwait(false);
 

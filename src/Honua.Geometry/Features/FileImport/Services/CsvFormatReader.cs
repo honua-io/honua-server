@@ -546,14 +546,15 @@ internal static partial class CsvFormatReader
     private static double? ParseCoordinate(string value, CsvColumnMapping mapping)
     {
         if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var invariant))
-            return invariant;
+            return double.IsFinite(invariant) ? invariant : null;
         var trimmed = value.Trim();
         var comma = trimmed.IndexOf(',', StringComparison.Ordinal);
         if (!mapping.DecimalComma || comma <= 0 || comma == trimmed.Length - 1
             || trimmed.IndexOf(',', comma + 1) >= 0 || trimmed.Contains('.', StringComparison.Ordinal)
             || !char.IsAsciiDigit(trimmed[comma - 1]) || !char.IsAsciiDigit(trimmed[comma + 1]))
             return null;
-        return double.TryParse(trimmed.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var decimalComma)
+        return double.TryParse(trimmed.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var decimalComma) &&
+               double.IsFinite(decimalComma)
             ? decimalComma
             : null;
     }
@@ -578,7 +579,8 @@ internal static partial class CsvFormatReader
     private static string[] NormalizeHeaders(List<string> rawHeaders)
     {
         var headers = new string[rawHeaders.Count];
-        var usedNames = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var baseCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         for (var i = 0; i < rawHeaders.Count; i++)
         {
@@ -588,18 +590,26 @@ internal static partial class CsvFormatReader
                 cleaned = $"field_{i + 1}";
             }
 
-            if (usedNames.TryGetValue(cleaned, out var count))
+            string candidate;
+            if (usedNames.Add(cleaned))
             {
-                count++;
-                usedNames[cleaned] = count;
-                cleaned = $"{cleaned}_{count}";
+                baseCounts.TryAdd(cleaned, 1);
+                candidate = cleaned;
             }
             else
             {
-                usedNames.Add(cleaned, 1);
+                var count = baseCounts.TryGetValue(cleaned, out var existing) ? existing + 1 : 2;
+                candidate = $"{cleaned}_{count}";
+                while (!usedNames.Add(candidate))
+                {
+                    count++;
+                    candidate = $"{cleaned}_{count}";
+                }
+
+                baseCounts[cleaned] = count;
             }
 
-            headers[i] = cleaned;
+            headers[i] = candidate;
         }
 
         return headers;

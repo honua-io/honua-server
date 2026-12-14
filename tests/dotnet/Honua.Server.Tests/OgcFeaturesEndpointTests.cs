@@ -33,7 +33,11 @@ public sealed class OgcFeaturesEndpointTests(OgcFeaturesEndpointTests.FeaturesHo
     }
 
     private static WebAppFixture CreateFixture()
-        => new WebAppFixture().ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"));
+        => new WebAppFixture().ConfigureWebHost(builder =>
+        {
+            builder.UseSetting("HONUA_DEV_AUTH", "false");
+            builder.UseSetting("HONUA_ADMIN_PASSWORD", WebAppFixture.SharedAdminPassword);
+        });
 
     private static async Task WithDedicatedHostAsync(Func<WebAppFixture, Task> testBody)
     {

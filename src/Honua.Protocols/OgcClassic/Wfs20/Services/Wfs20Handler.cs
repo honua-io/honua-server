@@ -33,21 +33,19 @@ using Honua.Protocols.Ogc.Classic.Wfs20.Models;
 using Honua.Protocols.Ogc.Common;
 using Honua.ServiceDefaults;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.IO;
 using MetadataV2ServiceProtocols = Honua.Core.Features.Metadata.Domain.V2.ServiceProtocols;
 
 namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private const string FeatureNamespacePrefix = "honua";
-    private const string FeatureNamespaceUri = "http://honua.io/wfs";
-    private const string ServiceNamespaceUriPrefix = FeatureNamespaceUri + "/";
+    private const string FeatureNamespacePrefix = WfsTypeNameBinding.FeatureNamespacePrefix;
+    private const string FeatureNamespaceUri = WfsTypeNameBinding.FeatureNamespaceUri;
+    private const string ServiceNamespaceUriPrefix = WfsTypeNameBinding.ServiceNamespaceUriPrefix;
     private const string GetFeatureByIdStoredQueryId = "urn:ogc:def:query:OGC-WFS::GetFeatureById";
     private const string GetFeatureByIdStoredQueryUri = "http://www.opengis.net/def/query/OGC-WFS/0/GetFeatureById";
     private const string WfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFSQueryExpression";
     private const string LegacyWfsQueryExpressionLanguage = "urn:ogc:def:queryLanguage:OGC-WFS::WFS_QueryExpression";
-    private static readonly WKBWriter GeometryWkbWriter = new();
     private static readonly SqlFragment FalseSqlFilter = new("FALSE", Array.Empty<object?>());
 
     private readonly ILogger<Wfs20Handler> _logger;
@@ -1214,6 +1212,9 @@ internal sealed partial class Wfs20Handler
     private sealed record WfsCsvShape(WfsFeatureTypeDescriptor Descriptor, MetadataV2Field?[] AttributeFields)
     {
         public bool IncludeGeometry { get; init; }
+
+        // A store returns its declared integer primary key as the feature id, so that column is filled from there.
+        public string? ObjectIdFieldName { get; } = Descriptor.Resource.FindDeclaredIntegerPrimaryIdField()?.Name;
     }
 
     private void AppendCsvRows(StringBuilder csv, WfsCsvShape shape, ImmutableArray<Feature> features)
@@ -1225,10 +1226,18 @@ internal sealed partial class Wfs20Handler
             foreach (var field in shape.AttributeFields)
             {
                 csv.Append(',');
-                if (field is not null && feature.Attributes.TryGetValue(field.Name, out var value))
+                if (field is null)
                 {
-                    csv.Append(EscapeCsv(ConvertFieldValueToInvariantString(value, field)));
+                    continue;
                 }
+
+                var value = feature.Attributes.GetValueOrDefault(field.Name);
+                if (IsNullValue(value) && field.Name.Equals(shape.ObjectIdFieldName, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = feature.Id;
+                }
+
+                csv.Append(EscapeCsv(ConvertFieldValueToInvariantString(value, field)));
             }
 
             if (shape.IncludeGeometry)
@@ -1285,6 +1294,9 @@ internal sealed partial class Wfs20Handler
                 IsCrs84Request(requestedSrsName) ? requestedSrsName : Crs84Urn)}\"",
             StringComparison.Ordinal);
     }
+
+    private static string GeometryMarkup(string geometryGml, string featureGmlId)
+        => GmlGeometryIds.Assign(geometryGml, featureGmlId + "-geom");
 
     private readonly record struct GmlPage(
         LayerQueryPlan Plan, ImmutableArray<GmlFeature> Features, ImmutableArray<Feature> SourceRows);
@@ -1343,7 +1355,7 @@ internal sealed partial class Wfs20Handler
         public bool Standalone { get; init; }
     }
 
-    private static void WriteMemberGeometry(XmlWriter writer, GmlProjection projection, GmlMember member)
+    private static void WriteMemberGeometry(XmlWriter writer, GmlProjection projection, GmlMember member, string featureId)
     {
         var plan = projection.Plan;
         if (projection.GeometryName is not { } name)
@@ -1356,13 +1368,14 @@ internal sealed partial class Wfs20Handler
             writer.WriteStartElement(plan.Descriptor.NamespacePrefix, name, plan.Descriptor.NamespaceUri);
             // Treat the property as mixed content to keep the inline geometry compact.
             writer.WriteString(string.Empty);
-            WriteGml31Geometry(writer, geometry, projection.SourceFormat);
+            WriteGml31Geometry(writer, geometry, projection.SourceFormat, featureId + "-geom");
             writer.WriteEndElement();
         }
         else if (!string.IsNullOrWhiteSpace(member.Feature.GeometryGml))
         {
             writer.WriteStartElement(plan.Descriptor.NamespacePrefix, name, plan.Descriptor.NamespaceUri);
-            writer.WriteRaw(RelabelCrs84SrsName(member.Feature.GeometryGml, plan.Query, plan.RequestedSrsName));
+            writer.WriteRaw(GeometryMarkup(
+                RelabelCrs84SrsName(member.Feature.GeometryGml, plan.Query, plan.RequestedSrsName), featureId));
             writer.WriteEndElement();
         }
     }
@@ -1388,7 +1401,8 @@ internal sealed partial class Wfs20Handler
             writer.WriteAttributeString("xmlns", "xsi", null, Wfs20Utilities.XsiNamespace);
         }
 
-        writer.WriteAttributeString("gml", "id", Wfs20Utilities.GmlNamespace, BuildFeatureId(plan.Descriptor, feature.Id));
+        var featureId = BuildFeatureId(plan.Descriptor, feature.Id);
+        writer.WriteAttributeString("gml", "id", Wfs20Utilities.GmlNamespace, featureId);
 
         // Keep collection members aligned to the application schema; duplicating gml:name/description
         // alongside matching feature properties causes GDAL/OGR to surface list-valued fields.
@@ -1417,7 +1431,7 @@ internal sealed partial class Wfs20Handler
             writer.WriteElementString("gml", "name", Wfs20Utilities.GmlNamespace, gmlName);
         }
 
-        WriteMemberGeometry(writer, projection, member);
+        WriteMemberGeometry(writer, projection, member, featureId);
 
         foreach (var (field, localName) in projection.Attributes)
         {

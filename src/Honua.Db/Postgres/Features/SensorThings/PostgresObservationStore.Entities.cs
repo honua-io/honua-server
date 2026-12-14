@@ -249,12 +249,140 @@ internal sealed partial class PostgresObservationStore
         return (long)(await ExecuteCatalogScalarAsync(command, cancellationToken).ConfigureAwait(false) ?? 0L);
     }
 
+    internal const int MaxDeepInsertEntities = 2500;
+    private const int MaxDeepInsertDepth = 20;
+
+    internal sealed class DeepInsertBudget(int maxEntities = MaxDeepInsertEntities)
+    {
+        private int _remaining = maxEntities;
+
+        public int MaxEntities { get; } = maxEntities;
+
+        public int Consumed => MaxEntities - _remaining;
+
+        public void Charge()
+        {
+            if (_remaining <= 0)
+            {
+                throw new SensorThingsValidationException(
+                    $"Deep insert exceeds the maximum of {MaxEntities.ToString(CultureInfo.InvariantCulture)} entities per request.");
+            }
+
+            _remaining--;
+        }
+    }
+
+    internal static int ValidateDeepInsertBudget(
+        string entitySet,
+        IReadOnlyList<JsonElement> bodies,
+        int maxEntities = MaxDeepInsertEntities)
+    {
+        var budget = new DeepInsertBudget(maxEntities);
+        foreach (var body in bodies)
+        {
+            CountInsertEntity(entitySet, body, (0, budget));
+        }
+
+        return budget.Consumed;
+    }
+
+    private static void CountInsertEntity(
+        string entitySet,
+        JsonElement body,
+        (int Depth, DeepInsertBudget Budget) state)
+    {
+        if (state.Depth > MaxDeepInsertDepth)
+        {
+            throw new SensorThingsValidationException("Deep insert exceeds the maximum relationship depth.");
+        }
+
+        state.Budget.Charge();
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        foreach (var relation in SensorThingsRelationships.For(entitySet))
+        {
+            if (!body.TryGetProperty(relation.Key, out var value))
+            {
+                continue;
+            }
+
+            CountNavigationProperty(relation.Value, value, state);
+        }
+    }
+
+    private static void CountNavigationProperty(
+        SensorThingsRelationship relation,
+        JsonElement value,
+        (int Depth, DeepInsertBudget Budget) state)
+    {
+        if (!relation.Many)
+        {
+            if (value.ValueKind == JsonValueKind.Object && !IsEntityIdReference(value))
+            {
+                CountInsertEntity(relation.Target, value, (state.Depth + 1, state.Budget));
+            }
+
+            return;
+        }
+
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        if (value.GetArrayLength() > 1000)
+        {
+            throw new SensorThingsValidationException("Deep insert collection exceeds 1000 entities.");
+        }
+
+        foreach (var item in value.EnumerateArray())
+        {
+            if (IsEntityIdReference(item))
+            {
+                state.Budget.Charge();
+                continue;
+            }
+
+            if (item.ValueKind == JsonValueKind.Object)
+            {
+                CountInsertEntity(relation.Target, item, (state.Depth + 1, state.Budget));
+            }
+        }
+    }
+
+    private static bool IsEntityIdReference(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        var hasId = false;
+        var count = 0;
+        foreach (var property in element.EnumerateObject())
+        {
+            count++;
+            if (count > 1)
+            {
+                return false;
+            }
+
+            hasId = string.Equals(property.Name, "@iot.id", StringComparison.Ordinal);
+        }
+
+        return count == 1 && hasId;
+    }
+
     public async Task<long> CreateEntityAsync(string entitySet, JsonElement body, CancellationToken cancellationToken)
         => (await CreateEntityBatchAsync(entitySet, [body], cancellationToken).ConfigureAwait(false))[0];
 
     public async Task<IReadOnlyList<long>> CreateEntityBatchAsync(string entitySet, IReadOnlyList<JsonElement> bodies, CancellationToken cancellationToken)
     {
         if (bodies.Count is 0 or > 1000) throw new SensorThingsValidationException("Entity batch must contain between 1 and 1000 entities.");
+        ValidateDeepInsertBudget(entitySet, bodies);
         await using var lease = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await VerifySchemaFloorAsync(lease.Connection, cancellationToken).ConfigureAwait(false);
         await using var transaction = await lease.Connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -262,8 +390,9 @@ internal sealed partial class PostgresObservationStore
         if (entitySet != "Observations" || bodies.Any(ContainsLocationMutation))
             await LockCatalogRelationshipsAsync(tables, lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
         await StampObservationScopeAsync(tables, lease.Connection, transaction, cancellationToken).ConfigureAwait(false);
+        var budget = new DeepInsertBudget();
         var ids = new List<long>(bodies.Count);
-        foreach (var body in bodies) ids.Add(await InsertEntityAsync(tables, lease.Connection, transaction, entitySet, ParseBody(body), 0, cancellationToken).ConfigureAwait(false));
+        foreach (var body in bodies) ids.Add(await InsertEntityAsync(tables, lease.Connection, transaction, entitySet, ParseBody(body), 0, budget, cancellationToken).ConfigureAwait(false));
         await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         return ids;
     }
@@ -315,7 +444,7 @@ internal sealed partial class PostgresObservationStore
         return id;
     }
 
-    private async Task<long> ResolveEntityAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, string set, JsonNode? value, int depth, CancellationToken ct)
+    private async Task<long> ResolveEntityAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, string set, JsonNode? value, int depth, DeepInsertBudget budget, CancellationToken ct)
     {
         if (value is not JsonObject body) throw new SensorThingsValidationException($"{set} must be an entity object or an @iot.id reference.");
         if (body.Count == 1 && body["@iot.id"] is { } key)
@@ -325,12 +454,13 @@ internal sealed partial class PostgresObservationStore
                 throw new SensorThingsValidationException($"Referenced {set}({id}) does not exist.");
             return id;
         }
-        return await InsertEntityAsync(tables, connection, transaction, set, body, depth + 1, ct).ConfigureAwait(false);
+        return await InsertEntityAsync(tables, connection, transaction, set, body, depth + 1, budget, ct).ConfigureAwait(false);
     }
 
-    private async Task<long> InsertEntityAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, string set, JsonObject body, int depth, CancellationToken ct)
+    private async Task<long> InsertEntityAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, string set, JsonObject body, int depth, DeepInsertBudget budget, CancellationToken ct)
     {
-        if (depth > 20) throw new SensorThingsValidationException("Deep insert exceeds the maximum relationship depth.");
+        if (depth > MaxDeepInsertDepth) throw new SensorThingsValidationException("Deep insert exceeds the maximum relationship depth.");
+        budget.Charge();
         body.Remove("@iot.id");
         // Existing clients create measurement datastreams without observationType.
         if (set == "Datastreams" && !body.ContainsKey("observationType"))
@@ -359,11 +489,11 @@ internal sealed partial class PostgresObservationStore
         foreach (var (navigation, column) in ForeignKeys(set))
         {
             long related;
-            if (body[navigation] is { } reference) related = await ResolveEntityAsync(tables, connection, transaction, SensorThingsRelationships.For(set)[navigation].Target, reference, depth, ct).ConfigureAwait(false);
+            if (body[navigation] is { } reference) related = await ResolveEntityAsync(tables, connection, transaction, SensorThingsRelationships.For(set)[navigation].Target, reference, depth, budget, ct).ConfigureAwait(false);
             else if (set == "Observations" && navigation == "FeatureOfInterest")
             {
                 var dsIndex = columns.IndexOf("datastream_id");
-                var inferred = await InferFeatureAsync(tables, connection, transaction, (long)values[dsIndex].Value, ct).ConfigureAwait(false);
+                var inferred = await InferFeatureAsync(tables, connection, transaction, (long)values[dsIndex].Value, budget, ct).ConfigureAwait(false);
                 // A Thing with no location cannot invent a feature. Outside the conformant
                 // profile the column stays null, which is the pre-preview observation shape.
                 // The conformant profile rejects that write before the insert is committed.
@@ -384,7 +514,7 @@ internal sealed partial class PostgresObservationStore
         await using var command = new NpgsqlCommand($"INSERT INTO {tables.EntityTable(set)} ({string.Join(",", columns)}) VALUES ({string.Join(",", values.Select((_, i) => "@v" + i.ToString(CultureInfo.InvariantCulture)))}) RETURNING id", connection, transaction);
         for (var i = 0; i < values.Count; i++) command.Parameters.AddWithValue("v" + i.ToString(CultureInfo.InvariantCulture), values[i].Type, values[i].Value);
         var id = (long)(await ExecuteCatalogScalarAsync(command, ct).ConfigureAwait(false) ?? throw new InvalidOperationException("Entity insert did not return an identifier."));
-        await ApplyInsertCollectionsAsync(new() { Tables = tables, Connection = connection, Transaction = transaction, Set = set, Id = id, Depth = depth }, body, ct).ConfigureAwait(false);
+        await ApplyInsertCollectionsAsync(new() { Tables = tables, Connection = connection, Transaction = transaction, Set = set, Id = id, Depth = depth, Budget = budget }, body, ct).ConfigureAwait(false);
         if (set == "HistoricalLocations") await SynchronizeCurrentLocationAsync(tables, connection, transaction, id, ct).ConfigureAwait(false);
         return id;
     }
@@ -531,7 +661,7 @@ internal sealed partial class PostgresObservationStore
         if (!GeoJsonGeometryShapeValidator.IsKnownValidGeometry(document.RootElement)) throw new SensorThingsValidationException("GeoJSON geometry has invalid coordinates or structure.");
     }
 
-    private async Task<long?> InferFeatureAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, long datastream, CancellationToken ct)
+    private async Task<long?> InferFeatureAsync(SensingTables tables, NpgsqlConnection connection, NpgsqlTransaction transaction, long datastream, DeepInsertBudget budget, CancellationToken ct)
     {
         await using var command = new NpgsqlCommand($"SELECT l.id, l.name, l.description, l.encoding_type, l.location::text FROM {tables.EntityTable("Locations")} l JOIN {tables.AssociationTable("sta_thing_location")} tl ON tl.location_id=l.id JOIN {tables.EntityTable("Datastreams")} ds ON ds.thing_id=tl.thing_id WHERE ds.id=@ds AND lower(l.encoding_type) IN ('application/vnd.geo+json','application/geo+json') AND NOT ST_IsEmpty({GeoJsonGeometrySql("l.location", "l.encoding_type")}) ORDER BY l.id LIMIT 2 FOR UPDATE OF l", connection, transaction);
         command.Parameters.AddWithValue("ds", datastream);
@@ -552,7 +682,7 @@ internal sealed partial class PostgresObservationStore
             existing.Parameters.AddWithValue("location", location); existing.Parameters.AddWithValue("feature", body["feature"]!.ToJsonString()); existing.Parameters.AddWithValue("encoding", body["encodingType"]!.GetValue<string>());
             if (await ExecuteCatalogScalarAsync(existing, ct).ConfigureAwait(false) is long prior) return prior;
         }
-        var feature = await InsertEntityAsync(tables, connection, transaction, "FeaturesOfInterest", body, 0, ct).ConfigureAwait(false);
+        var feature = await InsertEntityAsync(tables, connection, transaction, "FeaturesOfInterest", body, 0, budget, ct).ConfigureAwait(false);
         await using var source = new NpgsqlCommand($"UPDATE {tables.EntityTable("FeaturesOfInterest")} SET source_location_id=@location WHERE id=@id", connection, transaction);
         source.Parameters.AddWithValue("location", location); source.Parameters.AddWithValue("id", feature);
         await ExecuteCatalogNonQueryAsync(source, ct).ConfigureAwait(false);
@@ -705,10 +835,11 @@ internal sealed partial class PostgresObservationStore
             object numericResult = result is JsonValue numeric && numeric.TryGetValue<double>(out var number) ? number : DBNull.Value;
             assignments.Add("result=@numericResult"); command.Parameters.AddWithValue("numericResult", NpgsqlDbType.Double, numericResult);
         }
+        var patchBudget = new DeepInsertBudget();
         foreach (var (navigation, column) in ForeignKeys(entitySet))
         {
             if (!patch.TryGetPropertyValue(navigation, out var navigationValue)) continue;
-            var related = await ResolveEntityAsync(tables, lease.Connection, transaction, SensorThingsRelationships.For(entitySet)[navigation].Target, navigationValue, 0, cancellationToken).ConfigureAwait(false);
+            var related = await ResolveEntityAsync(tables, lease.Connection, transaction, SensorThingsRelationships.For(entitySet)[navigation].Target, navigationValue, 0, patchBudget, cancellationToken).ConfigureAwait(false);
             var parameter = "v" + assignments.Count.ToString(CultureInfo.InvariantCulture);
             assignments.Add(column + "=@" + parameter); command.Parameters.AddWithValue(parameter, related);
             if (entitySet == "Observations") assignments.Add((navigation == "Datastream" ? "datastream_reference_id" : "feature_of_interest_reference_id") + "=@" + parameter);
@@ -748,7 +879,7 @@ internal sealed partial class PostgresObservationStore
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
                 ValidateObservationResult(new JsonObject { ["result"] = JsonNode.Parse(reader.GetString(0)) }, observationType!.GetValue<string>());
         }
-        await ApplyPatchCollectionsAsync(new() { Tables = tables, Connection = lease.Connection, Transaction = transaction, Set = entitySet, Id = id, Depth = 0 }, patch, cancellationToken).ConfigureAwait(false);
+        await ApplyPatchCollectionsAsync(new() { Tables = tables, Connection = lease.Connection, Transaction = transaction, Set = entitySet, Id = id, Depth = 0, Budget = patchBudget }, patch, cancellationToken).ConfigureAwait(false);
         if (entitySet == "Locations")
         {
             var things = new List<long>();

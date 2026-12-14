@@ -123,6 +123,21 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 return JobExecutionResult.InvalidInput($"Invalid raster input: {dimensionError}");
             }
 
+            var cutlineEnvelope = boundary.EnvelopeInternal;
+            var cutlineEpsg = boundary.SRID > 0 ? boundary.SRID : (int?)null;
+            var preInfoDecision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
+            {
+                Source = sourceInput,
+                CutlineEnvelope = cutlineEnvelope,
+                CutlineEpsg = cutlineEpsg,
+                Options = opts,
+            });
+            if (!preInfoDecision.IsAdmitted && !preInfoDecision.RequiresProbe)
+            {
+                Log.InvalidInputs(logger, job.OperationId, preInfoDecision.Error);
+                return JobExecutionResult.InvalidInput($"Invalid clip inputs: {preInfoDecision.Error}");
+            }
+
             if (sourceInput.InlineBytes is { } inlineBytes)
             {
                 await File.WriteAllBytesAsync(inputPath, inlineBytes, cancellationToken).ConfigureAwait(false);
@@ -145,8 +160,23 @@ internal sealed partial class GdalRasterClipJobExecutor(
                 // nodata sentinel (zero may be a legitimate source value).
                 "-dstalpha",
             };
-            var sourceNoData = await GdalNoData.TryReadSourceNoDataAsync(
+            var sourceInfoJson = await GdalNoData.TryReadSourceInfoJsonAsync(
                 runner, inputPath, workspace, opts.ToolTimeout, cancellationToken, sourceInput.ExpectedETag, opts).ConfigureAwait(false);
+            var postInfoDecision = GdalOutputGridGuard.EvaluateCutlineExtent(new GdalOutputGridGuard.CutlineGridCheck
+            {
+                Source = sourceInput,
+                CutlineEnvelope = cutlineEnvelope,
+                CutlineEpsg = cutlineEpsg,
+                GdalInfoJson = sourceInfoJson,
+                Options = opts,
+            });
+            if (!postInfoDecision.IsAdmitted && !postInfoDecision.RequiresProbe)
+            {
+                Log.InvalidInputs(logger, job.OperationId, postInfoDecision.Error);
+                return JobExecutionResult.InvalidInput($"Invalid clip inputs: {postInfoDecision.Error}");
+            }
+
+            var sourceNoData = sourceInfoJson is null ? null : GdalNoData.ParseBandNoData(sourceInfoJson);
             if (sourceNoData.HasValue)
             {
                 args.Add("-dstnodata");
@@ -155,6 +185,23 @@ internal sealed partial class GdalRasterClipJobExecutor(
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(warpedPath);
+
+            if (postInfoDecision.RequiresProbe)
+            {
+                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
+                    runner,
+                    args,
+                    workspace,
+                    opts,
+                    minBytesPerPixel: 2L,
+                    "Invalid clip inputs",
+                    cancellationToken).ConfigureAwait(false);
+                if (probeFailure is not null)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? postInfoDecision.Error);
+                    return probeFailure;
+                }
+            }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
 

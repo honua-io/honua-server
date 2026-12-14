@@ -7,10 +7,10 @@ using System.Text.Json;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Attachments.Abstractions;
 using Honua.Core.Features.Infrastructure.Abstractions;
-using Honua.Core.Features.Infrastructure.Events.Outbox;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Db.Postgres.Features.Attachments;
 using Honua.Server.Features.Admin.Models;
+using Honua.TestKit.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -42,10 +42,6 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
         // attachment authority a real install has; the fixture's isolated schema must not be a second.
         Host.ConfigureServices(services =>
         {
-            // The test host defaults to the no-op outbox; a PostgreSQL install writes every edit's
-            // outbox row in the edit's transaction, which is the path these round trips must exercise.
-            services.RemoveAll<IOutboxCapabilityProvider>();
-            services.AddSingleton<IOutboxCapabilityProvider, TransactionalOutbox>();
             services.RemoveAll<PostgresAttachmentStore>();
             services.AddScoped(serviceProvider => new PostgresAttachmentStore(
                 serviceProvider.GetRequiredService<IAdoNetDatabaseConnectionProvider>(),
@@ -62,6 +58,8 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await Host.InitializeAsync();
+        // A real install's startup migrations create the attachment family; the test host skips them
+        // and publishing only reads the connected database, so the private database needs it here.
         await Host.Postgres.ExecuteDdlUnderLockAsync($"""
             CREATE TABLE public.{_sourceTable} (
                 id SERIAL PRIMARY KEY,
@@ -150,12 +148,5 @@ public sealed class EditableLayerRoundTrip : IAsyncLifetime
             ? layer
             : throw new InvalidOperationException(
                 $"The published Layer's catalog id equals its service index ({layer.LayerIndex}); the round trip would not tell them apart.");
-    }
-
-    private sealed class TransactionalOutbox : IOutboxCapabilityProvider
-    {
-        public bool SupportsTransactionalOutbox => true;
-
-        public string? CapabilityLimitationDescription => null;
     }
 }

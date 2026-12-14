@@ -95,12 +95,6 @@ internal static partial class AuthenticationLog
         Message = "Ops-reader authorization denied {Method} ops request: principal lacks an admin or ops:read grant authorizing this operation")]
     public static partial void OpsReaderKeyDenied(ILogger logger, string method);
 
-    [LoggerMessage(
-        EventId = 4116,
-        Level = LogLevel.Debug,
-        Message = "Studio lifecycle authorization denied: caller is not admin and Studio:EndUserAuthorization:Enabled is false")]
-    public static partial void StudioEndUserModeDenied(ILogger logger);
-
     // A store outage falls through to the bootstrap password and otherwise fails closed instead of throwing.
     [LoggerMessage(
         EventId = 4117,

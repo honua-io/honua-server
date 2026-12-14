@@ -159,6 +159,9 @@ internal sealed class LimitsEnforcementMiddleware(
            && !HasCallerCredential(context)
            && !IsEditOrUploadPath(context.Request.Path.Value);
 
+    // Pre-auth limits run before UseAuthentication(); callers presenting a credential header
+    // keep the edit ceiling until authentication runs and AnonymousImportPayloadClampMiddleware
+    // re-clamps any unauthenticated request back to the read-only ceiling.
     internal static bool HasCallerCredential(HttpContext context)
         => context.User?.Identity?.IsAuthenticated == true
            || context.Request.Headers.ContainsKey("Authorization")

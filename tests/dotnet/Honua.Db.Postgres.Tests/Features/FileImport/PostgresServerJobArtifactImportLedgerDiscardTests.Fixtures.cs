@@ -29,6 +29,7 @@ public sealed partial class PostgresServerJobArtifactImportLedgerDiscardTests
                 description TEXT,
                 table_schema VARCHAR(255) NOT NULL,
                 table_name VARCHAR(255) NOT NULL,
+                source_connection_id UUID,
                 primary_key_column VARCHAR(255),
                 geometry_column VARCHAR(255),
                 storage_options JSONB NOT NULL DEFAULT '{}'::jsonb,

@@ -263,6 +263,12 @@ internal static class DataEnrichmentRequestHandlers
             return fieldVisibilityError;
         }
 
+#if HONUA_EXCLUDE_GEOSERVICES
+        outStatistics = ApplyStatisticFieldTypes(outStatistics, datasetValidation.Resource!);
+#else
+        outStatistics = AnalyticsFeatureQueryFactory.ApplyStatisticFieldTypes(outStatistics, datasetValidation.Resource!);
+#endif
+
         var joinLayerSrid = datasetValidation.Resource!.ReadSrid() ?? SpatialReference.WGS84.ToSrid();
 
         // ----- Build the source-layer FeatureQuery (where filter only) -----
@@ -495,7 +501,7 @@ internal static class DataEnrichmentRequestHandlers
 
     // Maps the enrichment aggregate vocabulary (count/sum/avg/min/max) onto the
     // canonical statistic definitions consumed by the spatial-join pipeline.
-    private static bool TryBuildStatistics(
+    internal static bool TryBuildStatistics(
         EnrichmentAggregate[]? aggregates,
         out ImmutableArray<StatisticDefinition>? outStatistics,
         out string? error)
@@ -511,6 +517,12 @@ internal static class DataEnrichmentRequestHandlers
         var builder = ImmutableArray.CreateBuilder<StatisticDefinition>(aggregates.Length);
         foreach (var aggregate in aggregates)
         {
+            if (aggregate is null)
+            {
+                error = "Aggregate entries cannot be null.";
+                return false;
+            }
+
             if (!TryParseStatisticType(aggregate.StatisticType, out var statisticType))
             {
                 error = "statisticType must be one of: count, sum, avg, min, max.";
@@ -539,6 +551,43 @@ internal static class DataEnrichmentRequestHandlers
         outStatistics = builder.ToImmutable();
         return true;
     }
+
+#if HONUA_EXCLUDE_GEOSERVICES
+    private static ImmutableArray<StatisticDefinition>? ApplyStatisticFieldTypes(
+        ImmutableArray<StatisticDefinition>? outStatistics,
+        MetadataV2Object resource)
+    {
+        if (!outStatistics.HasValue || outStatistics.Value.IsDefaultOrEmpty)
+        {
+            return outStatistics;
+        }
+
+        var builder = ImmutableArray.CreateBuilder<StatisticDefinition>(outStatistics.Value.Length);
+        foreach (var statistic in outStatistics.Value)
+        {
+            MetadataV2FieldType? resolvedType = null;
+            if (!resource.IsHiddenSchemaField(statistic.OnStatisticField))
+            {
+                var objectIdField = resource.FindPrimaryIdField();
+                if (string.Equals(statistic.OnStatisticField, objectIdField?.Name, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(statistic.OnStatisticField, FieldNames.ObjectId, StringComparison.OrdinalIgnoreCase))
+                {
+                    resolvedType = objectIdField?.Type ?? MetadataV2FieldType.Integer;
+                }
+                else
+                {
+                    resolvedType = resource.VisibleSchemaFields()
+                        .FirstOrDefault(field => string.Equals(field.Name, statistic.OnStatisticField, StringComparison.OrdinalIgnoreCase))
+                        ?.Type;
+                }
+            }
+
+            builder.Add(statistic with { FieldType = resolvedType ?? statistic.FieldType });
+        }
+
+        return builder.ToImmutable();
+    }
+#endif
 
     private static bool TryParseStatisticType(string? value, out StatisticType statisticType)
     {

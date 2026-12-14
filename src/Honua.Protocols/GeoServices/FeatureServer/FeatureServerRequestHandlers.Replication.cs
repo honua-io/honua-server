@@ -2540,8 +2540,10 @@ internal static partial class FeatureServerEndpoints
 
     private static GeoServicesFeature ConvertFeatureToGeoServices(Feature feature, MetadataV2Object resource, int? deliverySrid = null)
     {
+        var hiddenFields = resource.HiddenSchemaFieldNames();
         var attributes = feature.Attributes
-            .Where(kvp => !FeatureAttributeVisibility.IsInternalAttribute(kvp.Key))
+            .Where(kvp => !FeatureAttributeVisibility.IsInternalAttribute(kvp.Key)
+                && !hiddenFields.Contains(kvp.Key))
             .ToDictionary(kvp => kvp.Key, kvp => kvp.Value, StringComparer.OrdinalIgnoreCase);
         GeoServicesFieldConventions.CoerceTemporalAttributes(
             attributes,

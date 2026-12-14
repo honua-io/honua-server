@@ -43,6 +43,20 @@ internal static class GdalNoData
         string? expectedETag = null,
         GdalWorkerOptions? options = null)
     {
+        var json = await TryReadSourceInfoJsonAsync(
+            runner, inputPath, workspace, toolTimeout, cancellationToken, expectedETag, options).ConfigureAwait(false);
+        return json is null ? null : ParseBandNoData(json);
+    }
+
+    public static async Task<string?> TryReadSourceInfoJsonAsync(
+        IGdalCommandRunner runner,
+        string inputPath,
+        string workspace,
+        TimeSpan toolTimeout,
+        CancellationToken cancellationToken,
+        string? expectedETag = null,
+        GdalWorkerOptions? options = null)
+    {
         using var timeoutCts = new CancellationTokenSource(toolTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
 
@@ -62,7 +76,7 @@ internal static class GdalNoData
             return null;
         }
 
-        return result.Succeeded ? ParseBandNoData(result.StandardOutput) : null;
+        return result.Succeeded ? result.StandardOutput : null;
     }
 
     internal static double? ParseBandNoData(string gdalinfoJson)

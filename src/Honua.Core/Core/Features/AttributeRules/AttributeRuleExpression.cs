@@ -156,6 +156,7 @@ public static class AttributeRuleExpression
         private readonly IReadOnlyDictionary<string, object?> _attributes = attributes;
         private int _pos;
         private int _depth;
+        private int _skipEvaluation;
         private bool _failed;
 
         public bool TryParse(out object? value)
@@ -176,8 +177,42 @@ public static class AttributeRuleExpression
             var left = ParseAnd();
             while (!_failed && Match("||"))
             {
-                var right = ParseAnd();
-                left = AsBool(left) || AsBool(right);
+                if (_skipEvaluation > 0)
+                {
+                    _ = ParseAnd();
+                    continue;
+                }
+
+                var leftBool = AsBool(left);
+                if (_failed)
+                {
+                    return null;
+                }
+
+                if (leftBool)
+                {
+                    _skipEvaluation++;
+                    try
+                    {
+                        _ = ParseAnd();
+                    }
+                    finally
+                    {
+                        _skipEvaluation--;
+                    }
+
+                    left = true;
+                }
+                else
+                {
+                    var right = ParseAnd();
+                    if (_failed)
+                    {
+                        return null;
+                    }
+
+                    left = AsBool(right);
+                }
             }
 
             return left;
@@ -188,8 +223,42 @@ public static class AttributeRuleExpression
             var left = ParseComparison();
             while (!_failed && Match("&&"))
             {
-                var right = ParseComparison();
-                left = AsBool(left) && AsBool(right);
+                if (_skipEvaluation > 0)
+                {
+                    _ = ParseComparison();
+                    continue;
+                }
+
+                var leftBool = AsBool(left);
+                if (_failed)
+                {
+                    return null;
+                }
+
+                if (!leftBool)
+                {
+                    _skipEvaluation++;
+                    try
+                    {
+                        _ = ParseComparison();
+                    }
+                    finally
+                    {
+                        _skipEvaluation--;
+                    }
+
+                    left = false;
+                }
+                else
+                {
+                    var right = ParseComparison();
+                    if (_failed)
+                    {
+                        return null;
+                    }
+
+                    left = AsBool(right);
+                }
             }
 
             return left;
@@ -348,48 +417,74 @@ public static class AttributeRuleExpression
 
         private object? ParseCall(string name)
         {
-            // Consume '('
-            _pos++;
-            var args = new List<object?>();
-            SkipWhitespace();
-            if (_pos < _text.Length && _text[_pos] == ')')
+            if (_depth >= MaxGroupingDepth)
             {
+                return Fail();
+            }
+
+            _depth++;
+            try
+            {
+                // Consume '('
                 _pos++;
-            }
-            else
-            {
-                while (true)
+                var args = new List<object?>();
+                SkipWhitespace();
+                if (_pos < _text.Length && _text[_pos] == ')')
                 {
-                    var arg = ParseOr();
-                    if (_failed)
-                    {
-                        return null;
-                    }
-
-                    args.Add(arg);
-                    SkipWhitespace();
-                    if (Match(","))
-                    {
-                        continue;
-                    }
-
-                    if (Match(")"))
-                    {
-                        break;
-                    }
-
-                    return Fail();
+                    _pos++;
                 }
-            }
+                else
+                {
+                    while (true)
+                    {
+                        var arg = ParseOr();
+                        if (_failed)
+                        {
+                            return null;
+                        }
 
-            return InvokeFunction(name, args);
+                        args.Add(arg);
+                        SkipWhitespace();
+                        if (Match(","))
+                        {
+                            continue;
+                        }
+
+                        if (Match(")"))
+                        {
+                            break;
+                        }
+
+                        return Fail();
+                    }
+                }
+
+                return InvokeFunction(name, args);
+            }
+            finally
+            {
+                _depth--;
+            }
         }
 
         // Pure, allocation-light function allow-list. Unknown names or wrong argument shapes
         // route the whole expression out of scope (Fail) rather than throwing.
         private object? InvokeFunction(string name, List<object?> args)
         {
-            switch (name.ToLowerInvariant())
+            var lowerName = name.ToLowerInvariant();
+            if (_skipEvaluation > 0)
+            {
+                return lowerName switch
+                {
+                    "upper" or "lower" or "trim" or "text" or "isempty" or "abs" or "floor" or "ceil"
+                        when args.Count == 1 => null,
+                    "concatenate" when args.Count > 0 => null,
+                    "round" when args.Count is 1 or 2 => null,
+                    _ => Fail()
+                };
+            }
+
+            switch (lowerName)
             {
                 case "upper":
                     return args.Count == 1 ? AsString(args[0]).ToUpperInvariant() : Fail();
@@ -634,6 +729,11 @@ public static class AttributeRuleExpression
                 return null;
             }
 
+            if (_skipEvaluation > 0)
+            {
+                return null;
+            }
+
             // String concatenation: '+' with a string operand joins their textual forms,
             // matching Arcade's overloaded '+'. Other operators require numeric operands.
             if (op == '+' && (left is string || right is string))
@@ -661,6 +761,11 @@ public static class AttributeRuleExpression
             if (_failed)
             {
                 return null;
+            }
+
+            if (_skipEvaluation > 0)
+            {
+                return false;
             }
 
             if (op is "==" or "!=")

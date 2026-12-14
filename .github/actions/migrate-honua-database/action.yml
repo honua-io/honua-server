@@ -1,0 +1,35 @@
+name: Migrate Honua Database
+description: >
+  Builds the source server and applies its migrations to a PostgreSQL database with
+  HONUA_MIGRATE_ONLY, so harnesses seed rows into a server-migrated schema.
+
+inputs:
+  dotnet-version:
+    description: .NET SDK version
+    required: false
+    default: '11.0.x'
+  connection-string:
+    description: Npgsql connection string of the database to migrate
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Setup .NET
+      uses: ./.github/actions/setup-dotnet-ci
+      with:
+        dotnet-version: ${{ inputs.dotnet-version }}
+
+    - name: Build Honua Server
+      shell: bash
+      run: |
+        dotnet restore src/Honua.Server
+        dotnet build src/Honua.Server --configuration Release --no-restore
+
+    - name: Apply server migrations
+      shell: bash
+      env:
+        ASPNETCORE_ENVIRONMENT: Test
+        HONUA_MIGRATE_ONLY: 'true'
+        ConnectionStrings__DefaultConnection: ${{ inputs.connection-string }}
+      run: dotnet run --project src/Honua.Server --configuration Release --no-build --no-launch-profile

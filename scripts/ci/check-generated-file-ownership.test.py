@@ -101,6 +101,18 @@ class OwnershipTests(unittest.TestCase):
             self.assertEqual(policy.check(self.base, head), [])
         self.assertEqual(submitted.mismatches(self.base, head), [])
 
+    def test_source_change_cannot_admit_evidence_refreshed_output(self):
+        matrix = policy.proof.EVIDENCE_REFRESHED_OUTPUTS[0]
+        self.write('scripts/ci/generated-files.sh',
+                   '#!/bin/bash\nGENERATED_FILES=(\n  docs/generated\n  ' + matrix + '\n)\n')
+        self.write(matrix, '{"asOf": "old"}\n')
+        base = self.commit()
+        self.write('src/route.cs', 'new source\n')
+        self.write(matrix, '{"asOf": "unproven"}\n')
+        head = self.commit()
+        with patch.object(policy.proof, 'producer_proof', side_effect=AssertionError('mixed change')):
+            self.assertEqual(policy.check(base, head), [matrix])
+
     def test_candidate_cannot_remove_or_modify_verification(self):
         for path in policy.VERIFICATION_INPUTS:
             with self.subTest(path=path):
@@ -143,6 +155,24 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(submitted.mismatches(self.base, head), ['docs/generated/page.md'])
         self.write('docs/generated/page.md', 'canonical\n')
         self.assertEqual(submitted.mismatches(self.base, head), [])
+
+    def test_preparation_keeps_evidence_refreshed_input_for_regeneration(self):
+        matrix = submitted.proof.EVIDENCE_REFRESHED_OUTPUTS[0]
+        self.write('scripts/ci/generated-files.sh',
+                   '#!/bin/bash\nGENERATED_FILES=(\n  docs/generated\n  ' + matrix + '\n)\n')
+        self.write(matrix, '{"asOf": "old"}\n')
+        base = self.commit()
+        self.write(matrix, '{"asOf": "refreshed"}\n')
+        head = self.commit()
+        submitted.prepare(base, head)
+        self.assertEqual(Path(matrix).read_text(), '{"asOf": "refreshed"}\n')
+        self.assertEqual(submitted.mismatches(base, head), [])
+        self.write(matrix, '{"asOf": "rewritten"}\n')
+        self.assertEqual(submitted.mismatches(base, head), [matrix])
+        Path(matrix).unlink()
+        Path(matrix).symlink_to('/etc/hostname')
+        with self.assertRaisesRegex(ValueError, 'not a regular file'):
+            submitted.prepare(base, head)
 
     def test_unproduced_addition_cannot_survive_regeneration(self):
         self.write('src/route.cs', 'new source\n')

@@ -69,6 +69,9 @@ public sealed record ParityLayer
 
     public required ParityBbox SubsetBbox { get; init; }
 
+    // Published as a further layer of that layer's service, so its service layer index is neither 0 nor its catalog id.
+    public string? SharesServiceWith { get; init; }
+
     public string ColumnType => $"geometry({GeometryType}{(HasZ ? "Z" : string.Empty)},{StorageSrid})";
 
     public IEnumerable<string> SourceColumnNames => Fields.Select(static column => column.Column).Prepend(IdField);
@@ -101,6 +104,8 @@ public static class ParityLayers
     private static readonly ParityField Name = new(ParityLayer.NameField, "text", ParityFieldKind.Text);
     private static readonly ParityField Population = new(ParityLayer.PopulationField, "integer", ParityFieldKind.WholeNumber);
     private static readonly ParityBbox Oahu = new(new ParityVertex(-158.3, 21.2), new ParityVertex(-157.6, 21.75));
+    private static readonly ParityBbox SanFranciscoBay = new(new ParityVertex(-122.6, 37.6), new ParityVertex(-122.1, 38.0));
+    private const int UtmZone10North = 26910;
 
     public static readonly ParityLayer ElevatedPoints = new()
     {
@@ -148,6 +153,37 @@ public static class ParityLayers
 
     public static readonly ParityLayer UtmPoints = ProjectedTowns("utm", 26904);
 
+    public static readonly ParityLayer Utm10Points = new()
+    {
+        Key = "utm10",
+        GeometryType = "Point",
+        StorageSrid = UtmZone10North,
+        Fields = [Name, Population],
+        Features =
+        [
+            Feature(1, Town("San Francisco", 808437), new ParityVertex(-122.4194, 37.7749)),
+            Feature(2, Town("Point Reyes Station", 350), new ParityVertex(-122.8069, 38.0688)),
+            Feature(3, Town("Sacramento", 524943), new ParityVertex(-121.4944, 38.5816)),
+        ],
+        SubsetBbox = SanFranciscoBay,
+    };
+
+    public static readonly ParityLayer ElevatedUtm10Points = new()
+    {
+        Key = "z_utm10",
+        GeometryType = "Point",
+        StorageSrid = UtmZone10North,
+        SharesServiceWith = Utm10Points.Key,
+        Fields = [Name, Population],
+        Features =
+        [
+            Feature(1, Town("Mill Valley", 14231), new ParityVertex(-122.5450, 37.9060, 24.5)),
+            Feature(2, Town("Kirkwood", 158), new ParityVertex(-120.0717, 38.7036, 2377.0)),
+            Feature(3, Town("Truckee", 16180), new ParityVertex(-120.1833, 39.3280, 1817.25)),
+        ],
+        SubsetBbox = SanFranciscoBay,
+    };
+
     public static readonly ParityLayer AttributeVariety = new()
     {
         Key = "attributes",
@@ -176,7 +212,7 @@ public static class ParityLayers
     };
 
     public static readonly IReadOnlyList<ParityLayer> All =
-        [ElevatedPoints, ElevatedLines, ElevatedPolygons, ProjectedPoints, UtmPoints, AttributeVariety];
+        [ElevatedPoints, ElevatedLines, ElevatedPolygons, ProjectedPoints, UtmPoints, Utm10Points, ElevatedUtm10Points, AttributeVariety];
 
     public static ParityLayer Get(string key) => All.Single(layer => layer.Key == key);
 

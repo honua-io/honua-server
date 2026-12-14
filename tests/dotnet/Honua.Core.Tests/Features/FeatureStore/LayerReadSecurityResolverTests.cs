@@ -235,7 +235,9 @@ public sealed partial class LayerReadSecurityResolverTests
         var applied = await resolver.ApplyAsync(resource, new FeatureQuery { PublicIdAttributeName = "public_id" }, CancellationToken.None);
 
         applied.EnforcedMaskedFields!.Value.Should().Equal("secret_note");
-        await resolver.EnsureNoUnenforcedPolicyAsync("Test", LayerId, resource, rejectPermanentFilter: false, CancellationToken.None);
+
+        var ensureAct = () => resolver.EnsureNoUnenforcedPolicyAsync("Test", LayerId, resource, rejectPermanentFilter: false, CancellationToken.None);
+        await ensureAct.Should().ThrowAsync<NotSupportedException>();
     }
 
     private static MetadataV2Object CreateResourceWithHiddenField()

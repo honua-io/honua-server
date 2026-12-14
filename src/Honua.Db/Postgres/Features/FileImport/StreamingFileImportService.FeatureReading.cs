@@ -41,7 +41,7 @@ internal sealed partial class StreamingFileImportService
             SupportedFileFormat.Gpx => GpxFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
             SupportedFileFormat.Gml => GmlFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
             SupportedFileFormat.Csv => CsvFormatReader.ReadStreamingAsync(context.Source, delimiterOverride: null, context.CsvDiagnostics, CsvOptionsFor(context.Request), cancellationToken),
-            SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(context.Source, cancellationToken),
+            SupportedFileFormat.FlatGeobuf => FlatGeobufFormatReader.ReadStreamingAsync(context.Source, _limits, cancellationToken),
             SupportedFileFormat.Shapefile => ReadShapefileStreamingAsync(context.Shapefile!, cancellationToken),
             SupportedFileFormat.GeoPackage => ReadGeoPackageStreamingAsync(context.Source, context.Request.SourceLayer, cancellationToken),
             SupportedFileFormat.FileGdb => FileGdb.FileGdbReader.ReadStreamingAsync(context.FileGdbPath!, context.Request.SourceLayer, cancellationToken),

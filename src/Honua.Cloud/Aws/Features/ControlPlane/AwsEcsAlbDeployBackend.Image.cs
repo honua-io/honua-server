@@ -24,6 +24,11 @@ internal sealed partial class AwsEcsAlbDeployBackend
 
     private static bool IsSingleServiceRollingMode(DeployOperationSpec spec, AwsEcsAlbDeployTarget target)
     {
+        if (spec.CanaryRamp is not null)
+        {
+            return false;
+        }
+
         var stableName = GetParameter(spec.Parameters, "aws.ecs.stable_service");
         return string.IsNullOrWhiteSpace(stableName) ||
             string.Equals(stableName, target.CanaryService, StringComparison.Ordinal);

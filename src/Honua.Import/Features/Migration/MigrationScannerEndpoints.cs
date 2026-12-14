@@ -34,7 +34,8 @@ internal static partial class MigrationScannerEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Import")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/scan", HandleScanSource)
             .WithName("ScanMigrationSource")

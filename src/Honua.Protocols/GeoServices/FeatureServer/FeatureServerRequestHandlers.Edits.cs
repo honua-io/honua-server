@@ -19,6 +19,7 @@ using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Validation;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
@@ -249,33 +250,17 @@ internal static partial class FeatureServerEndpoints
             return StandardErrorHelpers.CreateBadRequest(context, "Invalid deleteFeatures request", [filter.Error]);
         }
 
-        var resolveResult = await TryResolveDeleteIdsFromFilterAsync(
-            serviceId, layerId, context, filter, EffectiveLimits.For(context.RequestServices), cancellationToken);
-        if (resolveResult.Error != null)
+        if (HasDeleteFilterCriteria(filterValues))
         {
-            return resolveResult.Error;
-        }
-
-        var deletesFromFilter = resolveResult.Ids != null;
-        if (resolveResult.Ids != null)
-        {
-            // A filter that selects no rows is still a well-formed request, so it returns an empty
-            // success response rather than the "parameter is required" error below.
-            if (resolveResult.Ids.Length == 0)
-            {
-                return Results.Json(
-                    new ApplyEditsResponse
-                    {
-                        AddResults = [],
-                        UpdateResults = [],
-                        DeleteResults = [],
-                        Success = true
-                    },
-                    FeatureServerJsonContext.Default.ApplyEditsResponse,
-                    contentType: "application/json");
-            }
-
-            request.Deletes = resolveResult.Ids;
+            return await HandleFilteredDeleteFeaturesAsync(
+                serviceId,
+                layerId,
+                context,
+                request,
+                filter,
+                filterValues,
+                limitsOptions.Value.Edits,
+                cancellationToken).ConfigureAwait(false);
         }
 
         if (request.Deletes == null || request.Deletes.Length == 0)
@@ -296,8 +281,189 @@ internal static partial class FeatureServerEndpoints
                 LayerId = layerId,
                 Request = request,
                 EditLimits = limitsOptions.Value.Edits,
-                IdsFromFilter = deletesFromFilter,
+                IdsFromFilter = false,
+                FilterFingerprint = null,
             });
+    }
+
+    private static bool HasDeleteFilterCriteria(IReadOnlyDictionary<string, StringValues> values)
+        => !string.IsNullOrWhiteSpace(GetValueString(values, "where"))
+            || !string.IsNullOrWhiteSpace(GetValueString(values, "geometry"));
+
+    private static async Task<IResult> HandleFilteredDeleteFeaturesAsync(
+        string serviceId,
+        int layerId,
+        HttpContext context,
+        ApplyEditsRequest request,
+        DeleteFilter filter,
+        IReadOnlyDictionary<string, StringValues> filterValues,
+        EditLimits editLimits,
+        CancellationToken cancellationToken)
+    {
+        if (!TryValidateOutputFormat(request.F, JsonOnlyFormats, out var normalizedFormat, out var formatError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid deleteFeatures request",
+                [formatError ?? "Output format is not supported."]);
+        }
+
+        request.F = normalizedFormat;
+
+        var unsupportedControlError = CreateUnsupportedEditControlError(context, request);
+        if (unsupportedControlError is not null)
+        {
+            return unsupportedControlError;
+        }
+
+        if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
+        }
+
+        var (prepared, prepareError) = await TryPrepareFilteredDeleteQueryAsync(
+            serviceId, layerId, context, filter, request.GdbVersion, EffectiveLimits.For(context.RequestServices), cancellationToken).ConfigureAwait(false);
+        if (prepareError is not null)
+        {
+            return prepareError;
+        }
+
+        IApplyEditsIdempotencyStore? idempotencyStore = null;
+        ApplyEditsIdempotencyScope? heldReservation = null;
+        string? heldReservationToken = null;
+        if (idempotencyKey is not null)
+        {
+            if (IdempotencyCaller.Resolve(context) is not { } caller)
+            {
+                return StandardErrorHelpers.CreateBadRequest(context, IdempotencyCaller.UnbindableCallerMessage);
+            }
+
+            idempotencyStore = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>();
+            var filterFingerprint = ApplyEditsRequestFingerprint.Of("deleteFeatures", filterValues, request);
+            var idempotencyScope = new ApplyEditsIdempotencyScope(
+                serviceId,
+                layerId,
+                caller,
+                new ApplyEditsRequestIdentity(idempotencyKey, filterFingerprint));
+
+            var replay = await idempotencyStore.TryGetAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
+            if (replay is not null && !replay.IsFor(idempotencyScope))
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ReusedKeyConflictMessage);
+            }
+
+            if (replay is { } recorded)
+            {
+                return StampEditMoment(
+                    context,
+                    request,
+                    Results.Json(recorded.Response, FeatureServerJsonContext.Default.ApplyEditsResponse, contentType: "application/json"));
+            }
+
+            var reservationToken = await idempotencyStore.TryReserveAsync(idempotencyScope, cancellationToken).ConfigureAwait(false);
+            if (reservationToken is null)
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
+            }
+
+            heldReservation = idempotencyScope;
+            heldReservationToken = reservationToken;
+        }
+
+        var mayHaveCommitted = false;
+        try
+        {
+            var queryResult = await prepared!.Reader.QueryAsync(prepared.StorageLayerId, prepared.Query, cancellationToken).ConfigureAwait(false);
+            if (queryResult.HasMoreResults)
+            {
+                return StandardErrorHelpers.CreateBadRequest(
+                    context,
+                    "deleteFeatures filter matched more features than the configured query limit.",
+                    ["Narrow the where or geometry filter, or delete by explicit objectIds."]);
+            }
+
+            var ids = queryResult.Items
+                .Select(feature => (object)GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, prepared.ObjectIdFieldName))
+                .ToArray();
+
+            if (ids.Length == 0)
+            {
+                var emptyResponse = new ApplyEditsResponse
+                {
+                    AddResults = [],
+                    UpdateResults = [],
+                    DeleteResults = [],
+                    Success = true,
+                    EditMoment = ResolveEditMoment(context)
+                };
+                if (idempotencyStore is not null && heldReservation is { } emptyScope && heldReservationToken is { } emptyToken)
+                {
+                    mayHaveCommitted = true;
+                    await idempotencyStore.SetAsync(emptyScope, emptyToken, emptyResponse, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return StampEditMoment(
+                    context,
+                    request,
+                    Results.Json(emptyResponse, FeatureServerJsonContext.Default.ApplyEditsResponse, contentType: "application/json"));
+            }
+
+            request.Deletes = ids;
+            ApplyStandaloneEditDefaults(request);
+
+            if (ids.Length > DeleteBatchSize(editLimits))
+            {
+                var call = new DeleteFeaturesCall
+                {
+                    ServiceId = serviceId,
+                    LayerId = layerId,
+                    Request = request,
+                    EditLimits = editLimits,
+                    IdsFromFilter = true,
+                };
+                return StampEditMoment(context, request, await DeleteInSharedBatchesAsync(context, call, cancellationToken).ConfigureAwait(false));
+            }
+
+            var editsHandler = ResolveEditsHandler(context);
+            mayHaveCommitted = true;
+            var result = await editsHandler.HandleApplyEditsAsync(
+                serviceId,
+                layerId,
+                request,
+                editLimits,
+                new ApplyEditsIdempotencyChoice(null),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (idempotencyStore is not null && heldReservation is { } recordScope && heldReservationToken is { } recordToken)
+            {
+                if (result is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> { Value: { } response })
+                {
+                    if (HasCommittedEditResult(response))
+                    {
+                        await idempotencyStore.SetAsync(recordScope, recordToken, response, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    else if (!HasCommitOutcomeUnknown(response))
+                    {
+                        mayHaveCommitted = false;
+                    }
+                }
+                else if (ResolveLayerResultStatusCode(result) is >= 400 and < 500)
+                {
+                    mayHaveCommitted = false;
+                }
+            }
+
+            return StampEditMoment(context, request, result);
+        }
+        finally
+        {
+            if (idempotencyStore is not null &&
+                heldReservation is { } releaseScope &&
+                heldReservationToken is { } releaseToken &&
+                !mayHaveCommitted)
+            {
+                await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
+            }
+        }
     }
 
     private static Dictionary<string, StringValues> MergeDeleteFilterValues(
@@ -324,23 +490,24 @@ internal static partial class FeatureServerEndpoints
         return merged;
     }
 
-    private static async Task<(object[]? Ids, IResult? Error)> TryResolveDeleteIdsFromFilterAsync(
+    private sealed record PreparedFilteredDeleteQuery(
+        IFeatureReader Reader,
+        int StorageLayerId,
+        FeatureQuery Query,
+        string ObjectIdFieldName);
+
+    private static async Task<(PreparedFilteredDeleteQuery? Prepared, IResult? Error)> TryPrepareFilteredDeleteQueryAsync(
         string serviceId,
         int layerId,
         HttpContext context,
         DeleteFilter filter,
+        string? gdbVersion,
         LimitsOptions limits,
         CancellationToken cancellationToken)
     {
         var values = filter.Values;
         var whereClause = GetValueString(values, "where");
         var geometry = GetValueString(values, "geometry");
-
-        if (string.IsNullOrWhiteSpace(whereClause) && string.IsNullOrWhiteSpace(geometry))
-        {
-            return (null, null);
-        }
-
         var geometryType = GetValueString(values, "geometryType");
         var spatialRel = GetValueString(values, "spatialRel");
         var inSr = GetValueString(values, "inSR");
@@ -380,6 +547,16 @@ internal static partial class FeatureServerEndpoints
             return (null, rbacError);
         }
 
+        // Resolve gdbVersion before querying so where/geometry filters execute against the
+        // target branch version (never DEFAULT) and invalid/unauthorized versions fail even
+        // when 0 rows match.
+        var (versionContext, versionError) = await FeatureServerVersioning.ResolveEditVersionAsync(
+            context, gdbVersion, cancellationToken).ConfigureAwait(false);
+        if (versionError != null)
+        {
+            return (null, versionError);
+        }
+
         var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
         var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
         var storageLayerId = ResolveFeatureServerStorageLayerIdV2(snapshot, publication, resource);
@@ -402,7 +579,8 @@ internal static partial class FeatureServerEndpoints
             Where = whereClause,
             Limit = limits.Query.MaxRecordCount,
             SpatialReferenceSrid = resource.ReadSrid(),
-            OutFields = [objectIdFieldName]
+            OutFields = [objectIdFieldName],
+            VersionContext = versionContext is { IsDefault: false } ? versionContext : null
         };
 
         if (!string.IsNullOrWhiteSpace(geometry))
@@ -451,19 +629,7 @@ internal static partial class FeatureServerEndpoints
             ? narrowed.Query with { Where = null, SqlFilter = null, EnforcedSqlFilter = narrowed.Query.SqlFilter }
             : narrowed.Query;
 
-        var queryResult = await featureReader!.QueryAsync(storageLayerId.Value, queryToRun, cancellationToken);
-        if (queryResult.HasMoreResults)
-        {
-            return (null, StandardErrorHelpers.CreateBadRequest(
-                context,
-                "deleteFeatures filter matched more features than the configured query limit.",
-                ["Narrow the where or geometry filter, or delete by explicit objectIds."]));
-        }
-
-        var ids = queryResult.Items
-            .Select(feature => (object)GeoServicesObjectIdFieldResolver.ResolveObjectIdValue(feature, objectIdFieldName))
-            .ToArray();
-        return (ids, null);
+        return (new PreparedFilteredDeleteQuery(featureReader!, storageLayerId.Value, queryToRun, objectIdFieldName), null);
     }
 
     private static async Task<(IFeatureReader? Reader, bool IsExternalSource, IResult? Error)> ResolveDeleteReaderAsync(
@@ -516,6 +682,9 @@ internal static partial class FeatureServerEndpoints
             call.LayerId,
             request,
             call.EditLimits,
+            call.FilterFingerprint is { } filterFingerprint
+                ? ApplyEditsIdempotency.ForDerivedEdits(context, () => filterFingerprint)
+                : null,
             cancellationToken: cancellationToken);
         return StampEditMoment(context, request, result);
     }
@@ -589,6 +758,14 @@ internal static partial class FeatureServerEndpoints
         }
 
         var editLimits = limitsOptions.Value.Edits;
+        var maxLayers = MapLayerRequestLimit.Resolve(context.RequestServices);
+        var limitError = ValidateServiceLayerEditsLimits(layerEdits, editLimits, maxLayers);
+        if (limitError is not null)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context,
+                "Invalid service applyEdits request",
+                [limitError]);
+        }
 
         // Validate the shared edit options (rollbackOnFailure / f / unsupported flags) once
         // from the query string before fanning out per layer. Coalescing edits that target the
@@ -685,110 +862,293 @@ internal static partial class FeatureServerEndpoints
 
         // Group entries by layer id while preserving first-seen layer order so the response
         // emits one result entry per distinct layer (matching GSR), and merge their
-        // adds/updates/deletes so each layer is applied in a single transaction.
-        var orderedLayerIds = new List<int>();
-        var mergedEdits = new Dictionary<int, ServiceLayerEdits>();
-        foreach (var entry in layerEdits)
+        // adds/updates/deletes in O(N) so each layer is applied in a single transaction.
+        var orderedLayers = CoalesceServiceLayerEdits(layerEdits);
+
+        if (!ApplyEditsIdempotency.TryResolveKey(context, out var idempotencyKey, out var idempotencyError))
         {
-            if (!mergedEdits.TryGetValue(entry.Id, out var merged))
+            return StandardErrorHelpers.CreateBadRequest(context, idempotencyError!);
+        }
+
+        IApplyEditsIdempotencyStore? idempotencyStore = null;
+        ApplyEditsIdempotencyScope? heldReservation = null;
+        string? heldReservationToken = null;
+        if (idempotencyKey is not null)
+        {
+            if (IdempotencyCaller.Resolve(context) is not { } caller)
             {
-                orderedLayerIds.Add(entry.Id);
-                mergedEdits[entry.Id] = new ServiceLayerEdits
-                {
-                    Id = entry.Id,
-                    Adds = entry.Adds,
-                    Updates = entry.Updates,
-                    Deletes = entry.Deletes
-                };
-                continue;
+                return StandardErrorHelpers.CreateBadRequest(context, IdempotencyCaller.UnbindableCallerMessage);
             }
 
-            mergedEdits[entry.Id] = new ServiceLayerEdits
+            idempotencyStore = context.RequestServices.GetRequiredService<IApplyEditsIdempotencyStore>();
+            var serviceScope = new ApplyEditsIdempotencyScope(
+                serviceId,
+                ServiceEditsIdempotencyLayerId,
+                caller,
+                new ApplyEditsRequestIdentity(
+                    ServiceEditsIdempotencyKey(idempotencyKey),
+                    ApplyEditsRequestFingerprint.Of(sharedOptions, orderedLayers)));
+
+            var replay = await idempotencyStore.TryGetServiceEditsAsync(serviceScope, cancellationToken).ConfigureAwait(false);
+            if (replay is not null && !replay.IsFor(serviceScope))
             {
-                Id = entry.Id,
-                Adds = ConcatFeatures(merged.Adds, entry.Adds),
-                Updates = ConcatFeatures(merged.Updates, entry.Updates),
-                Deletes = ConcatDeletes(merged.Deletes, entry.Deletes)
-            };
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ReusedKeyConflictMessage);
+            }
+
+            if (replay is { } recorded)
+            {
+                return CreateServiceApplyEditsResult(recorded.Response, StatusCodes.Status200OK);
+            }
+
+            var reservationToken = await idempotencyStore.TryReserveAsync(serviceScope, cancellationToken).ConfigureAwait(false);
+            if (reservationToken is null)
+            {
+                return StandardErrorHelpers.CreateConflict(context, ApplyEditsIdempotency.ConcurrentRequestConflictMessage);
+            }
+
+            heldReservation = serviceScope;
+            heldReservationToken = reservationToken;
         }
 
         var editsHandler = ResolveEditsHandler(context);
-        var orderedLayers = orderedLayerIds.Select(layerId => mergedEdits[layerId]).ToArray();
-        if (sharedOptions.RollbackOnFailure && orderedLayers.Length > 1)
+        var mayHaveCommitted = false;
+        try
         {
-            return await ApplyServiceEditsInSharedTransactionAsync(
-                new ServiceEditTransactionRequest
+            if (sharedOptions.RollbackOnFailure && orderedLayers.Length > 1)
+            {
+                mayHaveCommitted = true;
+                var outcome = await ApplyServiceEditsInSharedTransactionAsync(
+                    new ServiceEditTransactionRequest
+                    {
+                        Context = context,
+                        ServiceId = serviceId,
+                        Layers = orderedLayers,
+                        SharedOptions = sharedOptions,
+                        EditLimits = editLimits,
+                        EditsHandler = editsHandler
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                mayHaveCommitted = outcome.MayHaveCommitted;
+                if (outcome.CommittedResults is { } committedResults &&
+                    idempotencyStore is not null &&
+                    heldReservation is { } recordScope &&
+                    heldReservationToken is { } recordToken)
                 {
-                    Context = context,
-                    ServiceId = serviceId,
-                    Layers = orderedLayers,
-                    SharedOptions = sharedOptions,
-                    EditLimits = editLimits,
-                    EditsHandler = editsHandler
-                },
-                cancellationToken).ConfigureAwait(false);
+                    await idempotencyStore.SetServiceEditsAsync(recordScope, recordToken, committedResults, CancellationToken.None).ConfigureAwait(false);
+                }
+
+                return outcome.Result;
+            }
+
+            var results = new ServiceLayerEditResult[orderedLayers.Length];
+            var anyLayerCommitted = false;
+            var anyLayerMayHaveCommitted = false;
+            mayHaveCommitted = true;
+
+            for (var i = 0; i < orderedLayers.Length; i++)
+            {
+                var entry = orderedLayers[i];
+                var layerResult = await editsHandler.HandleApplyEditsAsync(
+                    serviceId,
+                    entry.Id,
+                    CreateLayerApplyEditsRequest(entry, sharedOptions),
+                    editLimits,
+                    new ApplyEditsIdempotencyChoice(null),
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                // Extract the ApplyEditsResponse from the IResult
+                if (layerResult is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult)
+                {
+                    var response = jsonResult.Value;
+                    if (response is not null)
+                    {
+                        var layerCommitted = HasCommittedEditResult(response);
+                        var layerUnknown = HasCommitOutcomeUnknown(response);
+                        anyLayerCommitted |= layerCommitted;
+                        anyLayerMayHaveCommitted |= layerCommitted || layerUnknown;
+                    }
+
+                    // A real GSR FeatureServer always emits all three per-layer arrays
+                    // (empty when the layer had no edits of that kind); the desktop scripting cursor
+                    // raises KeyError without them. Coalesce nulls to empty arrays so the
+                    // service-level response never omits updateResults/deleteResults.
+                    results[i] = new ServiceLayerEditResult
+                    {
+                        Id = entry.Id,
+                        AddResults = response?.AddResults ?? [],
+                        UpdateResults = response?.UpdateResults ?? [],
+                        DeleteResults = response?.DeleteResults ?? [],
+                        EditMoment = sharedOptions.ReturnEditMoment ? response?.EditMoment ?? ResolveEditMoment(context) : null
+                    };
+                }
+                else if (i == 0)
+                {
+                    var statusCode = ResolveLayerResultStatusCode(layerResult);
+                    if (statusCode is >= 400 and < 500)
+                    {
+                        mayHaveCommitted = false;
+                    }
+
+                    // Nothing has been committed yet, so the protocol error (with its
+                    // original status code) can be surfaced directly.
+                    return layerResult;
+                }
+                else
+                {
+                    // Earlier layers' edits are already committed in their own
+                    // transactions, so don't short-circuit with a bare error that
+                    // discards their results. Record a per-layer failure entry instead
+                    // (GSR per-layer result contract) so the response reflects exactly
+                    // which edits were applied.
+                    var statusCode = ResolveLayerResultStatusCode(layerResult);
+                    if (statusCode is not (>= 400 and < 500))
+                    {
+                        anyLayerMayHaveCommitted = true;
+                    }
+
+                    var errorMessage = ResolveLayerResultErrorDescription(layerResult);
+                    var description = !string.IsNullOrWhiteSpace(errorMessage)
+                        ? errorMessage
+                        : statusCode is { } code
+                            ? $"Edits for layer {entry.Id} were not applied (HTTP {code})."
+                            : $"Edits for layer {entry.Id} were not applied.";
+                    results[i] = new ServiceLayerEditResult
+                    {
+                        Id = entry.Id,
+                        AddResults = BuildAddFailureResults(entry.Adds, description, statusCode) ?? [],
+                        UpdateResults = BuildFeatureFailureResults(entry.Updates, description, statusCode) ?? [],
+                        DeleteResults = BuildDeleteFailureResults(entry.Deletes, description, statusCode) ?? []
+                    };
+                }
+            }
+
+            mayHaveCommitted = anyLayerCommitted || anyLayerMayHaveCommitted;
+            if (anyLayerCommitted &&
+                idempotencyStore is not null &&
+                heldReservation is { } nonTxScope &&
+                heldReservationToken is { } nonTxToken)
+            {
+                await idempotencyStore.SetServiceEditsAsync(nonTxScope, nonTxToken, results, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return CreateServiceApplyEditsResult(results, StatusCodes.Status200OK);
+        }
+        finally
+        {
+            if (idempotencyStore is not null &&
+                heldReservation is { } releaseScope &&
+                heldReservationToken is { } releaseToken &&
+                !mayHaveCommitted)
+            {
+                await idempotencyStore.ReleaseAsync(releaseScope, releaseToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    internal static string? ValidateServiceLayerEditsLimits(
+        ServiceLayerEdits[] layerEdits,
+        EditLimits editLimits,
+        int maxLayers)
+    {
+        if (layerEdits.Length > editLimits.MaxEditsPerTransaction)
+        {
+            return $"Service applyEdits request exceeds the maximum of {editLimits.MaxEditsPerTransaction} layer edit entries.";
         }
 
-        var results = new ServiceLayerEditResult[orderedLayers.Length];
-
-        for (var i = 0; i < orderedLayers.Length; i++)
+        var distinctLayerIds = new HashSet<int>();
+        long cumulativeEdits = 0;
+        foreach (var entry in layerEdits)
         {
-            var entry = orderedLayers[i];
-            var layerResult = await editsHandler.HandleApplyEditsAsync(
-                serviceId,
-                entry.Id,
-                CreateLayerApplyEditsRequest(entry, sharedOptions),
-                editLimits,
-                cancellationToken: cancellationToken);
+            if (entry is null)
+            {
+                return "Service applyEdits entries must be JSON objects.";
+            }
 
-            // Extract the ApplyEditsResponse from the IResult
-            if (layerResult is Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApplyEditsResponse> jsonResult)
+            if (distinctLayerIds.Add(entry.Id) && distinctLayerIds.Count > maxLayers)
             {
-                var response = jsonResult.Value;
-                // A real GSR FeatureServer always emits all three per-layer arrays
-                // (empty when the layer had no edits of that kind); the desktop scripting cursor
-                // raises KeyError without them. Coalesce nulls to empty arrays so the
-                // service-level response never omits updateResults/deleteResults.
-                results[i] = new ServiceLayerEditResult
-                {
-                    Id = entry.Id,
-                    AddResults = response?.AddResults ?? [],
-                    UpdateResults = response?.UpdateResults ?? [],
-                    DeleteResults = response?.DeleteResults ?? [],
-                    EditMoment = sharedOptions.ReturnEditMoment ? response?.EditMoment ?? ResolveEditMoment(context) : null
-                };
+                return $"Service applyEdits request cannot target more than {maxLayers} distinct layers.";
             }
-            else if (i == 0)
+
+            cumulativeEdits += (entry.Adds?.Length ?? 0) + (entry.Updates?.Length ?? 0) + (entry.Deletes?.Length ?? 0);
+            if (cumulativeEdits > editLimits.MaxEditsPerTransaction)
             {
-                // Nothing has been committed yet, so the protocol error (with its
-                // original status code) can be surfaced directly.
-                return layerResult;
-            }
-            else
-            {
-                // Earlier layers' edits are already committed in their own
-                // transactions, so don't short-circuit with a bare error that
-                // discards their results. Record a per-layer failure entry instead
-                // (GSR per-layer result contract) so the response reflects exactly
-                // which edits were applied.
-                var statusCode = ResolveLayerResultStatusCode(layerResult);
-                var errorMessage = ResolveLayerResultErrorDescription(layerResult);
-                var description = !string.IsNullOrWhiteSpace(errorMessage)
-                    ? errorMessage
-                    : statusCode is { } code
-                        ? $"Edits for layer {entry.Id} were not applied (HTTP {code})."
-                        : $"Edits for layer {entry.Id} were not applied.";
-                results[i] = new ServiceLayerEditResult
-                {
-                    Id = entry.Id,
-                    AddResults = BuildAddFailureResults(entry.Adds, description, statusCode) ?? [],
-                    UpdateResults = BuildFeatureFailureResults(entry.Updates, description, statusCode) ?? [],
-                    DeleteResults = BuildDeleteFailureResults(entry.Deletes, description, statusCode) ?? []
-                };
+                return $"Total edits ({cumulativeEdits}) exceed the maximum allowed per transaction ({editLimits.MaxEditsPerTransaction}).";
             }
         }
 
-        return CreateServiceApplyEditsResult(results, StatusCodes.Status200OK);
+        return null;
+    }
+
+    internal static ServiceLayerEdits[] CoalesceServiceLayerEdits(ServiceLayerEdits[] layerEdits)
+    {
+        var orderedLayerIds = new List<int>();
+        var accumulators = new Dictionary<int, ServiceLayerEditAccumulator>();
+        foreach (var entry in layerEdits)
+        {
+            if (!accumulators.TryGetValue(entry.Id, out var accumulator))
+            {
+                orderedLayerIds.Add(entry.Id);
+                accumulator = new ServiceLayerEditAccumulator(entry.Id);
+                accumulators[entry.Id] = accumulator;
+            }
+
+            accumulator.Add(entry);
+        }
+
+        var orderedLayers = new ServiceLayerEdits[orderedLayerIds.Count];
+        for (var i = 0; i < orderedLayerIds.Count; i++)
+        {
+            orderedLayers[i] = accumulators[orderedLayerIds[i]].ToServiceLayerEdits();
+        }
+
+        return orderedLayers;
+    }
+
+    private static bool HasCommittedEditResult(ApplyEditsResponse response)
+        => (response.AddResults?.Any(static r => r.Success) == true)
+            || (response.UpdateResults?.Any(static r => r.Success) == true)
+            || (response.DeleteResults?.Any(static r => r.Success) == true);
+
+    private static bool HasCommitOutcomeUnknown(ApplyEditsResponse response)
+        => (response.AddResults?.Any(static r => r.Error?.Code == GeoServicesEditErrorCodes.CommitOutcomeUnknown) == true)
+            || (response.UpdateResults?.Any(static r => r.Error?.Code == GeoServicesEditErrorCodes.CommitOutcomeUnknown) == true)
+            || (response.DeleteResults?.Any(static r => r.Error?.Code == GeoServicesEditErrorCodes.CommitOutcomeUnknown) == true);
+
+    private sealed class ServiceLayerEditAccumulator(int layerId)
+    {
+        private List<GeoServicesFeature>? _adds;
+        private List<GeoServicesFeature>? _updates;
+        private List<object>? _deletes;
+
+        public void Add(ServiceLayerEdits entry)
+        {
+            if (entry.Adds is { Length: > 0 } adds)
+            {
+                _adds ??= [];
+                _adds.AddRange(adds);
+            }
+
+            if (entry.Updates is { Length: > 0 } updates)
+            {
+                _updates ??= [];
+                _updates.AddRange(updates);
+            }
+
+            if (entry.Deletes is { Length: > 0 } deletes)
+            {
+                _deletes ??= [];
+                _deletes.AddRange(deletes);
+            }
+        }
+
+        public ServiceLayerEdits ToServiceLayerEdits()
+            => new()
+            {
+                Id = layerId,
+                Adds = _adds is { Count: > 0 } ? [.. _adds] : null,
+                Updates = _updates is { Count: > 0 } ? [.. _updates] : null,
+                Deletes = _deletes is { Count: > 0 } ? [.. _deletes] : null
+            };
     }
 
     internal static IResult CreateServiceApplyEditsResult(
@@ -928,36 +1288,6 @@ internal static partial class FeatureServerEndpoints
         }
 
         return null;
-    }
-
-    private static GeoServicesFeature[]? ConcatFeatures(GeoServicesFeature[]? first, GeoServicesFeature[]? second)
-    {
-        if (first is not { Length: > 0 })
-        {
-            return second;
-        }
-
-        if (second is not { Length: > 0 })
-        {
-            return first;
-        }
-
-        return [.. first, .. second];
-    }
-
-    private static object[]? ConcatDeletes(object[]? first, object[]? second)
-    {
-        if (first is not { Length: > 0 })
-        {
-            return second;
-        }
-
-        if (second is not { Length: > 0 })
-        {
-            return first;
-        }
-
-        return [.. first, .. second];
     }
 
     private static async Task<(ServiceLayerEdits[]? Request, IReadOnlyDictionary<string, StringValues>? BodyValues, string? Error, IResult? ErrorResult)> TryReadServiceApplyEditsRequestAsync(

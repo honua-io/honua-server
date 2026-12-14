@@ -8,7 +8,6 @@ using Honua.Core.Features.Deployment.Domain;
 using Honua.Core.Features.Geoprocessing.Domain;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Publishing.Domain;
-using Honua.Core.Features.Studio.Domain;
 using Honua.Db.Postgres.Features.Publishing;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
@@ -24,167 +23,128 @@ public sealed class PostgresPromotionStoreTests(PostgresFixture fixture)
     [IntegrationTest]
     public async Task PublishedServiceStore_RoundTripsAcrossInstances_AndFiltersLifecycleAndSource()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresPromotionStoreTests) + "_Published");
-        try
+        await using var database = await fixture.LeaseMigratedDatabaseAsync(nameof(PostgresPromotionStoreTests) + "_Published");
+        var writer = new PostgresPublishedServiceStore(database.DataSource);
+        var reader = new PostgresPublishedServiceStore(database.DataSource);
+        var service = BuildPublishedService("service-a", "result-1");
+
+        (await writer.TryCreateAsync(service)).Should().BeTrue();
+        (await writer.TryCreateAsync(service)).Should().BeFalse();
+
+        var stored = await reader.GetAsync(service.ServiceId);
+        stored.Should().BeEquivalentTo(service);
+        (await reader.ListActiveAsync()).Should().ContainSingle(item => item.ServiceId == service.ServiceId);
+        (await reader.ListBySourceAsync("result-1")).Should().ContainSingle(item => item.ServiceId == service.ServiceId);
+
+        var decommissioned = service with
         {
-            await EnsureTablesAsync(schema);
-            var writer = new PostgresPublishedServiceStore(fixture.DataSource, schema);
-            var reader = new PostgresPublishedServiceStore(fixture.DataSource, schema);
-            var service = BuildPublishedService("service-a", "result-1");
+            Status = PublishedServiceStatus.Decommissioned,
+            UpdatedAt = service.UpdatedAt.AddMinutes(1),
+            Warnings = ["retired after promotion"]
+        };
+        await writer.SetAsync(decommissioned);
 
-            (await writer.TryCreateAsync(service)).Should().BeTrue();
-            (await writer.TryCreateAsync(service)).Should().BeFalse();
-
-            var stored = await reader.GetAsync(service.ServiceId);
-            stored.Should().BeEquivalentTo(service);
-            (await reader.ListActiveAsync()).Should().ContainSingle(item => item.ServiceId == service.ServiceId);
-            (await reader.ListBySourceAsync("result-1")).Should().ContainSingle(item => item.ServiceId == service.ServiceId);
-
-            var decommissioned = service with
-            {
-                Status = PublishedServiceStatus.Decommissioned,
-                UpdatedAt = service.UpdatedAt.AddMinutes(1),
-                Warnings = ["retired after promotion"]
-            };
-            await writer.SetAsync(decommissioned);
-
-            (await reader.GetAsync(service.ServiceId)).Should().BeEquivalentTo(decommissioned);
-            (await reader.ListActiveAsync()).Should().BeEmpty();
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schema);
-        }
+        (await reader.GetAsync(service.ServiceId)).Should().BeEquivalentTo(decommissioned);
+        (await reader.ListActiveAsync()).Should().BeEmpty();
     }
 
     [IntegrationTest]
     public async Task PublishedServiceStore_PublicIdentityLookupFindsCaseVariantAndRefusesAmbiguity()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresPromotionStoreTests) + "_PublicId");
-        try
+        await using var database = await fixture.LeaseMigratedDatabaseAsync(nameof(PostgresPromotionStoreTests) + "_PublicId");
+        var store = new PostgresPublishedServiceStore(database.DataSource);
+        var upper = BuildPublishedService("ROADS", "result-1") with
         {
-            await EnsureTablesAsync(schema);
-            var store = new PostgresPublishedServiceStore(fixture.DataSource, schema);
-            var upper = BuildPublishedService("ROADS", "result-1") with
-            {
-                Status = PublishedServiceStatus.Suspended,
-            };
-            (await store.TryCreateAsync(upper)).Should().BeTrue();
-            (await store.GetAsync("roads")).Should().BeNull();
-            (await store.FindByPublicIdAsync("roads")).Should().BeEquivalentTo(upper);
-            (await store.FindCollidingPublicIdsAsync(["roads", "missing", "ROADS"]))
-                .Should().BeEquivalentTo(["roads", "ROADS"]);
+            Status = PublishedServiceStatus.Suspended,
+        };
+        (await store.TryCreateAsync(upper)).Should().BeTrue();
+        (await store.GetAsync("roads")).Should().BeNull();
+        (await store.FindByPublicIdAsync("roads")).Should().BeEquivalentTo(upper);
+        (await store.FindCollidingPublicIdsAsync(["roads", "missing", "ROADS"]))
+            .Should().BeEquivalentTo(["roads", "ROADS"]);
 
-            (await store.TryCreateAsync(BuildPublishedService("roads", "result-2"))).Should().BeTrue();
-            await FluentActions.Invoking(() => store.FindByPublicIdAsync("roads"))
-                .Should().ThrowAsync<PublishedServiceIdentityAmbiguousException>();
-            await store.SetAsync(upper with { Status = PublishedServiceStatus.Decommissioned });
-            (await store.FindCollidingPublicIdsAsync(["roads", "missing"]))
-                .Should().ContainSingle().Which.Should().Be("roads",
-                    "because inactive records still reserve the public URI");
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schema);
-        }
+        (await store.TryCreateAsync(BuildPublishedService("roads", "result-2"))).Should().BeTrue();
+        await FluentActions.Invoking(() => store.FindByPublicIdAsync("roads"))
+            .Should().ThrowAsync<PublishedServiceIdentityAmbiguousException>();
+        await store.SetAsync(upper with { Status = PublishedServiceStatus.Decommissioned });
+        (await store.FindCollidingPublicIdsAsync(["roads", "missing"]))
+            .Should().ContainSingle().Which.Should().Be("roads",
+                "because inactive records still reserve the public URI");
     }
 
     [IntegrationTest]
     public async Task DeploymentStore_RoundTripsTransitions_AndFiltersLifecycleSourceAndTarget()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresPromotionStoreTests) + "_Deployments");
-        try
+        await using var database = await fixture.LeaseMigratedDatabaseAsync(nameof(PostgresPromotionStoreTests) + "_Deployments");
+        var writer = new PostgresDeploymentStore(database.DataSource);
+        var reader = new PostgresDeploymentStore(database.DataSource);
+        var deployment = BuildDeployment("deployment-a", "service-a", "production");
+
+        (await writer.TryCreateAsync(deployment)).Should().BeTrue();
+        (await writer.TryCreateAsync(deployment)).Should().BeFalse();
+
+        var stored = await reader.GetAsync(deployment.DeploymentId);
+        stored.Should().BeEquivalentTo(deployment);
+        stored!.Transitions.Should().HaveCount(3);
+        (await reader.ListActiveAsync()).Should().ContainSingle(item => item.DeploymentId == deployment.DeploymentId);
+        (await reader.ListBySourceAsync(DeploymentSourceKind.PublishedService, "service-a"))
+            .Should().ContainSingle(item => item.DeploymentId == deployment.DeploymentId);
+        (await reader.ListByTargetAsync("production"))
+            .Should().ContainSingle(item => item.DeploymentId == deployment.DeploymentId);
+
+        var retired = deployment.WithRetired("superseded by release") with { Version = 1 };
+        (await writer.TrySetAsync(retired, expectedVersion: 0)).Should().BeTrue();
+        (await reader.TrySetAsync(deployment.WithRetired("stale transition") with { Version = 1 }, expectedVersion: 0))
+            .Should().BeFalse("a stale writer cannot overwrite the committed retirement");
+
+        var changedSource = retired with
         {
-            await EnsureTablesAsync(schema);
-            var writer = new PostgresDeploymentStore(fixture.DataSource, schema);
-            var reader = new PostgresDeploymentStore(fixture.DataSource, schema);
-            var deployment = BuildDeployment("deployment-a", "service-a", "production");
+            Source = DeploymentSource.FromPublishedService("unrelated-service"),
+            Version = 2
+        };
+        (await writer.TrySetAsync(changedSource, expectedVersion: 1))
+            .Should().BeFalse("a lifecycle transition cannot rewrite its promoted source");
 
-            (await writer.TryCreateAsync(deployment)).Should().BeTrue();
-            (await writer.TryCreateAsync(deployment)).Should().BeFalse();
-
-            var stored = await reader.GetAsync(deployment.DeploymentId);
-            stored.Should().BeEquivalentTo(deployment);
-            stored!.Transitions.Should().HaveCount(3);
-            (await reader.ListActiveAsync()).Should().ContainSingle(item => item.DeploymentId == deployment.DeploymentId);
-            (await reader.ListBySourceAsync(DeploymentSourceKind.PublishedService, "service-a"))
-                .Should().ContainSingle(item => item.DeploymentId == deployment.DeploymentId);
-            (await reader.ListByTargetAsync("production"))
-                .Should().ContainSingle(item => item.DeploymentId == deployment.DeploymentId);
-
-            var retired = deployment.WithRetired("superseded by release") with { Version = 1 };
-            (await writer.TrySetAsync(retired, expectedVersion: 0)).Should().BeTrue();
-            (await reader.TrySetAsync(deployment.WithRetired("stale transition") with { Version = 1 }, expectedVersion: 0))
-                .Should().BeFalse("a stale writer cannot overwrite the committed retirement");
-
-            var changedSource = retired with
-            {
-                Source = DeploymentSource.FromPublishedService("unrelated-service"),
-                Version = 2
-            };
-            (await writer.TrySetAsync(changedSource, expectedVersion: 1))
-                .Should().BeFalse("a lifecycle transition cannot rewrite its promoted source");
-
-            (await reader.GetAsync(deployment.DeploymentId)).Should().BeEquivalentTo(retired);
-            (await reader.ListActiveAsync()).Should().BeEmpty();
-        }
-        finally
-        {
-            await fixture.DropSchemaAsync(schema);
-        }
+        (await reader.GetAsync(deployment.DeploymentId)).Should().BeEquivalentTo(retired);
+        (await reader.ListActiveAsync()).Should().BeEmpty();
     }
 
     [IntegrationTest]
-    public async Task DeploymentStore_RejectsSameIndexedIdentityWithChangedStudioProvenanceOrRoute()
+    public async Task DeploymentStore_RejectsSameIndexedIdentityWithChangedRouteOrTenant()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync(nameof(PostgresPromotionStoreTests) + "_Immutable");
-        try
-        {
-            await EnsureTablesAsync(schema);
-            var store = new PostgresDeploymentStore(fixture.DataSource, schema);
-            var itemId = Guid.NewGuid();
-            var versionId = Guid.NewGuid();
-            var source = DeploymentSource.FromStudioPublishedVersion(
-                itemId, versionId, new string('a', 64), "owner", Guid.NewGuid(), StudioPackageFamily.Map);
-            var deployment = Deployment.CreateDraft(
-                "studio-deployment", source, DeploymentTarget.ForStudioPublishedRoute("/maps/one"),
-                audit: new OperationAuditInfo { RequestedBy = "owner", TenantId = "tenant-one" })
-                .WithProvisioning()
-                .WithRollingOut()
-                .WithActive();
+        await using var database = await fixture.LeaseMigratedDatabaseAsync(nameof(PostgresPromotionStoreTests) + "_Immutable");
+        var store = new PostgresDeploymentStore(database.DataSource);
+        var source = DeploymentSource.FromPublishedService("service-immutable");
+        var deployment = Deployment.CreateDraft(
+            "immutable-deployment",
+            source,
+            new DeploymentTarget
+            {
+                TargetId = "published:/maps/one",
+                Kind = DeploymentKind.FeatureService,
+                HostingMode = HostingMode.ManagedService,
+                RoutePrefix = "/maps/one"
+            },
+            audit: new OperationAuditInfo { RequestedBy = "owner", TenantId = "tenant-one" })
+            .WithProvisioning()
+            .WithRollingOut()
+            .WithActive();
 
-            (await store.TryCreateAsync(deployment)).Should().BeTrue();
-            var next = deployment.WithRetired("replaced") with { Version = 1 };
-            (await store.TrySetAsync(next with
-            {
-                Source = next.Source with { StudioItemId = Guid.NewGuid() }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Source = next.Source with { StudioContentHash = new string('b', 64) }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Source = next.Source with { StudioPublicationRequestId = Guid.NewGuid() }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Target = next.Target with { RoutePrefix = "/api/v1/studio/published/other" }
-            }, expectedVersion: 0)).Should().BeFalse();
-            (await store.TrySetAsync(next with { CreatedAt = next.CreatedAt.AddSeconds(1) }, expectedVersion: 0))
-                .Should().BeFalse();
-            (await store.TrySetAsync(next with
-            {
-                Audit = next.Audit with { TenantId = "tenant-two" }
-            }, expectedVersion: 0)).Should().BeFalse();
-
-            (await store.TrySetAsync(next, expectedVersion: 0)).Should().BeTrue();
-            (await store.GetAsync(deployment.DeploymentId)).Should().BeEquivalentTo(next);
-        }
-        finally
+        (await store.TryCreateAsync(deployment)).Should().BeTrue();
+        var next = deployment.WithRetired("replaced") with { Version = 1 };
+        (await store.TrySetAsync(next with
         {
-            await fixture.DropSchemaAsync(schema);
-        }
+            Target = next.Target with { RoutePrefix = "/maps/other" }
+        }, expectedVersion: 0)).Should().BeFalse();
+        (await store.TrySetAsync(next with { CreatedAt = next.CreatedAt.AddSeconds(1) }, expectedVersion: 0))
+            .Should().BeFalse();
+        (await store.TrySetAsync(next with
+        {
+            Audit = next.Audit with { TenantId = "tenant-two" }
+        }, expectedVersion: 0)).Should().BeFalse();
+
+        (await store.TrySetAsync(next, expectedVersion: 0)).Should().BeTrue();
+        (await store.GetAsync(deployment.DeploymentId)).Should().BeEquivalentTo(next);
     }
 
     [UnitTest]
@@ -265,35 +225,4 @@ public sealed class PostgresPromotionStoreTests(PostgresFixture fixture)
             .WithProvisioning("allocate")
             .WithRollingOut(reason: "roll out")
             .WithActive("https://example.test/services/service-a", "promote");
-
-    private async Task EnsureTablesAsync(string schema)
-    {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
-            CREATE TABLE "{schema}".promotion_published_services (
-                service_id TEXT PRIMARY KEY,
-                intent_id TEXT NOT NULL,
-                source_kind TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                target_kind TEXT NOT NULL,
-                status TEXT NOT NULL,
-                document JSONB NOT NULL,
-                published_at TIMESTAMPTZ NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL
-            );
-            CREATE TABLE "{schema}".promotion_deployments (
-                deployment_id TEXT PRIMARY KEY,
-                source_kind TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                target_id TEXT NOT NULL,
-                status TEXT NOT NULL,
-                version BIGINT NOT NULL DEFAULT 0,
-                document JSONB NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL,
-                updated_at TIMESTAMPTZ NOT NULL
-            );
-            """;
-        await command.ExecuteNonQueryAsync();
-    }
 }

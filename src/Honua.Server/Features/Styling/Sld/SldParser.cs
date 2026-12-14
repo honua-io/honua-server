@@ -712,7 +712,9 @@ internal static class SldParser
         var result = new double[parts.Length];
         for (var i = 0; i < parts.Length; i++)
         {
-            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out result[i]))
+            if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out result[i]) ||
+                !double.IsFinite(result[i]) ||
+                result[i] < 0d)
             {
                 return null;
             }
@@ -729,6 +731,7 @@ internal static class SldParser
         }
 
         return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+            && double.IsFinite(parsed)
             ? parsed
             : null;
     }

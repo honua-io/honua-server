@@ -12,10 +12,8 @@ using Honua.Core.Features.Deployment.Abstractions;
 using Honua.Core.Features.FileImport.Domain;
 using Honua.Core.Features.Grounding.Abstractions;
 using Honua.Core.Features.Licensing.Domain;
-using Honua.Core.Features.PackageReview.Abstractions;
 using Honua.Core.Features.Publishing.Abstractions;
 using Honua.Core.Features.Reporting.Abstractions;
-using Honua.Core.Features.Studio.Drafts;
 using Honua.Geoprocessing;
 using Honua.Infrastructure.Services;
 using Honua.Server.Tests.Features.Protocols.Mcp;
@@ -407,7 +405,6 @@ public sealed class CapabilityRegistryConformanceTests
         var reportService = Substitute.For<IAnalysisReportService>();
         var services = Substitute.For<IPublishedServiceStore>();
         var deployments = Substitute.For<IDeploymentStore>();
-        var drafts = new InMemoryPackageDraftStore(new PackageDraftRetentionOptions(), TimeProvider.System);
         return
         [
             OperatingSkillsResource.Instance,
@@ -424,8 +421,6 @@ public sealed class CapabilityRegistryConformanceTests
             new PublishedServiceResource(
                 services, deployments, jobService, NullLogger<PublishedServiceResource>.Instance),
             new DeploymentResource(deployments, jobService, NullLogger<DeploymentResource>.Instance),
-            new MapResource(deployments, drafts, jobService, NullLogger<MapResource>.Instance),
-            new AppResource(deployments, drafts, jobService, NullLogger<AppResource>.Instance),
             new PromotionSurfaceIndexResource(
                 services, deployments, jobService, NullLogger<PromotionSurfaceIndexResource>.Instance),
         ];

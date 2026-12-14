@@ -351,7 +351,7 @@ internal sealed partial class Wfs20Handler
     }
 
     private static string ServiceNamespaceUri(string servicePrefix)
-        => $"{ServiceNamespaceUriPrefix}{Uri.EscapeDataString(servicePrefix)}";
+        => WfsTypeNameBinding.ServiceNamespaceUri(servicePrefix);
 
     // DescribeFeatureType without TYPENAMES describes the advertised types.
     private static ImmutableArray<WfsFeatureTypeDescriptor> SelectDescribedFeatureTypes(
@@ -462,8 +462,9 @@ internal sealed partial class Wfs20Handler
         return matches.ToImmutable();
     }
 
-    // "<service>:<layer>" names one type. A client that binds the type's namespace to a prefix of
-    // its own still resolves by layer name, unless that layer name is published by several services.
+    // "<service>:<layer>" names one type; "{uri}<layer>" names it by namespace. A bare layer name, or
+    // one in the shared feature namespace, resolves by layer name unless several services publish it.
+    // Any other prefix names a service, so a deleted or unknown service matches nothing.
     private static WfsFeatureTypeDescriptor[] MatchRequestedType(
         IReadOnlyCollection<WfsFeatureTypeDescriptor> publishedTypes,
         string requestedType)
@@ -485,10 +486,18 @@ internal sealed partial class Wfs20Handler
         string requestedType)
     {
         var requested = requestedType.Trim();
+        if (WfsTypeNameBinding.ParseExpanded(requested) is { } expanded)
+        {
+            return publishedTypes
+                .Where(featureType => string.Equals(featureType.NamespaceUri, expanded.NamespaceUri, StringComparison.Ordinal)
+                    && string.Equals(featureType.LocalName, expanded.LocalName, StringComparison.Ordinal))
+                .ToArray();
+        }
+
         var exact = publishedTypes
             .Where(featureType => string.Equals(featureType.QualifiedName, requested, StringComparison.Ordinal))
             .ToArray();
-        if (exact.Length > 0 || NamesPublishedPrefix(publishedTypes, requested))
+        if (exact.Length > 0 || NamesServicePrefix(requested))
         {
             return exact;
         }
@@ -499,11 +508,11 @@ internal sealed partial class Wfs20Handler
             .ToArray();
     }
 
-    private static bool NamesPublishedPrefix(IEnumerable<WfsFeatureTypeDescriptor> publishedTypes, string requestedType)
+    private static bool NamesServicePrefix(string requestedType)
     {
         var separatorIndex = requestedType.IndexOf(':', StringComparison.Ordinal);
-        return separatorIndex > 0 && publishedTypes.Any(featureType =>
-            string.Equals(featureType.NamespacePrefix, requestedType[..separatorIndex], StringComparison.Ordinal));
+        return separatorIndex > 0
+            && !string.Equals(requestedType[..separatorIndex], FeatureNamespacePrefix, StringComparison.Ordinal);
     }
 
 

@@ -171,6 +171,10 @@ public sealed class TablePublishValidationRequest
 
     [JsonIgnore]
     public VerifiedCommittedSinkPublication? CommittedSinkPublication { get; set; }
+
+    // The registered connection the table is read through; a table in another database needs it.
+    [JsonIgnore]
+    public Guid? ConnectionId { get; init; }
 }
 
 public sealed class TablePublishValidationResult

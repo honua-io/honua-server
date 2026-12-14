@@ -126,6 +126,21 @@ public sealed partial class OpsNotificationServiceTests
     }
 
     [UnitTest]
+    public async Task NotifyAsync_StampsTheEventWithTheInjectedClock()
+    {
+        var outbox = Substitute.For<IAlertOutboxWriter>();
+        var clock = new AdjustableAlertClock();
+        var sut = Create(outbox, out _, enabled: true, channels: ["webhook"], time: clock);
+
+        await sut.NotifyAsync(Notification(AlertSeverity.Critical), CancellationToken.None);
+
+        await outbox.Received(1).CommitEvaluationAsync(
+            Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
+            Arg.Is<IReadOnlyList<AlertOutboxEntry>>(entries => entries.Count == 1 && entries[0].AlertEvent.OccurredAt == clock.Now),
+            Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task NotifyAsync_WhenDisabled_DoesNotEnqueue()
     {
         var outbox = Substitute.For<IAlertOutboxWriter>();
@@ -173,8 +188,9 @@ public sealed partial class OpsNotificationServiceTests
         var outbox = Substitute.For<IAlertOutboxWriter>();
 
         // Threshold 1 so a single dead-letter trips the breaker for the webhook channel.
-        var sut = Create(outbox, out var breaker, enabled: true, channels: ["webhook"], circuitThreshold: 1);
-        breaker.RecordDeadLetter(AlertChannelType.Webhook, DateTimeOffset.UtcNow);
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        var sut = Create(outbox, out var breaker, enabled: true, channels: ["webhook"], circuitThreshold: 1, channelState: channelState);
+        await channelState.RecordDeadLetterAsync(breaker.DeadLetterTrip(AlertChannelType.Webhook)!);
 
         await sut.NotifyAsync(Notification(AlertSeverity.Critical), CancellationToken.None);
 
@@ -192,8 +208,9 @@ public sealed partial class OpsNotificationServiceTests
     public async Task TryNotify_WithoutDeliverableChannel_DoesNotConsumeOutboxIdentity()
     {
         var outbox = Substitute.For<IAlertOutboxWriter>();
-        var sut = Create(outbox, out var breaker, enabled: true, channels: ["webhook"], circuitThreshold: 1);
-        breaker.RecordDeadLetter(AlertChannelType.Webhook, DateTimeOffset.UtcNow);
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        var sut = Create(outbox, out var breaker, enabled: true, channels: ["webhook"], circuitThreshold: 1, channelState: channelState);
+        await channelState.RecordDeadLetterAsync(breaker.DeadLetterTrip(AlertChannelType.Webhook)!);
 
         (await sut.TryNotifyAsync(Notification(AlertSeverity.Critical), CancellationToken.None)).Should().BeFalse();
 
@@ -260,7 +277,9 @@ public sealed partial class OpsNotificationServiceTests
         bool enabled,
         IReadOnlyList<string> channels,
         AlertSeverity minSeverity = AlertSeverity.Info,
-        int circuitThreshold = 5)
+        int circuitThreshold = 5,
+        TimeProvider? time = null,
+        IAlertChannelDeliveryStateStore? channelState = null)
     {
         outbox.CommitEvaluationAsync(
                 Arg.Any<IReadOnlyCollection<AlertStateSnapshot>>(),
@@ -286,7 +305,7 @@ public sealed partial class OpsNotificationServiceTests
             },
         });
 
-        breaker = new AlertChannelCircuitBreaker(options);
-        return new OpsNotificationService(writer, breaker, options, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<OpsNotificationService>.Instance);
+        breaker = AlertChannelGateTestServices.CreateBreaker(options, channelState);
+        return new OpsNotificationService(writer, breaker, options, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<OpsNotificationService>.Instance, time);
     }
 }

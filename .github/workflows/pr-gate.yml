@@ -842,6 +842,9 @@ jobs:
       matrix_other: ${{ steps.select.outputs.matrix_other }}
       receipt_matrix: ${{ steps.select.outputs.receipt_matrix }}
       deferred_to_trunk: ${{ steps.select.outputs.deferred_to_trunk }}
+      # Path-gated compatibility lanes (scripts/ci/affected-ci-lanes.py PR_GATE_LANES).
+      postgres_compat: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"postgres":true') }}
+      aot_publish_smoke: ${{ contains(steps.pr-gate-lanes.outputs.pr_gate_lanes, '"aot":true') }}
       # Protocol change proofs (.github/protocol-change-proofs.json). Empty
       # unless the diff touches a protocol, naming, catalog or serving path.
       protocol_python_tests: ${{ steps.protocol-proofs.outputs.python_tests }}
@@ -921,6 +924,13 @@ jobs:
             --json "artifacts/pr-gate/affected-shards.json" \
             --summary "artifacts/pr-gate/affected-shards.md"
           cat "artifacts/pr-gate/affected-shards.md" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Select path-gated compatibility lanes
+        id: pr-gate-lanes
+        if: steps.docs-only.outputs.docs_only != 'true' && steps.generated-only.outputs.generated_only != 'true'
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/affected-ci-lanes.py --range HEAD^1..HEAD --pr-gate | tee -a "${GITHUB_OUTPUT}"
 
       - name: Select protocol change proofs
         id: protocol-proofs
@@ -1486,6 +1496,139 @@ jobs:
             const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
             await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
 
+  postgres-compat:
+    # ci.yml's Postgres-compat leg on its PostGIS 16 baseline (POSTGRES_BASELINE there), for the
+    # seeds, migrations, Postgres provider and SQL changes that most often break it after merge.
+    name: PR Gate / Postgres compatibility (PostGIS 16)
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.postgres_compat == 'true'
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: mirror.gcr.io/postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+        env:
+          POSTGRES_USER: honua
+          POSTGRES_PASSWORD: honua
+          POSTGRES_DB: honua_test
+          POSTGIS_GDAL_ENABLED_DRIVERS: ENABLE_ALL
+        ports:
+          - 5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - *job-temp
+      - name: Await exact-head review
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt == 1
+        run: |
+          echo "Admission passed; exact-head review has not released Postgres compatibility yet."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure PostgreSQL connection
+        uses: ./.github/actions/configure-postgres-connection
+        with:
+          port: ${{ job.services.postgres.ports['5432'] }}
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Build Honua.Postgres.Tests
+        run: |
+          scripts/ci/dotnet-restore-retry.sh tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj
+          dotnet build tests/dotnet/Honua.Db.Postgres.Tests/Honua.Postgres.Tests.csproj --configuration Release --no-restore
+
+      - name: Prepare optional-raster Testcontainers images
+        timeout-minutes: 8
+        run: scripts/ci/prepare-testcontainer-images.sh ryuk postgres16
+
+      - name: Load validated flaky-test quarantine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HONUA_TEST_QUARANTINE_FILE: ${{ runner.temp }}/honua-flake-quarantine.json
+        run: |
+          python3 scripts/ci/quarantine-issues.py snapshot --output "${HONUA_TEST_QUARANTINE_FILE}"
+          echo "HONUA_TEST_QUARANTINE_FILE=${HONUA_TEST_QUARANTINE_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Run Postgres compatibility tests
+        env:
+          HONUA_TEST_CONFIGURATION: Release
+          PG_IMAGE: postgis/postgis:16-3.4
+          TEST_TIMEOUT_MINUTES: '20'
+        run: scripts/ci/run-postgres-compat-tests.sh
+
+      - name: Revalidate exact-head review before success
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
+            await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
+
+  aot-publish-smoke:
+    # ci.yml's AOT Build Verification without the image: a native publish with
+    # docker/Dockerfile.aot's default profile, for the project, package, JSON-context and host
+    # entry-point changes that break AOT publishing after merge.
+    name: PR Gate / AOT publish smoke
+    if: >-
+      github.event_name == 'pull_request'
+      && !github.event.pull_request.draft
+      && needs.affected-shards-select.outputs.aot_publish_smoke == 'true'
+    needs: [affected-shards-select]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - *job-temp
+      - name: Await exact-head review
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt == 1
+        run: |
+          echo "Admission passed; exact-head review has not released the AOT publish smoke yet."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The image's locked restore (eng/nuget-locks) pins the ILCompiler of the image's SDK.
+      - name: Read the AOT image's SDK version
+        id: image-sdk
+        run: |
+          version="$(sed -n 's|^ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:\([0-9][0-9.]*\)-.*|\1|p' docker/Dockerfile.aot)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::docker/Dockerfile.aot names no SDK version"; exit 1; }
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet-ci
+        with:
+          artifact-sdk-version: ${{ steps.image-sdk.outputs.version }}
+
+      - name: Publish natively and check trim and AOT warnings
+        run: scripts/ci/aot-publish-smoke.sh "${RUNNER_TEMP}/aot-publish-smoke"
+
+      - name: Upload AOT publish log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-gate-aot-publish-log
+          path: ${{ runner.temp }}/aot-publish-smoke/aot-publish.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Revalidate exact-head review before success
+        if: env.REVIEW_FIRST_MODE == 'enforce' && github.event_name == 'pull_request' && github.run_attempt > 1
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const revalidate = require(`${process.env.GITHUB_WORKSPACE}/.github/scripts/revalidate-exact-head-review.cjs`);
+            await revalidate({ github, context, core, expectedHead: '${{ github.event.pull_request.head.sha }}' });
+
   serving-smoke-verdict:
     # The serving smoke builds an image, which stays out of this workflow
     # (ServingImageBoundaryTests), so it runs in protocol-serving-smoke.yml.
@@ -1521,7 +1664,7 @@ jobs:
     # PR marked ready merge before its heavy jobs ran. Ready runs keep the name.
     name: ${{ github.event.pull_request.draft && 'PR Gate (draft)' || 'PR Gate' }}
     if: always()
-    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict]
+    needs: [pr-gate, fast-tests, fast-server-tests, format, ci-router-validation, affected-shards, server-test-producer, protocol-client-tests, serving-smoke-verdict, postgres-compat, aot-publish-smoke]
     runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trunk' && inputs.qualify_light && fromJSON('{"group":"honua-light","labels":["honua-light"]}') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
@@ -1538,6 +1681,8 @@ jobs:
           AFFECTED_SHARDS_RESULT: ${{ needs.affected-shards.result }}
           PROTOCOL_CLIENT_RESULT: ${{ needs.protocol-client-tests.result }}
           SERVING_SMOKE_RESULT: ${{ needs.serving-smoke-verdict.result }}
+          POSTGRES_COMPAT_RESULT: ${{ needs.postgres-compat.result }}
+          AOT_PUBLISH_SMOKE_RESULT: ${{ needs.aot-publish-smoke.result }}
         run: |
           # Draft admission deliberately skips heavy work. Failed or cancelled
           # work still fails, and the lightweight Format check must succeed.
@@ -1546,7 +1691,7 @@ jobs:
               echo "::error::Draft PR Gate failed: format=${FORMAT_RESULT}"
               exit 1
             fi
-            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}"; do
+            for result in "${SERVER_PRODUCER_RESULT}" "${BUILD_AND_TEST_RESULT}" "${FAST_RESULT}" "${FAST_SERVER_RESULT}" "${CI_ROUTER_RESULT}" "${AFFECTED_SHARDS_RESULT}" "${PROTOCOL_CLIENT_RESULT}" "${SERVING_SMOKE_RESULT}" "${POSTGRES_COMPAT_RESULT}" "${AOT_PUBLISH_SMOKE_RESULT}"; do
               if [[ "${result}" != success && "${result}" != skipped ]]; then
                 echo "::error::Draft PR Gate failed: heavy dependency=${result}"
                 exit 1
@@ -1566,6 +1711,15 @@ jobs:
           fi
           if [[ "${SERVING_SMOKE_RESULT}" != success && "${SERVING_SMOKE_RESULT}" != skipped ]]; then
             echo "::error::PR Gate failed: protocol-serving-smoke=${SERVING_SMOKE_RESULT}"
+            exit 1
+          fi
+          # Skipped means the diff touched none of the path-gated lane's inputs.
+          if [[ "${POSTGRES_COMPAT_RESULT}" != success && "${POSTGRES_COMPAT_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: postgres-compat=${POSTGRES_COMPAT_RESULT}"
+            exit 1
+          fi
+          if [[ "${AOT_PUBLISH_SMOKE_RESULT}" != success && "${AOT_PUBLISH_SMOKE_RESULT}" != skipped ]]; then
+            echo "::error::PR Gate failed: aot-publish-smoke=${AOT_PUBLISH_SMOKE_RESULT}"
             exit 1
           fi
           if [[ "${SERVER_PRODUCER_RESULT}" != "success" ]]; then

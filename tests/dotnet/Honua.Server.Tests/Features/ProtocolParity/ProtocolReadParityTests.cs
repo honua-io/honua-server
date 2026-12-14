@@ -11,7 +11,8 @@ namespace Honua.Server.Tests.Features.ProtocolParity;
 // as one row per protocol instead of one live report at a time.
 [Protocol(TestProtocols.OgcApiFeatures, TestProtocols.Wfs20, TestProtocols.ODataV4, TestProtocols.Stac,
     TestProtocols.FeatureServer, TestProtocols.Admin, TestProtocols.Grpc, TestProtocols.Mcp)]
-public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : IClassFixture<ProtocolParityFixture>
+[Collection(ProtocolParitySuite.Name)]
+public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture)
 {
     public static readonly IReadOnlyList<IParitySurface> Surfaces =
     [
@@ -37,11 +38,8 @@ public sealed class ProtocolReadParityTests(ProtocolParityFixture fixture) : ICl
 
     public static TheoryData<string, string, ParityQuery> ActiveCases => Rows(issue: null);
 
-    public static TheoryData<string, string, ParityQuery> StacMalformedLimitCases => Rows(ParityKnownMismatches.StacMalformedLimitHasEmptyBody);
-
     [IntegrationTheory]
     [MemberData(nameof(ActiveCases))]
-    [MemberData(nameof(StacMalformedLimitCases), Skip = "honua-io/honua-server#10972: STAC answers a malformed limit with an empty 400")]
     [Operation(Operations.Query)]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items")]
     [Endpoint("GET /ogc/features/collections/{collectionId}/items/{featureId}")]

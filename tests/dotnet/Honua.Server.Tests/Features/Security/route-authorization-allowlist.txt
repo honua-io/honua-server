@@ -455,6 +455,10 @@ none ANY /geospatial.v1.SceneService/{unimplementedMethod:grpcunimplemented}
 none ANY /geospatial.v1.TileService/{unimplementedMethod:grpcunimplemented}
 none ANY /grpc.health.v1.Health/{unimplementedMethod:grpcunimplemented}
 none ANY /odata/{**path}
+none ANY /ogc/features/{**path}
+none ANY /ogc/processes/{**path}
+none ANY /ogc/tiles/{**path}
+none ANY /stac/{**path}
 none ANY /{unimplementedService}/{unimplementedMethod:grpcunimplemented}
 none DELETE /healthz/live
 none DELETE /healthz/metrics
@@ -473,7 +477,6 @@ none GET /api/v1/tiles/pmtiles/{*artifactId}
 none GET /api/v{version:apiVersion}/cloud-rasters/{id:long}/tiles/{tms}/{z:int}/{x:int}/{y:int}.{format}
 none GET /api/v{version:apiVersion}/datacubes/{layerId:int}/tiles/{tileMatrixSetId}/{z:int}/{x:int}/{y:int}
 none GET /api/v{version:apiVersion}/published/{*routeSlug}
-none GET /api/v{version:apiVersion}/studio/published/{*route}
 none GET /edr/
 none GET /edr/collections
 none GET /edr/collections/{collectionId}

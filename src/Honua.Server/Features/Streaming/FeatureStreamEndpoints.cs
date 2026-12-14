@@ -14,6 +14,7 @@ using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Infrastructure.Realtime;
+using Honua.Server.Features.Admin;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
 
@@ -65,7 +66,8 @@ internal static partial class FeatureStreamEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Streaming")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         adminGroup.MapGet("/sessions", HandleListSessions)
             .WithDisplayName("List Feature Stream Sessions")
@@ -310,10 +312,16 @@ internal static partial class FeatureStreamEndpoints
         }
     }
 
-    private static IResult HandleListSessions(
+    internal static IResult HandleListSessions(
         [FromServices] FeatureStreamSessionManager sessionManager,
+        HttpContext context,
         ILogger<FeatureStreamEndpointsLog> logger)
     {
+        if (Honua.Server.Features.Admin.PlatformDeployAuthority.Deny(context) is { } denied)
+        {
+            return denied;
+        }
+
         var sessions = sessionManager.GetSessions();
         var now = DateTimeOffset.UtcNow;
 
@@ -350,12 +358,17 @@ internal static partial class FeatureStreamEndpoints
             FeatureStreamJsonContext.Default.ApiResponseFeatureStreamStatusResponse);
     }
 
-    private static IResult HandleDisconnectSession(
+    internal static IResult HandleDisconnectSession(
         Guid sessionId,
         [FromServices] FeatureStreamSessionManager sessionManager,
         HttpContext context,
         ILogger<FeatureStreamEndpointsLog> logger)
     {
+        if (Honua.Server.Features.Admin.PlatformDeployAuthority.Deny(context) is { } denied)
+        {
+            return denied;
+        }
+
         if (!sessionManager.DisconnectSession(sessionId))
         {
             return ProblemDetailsHelpers.CreateAdminProblem(

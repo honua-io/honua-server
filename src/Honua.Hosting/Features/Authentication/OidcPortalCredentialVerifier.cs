@@ -126,7 +126,7 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return null;
         }
 
-        var hasHumanSession = StudioAiInteractivePrincipal.HasVerifiedHumanSessionEvidence(
+        var hasHumanSession = InteractiveSessionPrincipal.HasVerifiedHumanSessionEvidence(
             identity,
             _oidcOptions.ClaimsMapping.UserIdClaimType);
 
@@ -322,6 +322,16 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
                     continue;
                 }
 
+                // RFC 8414 §3.3 / OIDC Discovery §4.3: ignore discovery documents whose advertised
+                // issuer does not match the queried authority or its configured aliases.
+                if (!MultiAuthorityConfigurationManager.IsAllowedDiscoveryIssuer(
+                        configuration.Issuer,
+                        authority,
+                        ResolveIssuerAliases(authority)))
+                {
+                    continue;
+                }
+
                 // Bind the keys to the discovery issuer and to the authority URL. A union
                 // assigned to IssuerSigningKeys would let issuer A's token validate with
                 // issuer B's key, and a null resolver result falls back to that union.
@@ -363,5 +373,19 @@ internal sealed class OidcPortalCredentialVerifier : IPortalCredentialVerifier
             return keysByIssuer.TryGetValue(trimmed, out matched) ? matched : [];
         };
         return merged;
+    }
+
+    private IReadOnlyList<string>? ResolveIssuerAliases(string authority)
+    {
+        if (_oidcOptions.AzureAd?.IsValid == true && !string.IsNullOrWhiteSpace(_oidcOptions.AzureAd.TenantId))
+        {
+            var azureAuthority = $"{_oidcOptions.AzureAd.Instance}{_oidcOptions.AzureAd.TenantId}/v2.0".TrimEnd('/');
+            if (string.Equals(authority.Trim().TrimEnd('/'), azureAuthority, StringComparison.OrdinalIgnoreCase))
+            {
+                return [$"https://sts.windows.net/{_oidcOptions.AzureAd.TenantId}/"];
+            }
+        }
+
+        return null;
     }
 }

@@ -17,7 +17,6 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task CreateAsync_PersistsBatchAndChildren_AndIsIdempotent()
     {
-        await EnsureBatchTablesAsync();
         var catalog = CreateCatalog();
         var batchId = $"batch-{Guid.NewGuid():N}"[..16];
 
@@ -43,7 +42,6 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task CreateAsync_PublicationTarget_SurvivesCatalogRestartAndStatusUpdates()
     {
-        await EnsureBatchTablesAsync();
         var catalog = CreateCatalog();
         var batchId = $"batch-{Guid.NewGuid():N}"[..16];
         var target = new GeoservicesImportTarget
@@ -71,7 +69,6 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task UpdateChildAsync_AdvancesStatus_AndIsStickyTerminal()
     {
-        await EnsureBatchTablesAsync();
         var catalog = CreateCatalog();
         var batchId = $"batch-{Guid.NewGuid():N}"[..16];
         await catalog.CreateAsync(NewBatch(batchId, 2), null, NewChildren(batchId));
@@ -95,7 +92,6 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task UpdateBatchAsync_RollsUpCounts_AndIsStickyTerminal()
     {
-        await EnsureBatchTablesAsync();
         var catalog = CreateCatalog();
         var batchId = $"batch-{Guid.NewGuid():N}"[..16];
         await catalog.CreateAsync(NewBatch(batchId, 2), null, NewChildren(batchId));
@@ -119,7 +115,6 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task UpdateBatchAsync_PersistsFidelityVerdictAndDifferences_AtTheTerminalTransition()
     {
-        await EnsureBatchTablesAsync();
         var catalog = CreateCatalog();
         var batchId = $"batch-{Guid.NewGuid():N}"[..16];
         await catalog.CreateAsync(NewBatch(batchId, 2), null, NewChildren(batchId));
@@ -159,7 +154,6 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
     [IntegrationTest]
     public async Task GetActiveBatchIdsAsync_WhenConfiguredPoolIsFull_WaitsForCapacity()
     {
-        await EnsureBatchTablesAsync();
         var settings = new NpgsqlConnectionStringBuilder(fixture.ConnectionString)
         {
             MaxPoolSize = 1,
@@ -219,62 +213,4 @@ public sealed class PostgresMigrationBatchRunCatalogTests(PostgresFixture fixtur
         }
     ];
 
-    private async Task EnsureBatchTablesAsync()
-    {
-        // This DDL creates the literal, process-global
-        // honua.migration_batch_runs/_children tables (search_path isolation does not scope them),
-        // so apply it under the shared seed advisory lock to keep parallel [Collection("Database")]
-        // tests off the 40P01 deadlock path racing ACCESS EXCLUSIVE catalog locks on the same
-        // global objects.
-        await fixture.ApplyGlobalSeedSqlAsync("""
-            CREATE SCHEMA IF NOT EXISTS honua;
-            CREATE TABLE IF NOT EXISTS honua.migration_batch_runs (
-                batch_id                VARCHAR(64)  PRIMARY KEY,
-                source_kind             VARCHAR(64)  NOT NULL,
-                source_url              TEXT         NOT NULL DEFAULT '',
-                source_display_name     TEXT,
-                status                  VARCHAR(32)  NOT NULL DEFAULT 'running',
-                started_at              TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                completed_at            TIMESTAMPTZ,
-                total_children          INTEGER      NOT NULL DEFAULT 0,
-                succeeded_children      INTEGER      NOT NULL DEFAULT 0,
-                failed_children         INTEGER      NOT NULL DEFAULT 0,
-                cancelled_children      INTEGER      NOT NULL DEFAULT 0,
-                apply_relationships     BOOLEAN      NOT NULL DEFAULT FALSE,
-                relationships_applied   BOOLEAN      NOT NULL DEFAULT FALSE,
-                manifest_body           JSONB,
-                status_note             TEXT,
-                CONSTRAINT chk_migration_batch_runs_status
-                    CHECK (status IN ('running','succeeded','failed','cancelled','needs-review'))
-            );
-            CREATE TABLE IF NOT EXISTS honua.migration_batch_children (
-                batch_id            VARCHAR(64)  NOT NULL
-                    REFERENCES honua.migration_batch_runs (batch_id) ON DELETE CASCADE,
-                ordinal             INTEGER      NOT NULL,
-                source_resource_id  TEXT         NOT NULL,
-                service_url         TEXT         NOT NULL,
-                source_layer_id     INTEGER      NOT NULL,
-                table_name          TEXT         NOT NULL,
-                target_schema       TEXT,
-                service_name        TEXT,
-                depends_on          JSONB        NOT NULL DEFAULT '[]'::jsonb,
-                status              VARCHAR(32)  NOT NULL DEFAULT 'pending',
-                job_id              VARCHAR(64),
-                published_layer_id  INTEGER,
-                status_note         TEXT,
-                updated_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-                PRIMARY KEY (batch_id, ordinal),
-                CONSTRAINT chk_migration_batch_children_status
-                    CHECK (status IN ('pending','running','succeeded','failed','needs-review','cancelled'))
-            );
-            -- Mirrors migration 117 (#4600): service-level and per-layer fidelity verdicts.
-            ALTER TABLE honua.migration_batch_runs
-                ADD COLUMN IF NOT EXISTS fidelity_verdict VARCHAR(32),
-                ADD COLUMN IF NOT EXISTS fidelity_differences JSONB;
-            ALTER TABLE honua.migration_batch_children
-                ADD COLUMN IF NOT EXISTS fidelity_verdict VARCHAR(32);
-            """);
-        await fixture.ApplyGlobalSeedSqlAsync(await File.ReadAllTextAsync(RepositoryPaths.Resolve(
-            "src", "Honua.Server", "Migrations", "146_AddMigrationBatchPublicationTarget.sql")));
-    }
 }

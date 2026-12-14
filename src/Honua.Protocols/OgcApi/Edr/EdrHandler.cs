@@ -890,7 +890,12 @@ internal sealed partial class EdrHandler
         }
 
         (minX, minY, maxX, maxY) = BoundingBoxOrdinates.Horizontal(parsed.Ordinates);
-        return maxX > minX && maxY > minY;
+        return maxX > minX
+            && maxY > minY
+            && minX >= -180.0
+            && maxX <= 180.0
+            && minY >= -90.0
+            && maxY <= 90.0;
     }
 
     private static string[] ParseParameterNames(string value) =>
@@ -968,15 +973,15 @@ internal sealed partial class EdrHandler
     {
         if (count <= 1)
         {
-            return [(min + max) / 2.0];
+            return [(min * 0.5) + (max * 0.5)];
         }
 
-        var step = (max - min) / count;
+        var step = (max / count) - (min / count);
         var values = new double[count];
         for (var i = 0; i < count; i++)
         {
             // Cell-centre sampling.
-            values[i] = min + step * (i + 0.5);
+            values[i] = min + (step * (i + 0.5));
         }
 
         return values;
@@ -1033,14 +1038,16 @@ internal sealed partial class EdrHandler
     private static double? ToDouble(object? value) => value switch
     {
         null => null,
-        double d => d,
-        float f => f,
+        double d => double.IsFinite(d) ? d : null,
+        float f => float.IsFinite(f) ? f : null,
         int i => i,
         long l => l,
         short s => s,
         byte b => b,
         decimal m => (double)m,
-        IConvertible convertible => convertible.ToDouble(CultureInfo.InvariantCulture),
+        IConvertible convertible => convertible.ToDouble(CultureInfo.InvariantCulture) is var converted && double.IsFinite(converted)
+            ? converted
+            : null,
         _ => null
     };
 

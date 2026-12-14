@@ -48,7 +48,7 @@ public sealed class ImageServerExportTilesBoundsTests
         var (status, body) = await ExecuteAsync(context, result);
         status.Should().Be(StatusCodes.Status200OK, body);
         var estimate = JsonSerializer.Deserialize(body, ImageServerJsonContext.Default.ImageServerExportTilesEstimateResponse)!;
-        estimate.TileCount.Should().Be(10);
+        estimate.TileCount.Should().Be(5_592_405L, "EstimateAsync reports the true total tile count across levels 0-11 without materializing all tiles");
         estimate.ExceededTransferLimit.Should().BeTrue("the whole world at levels 0-11 holds about 5.6 million tiles");
         allocated.Should().BeLessThan(8 * 1024 * 1024, "the plan must not hold the full tile grid in memory");
     }

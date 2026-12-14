@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Authorization.Abstractions;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Infrastructure.Authentication;
@@ -234,6 +235,7 @@ internal static partial class PrintingToolsRequestHandlers
 
         foreach (var resolved in resolvedLayers.Where(resolved => resolved.GeometryType is not MetadataV2GeometryType.None))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var renderGeometryType = resolved.GeometryType;
 
             var styleLayers = resolved.StyleLayers;
@@ -317,10 +319,19 @@ internal static partial class PrintingToolsRequestHandlers
         string? tenantId,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var maxLayers = authorizationServices is not null
+            ? MapLayerRequestLimit.Resolve(authorizationServices)
+            : QueryLimits.DefaultMaxMapLayersPerRequest;
         var operationalLayers = webMap.OperationalLayers ?? [];
+        if (operationalLayers.Length > maxLayers)
+        {
+            throw new PrintLayerLimitExceededException(maxLayers);
+        }
 
+        var resolvedCount = 0;
         foreach (var opLayer in operationalLayers.Where(opLayer => opLayer.Visibility != false))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ResolveLayerFromUrl(opLayer);
             var serviceName = ResolveServiceName(snapshot, opLayer, tenantId);
             if (serviceName is null) continue;
@@ -337,6 +348,7 @@ internal static partial class PrintingToolsRequestHandlers
 
             foreach (var publication in targetLayers)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var resource = ResolveResource(snapshot, publication);
                 if (!snapshot.IsRoutable(publication)) continue;
 
@@ -353,6 +365,11 @@ internal static partial class PrintingToolsRequestHandlers
                     resource!, service, AuthorizationOperation.Query, cancellationToken).ConfigureAwait(false);
                 if (!access.IsAllowed)
                     continue;
+
+                if (++resolvedCount > maxLayers)
+                {
+                    throw new PrintLayerLimitExceededException(maxLayers);
+                }
 
                 yield return new ResolvedLayer(
                     opLayer,
@@ -654,6 +671,14 @@ internal static partial class PrintingToolsRequestHandlers
         return fallback ?? 4326;
     }
 
+    internal static string? ValidateOperationalLayerCount(WebMapDefinition webMap, int maxLayers)
+    {
+        var count = webMap.OperationalLayers?.Length ?? 0;
+        return count > maxLayers
+            ? $"Print request exceeds the maximum allowed operational layers ({maxLayers})."
+            : null;
+    }
+
     internal static string? ValidateWebMapExtent(WebMapDefinition webMap)
     {
         var extent = webMap.MapOptions?.Extent;
@@ -758,3 +783,6 @@ internal sealed record PrintExecution(byte[] OutputBytes, string ContentType, st
 {
     public PrintJobMessage[] Warnings { get; init; } = [];
 }
+
+internal sealed class PrintLayerLimitExceededException(int maxLayers)
+    : Exception($"Print request exceeds the maximum allowed layers ({maxLayers}).");

@@ -46,6 +46,27 @@ public sealed class AlertEvaluationBackgroundServiceTests
     }
 
     [UnitTest]
+    public async Task Execute_LastSweepInTheFuture_SweepsWithoutWaitingOutTheClockJump()
+    {
+        var time = new ScriptedTimeProvider();
+        var leader = new ScriptedLeader { Allow = true };
+        var store = new MutableCheckpointStore(initialGeneration: 1) { LastDwellSweepAt = time.Wall.AddMinutes(10) };
+        var pipeline = new RecordingPipeline();
+        await using var provider = CreateProvider(store, pipeline);
+        using var service = CreateService(provider, leader, time);
+
+        try
+        {
+            await service.StartAsync(CancellationToken.None);
+            await WaitUntilAsync(() => pipeline.Sweeps > 0);
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [UnitTest]
     public async Task Execute_CheckpointReadThrowsOnce_KeepsRunningAndInvokesPipeline()
     {
         var leader = new ScriptedLeader { Allow = true };
@@ -285,6 +306,8 @@ public sealed class AlertEvaluationBackgroundServiceTests
 
         public void SetGeneration(long generation) => Interlocked.Exchange(ref _generation, generation);
 
+        public DateTimeOffset? LastDwellSweepAt { get; init; }
+
         private int _reads;
 
         public int Reads => Volatile.Read(ref _reads);
@@ -296,6 +319,7 @@ public sealed class AlertEvaluationBackgroundServiceTests
             {
                 WorkerName = workerName,
                 LastGeneration = Interlocked.Read(ref _generation),
+                LastDwellSweepAt = LastDwellSweepAt,
             });
         }
 
@@ -327,7 +351,7 @@ public sealed class AlertEvaluationBackgroundServiceTests
         public async Task<long> ProcessChangesAsync(
             long lastProcessedGeneration,
             int batchSize,
-            DateTimeOffset? evaluatedAt = null,
+            DateTimeOffset evaluatedAt,
             CancellationToken cancellationToken = default)
         {
             if (Interlocked.Decrement(ref _remainingCompletedPasses) >= 0)
@@ -388,7 +412,7 @@ public sealed class AlertEvaluationBackgroundServiceTests
         public Task<long> ProcessChangesAsync(
             long lastProcessedGeneration,
             int batchSize,
-            DateTimeOffset? evaluatedAt = null,
+            DateTimeOffset evaluatedAt,
             CancellationToken cancellationToken = default)
         {
             EvaluatedAt = evaluatedAt;
@@ -396,10 +420,17 @@ public sealed class AlertEvaluationBackgroundServiceTests
             return Task.FromResult(lastProcessedGeneration);
         }
 
+        public int Sweeps => Volatile.Read(ref _sweeps);
+
+        private int _sweeps;
+
         public Task<int> SweepDwellAsync(
             DateTimeOffset evaluatedAt,
             int batchSize,
             CancellationToken cancellationToken = default)
-            => Task.FromResult(0);
+        {
+            Interlocked.Increment(ref _sweeps);
+            return Task.FromResult(0);
+        }
     }
 }

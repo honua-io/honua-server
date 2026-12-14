@@ -805,9 +805,14 @@ internal sealed partial class Wfs20Handler
             return new Gml3Format(FormatCrs(outputSrid, axisOrder), axisOrder, Wfs20Utilities.GmlNamespace);
         }
 
-        public void WriteStart(XmlWriter writer, string elementName)
+        public void WriteStart(XmlWriter writer, string elementName, string? geometryId)
         {
             writer.WriteStartElement("gml", elementName, Namespace);
+            if (geometryId is not null)
+            {
+                writer.WriteAttributeString("gml", "id", Namespace, geometryId);
+            }
+
             if (SrsName is null)
             {
                 return;
@@ -852,23 +857,26 @@ internal sealed partial class Wfs20Handler
         return builder.ToString();
     }
 
-    private static void WriteGml31Geometry(XmlWriter writer, Geometry geometry, Gml3Format format)
+    // Traverse nested aggregates in the same order as GmlGeometryIds.Assign on provider markup.
+    private static int WriteGml31Geometry(
+        XmlWriter writer, Geometry geometry, Gml3Format format, string? baseId = null, int ordinal = 0)
     {
         var gmlNamespace = format.Namespace;
+        var geometryId = baseId is null ? null : GmlGeometryIds.ForOrdinal(baseId, ordinal++);
         switch (geometry)
         {
             case Point point:
-                format.WriteStart(writer, "Point");
+                format.WriteStart(writer, "Point", geometryId);
                 WriteGml3Position(writer, point.Coordinate, format);
                 writer.WriteEndElement();
                 break;
             case LineString line:
-                format.WriteStart(writer, "LineString");
+                format.WriteStart(writer, "LineString", geometryId);
                 WriteGml3PositionList(writer, line.Coordinates, format);
                 writer.WriteEndElement();
                 break;
             case Polygon polygon:
-                format.WriteStart(writer, "Polygon");
+                format.WriteStart(writer, "Polygon", geometryId);
                 writer.WriteStartElement("gml", "exterior", gmlNamespace);
                 writer.WriteStartElement("gml", "LinearRing", gmlNamespace);
                 WriteGml3PositionList(writer, polygon.ExteriorRing.Coordinates, format);
@@ -906,14 +914,16 @@ internal sealed partial class Wfs20Handler
                 break;
         }
 
+        return ordinal;
+
         void WriteAggregate(GeometryCollection aggregate, string elementName, string memberElementName)
         {
-            format.WriteStart(writer, elementName);
+            format.WriteStart(writer, elementName, geometryId);
             var nested = format with { SrsName = null };
             for (var i = 0; i < aggregate.NumGeometries; i++)
             {
                 writer.WriteStartElement("gml", memberElementName, gmlNamespace);
-                WriteGml31Geometry(writer, aggregate.GetGeometryN(i), nested);
+                ordinal = WriteGml31Geometry(writer, aggregate.GetGeometryN(i), nested, baseId, ordinal);
                 writer.WriteEndElement();
             }
 

@@ -210,6 +210,7 @@ public sealed class TemporalRollbackJobResponse
 [JsonSerializable(typeof(DateTimeOffset))]
 [JsonSerializable(typeof(Guid))]
 [JsonSerializable(typeof(byte[]))]
+[JsonSerializable(typeof(System.Text.Json.JsonElement))]
 internal sealed partial class TemporalHistorySlicesJsonContext : System.Text.Json.Serialization.JsonSerializerContext
 {
 }

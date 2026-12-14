@@ -5,63 +5,91 @@ using FluentAssertions;
 using Honua.Alerts;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.TestKit.Attributes;
+using Microsoft.Extensions.Options;
 
 namespace Honua.Server.Tests.Features.Alerts;
 
 public sealed class AlertNotificationRateLimiterTests
 {
+    private readonly AdjustableAlertClock _time = new();
+    private readonly InMemoryAlertChannelDeliveryStateStore _store = new();
+
+    private AlertNotificationRateLimiter Create(int maxPerMinute)
+        => new(_store, Options.Create(new AlertOptions
+        {
+            Dispatch = new AlertDispatchOptions { MaxNotificationsPerMinutePerChannel = maxPerMinute },
+        }), _time);
+
     [UnitTest]
-    public void TryAcquire_UnderCap_AdmitsUpToLimit()
+    public async Task TryAcquire_UnderCap_AdmitsUpToLimit()
     {
-        var limiter = new AlertNotificationRateLimiter();
-        var now = DateTimeOffset.UtcNow;
+        var limiter = Create(maxPerMinute: 3);
 
         for (var i = 0; i < 3; i++)
         {
-            limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 3, now).Should().BeTrue();
+            (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue();
         }
 
-        limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 3, now).Should().BeFalse(
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeFalse(
             "the fourth acquisition within the window exceeds the cap of 3");
     }
 
     [UnitTest]
-    public void TryAcquire_ZeroCap_AlwaysAdmits()
+    public async Task TryAcquire_ZeroCap_AlwaysAdmits()
     {
-        var limiter = new AlertNotificationRateLimiter();
-        var now = DateTimeOffset.UtcNow;
+        var limiter = Create(maxPerMinute: 0);
 
         for (var i = 0; i < 1000; i++)
         {
-            limiter.TryAcquire(AlertChannelType.Slack, maxPerMinute: 0, now).Should().BeTrue(
+            (await limiter.TryAcquireAsync(AlertChannelType.Slack, CancellationToken.None)).Should().BeTrue(
                 "a cap of 0 disables rate limiting");
         }
     }
 
     [UnitTest]
-    public void TryAcquire_IsPerChannel()
+    public async Task TryAcquire_IsPerChannel()
     {
-        var limiter = new AlertNotificationRateLimiter();
-        var now = DateTimeOffset.UtcNow;
+        var limiter = Create(maxPerMinute: 1);
 
-        limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 1, now).Should().BeTrue();
-        limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 1, now).Should().BeFalse();
-
-        // A different channel has its own independent window.
-        limiter.TryAcquire(AlertChannelType.Slack, maxPerMinute: 1, now).Should().BeTrue();
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue();
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeFalse();
+        (await limiter.TryAcquireAsync(AlertChannelType.Slack, CancellationToken.None)).Should().BeTrue();
     }
 
     [UnitTest]
-    public void TryAcquire_WindowSlides_FreesCapacityAfterOneMinute()
+    public async Task TryAcquire_NextWindow_FreesCapacityAfterOneMinute()
     {
-        var limiter = new AlertNotificationRateLimiter();
-        var start = DateTimeOffset.UtcNow;
+        var limiter = Create(maxPerMinute: 1);
 
-        limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 1, start).Should().BeTrue();
-        limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 1, start).Should().BeFalse();
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue();
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeFalse();
 
-        var afterWindow = start.AddSeconds(61);
-        limiter.TryAcquire(AlertChannelType.Webhook, maxPerMinute: 1, afterWindow).Should().BeTrue(
-            "the earlier admission aged out of the rolling minute window");
+        _time.Advance(TimeSpan.FromSeconds(61));
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue(
+            "the earlier admission aged out of the one-minute window");
+    }
+
+    [UnitTest]
+    public async Task TryAcquire_FromATaskWhoseClockLagsSlightly_CountsAgainstTheSameWindow()
+    {
+        var limiter = Create(maxPerMinute: 1);
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue();
+
+        _time.Advance(TimeSpan.FromSeconds(-5));
+
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeFalse(
+            "a few seconds of skew between tasks must not open a second window");
+    }
+
+    [UnitTest]
+    public async Task TryAcquire_AfterClockMovesBackwards_StartsANewWindow()
+    {
+        var limiter = Create(maxPerMinute: 1);
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue();
+
+        _time.Advance(TimeSpan.FromMinutes(-10));
+
+        (await limiter.TryAcquireAsync(AlertChannelType.Webhook, CancellationToken.None)).Should().BeTrue(
+            "a window that starts in the future cannot throttle the channel for the size of the jump");
     }
 }

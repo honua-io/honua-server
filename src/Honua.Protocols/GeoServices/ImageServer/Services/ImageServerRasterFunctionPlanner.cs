@@ -438,9 +438,9 @@ internal sealed class ImageServerRasterFunctionPlanner
         var band = 1;
         if (TryGetInt(arguments, "BandId", out var zeroBasedBand) || TryGetInt(arguments, "BandIndex", out zeroBasedBand))
         {
-            if (zeroBasedBand < 0)
+            if (zeroBasedBand < 0 || zeroBasedBand == int.MaxValue)
             {
-                return RenderingRuleMapping.Invalid($"{function} BandId must be a non-negative band index.");
+                return RenderingRuleMapping.Invalid($"{function} BandId must be a valid non-negative band index.");
             }
 
             band = zeroBasedBand + 1;
@@ -539,9 +539,9 @@ internal sealed class ImageServerRasterFunctionPlanner
         var indices = new List<int>(element.GetArrayLength());
         foreach (var entry in element.EnumerateArray())
         {
-            if (entry.ValueKind != JsonValueKind.Number || !entry.TryGetInt32(out var zeroBased) || zeroBased < 0)
+            if (entry.ValueKind != JsonValueKind.Number || !entry.TryGetInt32(out var zeroBased) || zeroBased < 0 || zeroBased == int.MaxValue)
             {
-                return RenderingRuleMapping.Invalid("BandArithmetic BandIndexes entries must be non-negative integers.");
+                return RenderingRuleMapping.Invalid("BandArithmetic BandIndexes entries must be valid non-negative integers.");
             }
 
             indices.Add(zeroBased + 1);
@@ -940,8 +940,13 @@ internal sealed class ImageServerRasterFunctionPlanner
             case StretchTypeStandardDeviation:
                 {
                     var stretch = new RasterStretch { StretchType = RasterStretchType.StandardDeviation };
-                    if (TryGetDouble(arguments, "NumberOfStandardDeviations", out var n) && n > 0)
+                    if (TryGetDouble(arguments, "NumberOfStandardDeviations", out var n))
                     {
+                        if (!double.IsFinite(n) || n <= 0)
+                        {
+                            return RenderingRuleMapping.Invalid("Stretch NumberOfStandardDeviations must be a finite positive number.");
+                        }
+
                         stretch = stretch with { NumberOfStandardDeviations = n };
                     }
 
@@ -951,13 +956,23 @@ internal sealed class ImageServerRasterFunctionPlanner
             case StretchTypePercentClip:
                 {
                     var stretch = new RasterStretch { StretchType = RasterStretchType.PercentClip };
-                    if (TryGetDouble(arguments, "MinPercent", out var minPercent) && minPercent >= 0)
+                    if (TryGetDouble(arguments, "MinPercent", out var minPercent))
                     {
+                        if (!double.IsFinite(minPercent) || minPercent < 0)
+                        {
+                            return RenderingRuleMapping.Invalid("Stretch MinPercent must be a finite non-negative number.");
+                        }
+
                         stretch = stretch with { MinPercent = minPercent };
                     }
 
-                    if (TryGetDouble(arguments, "MaxPercent", out var maxPercent) && maxPercent >= 0)
+                    if (TryGetDouble(arguments, "MaxPercent", out var maxPercent))
                     {
+                        if (!double.IsFinite(maxPercent) || maxPercent < 0)
+                        {
+                            return RenderingRuleMapping.Invalid("Stretch MaxPercent must be a finite non-negative number.");
+                        }
+
                         stretch = stretch with { MaxPercent = maxPercent };
                     }
 

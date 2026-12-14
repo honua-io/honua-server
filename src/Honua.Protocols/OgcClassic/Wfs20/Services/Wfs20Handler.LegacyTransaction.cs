@@ -125,7 +125,7 @@ internal sealed partial class Wfs20Handler
                     throw new ArgumentException($"Unsupported or unrecognized srsName '{srsName}'.");
                 }
 
-                axisOrder = crs.AxisOrder;
+                axisOrder = ResolveConventionalAxisOrder(crs);
             }
 
             if (axisOrder == AxisOrder.NorthEast)

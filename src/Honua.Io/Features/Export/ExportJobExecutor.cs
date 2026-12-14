@@ -194,7 +194,14 @@ internal sealed class ExportJobExecutor(
                 Folder = "exports",
                 TimeToLive = ExportJobService.Retention
             }, cancellationToken).ConfigureAwait(false);
-            run.UploadedFileId = uploadResult.File?.FileId;
+            if (!uploadResult.Success || uploadResult.File is null || string.IsNullOrWhiteSpace(uploadResult.File.FileId))
+            {
+                var detail = string.IsNullOrWhiteSpace(uploadResult.ErrorMessage)
+                    ? "Storage upload returned failure."
+                    : uploadResult.ErrorMessage;
+                throw new IOException($"Failed to upload export artifact: {detail}");
+            }
+            run.UploadedFileId = uploadResult.File.FileId;
         }
     }
 
@@ -251,7 +258,8 @@ internal sealed class ExportJobExecutor(
     {
         var job = run.Request;
         var layerStream = await ExportLayerReader.ResolveJobStreamAsync(services, job, cancellationToken).ConfigureAwait(false);
-        var features = layerStream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken);
+        var features = ExportObjectIds.Fill(
+            layerStream.StreamFeaturesAsync(job.StorageLayerId, job.Query, cancellationToken), job.ObjectIdFieldName);
         var crsRegistry = services.GetRequiredService<ICrsRegistry>();
         var crs = await crsRegistry.ResolveBySridAsync(job.OutputSrid, cancellationToken).ConfigureAwait(false);
         var srsName = crs.HasValue ? $"EPSG:{job.OutputSrid}" : null;

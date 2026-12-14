@@ -43,6 +43,10 @@ function fakeReads(state) {
         .map(issue => ({ user: BOT, ...issue, comments: (state.comments[issue.number] || []).length }));
     }
     if (route.endsWith('/comments')) return (state.comments[params.issue_number] || []).map(item => ({ user: BOT, ...item }));
+    if (route === 'GET /search/issues') {
+      if (state.search instanceof Error) throw state.search;
+      return state.search;
+    }
     throw new Error(`unexpected ${route}`);
   };
 }
@@ -74,15 +78,17 @@ function fakeWrites(state) {
       return { data: {} };
     }
     if (route === 'PATCH /repos/{owner}/{repo}/issues/{issue_number}') {
-      Object.assign(state.issues.find(issue => issue.number === params.issue_number), { state: params.state });
+      const target = state.issues.find(issue => issue.number === params.issue_number)
+        || state.search.find(issue => issue.number === params.issue_number);
+      Object.assign(target, { state: params.state });
       return { data: {} };
     }
     throw new Error(`unexpected ${route}`);
   };
 }
 
-function fakeGithub({ runs = [], dispatchRuns = [], jobs = {}, issues = [], comments = {}, labels = ['bug'], repos = REPOS }) {
-  const state = { calls: [], nextIssue: 100, runs, dispatchRuns, jobs, issues, comments, labels, repos };
+function fakeGithub({ runs = [], dispatchRuns = [], jobs = {}, issues = [], comments = {}, labels = ['bug'], repos = REPOS, search = [] }) {
+  const state = { calls: [], nextIssue: 100, runs, dispatchRuns, jobs, issues, comments, labels, repos, search };
   return { calls: state.calls, issues, comments, paginate: fakeReads(state), request: fakeWrites(state) };
 }
 const core = { info() {}, warning() {} };
@@ -201,15 +207,62 @@ test('the per-run cap counts only new issues, so later failing jobs are filed on
   assert.deepEqual(github.issues.map(issue => issue.title.split(' / ')[1]), ['Build', 'Test', 'Lint']);
 });
 
-test('a run already recorded on a closed issue is not filed again; a new failing run is', async () => {
+test('a run already recorded on a closed issue is not filed again; a new failing run reopens that issue', async () => {
   const key = '.github/workflows/nightly.yml::Build';
   const issues = [{ number: 7, state: 'closed', body: `${'<'}!-- scheduled-failure key=${key} -->\n<!-- scheduled-failure run=1 -->` }];
   const jobs = { 1: [job('Build', 'failure', 1)], 2: [job('Build', 'failure', 1)] };
   const quiet = fakeGithub({ runs: [run(1, 'nightly.yml', 'failure')], jobs, issues });
   assert.deepEqual((await go(quiet)).opened, []);
   const again = fakeGithub({ runs: [run(1, 'nightly.yml', 'failure'), run(2, 'nightly.yml', 'failure')], jobs, issues });
-  assert.deepEqual((await go(again)).opened, ['app#100']);
-  assert.match(issues[1].body, /scheduled-failure run=2 -->/);
+  const report = await go(again);
+  assert.deepEqual([report.opened, report.reopened, report.updated], [[], ['app#7'], ['app#7']]);
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].state, 'open');
+  assert.match(again.comments[7].at(-1).body, /^Failed again: .*runs\/2 .*scheduled-failure run=2 -->$/s);
+});
+
+test('a job failing again after its issue closed outside the run window reopens the newest issue with its exact title', async () => {
+  const key = '.github/workflows/nightly.yml::Build';
+  const closed = (number, extra = {}) => ({ number, state: 'closed', user: BOT, title: 'Scheduled run failing: nightly / Build',
+    body: `<!-- scheduled-failure key=${key} -->\n<!-- scheduled-failure run=1 -->`, ...extra });
+  const search = [closed(3), closed(5), closed(9, { title: 'Scheduled run failing: nightly / Build (2)' }),
+    closed(8, { state_reason: 'not_planned' }), closed(6, { user: { login: 'someone', type: 'User' } })];
+  const github = fakeGithub({ runs: [run(4, 'nightly.yml', 'failure')], jobs: { 4: [job('Build', 'failure', 1)] }, search });
+  const report = await go(github);
+  assert.deepEqual([report.opened, report.reopened], [[], ['app#5']]);
+  assert.equal(search[1].state, 'open');
+  const query = github.calls.find(([, route]) => route === 'GET /search/issues')[2].q;
+  assert.equal(query, 'repo:honua-io/app is:issue is:closed label:scheduled-failure in:title "Scheduled run failing: nightly / Build"');
+});
+
+test('a retired (not planned) rolling issue or a failed search opens a fresh issue', async () => {
+  const key = '.github/workflows/nightly.yml::Build';
+  const retired = { number: 5, state: 'closed', state_reason: 'not_planned', user: BOT, body: `<!-- scheduled-failure key=${key} -->` };
+  const failing = { runs: [run(4, 'nightly.yml', 'failure')], jobs: { 4: [job('Build', 'failure', 1)] } };
+  assert.deepEqual((await go(fakeGithub({ ...failing, issues: [retired] }))).opened, ['app#100']);
+  const unavailable = Object.assign(new Error('rate limited'), { status: 403 });
+  assert.deepEqual((await go(fakeGithub({ ...failing, search: unavailable }))).opened, ['app#100']);
+});
+
+test('a stop-the-line workflow keeps one owner issue per red run until the whole workflow is green', async () => {
+  const stopConfig = { ...config, stopTheLine: { app: { 'nightly.yml': 'Full run (stop the line)' } } };
+  const stop = github => sweep({ github, core, config: stopConfig, owner: 'honua-io', now: NOW });
+  const issues = [];
+  const jobs = { 1: [job('Build', 'failure', 1), job('Test', 'failure', 2)], 2: [job('Build', 'success', 1), job('Test', 'failure', 2)] };
+  const first = fakeGithub({ runs: [run(1, 'nightly.yml', 'failure')], jobs, issues });
+  assert.deepEqual((await stop(first)).opened, ['app#100', 'app#101', 'app#102']);
+  assert.equal(issues[0].title, 'Scheduled run failing: nightly / Full run (stop the line)');
+  assert.match(issues[0].body, /^The full run of \*\*nightly\*\* is red\. Stop the line/);
+  assert.match(issues[0].body, /- Failed jobs: `Build`, `Test`/);
+  const second = fakeGithub({ runs: [run(1, 'nightly.yml', 'failure'), run(2, 'nightly.yml', 'failure')], jobs, issues,
+    comments: first.comments });
+  const report = await stop(second);
+  assert.deepEqual([report.updated, report.closed], [['app#100', 'app#102'], ['app#101']]);
+  assert.match(second.comments[100].at(-1).body, /failed jobs `Test`\./);
+  assert.equal(issues[0].state, 'open');
+  const green = fakeGithub({ runs: [run(2, 'nightly.yml', 'failure'), run(3, 'nightly.yml', 'success')], jobs, issues,
+    comments: second.comments });
+  assert.deepEqual((await stop(green)).closed, ['app#100', 'app#102']);
 });
 
 test('a hand-off-only success is ignored; candidate-ref bot builds count and their publish success closes', async () => {
@@ -361,4 +414,40 @@ test('the owner map names real workflow files for honua-server and lanes for eve
       assert.match(owner.lane, /^s-[a-z0-9-]+$/, `${repo} owner lane`);
     }
   }
+  for (const file of Object.keys(realConfig.stopTheLine['honua-server'])) {
+    assert.ok(realConfig.dispatchWorkflows['honua-server'][file], `${file} stop-the-line runs must be swept when dispatched`);
+  }
+});
+
+test('orchestrated CITE certification runs are swept whoever dispatched them; other manual runs are not', async () => {
+  const rule = realConfig.dispatchWorkflows['honua-server']['cite-certification.yml'];
+  const citeConfig = { ...config, dispatchWorkflows: { app: { 'cite-certification.yml': rule } } };
+  const nightly = { event: 'workflow_dispatch', actor: { login: 'founder' },
+    head_branch: 'nightly-candidate/3beff0adb3a753057091ae524a0095ad01303d4d',
+    display_title: 'CITE Certification [nightly-certification-48504262732-1]' };
+  const github = fakeGithub({
+    dispatchRuns: [withRun(run(1, 'cite-certification.yml', 'failure'), nightly),
+      withRun(run(2, 'cite-certification.yml', 'failure'), { ...nightly, display_title: 'CITE Certification [manual]' }),
+      withRun(run(3, 'cite-certification.yml', 'failure'), { ...nightly, head_branch: 'feature' })],
+    jobs: { 1: [job('Build CITE Evidence Bundle', 'failure', 1)] },
+  });
+  const report = await sweep({ github, core, config: citeConfig, owner: 'honua-io', now: NOW });
+  assert.deepEqual(report.opened, ['app#100']);
+  assert.equal(github.issues[0].title, 'Scheduled run failing: cite-certification / Build CITE Evidence Bundle');
+  assert.match(github.issues[0].body, /runs\/1 /);
+});
+
+test('trunk full CI runs are swept whoever dispatched them; affected runs and other branches are not', async () => {
+  const rule = realConfig.dispatchWorkflows['honua-server']['ci.yml'];
+  const ciConfig = { ...config, dispatchWorkflows: { app: { 'ci.yml': rule } } };
+  const full = { event: 'workflow_dispatch', actor: { login: 'maintainer' }, display_title: 'CI full ' };
+  const github = fakeGithub({
+    dispatchRuns: [withRun(run(1, 'ci.yml', 'failure'), full),
+      withRun(run(2, 'ci.yml', 'failure'), { ...full, display_title: 'CI affected deferred 6a2ca937cb4a' }),
+      withRun(run(3, 'ci.yml', 'failure'), { ...full, head_branch: 'feature' })],
+    jobs: { 1: [job('Server Tests (WFS 1)', 'failure', 1)] },
+  });
+  const report = await sweep({ github, core, config: ciConfig, owner: 'honua-io', now: NOW });
+  assert.deepEqual(report.opened, ['app#100']);
+  assert.match(github.issues[0].body, /runs\/1 /);
 });

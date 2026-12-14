@@ -2,6 +2,8 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -18,9 +20,22 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
     private readonly ILogger<PgRoutingProvider> _logger;
     private readonly INetworkDatasetResolver _datasetResolver;
     private readonly string _networkDatasetId;
+    private readonly int _maxStops;
+    private readonly int _maxFacilities;
+    private readonly int _maxBreaks;
+    private readonly int _maxBarriers;
+    private readonly int _maxIncidents;
     private readonly int _maxSolvePairs;
     private readonly int _maxClosestFacilities;
+    private readonly int _maxOrigins;
     private readonly int _maxDestinations;
+    private readonly int _maxLocationAllocationFacilities;
+    private readonly int _maxDemandPoints;
+    private readonly double _maxTravelTimeAreaMinutes;
+    private readonly double _maxTravelTimeAreaMeters;
+    private readonly int _maxVerticesPerBarrier;
+    private readonly int _maxTotalBarrierVertices;
+    private readonly int _maxPartsPerBarrier;
     private readonly RoutingSolveCapacityLimiter _capacityLimiter;
 
     // Declared physical unit of the topology's cost/reverse_cost weights. All
@@ -37,11 +52,7 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             sessionFactory,
             logger,
             new DefaultNetworkDatasetResolver(),
-            NetworkDataset.DefaultId,
-            RoutingCostUnit.Minutes,
-            new RoutingConfiguration().MaxSolvePairs,
-            new RoutingConfiguration().MaxClosestFacilities,
-            new RoutingConfiguration().MaxDestinations,
+            Options.Create(new RoutingConfiguration()),
             new RoutingSolveCapacityLimiter())
     {
     }
@@ -52,43 +63,59 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         INetworkDatasetResolver datasetResolver,
         IOptions<RoutingConfiguration> options,
         RoutingSolveCapacityLimiter capacityLimiter)
-        : this(
-            sessionFactory,
-            logger,
-            datasetResolver,
-            (options ?? throw new ArgumentNullException(nameof(options))).Value.NetworkDatasetId,
-            options.Value.CostUnit,
-            options.Value.MaxSolvePairs,
-            options.Value.MaxClosestFacilities,
-            options.Value.MaxDestinations,
-            capacityLimiter)
-    {
-    }
-
-    private PgRoutingProvider(
-        IDatabaseSessionFactory sessionFactory,
-        ILogger<PgRoutingProvider> logger,
-        INetworkDatasetResolver datasetResolver,
-        string networkDatasetId,
-        RoutingCostUnit costUnit,
-        int maxSolvePairs,
-        int maxClosestFacilities,
-        int maxDestinations,
-        RoutingSolveCapacityLimiter capacityLimiter)
     {
         _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _datasetResolver = datasetResolver ?? throw new ArgumentNullException(nameof(datasetResolver));
-        _networkDatasetId = string.IsNullOrWhiteSpace(networkDatasetId)
+        var config = (options ?? throw new ArgumentNullException(nameof(options))).Value;
+        _networkDatasetId = string.IsNullOrWhiteSpace(config.NetworkDatasetId)
             ? NetworkDataset.DefaultId
-            : networkDatasetId;
-        _costUnit = costUnit;
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSolvePairs);
+            : config.NetworkDatasetId;
+        _costUnit = config.CostUnit;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(config.MaxSolvePairs);
 
-        _maxSolvePairs = maxSolvePairs;
-        _maxClosestFacilities = maxClosestFacilities;
-        _maxDestinations = maxDestinations;
+        _maxStops = config.MaxStops;
+        _maxFacilities = config.MaxFacilities;
+        _maxBreaks = config.MaxBreaks;
+        _maxBarriers = config.MaxBarriers;
+        _maxIncidents = config.MaxIncidents;
+        _maxSolvePairs = config.MaxSolvePairs;
+        _maxClosestFacilities = config.MaxClosestFacilities;
+        _maxOrigins = config.MaxOrigins;
+        _maxDestinations = config.MaxDestinations;
+        _maxLocationAllocationFacilities = config.MaxLocationAllocationFacilities;
+        _maxDemandPoints = config.MaxDemandPoints;
+        _maxTravelTimeAreaMinutes = config.MaxTravelTimeAreaMinutes;
+        _maxTravelTimeAreaMeters = config.MaxTravelTimeAreaMeters;
+        _maxVerticesPerBarrier = config.MaxVerticesPerBarrier > 0
+            ? config.MaxVerticesPerBarrier
+            : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
+        _maxTotalBarrierVertices = config.MaxTotalBarrierVertices > 0
+            ? config.MaxTotalBarrierVertices
+            : RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
+        _maxPartsPerBarrier = config.MaxPartsPerBarrier > 0
+            ? config.MaxPartsPerBarrier
+            : RoutingBarrierValidation.DefaultMaxPartsPerBarrier;
         _capacityLimiter = capacityLimiter ?? throw new ArgumentNullException(nameof(capacityLimiter));
+    }
+
+    private void ValidateBarriers(IReadOnlyList<RouteBarrier> barriers)
+    {
+        if (barriers.Count > _maxBarriers)
+        {
+            throw new RoutingSolveBudgetExceededException(
+                $"Barrier count {barriers.Count} exceeds the maximum of {_maxBarriers}.");
+        }
+
+        var error = RoutingBarrierValidation.ValidateComplexity(
+            barriers,
+            _maxVerticesPerBarrier,
+            _maxTotalBarrierVertices,
+            _maxPartsPerBarrier);
+        if (error is not null)
+        {
+            throw new RoutingSolveBudgetExceededException(error);
+        }
     }
 
     private async Task<NetworkDataset> ResolveDatasetAsync(CancellationToken cancellationToken)
@@ -110,8 +137,10 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         => $"SELECT gid AS id, source, target, {profile.ForwardCostColumn} AS cost, " +
            $"{profile.ReverseCostColumn} AS reverse_cost FROM {dataset.EdgeTable}";
 
-    private static string ReversedEdgesSql(NetworkDataset dataset, RoutingTravelProfile profile)
-        => $"SELECT gid AS id, target AS source, source AS target, " +
+    // Swap only the cost columns (not source/target as well): swapping both pairs cancels out
+    // under pgRouting directed => true and leaves the original edge direction unchanged.
+    internal static string ReversedEdgesSql(NetworkDataset dataset, RoutingTravelProfile profile)
+        => $"SELECT gid AS id, source, target, " +
            $"{profile.ReverseCostColumn} AS cost, {profile.ForwardCostColumn} AS reverse_cost " +
            $"FROM {dataset.EdgeTable}";
 
@@ -203,6 +232,9 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 activity?.SetTag("honua.routing.solved", false);
                 return new RouteSolveResult(string.Empty, 0, 0, []);
             }
+
+            RoutingSolveBudget.EnsureSnappedPointCount(request.Stops.Count, _maxStops, "Route");
+            ValidateBarriers(request.Barriers);
 
             using var capacity = await _capacityLimiter.AcquireAsync(cancellationToken).ConfigureAwait(false);
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -315,6 +347,12 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (request.Breaks.Any(b => !double.IsFinite(b)))
+        {
+            throw new RoutingSolveBudgetExceededException(
+                "Service area break values must be finite positive numbers.");
+        }
+
         var orderedBreaks = request.Breaks
             .Where(b => b > 0)
             .Distinct()
@@ -337,6 +375,28 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 return new ServiceAreaSolveResult([]);
             }
 
+            RoutingSolveBudget.EnsureSnappedPointCount(request.Facilities.Count, _maxFacilities, "Service area");
+            if (orderedBreaks.Length > _maxBreaks)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"Service area break count {orderedBreaks.Length} exceeds the maximum of {_maxBreaks}.");
+            }
+
+            var maxBreakLimit = request.Impedance == ServiceAreaImpedance.Distance
+                ? _maxTravelTimeAreaMeters
+                : _maxTravelTimeAreaMinutes;
+            if (orderedBreaks[^1] > maxBreakLimit)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"Service area break value {orderedBreaks[^1].ToString(CultureInfo.InvariantCulture)} exceeds the maximum of {maxBreakLimit.ToString(CultureInfo.InvariantCulture)}.");
+            }
+
+            RoutingSolveBudget.Ensure(
+                RoutingSolveBudget.MatrixPairCount(request.Facilities.Count, orderedBreaks.Length),
+                _maxSolvePairs,
+                "Service area");
+            ValidateBarriers(request.Barriers);
+
             using var capacity = await _capacityLimiter.AcquireAsync(cancellationToken).ConfigureAwait(false);
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
             var dataset = await ResolveDatasetAsync(cancellationToken).ConfigureAwait(false);
@@ -356,10 +416,14 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             // within the cost cutoff; FromFacility uses the outbound graph.
             var edgesSql = ApplyBlockedEdgeFilter(ServiceAreaEdgesSql(dataset, profile, request), blockedEdgeCount);
 
+            // Time breaks arrive in minutes and are converted to the raw cost
+            // unit for the pgr_drivingDistance cutoff; distance breaks are meters.
+            var breakCosts = orderedBreaks.Select(toBreak => ServiceAreaBreakCost(request, toBreak)).ToArray();
             var polygons = new List<ServiceAreaPolygon>();
 
             for (var facilityId = 0; facilityId < request.Facilities.Count; facilityId++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var vertexId = await SnapToNearestVertexAsync(
                         session, dataset, request.Facilities[facilityId], request.InSrid, cancellationToken)
                     .ConfigureAwait(false);
@@ -369,31 +433,21 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     continue;
                 }
 
-                foreach (var toBreak in orderedBreaks)
+                // Invoke pgr_drivingDistance once per facility at max(breakCosts) and
+                // build each cumulative concave hull from that single reachability tree.
+                var geometries = await SolveServiceAreaRingsAsync(
+                    session, dataset, vertexId.Value, breakCosts, edgesSql, request.OutSrid, cancellationToken)
+                    .ConfigureAwait(false);
+
+                for (var breakIndex = 0; breakIndex < orderedBreaks.Length && breakIndex < geometries.Length; breakIndex++)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    // Time breaks arrive in minutes and are converted to the raw cost
-                    // unit for the pgr_drivingDistance cutoff; distance breaks are meters.
-                    // The emitted polygon keeps the requested break value.
-                    var breakCost = ServiceAreaBreakCost(request, toBreak);
-                    var geometry = await SolveServiceAreaRingAsync(
-                        session, dataset, vertexId.Value, breakCost, edgesSql, request.OutSrid, cancellationToken)
-                        .ConfigureAwait(false);
-
-                    // Skip degenerate rings: pgRouting may reach fewer than three
-                    // non-collinear vertices for a tiny break, which cannot form a
-                    // polygon. Emitting an empty-rings feature would signal a polygon
-                    // that does not exist, so the facility/break pair is omitted and
-                    // the absence is surfaced via the adapter's no-solve message.
-                    // An omitted break does not shift the next polygon's label: every
-                    // polygon is the cumulative disk out to its own break.
+                    var geometry = geometries[breakIndex];
                     if (string.IsNullOrEmpty(geometry))
                     {
                         continue;
                     }
 
-                    polygons.Add(new ServiceAreaPolygon(facilityId, 0, toBreak, geometry));
+                    polygons.Add(new ServiceAreaPolygon(facilityId, 0, orderedBreaks[breakIndex], geometry));
                 }
             }
 
@@ -427,6 +481,18 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 return new ClosestFacilitySolveResult([]);
             }
 
+            if (request.Incidents.Count > _maxIncidents)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"Closest facility incident count {request.Incidents.Count} exceeds the maximum of {_maxIncidents}.");
+            }
+
+            if (request.Facilities.Count > _maxClosestFacilities)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"Closest facility count {request.Facilities.Count} exceeds the maximum of {_maxClosestFacilities}.");
+            }
+
             var targetCount = Math.Max(1, request.DefaultTargetFacilityCount);
             if (targetCount > _maxClosestFacilities)
             {
@@ -434,10 +500,15 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                     $"defaultTargetFacilityCount {targetCount} exceeds the maximum of {_maxClosestFacilities}.");
             }
 
+            RoutingSolveBudget.EnsureSnappedPointCount(
+                checked(request.Incidents.Count + request.Facilities.Count),
+                checked(_maxIncidents + _maxClosestFacilities),
+                "Closest facility");
             RoutingSolveBudget.Ensure(
-                RoutingSolveBudget.RankedPairCount(request.Incidents.Count, request.Facilities.Count, targetCount),
+                RoutingSolveBudget.MatrixPairCount(request.Incidents.Count, request.Facilities.Count),
                 _maxSolvePairs,
                 "Closest facility");
+            ValidateBarriers(request.Barriers);
 
             using var capacity = await _capacityLimiter.AcquireAsync(cancellationToken).ConfigureAwait(false);
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -577,19 +648,33 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 return new OdCostMatrixSolveResult([]);
             }
 
-            var destinationCount = request.DestinationCount is > 0
-                ? Math.Min(request.DestinationCount.Value, request.Destinations.Count)
-                : request.Destinations.Count;
+            if (request.Origins.Count > _maxOrigins)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"OD cost matrix origin count {request.Origins.Count} exceeds the maximum of {_maxOrigins}.");
+            }
+
+            if (request.Destinations.Count > _maxDestinations)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"OD cost matrix destination count {request.Destinations.Count} exceeds the maximum of {_maxDestinations}.");
+            }
+
             if (request.DestinationCount is > 0 && request.DestinationCount.Value > _maxDestinations)
             {
                 throw new RoutingSolveBudgetExceededException(
                     $"defaultTargetDestinationCount {request.DestinationCount.Value} exceeds the maximum of {_maxDestinations}.");
             }
 
+            RoutingSolveBudget.EnsureSnappedPointCount(
+                checked(request.Origins.Count + request.Destinations.Count),
+                checked(_maxOrigins + _maxDestinations),
+                "OD cost matrix");
             RoutingSolveBudget.Ensure(
-                RoutingSolveBudget.RankedPairCount(request.Origins.Count, request.Destinations.Count, destinationCount),
+                RoutingSolveBudget.MatrixPairCount(request.Origins.Count, request.Destinations.Count),
                 _maxSolvePairs,
                 "OD cost matrix");
+            ValidateBarriers(request.Barriers);
 
             using var capacity = await _capacityLimiter.AcquireAsync(cancellationToken).ConfigureAwait(false);
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -787,10 +872,27 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 return new LocationAllocationSolveResult([], [], 0, 0);
             }
 
+            if (request.Facilities.Count > _maxLocationAllocationFacilities)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"Location allocation facility count {request.Facilities.Count} exceeds the maximum of {_maxLocationAllocationFacilities}.");
+            }
+
+            if (request.DemandPoints.Count > _maxDemandPoints)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"Location allocation demand point count {request.DemandPoints.Count} exceeds the maximum of {_maxDemandPoints}.");
+            }
+
+            RoutingSolveBudget.EnsureSnappedPointCount(
+                checked(request.Facilities.Count + request.DemandPoints.Count),
+                checked(_maxLocationAllocationFacilities + _maxDemandPoints),
+                "Location allocation");
             RoutingSolveBudget.Ensure(
-                RoutingSolveBudget.RankedPairCount(request.Facilities.Count, request.DemandPoints.Count, null),
+                RoutingSolveBudget.MatrixPairCount(request.Facilities.Count, request.DemandPoints.Count),
                 _maxSolvePairs,
                 "Location allocation");
+            ValidateBarriers(request.Barriers);
 
             using var capacity = await _capacityLimiter.AcquireAsync(cancellationToken).ConfigureAwait(false);
             await using var session = await _sessionFactory.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -1180,62 +1282,104 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         return result;
     }
 
-    private static async Task<string> SolveServiceAreaRingAsync(
+    private static async Task<string[]> SolveServiceAreaRingsAsync(
         IDatabaseSession session,
         NetworkDataset dataset,
         long facilityVertex,
-        double breakCost,
+        double[] breakCosts,
         string edgesSql,
         int outSrid,
         CancellationToken cancellationToken)
     {
-        // pgr_drivingDistance returns the reachable vertices within breakCost. We
-        // build a coverage polygon with ST_ConcaveHull over the reachable vertex
-        // points. ST_ConcaveHull (target_percent 0.9) is used as a pragmatic MVP in
-        // place of pgr_alphaShape, which is fiddly about collinear/degenerate inputs;
-        // the concave hull is robust and good enough for a coverage estimate. The
-        // edges-SQL is selected by travel direction (outbound vs. reversed graph) and
-        // bound as a parameter; the vertex table name is a validated identifier.
-        // ST_ConcaveHull yields a non-polygon (point or line) when fewer than three
-        // non-collinear vertices are reachable; the type guard returns NULL (mapped to
-        // empty) so the caller can skip it.
+        var maxBreakCost = breakCosts[^1];
         var sql = $"""
             WITH reachable AS (
-                SELECT dd.node
+                SELECT dd.node, dd.agg_cost
                 FROM pgr_drivingDistance(
                     @edges_sql,
-                    @facility, @break_cost, directed => true) AS dd
+                    @facility, @max_break_cost, directed => true) AS dd
             ),
             reachable_pts AS (
-                SELECT v.the_geom
+                SELECT r.agg_cost, v.the_geom
                 FROM reachable r
                 JOIN {dataset.VertexTable} v ON v.id = r.node
             ),
-            hull AS (
-                SELECT ST_ConcaveHull(ST_Collect(the_geom), 0.9) AS geom
-                FROM reachable_pts
+            breaks AS (
+                SELECT ord, break_cost
+                FROM unnest(@break_costs) WITH ORDINALITY AS b(break_cost, ord)
+            ),
+            hulls AS (
+                SELECT
+                    b.ord,
+                    ST_ConcaveHull(ST_Collect(p.the_geom), 0.9) AS geom
+                FROM breaks b
+                LEFT JOIN reachable_pts p ON p.agg_cost <= b.break_cost
+                GROUP BY b.ord
             )
-            SELECT CASE
-                WHEN geom IS NULL THEN NULL
-                WHEN GeometryType(geom) IN ('POLYGON', 'MULTIPOLYGON')
-                    THEN ST_AsGeoJSON(ST_Transform(geom, @out_srid))
-                ELSE NULL
-            END AS geojson
-            FROM hull;
+            SELECT json_agg(
+                CASE
+                    WHEN geom IS NULL THEN NULL
+                    WHEN GeometryType(geom) IN ('POLYGON', 'MULTIPOLYGON')
+                        THEN ST_AsGeoJSON(ST_Transform(geom, @out_srid))
+                    ELSE NULL
+                END
+                ORDER BY ord
+            )::text AS geojsons
+            FROM hulls;
             """;
 
-        return await session.QuerySingleOrDefaultAsync(
+        var raw = await session.QuerySingleOrDefaultAsync(
                 sql,
                 static row => row.IsNull(0) ? string.Empty : row.GetFieldValue<string>(0),
                 new Dictionary<string, object?>
                 {
                     ["edges_sql"] = edgesSql,
                     ["facility"] = facilityVertex,
-                    ["break_cost"] = breakCost,
+                    ["max_break_cost"] = maxBreakCost,
+                    ["break_costs"] = breakCosts,
                     ["out_srid"] = outSrid,
                 },
                 cancellationToken)
             .ConfigureAwait(false) ?? string.Empty;
+
+        return ParseServiceAreaGeometries(raw, breakCosts.Length);
+    }
+
+    private static string[] ParseServiceAreaGeometries(string raw, int breakCount)
+    {
+        var result = new string[breakCount];
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return result;
+        }
+
+        var trimmed = raw.TrimStart();
+        if (trimmed.StartsWith('{'))
+        {
+            Array.Fill(result, raw);
+            return result;
+        }
+
+        using var document = JsonDocument.Parse(raw);
+        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return result;
+        }
+
+        var index = 0;
+        foreach (var item in document.RootElement.EnumerateArray())
+        {
+            if (index >= breakCount)
+            {
+                break;
+            }
+
+            result[index++] = item.ValueKind == JsonValueKind.String
+                ? item.GetString() ?? string.Empty
+                : string.Empty;
+        }
+
+        return result;
     }
 
     private const string BlockedEdgesTable = "pg_temp.honua_blocked_edges";
@@ -1288,9 +1432,13 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
             ),
             shape_blocked AS (
                 SELECT w.gid
-                FROM input i
-                JOIN {dataset.EdgeTable} w ON ST_Intersects(w.the_geom, i.geom)
-                WHERE i.kind <> 0
+                FROM {dataset.EdgeTable} w
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM input i
+                    WHERE i.kind <> 0
+                      AND ST_Intersects(w.the_geom, i.geom)
+                )
             )
             SELECT gid FROM point_blocked
             UNION

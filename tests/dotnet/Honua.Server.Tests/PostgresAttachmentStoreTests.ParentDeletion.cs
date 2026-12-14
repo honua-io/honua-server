@@ -24,7 +24,7 @@ public partial class PostgresAttachmentStoreTests
             await release.Task.WaitAsync(cancellationToken);
             return AttachmentUploadObjectKey.ForSession(session.SessionId);
         });
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await using var command = ParentDeleteCommand(connection, transaction);
         try
@@ -56,7 +56,7 @@ public partial class PostgresAttachmentStoreTests
     {
         var store = await CreateUploadSessionStoreAsync();
         var key = await PrepareCommitSessionAsync(store, CreateSessionRequest());
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _database.DataSource.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await using var command = ParentDeleteCommand(connection, transaction);
         Assert.Equal(1, await command.ExecuteNonQueryAsync());
@@ -85,7 +85,7 @@ public partial class PostgresAttachmentStoreTests
     private async Task WaitForDatabaseLockAsync(string sql, int pid)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var connection = await _fixture.DataSource.OpenConnectionAsync(timeout.Token);
+        await using var connection = await _database.DataSource.OpenConnectionAsync(timeout.Token);
         await using var command = new NpgsqlCommand(sql, connection);
         command.Parameters.AddWithValue("pid", pid);
         while (await command.ExecuteScalarAsync(timeout.Token) is not true)

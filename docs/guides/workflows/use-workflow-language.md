@@ -103,7 +103,7 @@ parameters that materially change its result before execution.
 Start with [install and configure](install-configure.md),
 [connect and publish data](connect-publish-data.md),
 [Operating Honua](../operate/README.md), or
-[realtime Studio design](design-studio.md).
+[ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).
 Use the [package quickstart](../../get-started/quickstart.md) for an isolated
 local installation. An uninstalled server cannot supply its own MCP tools:
 bootstrap uses the host's tools; server discovery follows startup. A published
@@ -229,7 +229,7 @@ them from display names.
 
 Routine Studio editing should remain direct and responsive. A deployment
 can currently impose a different guardrail; the
-[Studio policy boundary](../../studio/mcp-tools.md#composition-policy)
+[publication policy boundary](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md)
 describes this implementation limit. Report an unexpected policy outcome as
 such, rather than adding a review queue to every design turn or changing policy
 to force the operation through.

@@ -7,6 +7,7 @@ using System.Globalization;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Configuration;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Infrastructure.Events;
 using Microsoft.Extensions.Options;
 
@@ -29,19 +30,22 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
     private readonly AlertOptions _options;
     private readonly ILogger<DigestFlushBackgroundService> _logger;
     private readonly AlertDestinationGuard _destinationGuard;
+    private readonly TimeProvider _time;
 
     public DigestFlushBackgroundService(
         IServiceScopeFactory scopeFactory,
         IHttpClientFactory httpClientFactory,
         IOptions<AlertOptions> options,
         ILogger<DigestFlushBackgroundService> logger,
-        AlertDestinationGuard? destinationGuard = null)
+        AlertDestinationGuard? destinationGuard = null,
+        TimeProvider? time = null)
     {
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _httpClientFactory = httpClientFactory ?? throw new ArgumentNullException(nameof(httpClientFactory));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _destinationGuard = destinationGuard ?? new AlertDestinationGuard();
+        _time = time ?? TimeProvider.System;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -74,11 +78,24 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
 
     internal async Task FlushAsync(CancellationToken cancellationToken)
     {
-        var now = DateTimeOffset.UtcNow;
+        if (!_options.Enabled || string.IsNullOrWhiteSpace(_options.Dispatch.Digest.WebhookUrl))
+        {
+            return;
+        }
+
+        var now = _time.GetUtcNow();
 
         await using var scope = _scopeFactory.CreateAsyncScope();
+        var editionPolicy = scope.ServiceProvider.GetService<IAlertEditionPolicy>();
+        if (editionPolicy is not null && !editionPolicy.IsChannelAllowed(AlertChannelType.Digest))
+        {
+            return;
+        }
+
         var dispatchStore = scope.ServiceProvider.GetRequiredService<IAlertDispatchStore>();
         var eventStore = scope.ServiceProvider.GetRequiredService<IAlertEventStore>();
+        var lifecycleStore = scope.ServiceProvider.GetService<IAlertLifecycleStore>();
+        var secretProvider = scope.ServiceProvider.GetService<ISecretProvider>();
 
         var claimedItems = await dispatchStore
             .ClaimPendingDigestAsync(_options.Dispatch.Digest.MaxBatchSize, now, cancellationToken)
@@ -99,6 +116,18 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
                     .MarkFailedAsync(item.DispatchId, item.ClaimToken, now, now, deadLetter: true, "Alert event not found.", cancellationToken)
                     .ConfigureAwait(false);
                 continue;
+            }
+
+            if (lifecycleStore is not null)
+            {
+                var lifecycle = await lifecycleStore.GetAsync(item.EventId, cancellationToken).ConfigureAwait(false);
+                if (lifecycle?.SuppressedUntil is { } suppressedUntil && suppressedUntil > now)
+                {
+                    await dispatchStore
+                        .RescheduleAsync(item.DispatchId, item.ClaimToken, suppressedUntil, cancellationToken)
+                        .ConfigureAwait(false);
+                    continue;
+                }
             }
 
             batchItems.Add((item, alertEvent));
@@ -128,7 +157,19 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
             return;
         }
 
-        var webhookSecret = _options.Dispatch.Digest.WebhookSecret;
+        var (webhookSecret, secretError) = await ResolveSigningSecretAsync(secretProvider, cancellationToken).ConfigureAwait(false);
+        if (secretError is not null)
+        {
+            await MarkBatchFailedAsync(
+                batchItems,
+                dispatchStore,
+                now,
+                retryable: true,
+                secretError,
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(webhookSecret))
         {
             await MarkBatchFailedAsync(
@@ -232,6 +273,38 @@ internal sealed partial class DigestFlushBackgroundService : BackgroundService
         }
 
         LogBatchFailed(_logger, error ?? "Digest delivery failed.");
+    }
+
+    private async Task<(string? Value, string? Error)> ResolveSigningSecretAsync(
+        ISecretProvider? secretProvider,
+        CancellationToken cancellationToken)
+    {
+        var configured = _options.Dispatch.Digest.WebhookSecret;
+        if (string.IsNullOrWhiteSpace(configured) || secretProvider is null || !secretProvider.IsSecretReference(configured))
+        {
+            return (configured, null);
+        }
+
+        string? resolved;
+        try
+        {
+            resolved = await secretProvider.GetSecretAsync(configured, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return (null, "Digest webhook signing secret could not be resolved.");
+        }
+
+        if (string.IsNullOrWhiteSpace(resolved))
+        {
+            return (null, "Digest webhook signing secret could not be resolved.");
+        }
+
+        return (resolved, null);
     }
 
     [LoggerMessage(EventId = 9430, Level = LogLevel.Information, Message = "Digest flush service is disabled.")]

@@ -34,7 +34,7 @@ public sealed class StacSearchFieldsTests : IAsyncLifetime
             stacExtension: JsonSerializer.SerializeToElement(new { idField = "name" }));
         var declared = items.Select(item => item with { Id = item.Name }).ToArray();
 
-        var projected = await SearchItemsAsync(items, declared, $"&fields={Uri.EscapeDataString(fields)}");
+        var projected = await SearchItemsAsync(declared, declared, $"&fields={Uri.EscapeDataString(fields)}");
 
         projected.Should().BeEquivalentTo(declared);
     }

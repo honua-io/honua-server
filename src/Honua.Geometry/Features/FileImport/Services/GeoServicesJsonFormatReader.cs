@@ -16,7 +16,13 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal static class GeoServicesJsonFormatReader
 {
-    private readonly record struct GeometryParseContext(GeometryFactory Factory, int MaxVertices, int MaxRings);
+    private const int CopyBufferSize = 64 * 1024;
+    private readonly record struct GeometryParseContext(
+        GeometryFactory Factory,
+        int MaxVertices,
+        int MaxRings,
+        bool? HasZ,
+        bool? HasM);
 
     internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
@@ -29,9 +35,9 @@ internal static class GeoServicesJsonFormatReader
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var resolved = ResolveLimits(limits);
-        EnsurePayloadWithinLimit(stream, resolved.MaxMemoryBytes);
+        using var buffer = await CopyBoundedAsync(stream, resolved.MaxMemoryBytes, cancellationToken).ConfigureAwait(false);
 
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+        using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
         var root = document.RootElement;
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("features", out var features) ||
@@ -41,7 +47,12 @@ internal static class GeoServicesJsonFormatReader
         }
 
         var factory = new GeometryFactory(new PrecisionModel(), TryReadWkid(root) ?? 4326);
-        var context = new GeometryParseContext(factory, resolved.MaxVertices, resolved.MaxRings);
+        var context = new GeometryParseContext(
+            factory,
+            resolved.MaxVertices,
+            resolved.MaxRings,
+            TryReadBool(root, "hasZ"),
+            TryReadBool(root, "hasM"));
         var recordIndex = 0;
 
         foreach (var element in features.EnumerateArray())
@@ -65,13 +76,39 @@ internal static class GeoServicesJsonFormatReader
             effective.MaxRings > 0 ? effective.MaxRings : ImportLimits.Default.MaxRings);
     }
 
-    private static void EnsurePayloadWithinLimit(Stream stream, long maxMemoryBytes)
+    private static async Task<MemoryStream> CopyBoundedAsync(
+        Stream stream,
+        long maxMemoryBytes,
+        CancellationToken cancellationToken)
     {
         if (stream.CanSeek && stream.Length - stream.Position > maxMemoryBytes)
         {
             throw new InvalidDataException(
                 $"GeoServices JSON payload exceeds maximum size of {maxMemoryBytes:N0} bytes.");
         }
+
+        var buffer = new MemoryStream();
+        var chunk = new byte[CopyBufferSize];
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            if (read > maxMemoryBytes - buffer.Length)
+            {
+                buffer.Dispose();
+                throw new InvalidDataException(
+                    $"GeoServices JSON payload exceeds maximum size of {maxMemoryBytes:N0} bytes.");
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        buffer.Position = 0;
+        return buffer;
     }
 
     private static Feature ParseFeature(JsonElement element, GeometryParseContext context)
@@ -99,11 +136,21 @@ internal static class GeoServicesJsonFormatReader
     internal static async Task<int?> TryDetectSridAsync(Stream stream, CancellationToken cancellationToken)
         => (await InspectCoordinateSystemAsync(stream, cancellationToken)).DetectedSrid;
 
-    internal static async Task<ImportCoordinateSystem> InspectCoordinateSystemAsync(Stream stream, CancellationToken cancellationToken)
+    internal static Task<ImportCoordinateSystem> InspectCoordinateSystemAsync(
+        Stream stream,
+        CancellationToken cancellationToken)
+        => InspectCoordinateSystemAsync(stream, ImportLimits.Default, cancellationToken);
+
+    internal static async Task<ImportCoordinateSystem> InspectCoordinateSystemAsync(
+        Stream stream,
+        ImportLimits? limits,
+        CancellationToken cancellationToken)
     {
+        var resolved = ResolveLimits(limits);
+        using var buffer = await CopyBoundedAsync(stream, resolved.MaxMemoryBytes, cancellationToken).ConfigureAwait(false);
         try
         {
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            using var document = await JsonDocument.ParseAsync(buffer, cancellationToken: cancellationToken);
             var root = document.RootElement;
             var declared = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("spatialReference", out _);
             return ImportCoordinateSystem.FromDetection(
@@ -145,21 +192,30 @@ internal static class GeoServicesJsonFormatReader
 
     private static NtsGeometry? ParseGeometry(JsonElement geometry, GeometryParseContext context)
     {
+        var hasZ = TryReadBool(geometry, "hasZ") ?? context.HasZ;
+        var hasM = TryReadBool(geometry, "hasM") ?? context.HasM;
+
         if (geometry.TryGetProperty("x", out var x) && geometry.TryGetProperty("y", out var y) &&
             TryGetDouble(x, out var px) && TryGetDouble(y, out var py))
         {
-            return context.Factory.CreatePoint(new Coordinate(px, py));
+            double? pz = geometry.TryGetProperty("z", out var zElement) && TryGetDouble(zElement, out var zValue)
+                ? zValue
+                : null;
+            double? pm = geometry.TryGetProperty("m", out var mElement) && TryGetDouble(mElement, out var mValue)
+                ? mValue
+                : null;
+            return context.Factory.CreatePoint(CreateCoordinate(px, py, pz, pm));
         }
 
         if (geometry.TryGetProperty("points", out var points) && points.ValueKind == JsonValueKind.Array)
         {
-            var coordinates = ReadCoordinates(points, context.MaxVertices);
+            var coordinates = ReadCoordinates(points, context.MaxVertices, hasZ, hasM);
             return coordinates.Length == 0 ? null : context.Factory.CreateMultiPointFromCoords(coordinates);
         }
 
         if (geometry.TryGetProperty("paths", out var paths) && paths.ValueKind == JsonValueKind.Array)
         {
-            var lines = ReadPartsAsLineStrings(paths, context.Factory, context.MaxVertices);
+            var lines = ReadPartsAsLineStrings(paths, context.Factory, context.MaxVertices, hasZ, hasM);
             return lines.Length switch
             {
                 0 => null,
@@ -170,7 +226,8 @@ internal static class GeoServicesJsonFormatReader
 
         if (geometry.TryGetProperty("rings", out var rings) && rings.ValueKind == JsonValueKind.Array)
         {
-            return ParsePolygon(rings, context);
+            var ringContext = context with { HasZ = hasZ, HasM = hasM };
+            return ParsePolygon(rings, ringContext);
         }
 
         return null;
@@ -263,7 +320,7 @@ internal static class GeoServicesJsonFormatReader
                 throw new InvalidDataException($"Polygon ring count exceeds the maximum of {context.MaxRings:N0}.");
             }
 
-            var coordinates = ReadCoordinates(ringElement, context.MaxVertices - totalVertices);
+            var coordinates = ReadCoordinates(ringElement, context.MaxVertices - totalVertices, context.HasZ, context.HasM);
             totalVertices += coordinates.Length;
             if (coordinates.Length < 3)
             {
@@ -361,13 +418,18 @@ internal static class GeoServicesJsonFormatReader
         return smallestShell;
     }
 
-    private static LineString[] ReadPartsAsLineStrings(JsonElement parts, GeometryFactory factory, int maxVertices)
+    private static LineString[] ReadPartsAsLineStrings(
+        JsonElement parts,
+        GeometryFactory factory,
+        int maxVertices,
+        bool? hasZ,
+        bool? hasM)
     {
         var lines = new List<LineString>();
         var totalVertices = 0;
         foreach (var part in parts.EnumerateArray())
         {
-            var coordinates = ReadCoordinates(part, maxVertices - totalVertices);
+            var coordinates = ReadCoordinates(part, maxVertices - totalVertices, hasZ, hasM);
             totalVertices += coordinates.Length;
             if (coordinates.Length >= 2)
             {
@@ -378,7 +440,7 @@ internal static class GeoServicesJsonFormatReader
         return lines.ToArray();
     }
 
-    private static Coordinate[] ReadCoordinates(JsonElement coordinateArray, int maxVertices)
+    private static Coordinate[] ReadCoordinates(JsonElement coordinateArray, int maxVertices, bool? hasZ, bool? hasM)
     {
         var coordinates = new List<Coordinate>();
         foreach (var pair in coordinateArray.EnumerateArray())
@@ -399,15 +461,73 @@ internal static class GeoServicesJsonFormatReader
                 continue;
             }
 
+            double? z = null;
+            double? m = null;
+            if (ordinates.MoveNext())
+            {
+                var thirdElement = ordinates.Current;
+                var hasFourth = ordinates.MoveNext();
+                if (hasFourth)
+                {
+                    if (TryGetDouble(thirdElement, out var vz))
+                    {
+                        z = vz;
+                    }
+
+                    if (TryGetDouble(ordinates.Current, out var vm))
+                    {
+                        m = vm;
+                    }
+                }
+                else if (TryGetDouble(thirdElement, out var v3))
+                {
+                    if (hasM == true && hasZ != true)
+                    {
+                        m = v3;
+                    }
+                    else
+                    {
+                        z = v3;
+                    }
+                }
+            }
+
             if (coordinates.Count >= maxVertices)
             {
                 throw new InvalidDataException("Geometry vertex count exceeds the maximum allowed.");
             }
 
-            coordinates.Add(new Coordinate(cx, cy));
+            coordinates.Add(CreateCoordinate(cx, cy, z, m));
         }
 
         return coordinates.ToArray();
+    }
+
+    private static Coordinate CreateCoordinate(double x, double y, double? z, double? m)
+        => (z, m) switch
+        {
+            (double zv, double mv) => new CoordinateZM(x, y, zv, mv),
+            (double zv, null) => new CoordinateZ(x, y, zv),
+            (null, double mv) => new CoordinateM(x, y, mv),
+            _ => new Coordinate(x, y)
+        };
+
+    private static bool? TryReadBool(JsonElement element, string propertyName)
+    {
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty(propertyName, out var property))
+        {
+            if (property.ValueKind == JsonValueKind.True)
+            {
+                return true;
+            }
+
+            if (property.ValueKind == JsonValueKind.False)
+            {
+                return false;
+            }
+        }
+
+        return null;
     }
 
     private static Coordinate[] EnsureClosed(Coordinate[] coordinates)
@@ -425,9 +545,14 @@ internal static class GeoServicesJsonFormatReader
 
     private static bool TryGetDouble(JsonElement element, out double value)
     {
-        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out value))
+        if (element.ValueKind == JsonValueKind.Number)
         {
-            return true;
+            if (element.TryGetDouble(out value) && double.IsFinite(value))
+            {
+                return true;
+            }
+
+            throw new InvalidDataException("GeoServices JSON geometry contains a non-finite coordinate value.");
         }
 
         value = 0;

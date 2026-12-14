@@ -2,13 +2,16 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using Honua.Core.Features.Collaboration.FeatureLocks;
 using Honua.Core.Features.Edit;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Collaboration;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
 using Honua.ServiceDefaults;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Honua.Protocols.OData.Services;
 
@@ -258,6 +261,15 @@ internal sealed partial class ODataBatchHandler
                             var existing = snapshot.Existing;
                             var isFirstMutation = snapshot.IsFirstMutation;
 
+                            if (await EvaluateBatchFeatureLockAsync(
+                                    context, layer, objectId.Value, isPatch ? "patch" : "update", cancellationToken)
+                                    .ConfigureAwait(false) is { } lockConflict)
+                            {
+                                responses.Add(CreateErrorResponse(request.Id, 423, "Locked", lockConflict));
+                                rollback = true;
+                                break;
+                            }
+
                             Feature? mergeExisting = isPatch ? existing : null;
 
                             Feature parsedFeature;
@@ -350,6 +362,15 @@ internal sealed partial class ODataBatchHandler
                             }
                             var existing = snapshot.Existing;
                             var isFirstMutation = snapshot.IsFirstMutation;
+
+                            if (await EvaluateBatchFeatureLockAsync(
+                                    context, layer, objectId.Value, "delete", cancellationToken)
+                                    .ConfigureAwait(false) is { } deleteLockConflict)
+                            {
+                                responses.Add(CreateErrorResponse(request.Id, 423, "Locked", deleteLockConflict));
+                                rollback = true;
+                                break;
+                            }
 
                             var deleteValidation = await BuildValidatedEditBatchAsync(
                                 layer.Resource,
@@ -674,7 +695,8 @@ internal sealed partial class ODataBatchHandler
                                 requestId,
                                 201,
                                 payload,
-                                headers));
+                                headers,
+                                storageLayerId: layer.StorageLayerId));
                         }
                         else
                         {
@@ -697,7 +719,11 @@ internal sealed partial class ODataBatchHandler
                             {
                                 // A later delete in this atomic group intentionally removed
                                 // the row. The earlier update succeeded without a final body.
-                                responses.Add(CreateSuccessResponse(requestId, StatusCodes.Status204NoContent, null));
+                                responses.Add(CreateSuccessResponse(
+                                    requestId,
+                                    StatusCodes.Status204NoContent,
+                                    null,
+                                    storageLayerId: layer.StorageLayerId));
                                 continue;
                             }
                             var persistedFeature = await layer.Reader.GetAsync(layer.StorageLayerId, persistedObjectId, cancellationToken).ConfigureAwait(false);
@@ -718,7 +744,8 @@ internal sealed partial class ODataBatchHandler
                                 requestId,
                                 200,
                                 payload,
-                                headers));
+                                headers,
+                                storageLayerId: layer.StorageLayerId));
                         }
                         else if (updateResult.IsPreconditionFailure)
                         {
@@ -743,7 +770,7 @@ internal sealed partial class ODataBatchHandler
                                 failedCondition ? "PreconditionFailed" : "Conflict",
                                 failedCondition
                                     ? "The conditional request does not match the current resource."
-                                    : "The feature changed during the update. Read the current resource and retry the update."));
+                                    : EditOperationResult.ConcurrentChangeMessage));
                         }
                         else
                         {
@@ -765,7 +792,8 @@ internal sealed partial class ODataBatchHandler
                                 requestId,
                                 204,
                                 null,
-                                mutationFeature: existingFeature));
+                                mutationFeature: existingFeature,
+                                storageLayerId: layer.StorageLayerId));
                         }
                         else if (deleteResult.IsPreconditionFailure)
                         {
@@ -817,5 +845,29 @@ internal sealed partial class ODataBatchHandler
         }
 
         return responses.ToImmutableArray();
+    }
+
+    private static async Task<string?> EvaluateBatchFeatureLockAsync(
+        HttpContext context,
+        ODataBatchLayerContext layer,
+        long objectId,
+        string operation,
+        CancellationToken cancellationToken)
+    {
+        var locks = context.RequestServices?.GetService<IFeatureLockService>();
+        if (!await FeatureEditLockEnforcement.IsEvaluationRequiredAsync(locks, cancellationToken).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var conflict = await FeatureEditLockEnforcement.EvaluateRequestAsync(
+            context,
+            FeatureEditLockEnforcement.ResolveServiceName(layer.Service, layer.Publication),
+            FeatureEditLockEnforcement.ResolveLayerId(layer.Publication, layer.PublicLayerId),
+            objectId,
+            operation,
+            cancellationToken).ConfigureAwait(false);
+
+        return conflict is null ? null : FeatureEditLockEnforcement.Describe(conflict);
     }
 }

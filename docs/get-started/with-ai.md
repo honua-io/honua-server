@@ -13,8 +13,6 @@ relations:
     target: /guides/workflows/connect-publish-data.md
   - predicate: continues_with
     target: /guides/operate/README.md
-  - predicate: continues_with
-    target: /guides/workflows/design-studio.md
 ---
 # Get started with AI
 
@@ -273,11 +271,8 @@ Then refine it naturally:
 > Zoom to the selected shelter. Hide the flood layer for a moment. Undo that
 > last style change. Add a legend and save this version.
 
-Use [Studio](../studio/README.md) for the current browser or embedded Preview,
-or drive the same draft tools from an agent. The working loop is **ask → see
-the map/app change → refine → undo/redo**. It uses typed composition tools,
-current draft generations, and the real renderer. It does not route every
-creative request through the old Console builders.
+Use the Honua SDKs and Skills (see [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md))
+to build and iterate on map and application code directly in your workspace, and use MCP tools for data discovery, styling, and publishing.
 
 Style the selected drawing layer when the request concerns one map. Changing a
 shared service style affects other consumers and is a separate scope; see
@@ -291,7 +286,7 @@ that version is a separate action: preserve the requested audience and check
 data dependencies. The current server has direct admin publication and non-admin
 proposal outcomes; browser support is narrower. See the
 [publication workflow](../guides/workflows/publish-share-map.md) and
-[current composition-policy limitations](../studio/mcp-tools.md#composition-policy).
+[ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md).
 
 **Done when:** the current renderer shows the requested composition and style,
 undo/redo preserves unrelated work, and any requested saved version can be
@@ -308,7 +303,7 @@ Bind the saved item, current version, and content hash. Inspect the actual
 publication response: an authorized admin can receive `Published` and a share
 URL directly; other callers can receive `AwaitingApproval`. A pending proposal
 is not a published map. The current browser adapter has narrower support than
-the server; see [Studio publication limits](../studio/mcp-tools.md#composition-policy).
+the server; see [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md).
 
 **Done when:** the intended audience can reopen the exact published composition
 and read its permitted dependencies. A saved draft, generated URL, or successful
@@ -320,10 +315,7 @@ publication request alone does not establish that outcome.
 > and show the scoped changes made by each design turn.
 
 Git is optional; the map/app journey does not require a repository or a pull
-request for each creative edit. The current Studio implementation provides
-composition history synchronized with server drafts. The
-[Git workspace adapter](../concepts/domain/studio-workspace.md) is a design
-contract, not a claim of a shipped Studio Git integration. Use an agent host's
+request for each creative edit. Work directly in your Git workspace with Honua SDKs and Skills (see [ADR-0081](../adr/0081-supersede-studio-skills-primary-agent-sdk.md)). Use an agent host's
 existing Git tools only when the workflow actually has source assets and an
 authorized worktree. Bind the selected files and base state, preview the result,
 and undo scoped changes without resetting unrelated work.

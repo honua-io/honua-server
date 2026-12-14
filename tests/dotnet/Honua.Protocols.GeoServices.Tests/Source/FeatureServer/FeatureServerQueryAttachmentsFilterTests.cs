@@ -18,19 +18,19 @@ public sealed class FeatureServerQueryAttachmentsFilterFixture : IAsyncLifetime
     private const int TestLayerId = 0;
     private const long TestFeatureId = 1;
 
-    public WebAppFixture App { get; } = new();
+    public WebAppFixture App { get; } = new WebAppFixture().UsePrivateDatabase();
 
     public async Task InitializeAsync()
     {
         await App.InitializeAsync();
         var storage = App.GetService<ICloudFileStorage>();
-        await AttachmentTestData.SeedAsync(App.Postgres, storage, TestLayerId, TestFeatureId, App.CurrentSchema!);
+        await AttachmentTestData.SeedAsync(App.Postgres, storage, TestLayerId, TestFeatureId);
     }
 
     public async Task DisposeAsync()
     {
         var storage = App.GetService<ICloudFileStorage>();
-        await AttachmentTestData.CleanupAsync(App.Postgres, storage, TestLayerId, TestFeatureId, App.CurrentSchema!);
+        await AttachmentTestData.CleanupAsync(App.Postgres, storage, TestLayerId, TestFeatureId);
         await App.DisposeAsync();
     }
 }

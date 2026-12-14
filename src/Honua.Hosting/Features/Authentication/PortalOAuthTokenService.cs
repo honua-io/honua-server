@@ -242,7 +242,12 @@ internal sealed partial class PortalOAuthTokenService(
             roles: grant.GrantedPermissions,
             clientIp: clientIp,
             grantedScope: grantedScope,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            source: new PortalCredentialSource(
+                PortalCredentialSourceKind.OAuthClient,
+                Reference: client.Id.ToString("D"),
+                Version: PortalCredentialSourceVersion.ForOAuthClient(client),
+                ExpiresAt: client.ExpiresAt)).ConfigureAwait(false);
     }
 
     private async Task<PortalOAuthTokenResult> MintClientCredentialsTokenAsync(
@@ -255,6 +260,10 @@ internal sealed partial class PortalOAuthTokenService(
     {
         var ttlMinutes = ResolveExpirationMinutes(requested: null);
         var expiresAt = DateTimeOffset.UtcNow.AddMinutes(ttlMinutes);
+        if (source?.ExpiresAt is { } sourceExpiresAt && sourceExpiresAt < expiresAt)
+        {
+            expiresAt = sourceExpiresAt;
+        }
 
         var issuance = await MintAccessTokenAsync(
             new PortalTokenIssueRequest(

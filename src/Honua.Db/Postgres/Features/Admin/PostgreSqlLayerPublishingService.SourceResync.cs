@@ -26,7 +26,7 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await ResyncPublishedFieldsAsync(refresh, cancellationToken).ConfigureAwait(false);
         await FollowSourceColumnChangesAsync(refresh, cancellationToken).ConfigureAwait(false);
         var layer = refresh.Layers[0];
-        var current = await ResolveMaterializeRefreshMetadataByIdAsync(refresh.ConnectionString, layer.LayerId, cancellationToken)
+        var current = await ResolveMaterializeRefreshMetadataByIdAsync(refresh, layer.LayerId, cancellationToken)
             .ConfigureAwait(false) ?? layer;
         return await RebuildLayerSnapshotAsync(refresh, current, cancellationToken)
             .ConfigureAwait(false);
@@ -35,9 +35,9 @@ internal sealed partial class PostgreSqlLayerPublishingService
     private async Task ResyncPublishedFieldsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
         var table = await RequireSourceTableAsync(refresh, cancellationToken).ConfigureAwait(false);
-        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(refresh.ConnectionString, refresh.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        await using var transaction = await databases.Catalog.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         var published = await ReadPublishedFieldsAsync(transaction, refresh, cancellationToken).ConfigureAwait(false);
         var drift = DiffPublishedFields(refresh, published, table);
         await ApplyPublishedFieldDriftAsync(transaction, drift, cancellationToken).ConfigureAwait(false);

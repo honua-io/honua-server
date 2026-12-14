@@ -24,7 +24,8 @@ internal static partial class MigrationBatchEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Import")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/", HandleStartBatch)
             .WithName("StartMigrationBatch")

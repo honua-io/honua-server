@@ -7,11 +7,12 @@ using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Stac;
 using Honua.Infrastructure.Models;
-using Honua.Infrastructure.Validation;
 using Honua.Protocols.Ogc.Common;
+using Honua.Infrastructure.Validation;
 using Honua.Protocols.Stac.Models;
 using Honua.Protocols.Stac.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -64,7 +65,8 @@ internal static class ItemEndpoints
             "/stac/collections/{collectionId}/items",
             HttpMethods.Get,
             collectionId);
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Items) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Items)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
@@ -94,7 +96,8 @@ internal static class ItemEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, validation.Resource!, cancellationToken).ConfigureAwait(false);
             var publication = validation.Publication!;
             var snapshot = validation.Snapshot
                 ?? throw new InvalidOperationException("Validated STAC metadata snapshot is unavailable.");
@@ -265,15 +268,9 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateReadFailure(
+            return StandardErrorHelpers.CreateQueryFailure(
                 context, ex, "An error occurred while retrieving STAC items.");
         }
-    }
-
-    private static IResult? ValidateItemQuery(HttpContext context, IReadOnlySet<string> allowedParameters)
-    {
-        var error = OgcCommonUtilities.ValidateQueryParameters(context.Request, allowedParameters);
-        return error is null ? null : StandardErrorHelpers.CreateBadRequest(context, error.Value ?? "Invalid query parameters.");
     }
 
     private static async Task<IResult> HandleGetItem(
@@ -292,7 +289,8 @@ internal static class ItemEndpoints
             itemId);
         StacLog.ItemRequested(logger, collectionId, itemId);
 
-        if (ValidateItemQuery(context, StacConstants.AllowedQueryParameters.Catalog) is { } queryError)
+        if (StacQueryValidation.Validate(
+            context, OgcCommonUtilities.ValidateQueryParameters(context.Request, StacConstants.AllowedQueryParameters.Catalog)) is { } queryError)
         {
             StacTelemetry.SetFailed(activity, "invalid_query_parameters");
             return queryError;
@@ -313,7 +311,8 @@ internal static class ItemEndpoints
                 return validation.ErrorResult!;
             }
 
-            var resource = validation.Resource!;
+            var resource = await CallerVisibleSchema.HideMaskedFieldsAsync(
+                context, validation.Resource!, cancellationToken).ConfigureAwait(false);
             var publication = validation.Publication!;
             var snapshot = validation.Snapshot
                 ?? throw new InvalidOperationException("Validated STAC metadata snapshot is unavailable.");
@@ -425,7 +424,7 @@ internal static class ItemEndpoints
         {
             StacTelemetry.RecordException(activity, ex);
             StacLog.OperationFailed(logger, ex);
-            return StandardErrorHelpers.CreateReadFailure(
+            return StandardErrorHelpers.CreateQueryFailure(
                 context, ex, "An error occurred while retrieving the STAC item.");
         }
     }

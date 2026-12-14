@@ -30,6 +30,8 @@ internal static partial class AccessPolicyHelpers
     private static readonly ClaimsPrincipal AnonymousPrincipal = new(new ClaimsIdentity());
     private static readonly object EffectivePermissionsTaskKey = new();
 
+    private readonly record struct EffectivePermissionsCacheKey(object Sentinel, string UserId, string RolesKey);
+
     internal static IResult? CreateAccessDeniedResult(HttpContext context, AccessDecision decision)
     {
         ResponseAccessVerdict.Record(context, decision);
@@ -322,11 +324,16 @@ internal static partial class AccessPolicyHelpers
         if (resolver is PermissionResolver && roleStore is not null)
         {
             // Catalog/list endpoints can evaluate many resources or services in one request.
-            // Resolve the caller-wide effective grants once, then apply the resolver's local
-            // operation matching for each item instead of repeating the same role-store query.
+            // Resolve the caller-wide effective grants once per principal identity + role set,
+            // then apply the resolver's local operation matching for each item instead of
+            // repeating the same role-store query.
+            var cacheKey = new EffectivePermissionsCacheKey(
+                EffectivePermissionsTaskKey,
+                userId,
+                string.Join('\0', roles.OrderBy(static role => role, StringComparer.OrdinalIgnoreCase)));
             Task<EffectivePermissions> effectiveTask;
             if (requestCache is not null
-                && requestCache.TryGetValue(EffectivePermissionsTaskKey, out var cached)
+                && requestCache.TryGetValue(cacheKey, out var cached)
                 && cached is Task<EffectivePermissions> cachedTask)
             {
                 effectiveTask = cachedTask;
@@ -336,7 +343,7 @@ internal static partial class AccessPolicyHelpers
                 effectiveTask = roleStore.GetEffectivePermissionsAsync(userId, roles, cancellationToken);
                 if (requestCache is not null)
                 {
-                    requestCache[EffectivePermissionsTaskKey] = effectiveTask;
+                    requestCache[cacheKey] = effectiveTask;
                 }
             }
 

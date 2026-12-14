@@ -159,6 +159,13 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping);
+        if (query.Limit is <= 0)
+        {
+            // Validate query filters/constraints, then short-circuit: SQL Server rejects FETCH NEXT 0 ROWS ONLY (Error 10744).
+            _ = SqlServerFeatureQueryBuilder.BuildObjectIdsQuery(mapping, query, attributeColumns);
+            return ImmutableArray<long>.Empty;
+        }
+
         var sql = SqlServerFeatureQueryBuilder.BuildObjectIdsQuery(mapping, query, attributeColumns);
         return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
     }

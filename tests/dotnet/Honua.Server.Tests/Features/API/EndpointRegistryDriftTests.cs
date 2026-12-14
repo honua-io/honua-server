@@ -45,8 +45,12 @@ public sealed class EndpointRegistryDriftTests(WebAppFixture fixture) : IClassFi
         // Admin UI fallback route
         "GET /{**path}",
         "GET /{*path}",
-        // OData error body for unmatched OData paths
+        // Protocol error bodies for unmatched protocol paths
         "GET /odata/{**path}",
+        "GET /ogc/features/{**path}",
+        "GET /ogc/processes/{**path}",
+        "GET /ogc/tiles/{**path}",
+        "GET /stac/{**path}",
     };
 
     private static readonly HashSet<string> _conditionallyMappedRegistryPatterns = new(StringComparer.OrdinalIgnoreCase)

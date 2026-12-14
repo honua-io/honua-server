@@ -220,10 +220,16 @@ internal sealed partial class AwsSdkBatchJobClient : IAwsBatchJobClient
             container is null || !string.IsNullOrWhiteSpace(container.JobRoleArn) ||
             container.Privileged == true || container.User is not "1001" and not "1001:1001" ||
             container.Secrets is { Count: > 0 } || container.Volumes is { Count: > 0 } ||
-            container.Environment?.Any(entry => IsCredentialEnvironmentName(entry.Name)) == true ||
-            overrides.Any(entry => IsCredentialEnvironmentName(entry.Name)))
+            container.Environment?.Any(entry =>
+                IsCredentialEnvironmentName(entry.Name, entry.Value)
+                || IsDangerousGpuEnvironmentName(entry.Name)
+                || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)) == true ||
+            overrides.Any(entry =>
+                IsCredentialEnvironmentName(entry.Name, entry.Value)
+                || IsDangerousGpuEnvironmentName(entry.Name)
+                || string.Equals(entry.Name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException("Custom-code execution requires Fargate, the sanctioned non-root user, no task role, no mounted volumes or injected secrets, and no cloud credential environment.");
+            throw new InvalidOperationException("Custom-code execution requires Fargate, the sanctioned non-root user, no task role, no mounted volumes or injected secrets, and no cloud credential, token, proxy, or loader environment.");
         }
     }
 

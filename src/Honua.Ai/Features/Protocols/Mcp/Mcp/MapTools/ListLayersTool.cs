@@ -33,8 +33,7 @@ internal sealed class ListLayersTool : IMcpTool
     {
         Name = ToolName,
         Title = "List layers",
-        Description = "List the published services and layers available to query or render, with geometry type, extent, and a short description. Use the returned serviceId/serviceLayerIndex with honua_query_features and honua_render_map. "
-            + "For a catalog-backed Studio draft copy studioSourceId into layer.sourceId; layer.id is a separate composition identity.",
+        Description = "List the published services and layers available to query or render, with geometry type, extent, and a short description. Use the returned serviceId/serviceLayerIndex with honua_query_features and honua_render_map.",
         InputSchema = MapToolSchemas.ListLayersArgumentSchema,
         OutputSchema = McpToolOutputSchemas.ListLayersOutputSchema,
         Annotations = McpToolAnnotationSets.ReadOnly("List layers")
@@ -103,11 +102,6 @@ internal sealed class ListLayersTool : IMcpTool
                 if (!access.IsAllowed)
                 {
                     denied++;
-                    continue;
-                }
-
-                if (!StudioCatalogSourceIdentity.TryCreate(service.Metadata.Id, layerIndex, out _))
-                {
                     continue;
                 }
 

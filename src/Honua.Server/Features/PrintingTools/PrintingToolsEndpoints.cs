@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Diagnostics;
+using Honua.Core.Configuration;
 using Honua.Core.Exceptions;
 using Honua.Core.Features.MultiTenancy.Abstractions;
 using Honua.Infrastructure.Authentication;
@@ -157,7 +158,8 @@ internal static partial class PrintingToolsEndpoints
             .WithSummary("Discover and execute PrintingTools through the GPServer SOAP binding")
             .WithDescription("SOAP binding for Utilities/PrintingTools. Discovery and execution use the print handlers.")
             .WithTags("PrintingTools")
-            .AllowAnonymous();
+            .AllowAnonymous()
+            .WithMetadata(Honua.Protocols.GeoServices.Soap.GeoServicesSoapProtocol.ApiKeyRefusal);
 
         return endpoints;
     }
@@ -299,6 +301,13 @@ internal static partial class PrintingToolsEndpoints
             return (null, StandardErrorHelpers.CreateBadRequest(context, extentError));
         }
 
+        var maxOperationalLayers = MapLayerRequestLimit.Resolve(context.RequestServices);
+        var operationalLayerLimitError = PrintingToolsRequestHandlers.ValidateOperationalLayerCount(webMap, maxOperationalLayers);
+        if (operationalLayerLimitError is not null)
+        {
+            return (null, StandardErrorHelpers.CreateBadRequest(context, operationalLayerLimitError));
+        }
+
         var resolvedFormat = PrintingToolsRequestHandlers.ResolveFormat(format);
         if (!PrintOutputFormat.IsSupported(resolvedFormat))
         {
@@ -394,6 +403,10 @@ internal static partial class PrintingToolsEndpoints
                 context,
                 RasterRenderCapacityLimiter.CapacityExceededMessage,
                 RasterRenderCapacityLimiter.RetryAfterSeconds);
+        }
+        catch (PrintLayerLimitExceededException ex)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, ex.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !ExceptionMapper.IsLayerSourceRefusal(ex))
         {

@@ -11,7 +11,6 @@ public sealed class LambdaAotDockerfileTests
     [
         "src/Honua.Hosting/Features/Rendering/LegendImageComposer.cs",
         "src/Honua.Server/Features/PrintingTools/Layout/LayoutComposer.cs",
-        "src/Honua.Server/Features/Studio/Export/StudioDeliverableComposer.cs",
     ];
 
     [ArchitectureTest]

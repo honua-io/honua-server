@@ -257,6 +257,11 @@ public sealed class McpOpsObservabilityReaderTests
                 Arg.Any<object>(),
                 AuthenticationExtensions.OpsReadPolicy)
             .Returns(result);
+        authorization.AuthorizeAsync(
+                Arg.Any<ClaimsPrincipal>(),
+                Arg.Any<object>(),
+                AuthenticationExtensions.AdminPolicy)
+            .Returns(result);
         return authorization;
     }
 

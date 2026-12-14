@@ -119,6 +119,61 @@ internal static class McpModernHttp
         });
     }
 
+    // Routing answers a wrong method with a bare 405 and an unmatched path under /mcp with a bare 404;
+    // MCP clients get a JSON-RPC error body instead, beside the Allow header routing set.
+    internal static IApplicationBuilder UseClientErrorJsonRpc(this IApplicationBuilder app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        return app.Use(async (context, next) =>
+        {
+            await next(context).ConfigureAwait(false);
+
+            if (!IsBareClientError(context))
+            {
+                return;
+            }
+
+            var status = context.Response.StatusCode;
+            var message = ClientErrorMessage(context, status);
+            var error = new McpJsonRpcResponse
+            {
+                Id = McpEndpointExtensions.JsonNullId,
+                Error = new McpJsonRpcError { Code = McpErrorMapper.JsonRpcServerError, Message = message },
+            };
+            await Results.Json(error, McpJsonContext.Default.McpJsonRpcResponse, statusCode: status)
+                .ExecuteAsync(context)
+                .ConfigureAwait(false);
+        });
+    }
+
+    private static bool IsBareClientError(HttpContext context)
+    {
+        var response = context.Response;
+        var routingAnswer = response.StatusCode switch
+        {
+            StatusCodes.Status405MethodNotAllowed => true,
+            StatusCodes.Status404NotFound => context.GetEndpoint() is null,
+            _ => false,
+        };
+        return routingAnswer
+            && !response.HasStarted
+            && response.ContentLength is not > 0
+            && string.IsNullOrEmpty(response.ContentType)
+            && !HttpMethods.IsHead(context.Request.Method)
+            && context.Request.Path.StartsWithSegments(McpEndpointExtensions.RoutePath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string ClientErrorMessage(HttpContext context, int status)
+    {
+        var (method, path) = (context.Request.Method, context.Request.Path);
+        var allowed = context.Response.Headers.Allow.ToString();
+        return status == StatusCodes.Status404NotFound
+            ? $"{path} is not an MCP endpoint. Send JSON-RPC requests to {McpEndpointExtensions.RoutePath}."
+            : string.IsNullOrEmpty(allowed)
+                ? $"{method} is not supported on {path}."
+                : $"{method} is not supported on {path}. Allowed: {allowed}.";
+    }
+
     internal static async ValueTask<object?> ValidateOriginAsync(
         EndpointFilterInvocationContext invocation,
         EndpointFilterDelegate next)

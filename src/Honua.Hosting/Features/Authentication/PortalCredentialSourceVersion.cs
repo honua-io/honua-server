@@ -11,6 +11,7 @@ namespace Honua.Infrastructure.Authentication;
 internal static class PortalCredentialSourceVersion
 {
     private const string ManagedKeyLabel = "honua.portal-token.source.managed-key.v1|";
+    private const string OAuthClientLabel = "honua.portal-token.source.oauth-client.v1|";
     private const string PasswordSalt = "honua.portal-token.source.admin-password.v1";
     private const int PasswordIterations = 100_000;
 
@@ -25,6 +26,15 @@ internal static class PortalCredentialSourceVersion
         ArgumentNullException.ThrowIfNull(record);
         var digest = SHA256.HashData(
             [.. Encoding.UTF8.GetBytes(ManagedKeyLabel), .. record.KeyHash]);
+        return Convert.ToHexStringLower(digest)[..MarkerHexLength];
+    }
+
+    public static string ForOAuthClient(OAuthClientRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        var labelBytes = Encoding.UTF8.GetBytes($"{OAuthClientLabel}{record.Id:D}|");
+        var secretBytes = record.SecretHash ?? [];
+        var digest = SHA256.HashData([.. labelBytes, .. secretBytes]);
         return Convert.ToHexStringLower(digest)[..MarkerHexLength];
     }
 

@@ -111,7 +111,7 @@ internal sealed partial class HonuaFeatureService
         for (var index = 0; index < execution.Edits.Length; index++)
         {
             var edit = execution.Edits[index];
-            var outbox = await ResolveServiceOutboxAsync(edit).ConfigureAwait(false);
+            var outbox = await ResolveEditOutboxAsync(edit).ConfigureAwait(false);
             using var scope = FeatureMutationOutboxScope.BeginIfNotNull(outbox);
             results[index] = await transaction.ApplyEditsAsync(edit.Call.Layer.StorageLayerId,
                 edit.Gate!.Written, call.Context.CancellationToken).ConfigureAwait(false);
@@ -124,7 +124,7 @@ internal sealed partial class HonuaFeatureService
         for (var index = 0; index < results.Length; index++)
         {
             var edit = execution.Edits[index];
-            await PublishFeatureChangeEventsAsync(execution.Call.Request.ServiceId, edit.Call.Request.LayerId,
+            await PublishFeatureChangeEventsAsync(execution.Call.Request.ServiceId, edit.Call.Layer.StorageLayerId,
                 edit.Call.Layer, edit.RequestBatch, results[index], execution.Call.Context).ConfigureAwait(false);
         }
     }
@@ -143,7 +143,7 @@ internal sealed partial class HonuaFeatureService
         }
     }
 
-    private Task<FeatureMutationOutboxScopeData?> ResolveServiceOutboxAsync(PreparedGrpcEdit edit)
+    private Task<FeatureMutationOutboxScopeData?> ResolveEditOutboxAsync(PreparedGrpcEdit edit)
         => _mutationEventService.ResolveOutboxScopeAsync(edit.Call.Context.GetHttpContext(),
             edit.Call.Layer.StorageLayerId, HonuaTelemetry.Protocols.Grpc,
             serviceId: edit.Call.Request.ServiceId, serviceProtocol: GrpcProtocolName,

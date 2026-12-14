@@ -1,38 +1,12 @@
 -- Copyright (c) Honua Geo Inc. All rights reserved.
 -- Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 --
--- Deterministic SDK-backed mobile offline field operations fixture.
+-- Deterministic SDK-backed mobile offline field operations fixture. Apply it to a
+-- database the server has already migrated; it inserts rows and declares no tables.
 -- Safe to re-run: this seed removes only the fixture-owned service, scene,
 -- layers, and feature IDs before inserting the baseline state.
 
 BEGIN;
-
-ALTER TABLE IF EXISTS honua.services
-    ADD COLUMN IF NOT EXISTS metadata JSONB;
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS table_schema TEXT NOT NULL DEFAULT current_schema();
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS primary_key_column TEXT NOT NULL DEFAULT 'objectid';
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS geometry_column TEXT DEFAULT 'geometry';
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS storage_srid INT;
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS temporal_column TEXT;
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS storage_options JSONB NOT NULL DEFAULT '{}'::jsonb;
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS metadata JSONB;
-
-ALTER TABLE IF EXISTS honua.layers
-    ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE;
 
 DELETE FROM honua.service_layers
 WHERE service_name = 'mobile_offline_demo';
@@ -48,17 +22,6 @@ WHERE service_name = 'mobile_offline_demo';
 
 DELETE FROM honua.scene_datasets
 WHERE id = 'downtown-honolulu';
-
-CREATE SCHEMA IF NOT EXISTS honua;
-
-CREATE TABLE IF NOT EXISTS honua.features (
-    objectid BIGSERIAL PRIMARY KEY,
-    layer_id INT NOT NULL,
-    geometry GEOMETRY,
-    attributes JSONB,
-    created_at TIMESTAMPTZ DEFAULT NOW(),
-    updated_at TIMESTAMPTZ DEFAULT NOW()
-);
 
 DELETE FROM honua.features
 WHERE layer_id IN (68910, 68920)

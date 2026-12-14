@@ -49,10 +49,10 @@ public sealed class AlertDispatchBackgroundServiceTests
         services.AddSingleton(store);
         services.AddSingleton(Substitute.For<IAlertEventStore>());
         services.AddSingleton(Substitute.For<IAlertLifecycleStore>());
+        services.AddAlertChannelGate(options);
         await using var provider = services.BuildServiceProvider();
         using var dispatcher = new AlertDispatchBackgroundService(
-            provider.GetRequiredService<IServiceScopeFactory>(), [], new AlertNotificationRateLimiter(),
-            new AlertChannelCircuitBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
+            provider.GetRequiredService<IServiceScopeFactory>(), [], options, TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance, time);
 
         await dispatcher.StartAsync(CancellationToken.None);
@@ -105,10 +105,10 @@ public sealed class AlertDispatchBackgroundServiceTests
         services.AddSingleton(store);
         services.AddSingleton(Substitute.For<IAlertEventStore>());
         services.AddSingleton(Substitute.For<IAlertLifecycleStore>());
+        services.AddAlertChannelGate(options);
         await using var provider = services.BuildServiceProvider();
         using var dispatcher = new AlertDispatchBackgroundService(
-            provider.GetRequiredService<IServiceScopeFactory>(), [], new AlertNotificationRateLimiter(),
-            new AlertChannelCircuitBreaker(options), options, TestTelemetry.CreateAlertPipelineMetrics(),
+            provider.GetRequiredService<IServiceScopeFactory>(), [], options, TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance);
         dispatcher.BacklogObservedAt.Should().BeNull("an uncollected source has no observation timestamp");
         var startedAt = DateTimeOffset.UtcNow;
@@ -207,14 +207,15 @@ public sealed class AlertDispatchBackgroundServiceTests
         var sink = new RecordingSink();
         // Trip the breaker open for the webhook channel before the dispatcher runs.
         var options = BuildOptions(circuitThreshold: 1);
-        var breaker = new AlertChannelCircuitBreaker(options);
-        breaker.RecordDeadLetter(AlertChannelType.Webhook, DateTimeOffset.UtcNow);
+        var channelState = new InMemoryAlertChannelDeliveryStateStore();
+        await channelState.RecordDeadLetterAsync(
+            AlertChannelGateTestServices.CreateBreaker(options, channelState).DeadLetterTrip(AlertChannelType.Webhook)!);
 
         await RunDispatcherAsync(
             dispatchStore, eventStore, lifecycleStore, sink,
             stopWhen: () => false,
             options: options,
-            breaker: breaker,
+            channelState: channelState,
             settleDelayMs: 400);
 
         sink.Delivered.Should().BeEmpty("an open channel defers delivery rather than driving it to dead-letter");
@@ -322,6 +323,41 @@ public sealed class AlertDispatchBackgroundServiceTests
         return (sink, dispatchStore);
     }
 
+    [UnitTest]
+    public async Task Dispatcher_NonRetryableFailure_DeadLettersAndCountsTowardTheCircuitInOneStoreCall()
+    {
+        const long eventId = 500;
+        const long dispatchId = 5000;
+
+        var dispatchStore = Substitute.For<IAlertDispatchStore>();
+        var eventStore = Substitute.For<IAlertEventStore>();
+        var lifecycleStore = Substitute.For<IAlertLifecycleStore>();
+        ReturnBatchOnce(dispatchStore, new[] { DispatchItem(dispatchId, eventId) });
+        eventStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns(Envelope("evt-dead"));
+        lifecycleStore.GetAsync(eventId, Arg.Any<CancellationToken>()).Returns((AlertEventLifecycle?)null);
+        var deadLettered = false;
+        dispatchStore.DeadLetterAsync(
+                Arg.Is<AlertDeadLetter>(deadLetter => deadLetter.DispatchId == dispatchId
+                    && deadLetter.CircuitTrip != null
+                    && deadLetter.CircuitTrip.Channel == AlertChannelType.Webhook
+                    && deadLetter.CircuitTrip.Threshold == 5),
+                Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                deadLettered = true;
+                return AlertDeadLetterOutcome.DeadLettered;
+            });
+
+        await RunDispatcherAsync(
+            dispatchStore, eventStore, lifecycleStore, new RejectingSink(),
+            stopWhen: () => Volatile.Read(ref deadLettered),
+            settleDelayMs: 100);
+
+        deadLettered.Should().BeTrue("an exhausted delivery is dead-lettered with its circuit trip");
+        await dispatchStore.DidNotReceive().MarkFailedAsync(
+            dispatchId, Arg.Any<Guid>(), Arg.Any<DateTimeOffset>(), Arg.Any<DateTimeOffset>(), true, Arg.Any<string?>(), Arg.Any<CancellationToken>());
+    }
+
     private static void ReturnBatchOnce(IAlertDispatchStore dispatchStore, IReadOnlyList<AlertDispatchItem> batch)
     {
         var served = 0;
@@ -347,11 +383,10 @@ public sealed class AlertDispatchBackgroundServiceTests
         Func<bool> stopWhen,
         IAlertEditionPolicy? editionPolicy = null,
         IOptions<AlertOptions>? options = null,
-        AlertChannelCircuitBreaker? breaker = null,
+        IAlertChannelDeliveryStateStore? channelState = null,
         int settleDelayMs = 2000)
     {
         options ??= BuildOptions();
-        breaker ??= new AlertChannelCircuitBreaker(options);
 
         var services = new ServiceCollection();
         services.AddScoped(_ => dispatchStore);
@@ -361,13 +396,12 @@ public sealed class AlertDispatchBackgroundServiceTests
         {
             services.AddScoped<IAlertEditionPolicy>(_ => editionPolicy);
         }
+        services.AddAlertChannelGate(options, channelState);
         await using var provider = services.BuildServiceProvider();
 
-        var dispatcher = new AlertDispatchBackgroundService(
+        using var dispatcher = new AlertDispatchBackgroundService(
             provider.GetRequiredService<IServiceScopeFactory>(),
             new[] { sink },
-            new AlertNotificationRateLimiter(),
-            breaker,
             options,
             TestTelemetry.CreateAlertPipelineMetrics(),
             NullLogger<AlertDispatchBackgroundService>.Instance);
@@ -424,6 +458,17 @@ public sealed class AlertDispatchBackgroundServiceTests
             Severity = AlertSeverity.Warning,
             OccurredAt = DateTimeOffset.UtcNow,
         };
+
+    private sealed class RejectingSink : IAlertDeliverySink
+    {
+        public AlertChannelType ChannelType => AlertChannelType.Webhook;
+
+        public Task<AlertDeliveryResult> DeliverAsync(
+            AlertDispatchItem dispatchItem,
+            AlertEventEnvelope alertEvent,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new AlertDeliveryResult { Succeeded = false, Retryable = false, Error = "rejected" });
+    }
 
     private sealed class RecordingSink : IAlertDeliverySink
     {

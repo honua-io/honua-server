@@ -3,6 +3,7 @@
 
 using System.Text.Json;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Geometry.Domain;
 using Honua.Core.Features.Shared.Models;
 using Honua.Protocols.OData.Models;
 
@@ -85,13 +86,18 @@ internal static class ODataGeometryConverter
             return GeometryConversionResult.Failure("Unsupported geometry CRS.");
         }
 
-        var srid = crsDefinition?.Srid ?? defaultSrid;
-        var geoJson = BuildGeoJson(geometry);
+        return ConvertGeoJsonToWkb(geometryService, BuildGeoJson(geometry), crsDefinition?.Srid ?? defaultSrid);
+    }
 
+    private static GeometryConversionResult ConvertGeoJsonToWkb(IGeometryService geometryService, string geoJson, int srid)
+    {
         try
         {
-            var wkb = geometryService.ConvertGeoJsonToWkb(geoJson, srid);
-            return GeometryConversionResult.Success(wkb);
+            return GeometryConversionResult.Success(geometryService.ConvertGeoJsonToWkb(geoJson, srid));
+        }
+        catch (GeometryLimitExceededException ex)
+        {
+            return GeometryConversionResult.Failure(ex.Message);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or JsonException or InvalidOperationException or NotSupportedException)
         {

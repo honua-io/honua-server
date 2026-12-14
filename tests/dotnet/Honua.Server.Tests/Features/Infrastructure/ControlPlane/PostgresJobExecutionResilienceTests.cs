@@ -233,8 +233,7 @@ public sealed class PostgresJobExecutionResilienceTests(PostgresJobExecutionResi
                 [callback],
                 LogStore,
                 NullLogger<JobReconciliationService>.Instance,
-                JobStore,
-                JobStore);
+                new JobReconciliationContext(JobStore, JobStore));
 
         internal async Task RestartAsync(TimeSpan downFor)
         {

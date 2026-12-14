@@ -71,7 +71,7 @@ public sealed class AlertPipelineTests
             dispatchWriter,
             NullLogger<AlertPipeline>.Instance);
 
-        var maxGeneration = await sut.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        var maxGeneration = await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         maxGeneration.Should().Be(2);
         await ruleRepository.Received(1).GetActiveRulesAsync(
@@ -209,7 +209,7 @@ public sealed class AlertPipelineTests
             dispatchWriter,
             NullLogger<AlertPipeline>.Instance);
 
-        _ = await sut.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        _ = await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         await outbox.Received(1).CommitEvaluationAsync(
             Arg.Is<IReadOnlyCollection<AlertStateSnapshot>>(states =>
@@ -331,7 +331,7 @@ public sealed class AlertPipelineTests
             dispatchWriter,
             NullLogger<AlertPipeline>.Instance);
 
-        var maxGeneration = await sut.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        var maxGeneration = await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         maxGeneration.Should().Be(4);
         await evaluator.DidNotReceive().EvaluateAsync(
@@ -409,7 +409,7 @@ public sealed class AlertPipelineTests
             dispatchWriter,
             NullLogger<AlertPipeline>.Instance);
 
-        var maxGeneration = await sut.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        var maxGeneration = await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         maxGeneration.Should().Be(3);
         observed.Should().Equal(10L, 60L, 10L);
@@ -478,7 +478,7 @@ public sealed class AlertPipelineTests
             new AlertDispatchWriter(outbox, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
             NullLogger<AlertPipeline>.Instance);
 
-        _ = await sut.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        _ = await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         reader.Loads.Should().Be(1);
         observed.Should().Equal(false);
@@ -638,7 +638,7 @@ public sealed class AlertPipelineTests
             new AlertDispatchWriter(outbox, TestTelemetry.CreateAlertPipelineMetrics(), NullLogger<AlertDispatchWriter>.Instance),
             NullLogger<AlertPipeline>.Instance);
 
-        _ = await sut.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None);
+        _ = await sut.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None);
 
         captured.Should().NotBeNull();
         var stored = captured.Should().ContainSingle().Subject.AlertEvent.PayloadJson;

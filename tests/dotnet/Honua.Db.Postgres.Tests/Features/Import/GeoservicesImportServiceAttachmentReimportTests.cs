@@ -24,7 +24,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
     [Fact]
     public async Task ImportLayerAsync_UnsupportedAttachmentStore_RequiresReviewWithoutUploadingDuplicates()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentUnsupportedStore");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentUnsupportedStore");
         try
         {
             var store = new Mock<Honua.Core.Features.Attachments.Abstractions.IAttachmentStore>(MockBehavior.Strict);
@@ -39,18 +39,18 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
     [Fact]
     public async Task ImportLayerAsync_IdenticalReimport_PreservesAttachmentIdsWithoutDuplicatingRowsOrFiles()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentReimport");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentReimport");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -69,18 +69,18 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
     [Fact]
     public async Task ImportLayerAsync_RemovedParentAndChangedAttachment_RebindsAndReconcilesImportedSet()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentRemovedParent");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentRemovedParent");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -110,7 +110,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
@@ -119,11 +119,11 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
     [InlineData(false)]
     public async Task ImportLayerAsync_EmptyAttachmentInventory_RemovesPriorImportedAttachments(bool hasAttachments)
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentEmptyInventory");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentEmptyInventory");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -139,7 +139,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
@@ -151,11 +151,11 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
     [InlineData("metadata")]
     public async Task ImportLayerAsync_InterruptedCopy_RetainsPriorSetAndRetryDoesNotDuplicate(string failure)
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentRetry");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentRetry");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -224,7 +224,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
@@ -233,11 +233,11 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
     [InlineData(false)]
     public async Task ImportLayerAsync_HonuaAndLegacyAttachments_PreservesRowsAndReviewsUnknownProvenance(bool legacy)
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentLegacy");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentLegacy");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -245,8 +245,8 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             var manual = await store.UploadAsync(42, 1, "photo1.jpg", "image/jpeg", bytes);
             if (legacy)
             {
-                await using var legacyConnection = await fixture.DataSource.OpenConnectionAsync();
-                await using var markLegacy = new NpgsqlCommand($"UPDATE {schema}.attachments SET attachment_origin = NULL WHERE id = $1", legacyConnection);
+                await using var legacyConnection = await _fixture.DataSource.OpenConnectionAsync();
+                await using var markLegacy = new NpgsqlCommand($"UPDATE honua.attachments SET attachment_origin = NULL WHERE id = $1", legacyConnection);
                 markLegacy.Parameters.AddWithValue(manual.Id);
                 await markLegacy.ExecuteNonQueryAsync();
             }
@@ -255,8 +255,8 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             // compensation after a lost commit acknowledgement).
             if (!legacy)
             {
-                await using var connection = await fixture.DataSource.OpenConnectionAsync();
-                await using var queue = new NpgsqlCommand($"INSERT INTO {schema}.import_attachment_cleanup VALUES ($1, 42, 1)", connection);
+                await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+                await using var queue = new NpgsqlCommand($"INSERT INTO honua.import_attachment_cleanup VALUES ($1, 42, 1)", connection);
                 queue.Parameters.AddWithValue(manual.StoragePath);
                 await queue.ExecuteNonQueryAsync();
             }
@@ -299,27 +299,27 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
     [Fact]
     public async Task ImportLayerAsync_ReconciliationDeleteFails_RollsBackRetirementAndRetryCompletes()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentReconciliationFailure");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentReconciliationFailure");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
             var before = await ReadStoredAsync(schema);
-            await using var connection = await fixture.DataSource.OpenConnectionAsync();
+            await using var connection = await _fixture.DataSource.OpenConnectionAsync();
             await using (var trigger = new NpgsqlCommand($"""
                 CREATE FUNCTION {schema}.reject_retirement() RETURNS trigger LANGUAGE plpgsql AS
                 $$ BEGIN RAISE EXCEPTION 'Retirement unavailable'; END $$;
-                CREATE TRIGGER reject_retirement BEFORE DELETE ON {schema}.attachments
+                CREATE TRIGGER reject_retirement BEFORE DELETE ON honua.attachments
                     FOR EACH ROW EXECUTE FUNCTION {schema}.reject_retirement();
                 """, connection))
             {
@@ -335,7 +335,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
             storage.Files.Keys.Should().BeEquivalentTo(before.Select(a => a.StoragePath));
             (await PendingCleanupAsync(schema)).Should().Be(0);
 
-            await using (var removeTrigger = new NpgsqlCommand($"DROP TRIGGER reject_retirement ON {schema}.attachments", connection))
+            await using (var removeTrigger = new NpgsqlCommand($"DROP TRIGGER reject_retirement ON honua.attachments", connection))
             {
                 await removeTrigger.ExecuteNonQueryAsync();
             }
@@ -346,18 +346,18 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
     [Fact]
     public async Task ImportLayerAsync_StorageCleanupFailure_QueuesCleanupAndRetriesWhenDue()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentCleanupRetry");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentCleanupRetry");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             using var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -371,9 +371,7 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
 
             // A newly constructed store proves cleanup is persisted, not held in a service field.
             storage.FailDeletes = false;
-            store = new PostgresAttachmentStore(new FixtureConnectionProvider(fixture), storage.Mock.Object,
-                NullLogger<PostgresAttachmentStore>.Instance, schema,
-            migrationContract: new Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresAttachmentMigrationContract("Honua.Server.Migrations.002_CreateAttachmentsTable.sql", "Honua.Server.Migrations.125_AddImportedAttachmentIdentity.sql", "Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template", "1695edc30a7aac84af47adb03b3d9a4028cdf811d57af9b91c6778ad0195f102"));
+            store = CreatePersistentStore(storage);
             service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
             (await PendingCleanupAsync(schema)).Should().Be(3);
@@ -386,18 +384,18 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
     [Fact]
     public async Task ImportLayerAsync_ReplaceWithoutRecopying_RemapsStoredAttachmentsOntoNewObjectIds()
     {
-        var schema = await fixture.CreateIsolatedSchemaAsync("AttachmentRemap");
+        var schema = await _fixture.CreateIsolatedSchemaAsync("AttachmentRemap");
         try
         {
             var storage = new ImportStorage();
-            var store = await CreatePersistentStoreAsync(schema, storage);
+            var store = CreatePersistentStore(storage);
             var handler = new AttachmentFeatureServerHandler();
             var service = CreateService(handler, store, new StubLayerPublishingService(42), schema);
             (await service.ImportLayerAsync(ReimportRequest(schema))).Success.Should().BeTrue();
@@ -431,13 +429,13 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         }
         finally
         {
-            await fixture.DropSchemaAsync(schema);
+            await _fixture.DropSchemaAsync(schema);
         }
     }
 
     private async Task<long> ReadFeatureObjectIdAsync(string schema, string name)
     {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand(
             $"SELECT objectid FROM {schema}.attachment_reimport WHERE name = $1", connection);
         command.Parameters.AddWithValue(name);
@@ -461,34 +459,18 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
         OverwriteExisting = true
     };
 
-    private async Task<PostgresAttachmentStore> CreatePersistentStoreAsync(string schema, ImportStorage storage)
+    // An installed server keeps the attachment family and its cleanup ledgers in the canonical schema.
+    private PostgresAttachmentStore CreatePersistentStore(ImportStorage storage)
     {
-        // The store refuses an attachments table in both the configured schema and honua. Classes that
-        // apply tests/seed/base-schema.sql leave honua.attachments behind and recreate it themselves.
-        await fixture.ApplyGlobalSeedSqlAsync("DROP TABLE IF EXISTS honua.attachments;");
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var create = new NpgsqlCommand($"""
-            CREATE TABLE {schema}.attachments (
-                id BIGSERIAL PRIMARY KEY, feature_id BIGINT NOT NULL, layer_id INT NOT NULL,
-                filename TEXT NOT NULL, content_type TEXT NOT NULL, size BIGINT NOT NULL CHECK (size >= 0),
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), storage_path TEXT NOT NULL, keywords TEXT);
-            """, connection);
-        await create.ExecuteNonQueryAsync();
-        var migration = await File.ReadAllTextAsync(Path.Join(AppContext.BaseDirectory, "Migrations", "125_AddImportedAttachmentIdentity.sql"));
-        await using var migrate = new NpgsqlCommand(migration.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal), connection);
-        await migrate.ExecuteNonQueryAsync();
-        var retries = await File.ReadAllTextAsync(Path.Join(AppContext.BaseDirectory, "Migrations", "206_CreateAttachmentCleanupRetries.sql"));
-        await using var retryMigration = new NpgsqlCommand(retries.Replace("$HonuaSchema$", $"\"{schema}\"", StringComparison.Ordinal), connection);
-        await retryMigration.ExecuteNonQueryAsync();
-        return new PostgresAttachmentStore(new FixtureConnectionProvider(fixture), storage.Mock.Object,
-            NullLogger<PostgresAttachmentStore>.Instance, schema,
+        return new PostgresAttachmentStore(new FixtureConnectionProvider(_fixture), storage.Mock.Object,
+            NullLogger<PostgresAttachmentStore>.Instance, "honua",
             migrationContract: new Honua.Db.Postgres.Features.Infrastructure.Migrations.PostgresAttachmentMigrationContract("Honua.Server.Migrations.002_CreateAttachmentsTable.sql", "Honua.Server.Migrations.125_AddImportedAttachmentIdentity.sql", "Honua.Server.MigrationContracts.attachment-schema-preamble.v1.sql.template", "1695edc30a7aac84af47adb03b3d9a4028cdf811d57af9b91c6778ad0195f102"));
     }
 
     private async Task<Attachment[]> ReadStoredAsync(string schema)
     {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand($"SELECT id, feature_id, filename, content_type, size, created_at, storage_path, keywords FROM {schema}.attachments WHERE layer_id = 42 ORDER BY id", connection);
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand($"SELECT id, feature_id, filename, content_type, size, created_at, storage_path, keywords FROM honua.attachments WHERE layer_id = 42 ORDER BY id", connection);
         await using var reader = await command.ExecuteReaderAsync();
         var result = new List<Attachment>();
         while (await reader.ReadAsync())
@@ -503,9 +485,9 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
 
     private async Task MakeCleanupRetriesDueAsync(string schema)
     {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
         await using var command = new NpgsqlCommand($"""
-            UPDATE {schema}.attachment_cleanup_retries
+            UPDATE honua.attachment_cleanup_retries
             SET next_attempt_at = clock_timestamp() - interval '1 second'
             WHERE next_attempt_at > clock_timestamp()
             """, connection);
@@ -514,8 +496,8 @@ public sealed partial class GeoservicesImportServiceAttachmentImportTests
 
     private async Task<long> PendingCleanupAsync(string schema)
     {
-        await using var connection = await fixture.DataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand($"SELECT count(*) FROM {schema}.import_attachment_cleanup", connection);
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM honua.import_attachment_cleanup", connection);
         return (long)(await command.ExecuteScalarAsync())!;
     }
 

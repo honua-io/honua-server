@@ -70,12 +70,8 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("honua_validate_plan", "validate_plan", "planning"),
             ("honua_dry_run_plan", "validate_plan", "planning"),
             ("honua_search_stac", "search_stac_catalog", "planning"),
-            ("honua_validate_package", "validate_content", "planning"),
-            ("honua_preview_package", "preview_content", "planning"),
             ("honua_execute_plan", "execute_plan", "execution"),
             ("honua_start_process", "start_process", "execution"),
-            ("honua_create_map", "create_map", "execution"),
-            ("honua_create_app", "create_app", "execution"),
             ("honua_geocode_address", "geocode_address", "execution"),
             ("honua_geocode_addresses", "geocode_addresses", "execution"),
             ("honua_solve_route", "solve_route", "execution"),
@@ -87,6 +83,7 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("honua_ingest_dataset", "ingest_dataset", "lifecycle"),
             ("honua_ingest_job_artifact", "ingest_job_artifact", "lifecycle"),
             ("honua_publish_service", "publish_service", "lifecycle"),
+            ("honua_publish_map", "publish_map", "lifecycle"),
             ("honua_admin_server_status", "admin_server_status", "results"),
             ("honua_publish_result", "publish_result", "lifecycle"),
             ("honua_ops_health", "ops_health", "results"),
@@ -117,44 +114,6 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("honua_scene_list", "scene_list", "results"),
             ("honua_scene_get", "scene_get", "results"),
             ("honua_scene_resolve", "scene_resolve", "results"),
-
-            // Studio draft lifecycle + composition tools. Honua-specific
-            // extensions — not (yet) part of the geospatial-mcp standard's
-            // composition/publish families, which
-            // McpGeospatialMcpSchemaConformanceTests tracks as a known gap.
-            ("honua_studio_create_draft", "studio_create_draft", "lifecycle"),
-            ("honua_studio_get_draft", "studio_get_draft", "lifecycle"),
-            ("honua_studio_update_draft", "studio_update_draft", "lifecycle"),
-            ("honua_studio_validate_draft", "studio_validate_draft", "lifecycle"),
-            ("honua_studio_preview_draft", "studio_preview_draft", "lifecycle"),
-            ("honua_studio_save_version", "studio_save_version", "lifecycle"),
-            ("honua_studio_get_version", "studio_get_version", "lifecycle"),
-            ("honua_studio_list_items", "studio_list_items", "lifecycle"),
-            ("honua_studio_list_versions", "studio_list_versions", "lifecycle"),
-            ("honua_studio_reopen_version", "studio_reopen_version", "lifecycle"),
-            ("honua_studio_add_layer", "studio_add_layer", "execution"),
-            ("honua_studio_remove_layer", "studio_remove_layer", "execution"),
-            ("honua_studio_set_layer_style", "studio_set_layer_style", "execution"),
-            ("honua_studio_set_layer_visibility", "studio_set_layer_visibility", "execution"),
-            ("honua_studio_set_map_style", "studio_set_map_style", "execution"),
-            ("honua_studio_set_view", "studio_set_view", "execution"),
-            ("honua_studio_add_widget", "studio_add_widget", "execution"),
-            ("honua_studio_remove_widget", "studio_remove_widget", "execution"),
-            // Declarative interactions (geospatial-mcp ADR-0030, opt-in `composition`
-            // conformance profile). Unlike the studio_* extensions above these DO carry
-            // bare standard names — the standard publishes bind_interaction /
-            // remove_interaction schemas, and Honua is their reference implementation.
-            ("honua_studio_bind_interaction", "bind_interaction", "execution"),
-            ("honua_studio_remove_interaction", "remove_interaction", "execution"),
-            // Composition controls (geospatial-mcp ADR-0031, same opt-in `composition`
-            // profile). Bare standard names for the same reason: the standard publishes
-            // add_control / remove_control schemas and Honua is their reference
-            // implementation.
-            ("honua_studio_add_control", "add_control", "execution"),
-            ("honua_studio_remove_control", "remove_control", "execution"),
-            // No publish/share/embed execution tool: honua_studio_propose_publication
-            // only records intent on the draft.
-            ("honua_studio_propose_publication", "studio_propose_publication", "lifecycle"),
         ];
 
         foreach (var (advertised, standard, family) in tools)
@@ -196,16 +155,12 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
             ("ops-findings", "Ops findings", ["honua://ops/findings"]),
             ("published-services", "Published service", ["honua://published-services/{serviceId}"]),
             ("deployments", "Deployment", ["honua://deployments/{deploymentId}"]),
-            ("maps", "Map", ["honua://maps/{mapId}"]),
-            ("apps", "App", ["honua://apps/{appId}"]),
             (
                 "promotion-index",
                 "Promotion index",
                 [
                     "honua://published-services",
                     "honua://deployments",
-                    "honua://maps",
-                    "honua://apps",
                 ]),
         ];
 

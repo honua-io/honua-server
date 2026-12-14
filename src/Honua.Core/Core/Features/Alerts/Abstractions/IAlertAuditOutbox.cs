@@ -30,8 +30,10 @@ public interface IAlertAuditOutbox
         CancellationToken cancellationToken = default);
 
     // The failure text is non-sensitive, and backoff stops a poison intent from starving every later batch.
+    // Fenced by claimToken so a lease-expired completer cannot clear a newer reclaimer's active lease.
     Task RecordAttemptFailureAsync(
         long outboxId,
+        Guid claimToken,
         string error,
         DateTimeOffset nextAttemptAt,
         CancellationToken cancellationToken = default);

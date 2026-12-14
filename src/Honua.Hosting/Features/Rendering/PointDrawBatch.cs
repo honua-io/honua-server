@@ -62,15 +62,15 @@ internal sealed class PointDrawBatch(int capacity, Func<double, double, SKPoint>
     private void DrawBatchedCircles(SKCanvas canvas, int count, ResolvedCircleStyle style)
     {
         var drawable = count == _points.Length ? _points : _points.AsSpan(0, count).ToArray();
-        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, Math.Max(1f, style.Radius * 2f));
-        canvas.DrawPoints(SKPointMode.Points, drawable, fill);
-
         if (style.StrokeColor is { } color && style.StrokeWidth > 0)
         {
             using var stroke = SkiaFeatureDrawing.CreateBatchedCirclePaint(
                 color, Math.Max(1f, (style.Radius * 2f) + style.StrokeWidth));
             canvas.DrawPoints(SKPointMode.Points, drawable, stroke);
         }
+
+        using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, Math.Max(1f, style.Radius * 2f));
+        canvas.DrawPoints(SKPointMode.Points, drawable, fill);
     }
 
     private void DrawIndividualCircles(SKCanvas canvas, int count, ResolvedCircleStyle style)

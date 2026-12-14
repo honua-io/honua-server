@@ -135,7 +135,16 @@ internal sealed class FeatureMutationValidator
             geometry.SRID = layerSrid;
         }
 
-        var cut = AntimeridianCutter.Cut(geometry);
+        NetTopologySuite.Geometries.Geometry cut;
+        try
+        {
+            cut = AntimeridianCutter.Cut(geometry);
+        }
+        catch (NetTopologySuite.Geometries.TopologyException)
+        {
+            return wkb;
+        }
+
         if (ReferenceEquals(cut, geometry))
         {
             return wkb;

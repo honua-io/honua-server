@@ -1079,7 +1079,7 @@ internal sealed partial class AwsBatchComputeBackend(
         {
             if (entry.Key.StartsWith("batch.", StringComparison.Ordinal)
                 || !entry.Key.StartsWith("env.", StringComparison.Ordinal)
-                || string.Equals(entry.Key, JobTokenParameter, StringComparison.Ordinal))
+                || string.Equals(entry.Key, JobTokenParameter, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -1087,8 +1087,10 @@ internal sealed partial class AwsBatchComputeBackend(
             var name = entry.Key["env.".Length..];
 
             // Never let a workload passthrough shadow a launch variable (operation id, kind, attempt,
-            // contract version): the worker-mode switch and its claim fence read them.
-            if (string.IsNullOrWhiteSpace(name) || ExecutionWorkerLaunchEnvironment.IsReserved(name))
+            // contract version) or job token: the worker-mode switch and its claim fence read them.
+            if (string.IsNullOrWhiteSpace(name)
+                || ExecutionWorkerLaunchEnvironment.IsReserved(name)
+                || string.Equals(name, "HONUA_JOB_TOKEN", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }

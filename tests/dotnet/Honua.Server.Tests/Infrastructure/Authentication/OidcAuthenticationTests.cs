@@ -1340,31 +1340,18 @@ public partial class OidcAuthenticationTests
 
     [IntegrationTest]
     [Endpoint("GET /api/v1/admin/connections/{id}/tables")]
-    public async Task AdminEndpoint_OidcEnabled_BearerAndApiKey_BearerTakesPrecedence_WhenValid()
+    public async Task AdminEndpoint_OidcEnabled_ValidBearerWithInvalidApiKey_IsRefused()
     {
-        // Arrange
         using var client = _bearerHost.CreateClient(
             () => CreateOidcTestFactory(oidcSettings: CreateEnabledOidcSettings()));
         var validBearer = GenerateTestJwtToken(roles: ["admin"], tenantId: "test-tenant");
 
-        // Act - invalid API key is present, valid bearer should still succeed
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/admin/connections/test/tables");
         request.Headers.Add("X-API-Key", "wrong-password");
         request.Headers.Add("Authorization", $"Bearer {validBearer}");
         var response = await client.SendAsync(request);
 
-        if ((int)response.StatusCode == 401)
-        {
-            _output.WriteLine($"401 response body: {await response.Content.ReadAsStringAsync()}");
-            if (response.Headers.TryGetValues("WWW-Authenticate", out var headerValues))
-            {
-                _output.WriteLine($"WWW-Authenticate: {string.Join(" | ", headerValues)}");
-            }
-        }
-
-        // Assert
-        Assert.NotEqual(401, (int)response.StatusCode);
-        Assert.NotEqual(403, (int)response.StatusCode);
+        Assert.Equal(401, (int)response.StatusCode);
     }
 
     [IntegrationTest]

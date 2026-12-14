@@ -292,19 +292,23 @@ public static class CurveGeometryConverter
         var ratio = 1.0;
         if (a.GetArrayLength() >= 7)
         {
-            rotation = a[4].GetDouble();
-            semiMajor = a[5].GetDouble();
-            ratio = a[6].GetDouble();
+            rotation = ReadFiniteParameter(a[4], "rotation");
+            semiMajor = ReadFiniteParameter(a[5], "semi-major axis");
+            ratio = ReadFiniteParameter(a[6], "axis ratio");
         }
 
-        if (!double.IsFinite(rotation) || !double.IsFinite(semiMajor) || semiMajor <= 0 ||
-            !double.IsFinite(ratio) || ratio <= 0)
+        if (!double.IsFinite(semiMajor) || semiMajor <= 0 || ratio <= 0)
         {
             throw new ArgumentException(
                 "Elliptic-arc ('a') rotation, semi-major axis, and axis ratio must be finite positive values.");
         }
 
         var semiMinor = semiMajor * ratio;
+        if (!double.IsFinite(semiMinor) || semiMinor <= 0)
+        {
+            throw new ArgumentException(
+                "Elliptic-arc ('a') semi-minor axis must be a finite positive value.");
+        }
         var startAngle = GetEllipseParameter(start[0], start[1], center, rotation, semiMajor, semiMinor);
         var endAngle = GetEllipseParameter(endPoint[0], endPoint[1], center, rotation, semiMajor, semiMinor);
         var sweep = SelectEllipticSweep(start, endPoint, startAngle, endAngle, isMinor, isClockwise);
@@ -327,6 +331,16 @@ public static class CurveGeometryConverter
         }
 
         output.Add(end);
+    }
+
+    private static double ReadFiniteParameter(JsonElement element, string name)
+    {
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetDouble(out var value) && double.IsFinite(value))
+        {
+            return value;
+        }
+
+        throw new ArgumentException($"Elliptic-arc ('a') {name} must be a finite numeric value.");
     }
 
     private static bool ReadFlag(JsonElement element, string name)

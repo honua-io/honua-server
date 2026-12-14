@@ -16,25 +16,28 @@ internal sealed partial class OpsNotificationService
     private readonly AlertOptions _options;
     private readonly AlertPipelineMetrics _metrics;
     private readonly ILogger<OpsNotificationService> _logger;
+    private readonly TimeProvider _time;
 
     public OpsNotificationService(
         AlertDispatchWriter dispatchWriter,
         AlertChannelCircuitBreaker circuitBreaker,
         IOptions<AlertOptions> options,
         AlertPipelineMetrics metrics,
-        ILogger<OpsNotificationService> logger)
+        ILogger<OpsNotificationService> logger,
+        TimeProvider? time = null)
     {
         _dispatchWriter = dispatchWriter ?? throw new ArgumentNullException(nameof(dispatchWriter));
         _circuitBreaker = circuitBreaker ?? throw new ArgumentNullException(nameof(circuitBreaker));
         _options = options?.Value ?? throw new ArgumentNullException(nameof(options));
         _metrics = metrics ?? throw new ArgumentNullException(nameof(metrics));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? TimeProvider.System;
     }
 
     // Preserve evidence even if ordinary event delivery has no available channel.
     public async Task NotifyAsync(OpsNotification notification, CancellationToken cancellationToken)
     {
-        var channels = ResolveEligibleChannels(notification);
+        var channels = await ResolveEligibleChannelsAsync(notification, cancellationToken).ConfigureAwait(false);
         if (channels.HasValue)
         {
             await PersistNotificationAsync(notification, channels.Value, cancellationToken).ConfigureAwait(false);
@@ -43,7 +46,7 @@ internal sealed partial class OpsNotificationService
 
     public async Task<bool> TryNotifyAsync(OpsNotification notification, CancellationToken cancellationToken)
     {
-        var channels = ResolveEligibleChannels(notification);
+        var channels = await ResolveEligibleChannelsAsync(notification, cancellationToken).ConfigureAwait(false);
         if (!channels.HasValue || channels.Value.IsDefaultOrEmpty)
         {
             return false;
@@ -52,7 +55,9 @@ internal sealed partial class OpsNotificationService
         return true;
     }
 
-    private ImmutableArray<AlertChannelType>? ResolveEligibleChannels(OpsNotification notification)
+    private async Task<ImmutableArray<AlertChannelType>?> ResolveEligibleChannelsAsync(
+        OpsNotification notification,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(notification);
         var ops = _options.Ops;
@@ -67,7 +72,7 @@ internal sealed partial class OpsNotificationService
             LogBelowMinSeverity(_logger, notification.Source, notification.Severity, ops.MinSeverity);
             return null;
         }
-        return ResolveChannels(ops.Channels, notification.Source, DateTimeOffset.UtcNow);
+        return await ResolveChannelsAsync(ops.Channels, notification.Source, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task PersistNotificationAsync(OpsNotification notification, ImmutableArray<AlertChannelType> channels,
@@ -91,7 +96,10 @@ internal sealed partial class OpsNotificationService
 
     // Ops notices are the deployment's messages to its own operator, not the alerting product, so
     // alert-product channel entitlements do not apply: Community and Pro installs must reach the operator.
-    private ImmutableArray<AlertChannelType> ResolveChannels(IReadOnlyList<string> configured, string source, DateTimeOffset now)
+    private async Task<ImmutableArray<AlertChannelType>> ResolveChannelsAsync(
+        IReadOnlyList<string> configured,
+        string source,
+        CancellationToken cancellationToken)
     {
         var builder = ImmutableArray.CreateBuilder<AlertChannelType>();
         var seen = new HashSet<AlertChannelType>();
@@ -106,7 +114,7 @@ internal sealed partial class OpsNotificationService
             // Skip a channel whose delivery circuit breaker is tripped open: enqueuing a dispatch
             // that is certain to dead-letter is exactly the storm this bounds. Recurring ops
             // notifications resume on the channel once a half-open probe confirms recovery.
-            if (_circuitBreaker.IsOpen(channelType, now))
+            if (await _circuitBreaker.IsOpenAsync(channelType, cancellationToken).ConfigureAwait(false))
             {
                 LogChannelCircuitOpen(_logger, source, channelType);
                 continue;
@@ -118,7 +126,7 @@ internal sealed partial class OpsNotificationService
         return builder.ToImmutable();
     }
 
-    private static AlertEventEnvelope BuildEnvelope(OpsNotification notification, OpsConsoleAddress? console)
+    private AlertEventEnvelope BuildEnvelope(OpsNotification notification, OpsConsoleAddress? console)
     {
         var payload = new OpsAlertPayload
         {
@@ -154,7 +162,7 @@ internal sealed partial class OpsNotificationService
             TriggerType = AlertTriggerType.Threshold,
             Generation = 0,
             Severity = notification.Severity,
-            OccurredAt = DateTimeOffset.UtcNow,
+            OccurredAt = _time.GetUtcNow(),
             PayloadJson = JsonSerializer.Serialize(payload, OpsNotificationJsonContext.Default.OpsAlertPayload),
             IncidentStatus = AlertIncidentStatus.Started,
             IncidentDurationMs = 0,

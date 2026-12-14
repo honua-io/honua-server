@@ -18,8 +18,6 @@ public enum OperationClass
     // An approval replay of this class cannot be routed to an unrelated actuator.
     ServicePublish = 5,
 
-    StudioDraftMutation = 6,
-
     DataImport = 7,
 }
 

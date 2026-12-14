@@ -692,7 +692,7 @@ public sealed class ODataFilterParser
     }
 
     private static bool IsPoleFree(Coordinate coordinate)
-        => Math.Abs(coordinate.Y) < 90d - 1e-9;
+        => double.IsFinite(coordinate.X) && double.IsFinite(coordinate.Y) && Math.Abs(coordinate.Y) < 90d - 1e-9;
 
     private static void EnsureArgumentCount(string identifier, IReadOnlyList<FilterExpression> args, int expected)
     {
@@ -873,17 +873,20 @@ public sealed class ODataFilterParser
                 return BuildNullSafeNegatedRelational(binary);
             case BinaryOperator.In:
                 return RewriteNegatedIn(binary);
-            case BinaryOperator.Or when IsNullSafeEquality(binary):
-                var equal = (BinaryExpression)binary.Left;
-                return BuildNullSafeNotEqual(equal.Left, equal.Right);
+            case BinaryOperator.Or when TryUnwrapNullSafeInclusiveComparison(binary, out var inner):
+                return inner.Operator == BinaryOperator.Equal
+                    ? BuildNullSafeNotEqual(inner.Left, inner.Right)
+                    : BuildNullSafeNegatedRelational(inner);
             default:
                 return new UnaryExpression(UnaryOperator.Not, operand);
         }
     }
 
-    private static bool IsNullSafeEquality(BinaryExpression or)
+    private static bool TryUnwrapNullSafeInclusiveComparison(BinaryExpression or, out BinaryExpression comparison)
     {
-        if (or.Left is not BinaryExpression equal || equal.Operator != BinaryOperator.Equal)
+        comparison = null!;
+        if (or.Left is not BinaryExpression inner
+            || inner.Operator is not (BinaryOperator.Equal or BinaryOperator.GreaterThanOrEqual or BinaryOperator.LessThanOrEqual))
         {
             return false;
         }
@@ -899,8 +902,14 @@ public sealed class ODataFilterParser
             return false;
         }
 
-        return ReferenceEquals(leftNull.Operand, equal.Left)
-            && ReferenceEquals(rightNull.Operand, equal.Right);
+        if (!ReferenceEquals(leftNull.Operand, inner.Left)
+            || !ReferenceEquals(rightNull.Operand, inner.Right))
+        {
+            return false;
+        }
+
+        comparison = inner;
+        return true;
     }
 
     private static FilterExpression BuildNullSafeNegatedRelational(BinaryExpression comparison)
@@ -1000,12 +1009,14 @@ public sealed class ODataFilterParser
             return BuildNullSafeNotEqual(left, right);
         }
 
-        if (op == BinaryOperator.Equal && !IsNonNullValue(left) && !IsNonNullValue(right))
+        if (op is BinaryOperator.Equal or BinaryOperator.GreaterThanOrEqual or BinaryOperator.LessThanOrEqual
+            && !IsNonNullValue(left) && !IsNonNullValue(right))
         {
             // Both operands may evaluate to null (e.g. two nullable properties):
-            // OData requires `null eq null` to be true, SQL '=' yields UNKNOWN.
+            // OData v4.01 eq/ge/le include equality where `null eq null` is true,
+            // whereas SQL '=' / '>=' / '<=' yield UNKNOWN.
             return new BinaryExpression(
-                new BinaryExpression(left, BinaryOperator.Equal, right),
+                new BinaryExpression(left, op, right),
                 BinaryOperator.Or,
                 new BinaryExpression(
                     new UnaryExpression(UnaryOperator.IsNull, left),

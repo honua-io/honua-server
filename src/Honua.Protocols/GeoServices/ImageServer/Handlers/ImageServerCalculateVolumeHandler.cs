@@ -116,6 +116,12 @@ internal sealed class ImageServerCalculateVolumeHandler
                 return StandardErrorHelpers.CreateNotImplemented(context, NoDemMessage);
             }
 
+            if (await ImageServerCatalogSecurity.AuthorizeSecondaryLayerReadAsync(context, demLayerId, cancellationToken)
+                    .ConfigureAwait(false) is { } demAccessError)
+            {
+                return demAccessError;
+            }
+
             var demPrimary = await _rasterStore.GetPrimaryRasterInfoAsync(demLayerId, cancellationToken).ConfigureAwait(false);
             if (demPrimary is not { } demRaster || demRaster.Id <= 0 || demRaster.GeoTransform is not { Length: 6 } geoTransform)
             {

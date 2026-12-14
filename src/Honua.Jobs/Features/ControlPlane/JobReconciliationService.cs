@@ -24,11 +24,12 @@ internal sealed partial class JobReconciliationService(
     IEnumerable<IJobTerminalCallback> terminalCallbacks,
     IExecutionLogStore? logStore,
     ILogger<JobReconciliationService> logger,
-    IJobStoreClock? storeClock = null,
-    IReconcilableJobSource? reconcilableJobs = null) : BackgroundService
+    JobReconciliationContext? context = null) : BackgroundService
 {
-    private readonly IJobStoreClock _storeClock = storeClock ?? NodeJobStoreClock.Instance;
-    private readonly IReconcilableJobSource _reconcilableJobs = reconcilableJobs ?? new ActiveJobsReconcilableJobSource(jobStore);
+    private readonly IJobStoreClock _storeClock = context?.StoreClock ?? jobStore as IJobStoreClock ?? NodeJobStoreClock.Instance;
+    private readonly IReconcilableJobSource _reconcilableJobs = context?.ReconcilableJobs ?? jobStore as IReconcilableJobSource ?? new ActiveJobsReconcilableJobSource(jobStore);
+    private readonly Dictionary<string, IBatchComputeBackend> _backends =
+        (context?.Backends ?? []).GroupBy(b => b.BackendName, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
     private long? _lastStoreInterruptionTimestamp;
 
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
@@ -413,7 +414,13 @@ internal sealed partial class JobReconciliationService(
 
         if (ExecutionJobCancellationHelper.RequiresCommitRecovery(current!))
         {
-            return await RequeueExpiredImportRecoveryAsync(current!, freshNow, cancellationToken).ConfigureAwait(false);
+            var recovered = await RequeueExpiredImportRecoveryAsync(current!, freshNow, cancellationToken).ConfigureAwait(false);
+            if (recovered && IsProviderOwned(current!))
+            {
+                await TryCancelRemoteProviderAsync(current!, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            return recovered;
         }
 
         Log.TimeoutExpired(logger, current!.OperationId);
@@ -436,6 +443,11 @@ internal sealed partial class JobReconciliationService(
         // Signal and remove the stale CTS immediately after the authoritative
         // store transition, before the queue write.
         cancellationTokens.Revoke(current.OperationId, snapshot.ClaimedBy!);
+
+        if (IsProviderOwned(current))
+        {
+            await TryCancelRemoteProviderAsync(current, CancellationToken.None).ConfigureAwait(false);
+        }
 
         // Both catches below are deliberately broad — see HandleHeartbeatExpiryAsync
         // above for the same best-effort cleanup rationale.
@@ -462,6 +474,23 @@ internal sealed partial class JobReconciliationService(
 
         await NotifyTerminalAsync(failed, CancellationToken.None).ConfigureAwait(false);
         return true;
+    }
+
+    private async Task TryCancelRemoteProviderAsync(ExecutionJobRecord job, CancellationToken cancellationToken)
+    {
+        if (!_backends.TryGetValue(job.Spec.Backend, out var backend))
+        {
+            return;
+        }
+
+        try
+        {
+            await backend.CancelAsync(job, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            Log.QueueRemovalFailed(logger, job.OperationId, ex);
+        }
     }
 
     private async Task NotifyTerminalAsync(ExecutionJobRecord job, CancellationToken cancellationToken)

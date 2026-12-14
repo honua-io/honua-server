@@ -163,13 +163,15 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
         }
 
         var now = DateTimeOffset.UtcNow;
+        var scopePrefix = CurrentScopePrefix();
         var resolved = new string[namespaces.Count];
         List<int>? missIndices = null;
 
         // Only SetAsync may reuse local versions. Every read checks shared invalidations.
         for (var i = 0; i < namespaces.Count; i++)
         {
-            if (allowLocalVersionCache && _localVersionCache.TryGetValue(namespaces[i], out var entry) && entry.Expiry > now)
+            var localKey = scopePrefix + namespaces[i];
+            if (allowLocalVersionCache && _localVersionCache.TryGetValue(localKey, out var entry) && entry.Expiry > now)
             {
                 resolved[i] = entry.Version;
             }
@@ -195,7 +197,7 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
                 var i = missIndices[j];
                 var version = string.IsNullOrWhiteSpace(versions[j]) ? "0" : versions[j]!;
                 resolved[i] = version;
-                _localVersionCache[namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
+                _localVersionCache[scopePrefix + namespaces[i]] = (version, now.Add(VersionLocalCacheTtl));
             }
         }
 
@@ -220,9 +222,10 @@ internal sealed partial class CacheServiceResponseCache : IResponseCache
                     cancellationToken)))
                 .ConfigureAwait(false);
 
+            var scopePrefix = CurrentScopePrefix();
             foreach (var ns in namespaces)
             {
-                _localVersionCache.TryRemove(ns, out _);
+                _localVersionCache.TryRemove(scopePrefix + ns, out _);
             }
 
             foreach (var reservation in obsolete)

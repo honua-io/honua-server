@@ -246,6 +246,12 @@ internal sealed partial class PostgresAnomalyAnalyzer(
         int scanLimit, int declaredSrid, int maxSamples, List<GeometryAnomaly> anomalies,
         CancellationToken cancellationToken)
     {
+        if (declaredSrid <= 0)
+        {
+            // Cannot transform unknown/unspecified SRID 0 geometries to WGS84 geography.
+            return;
+        }
+
         var cte = BuildScanCte(table, $"{oidCol}, {geomCol}", scanLimit, oidCol);
 
         // Geography cast requires WGS84 — transform projected CRS first,
@@ -469,8 +475,10 @@ internal sealed partial class PostgresAnomalyAnalyzer(
         CancellationToken cancellationToken)
     {
         var cte = BuildScanCte(table, $"{oidCol}, {col}", scanLimit, oidCol);
+        var finitePredicate = $"{col} IS NOT NULL AND {col}::double precision NOT IN ('NaN'::double precision, 'Infinity'::double precision, '-Infinity'::double precision)";
 
-        // First compute mean and stddev within the scan window
+        // First compute mean and stddev within the scan window (excluding non-finite values so a
+        // single NaN/Infinity row cannot poison AVG/STDDEV_POP and flag all finite rows as outliers).
         await using var statsCmd = connection.CreateCommand();
         statsCmd.CommandText = $"""
             {cte}
@@ -478,7 +486,7 @@ internal sealed partial class PostgresAnomalyAnalyzer(
                    STDDEV_POP({col}::double precision) AS stddev,
                    COUNT(*) AS cnt
             FROM scanned
-            WHERE {col} IS NOT NULL
+            WHERE {finitePredicate}
             """;
 
         await using var statsReader = await statsCmd.ExecuteReaderAsync(cancellationToken);
@@ -490,17 +498,18 @@ internal sealed partial class PostgresAnomalyAnalyzer(
         var count = statsReader.GetInt64(2);
         await statsReader.CloseAsync();
 
-        if (stddev <= 0 || count < 10) return;
+        if (!double.IsFinite(mean) || !double.IsFinite(stddev) || stddev <= 0 || count < 10) return;
 
         var lowerBound = mean - OutlierStdDevMultiplier * stddev;
         var upperBound = mean + OutlierStdDevMultiplier * stddev;
+        if (!double.IsFinite(lowerBound) || !double.IsFinite(upperBound)) return;
 
         // Count outliers within the scan window
         await using var outlierCmd = connection.CreateCommand();
         outlierCmd.CommandText = $"""
             {cte}
             SELECT COUNT(*) FROM scanned
-            WHERE {col} IS NOT NULL
+            WHERE {finitePredicate}
               AND ({col}::double precision < @lower OR {col}::double precision > @upper)
             """;
         outlierCmd.Parameters.Add(new NpgsqlParameter("@lower", lowerBound));
@@ -513,7 +522,7 @@ internal sealed partial class PostgresAnomalyAnalyzer(
             sampleCmd.CommandText = $"""
                 {cte}
                 SELECT {oidCol} FROM scanned
-                WHERE {col} IS NOT NULL
+                WHERE {finitePredicate}
                   AND ({col}::double precision < @lower OR {col}::double precision > @upper)
                 ORDER BY {oidCol}
                 LIMIT {maxSamples}

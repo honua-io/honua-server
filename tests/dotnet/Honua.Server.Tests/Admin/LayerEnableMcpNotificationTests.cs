@@ -89,10 +89,6 @@ public sealed class LayerEnableMcpNotificationTests
     {
         var resolver = Substitute.For<ISecureConnectionResolver>();
         resolver.ResolveConnectionStringAsync(ConnectionId, Arg.Any<CancellationToken>()).Returns("resolved-connection");
-        var migrations = Substitute.For<IDatabaseMigrationRunner>();
-        migrations.RunMigrationsAsync(
-                Arg.Any<string>(), Arg.Any<System.Reflection.Assembly>(), Arg.Any<CancellationToken>())
-            .Returns(DatabaseMigrationResult.Succeeded());
         var publishing = Substitute.For<ILayerPublishingService>();
         publishing.SetLayerEnabledAsync(
                 Arg.Any<string>(), 42, Arg.Any<string>(), false, Arg.Any<Guid?>(), Arg.Any<CancellationToken>())
@@ -102,7 +98,6 @@ public sealed class LayerEnableMcpNotificationTests
             .Returns([ChangedLayer()]);
         return new WebAppFixture()
             .ReplaceService<ISecureConnectionResolver>(resolver)
-            .ReplaceService<IDatabaseMigrationRunner>(migrations)
             .ReplaceService<ILayerPublishingService>(publishing)
             .ReplaceService<IMcpNotificationPublisher>(notifications);
     }

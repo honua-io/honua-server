@@ -33,7 +33,7 @@ internal sealed partial class PostgresVersionManager
         return (reader.GetInt64(0), reader.GetInt64(1));
     }
 
-    private static (OverlapConflict? Conflict, FieldMerge? Merge) ClassifyOverlap(
+    internal static (OverlapConflict? Conflict, FieldMerge? Merge) ClassifyOverlap(
         OverlapRow row,
         VersionConflictDetection detection)
     {
@@ -86,7 +86,14 @@ internal sealed partial class PostgresVersionManager
             var defaultOnlyGeometryChanged =
                 !string.Equals(row.BaseGeom, row.DefaultGeom, StringComparison.Ordinal)
                 && string.Equals(row.BaseGeom, row.VersionGeom, StringComparison.Ordinal);
-            return (null, new FieldMerge(row.LayerId, row.ObjectId, defaultChangedFields, defaultFields, defaultOnlyGeometryChanged));
+            return (null, new FieldMerge(
+                row.LayerId,
+                row.ObjectId,
+                defaultChangedFields,
+                defaultFields,
+                defaultOnlyGeometryChanged,
+                row.DefaultAttrs,
+                row.DefaultGeom));
         }
 
         // Report the overlapping fields when present; under by-object detection a disjoint edit still
@@ -103,7 +110,7 @@ internal sealed partial class PostgresVersionManager
     }
 
     // One overlay row joined to DEFAULT's net change since the ancestor and its live row.
-    private sealed class OverlapRow
+    internal sealed class OverlapRow
     {
         public required int LayerId { get; init; }
         public required long ObjectId { get; init; }

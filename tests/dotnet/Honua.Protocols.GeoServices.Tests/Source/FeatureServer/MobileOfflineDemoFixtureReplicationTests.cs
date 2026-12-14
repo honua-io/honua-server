@@ -61,10 +61,9 @@ public sealed class MobileOfflineDemoFixtureReplicationTests : IAsyncLifetime
         var seedPath = RepositoryPaths.Resolve("tests", "seed", "mobile-offline-demo-v1.sql");
         var seedSql = await File.ReadAllTextAsync(seedPath);
 
-        // The seed runs ALTER/INSERT DDL against the literal,
-        // process-global honua schema, which the per-test search_path isolation does not scope.
-        // Apply it under the shared seed advisory lock so parallel [Collection("Database")] tests
-        // do not deadlock (40P01) racing ACCESS EXCLUSIVE locks on the same global honua.* objects.
+        // The seed writes rows into the literal, process-global honua schema, which the per-test
+        // search_path isolation does not scope. Apply it under the shared seed advisory lock so
+        // parallel [Collection("Database")] tests do not deadlock (40P01) on the same global rows.
         await _fixture.Postgres.ApplyGlobalSeedSqlAsync(seedSql, schema);
 
         await PublishMobileOfflineMetadataV2Async();

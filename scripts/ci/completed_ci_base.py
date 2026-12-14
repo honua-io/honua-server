@@ -6,6 +6,8 @@ import os
 import subprocess
 import sys
 
+from trailing_selection import DEFERRED_RUN_TITLE_PREFIX
+
 GIT_SHA_LENGTH = 40
 # Step that trunk-affected.yml runs only when it hands a range to scheduled full CI.
 DEFERRED_STEP = "Record coverage deferred to scheduled full CI"
@@ -32,6 +34,7 @@ def completed_base(head, lower_bound="", completed=None):
     for run in completed if completed is not None else runs("ci.yml", "completed"):
         candidate = run["head_sha"]
         if (run["conclusion"] == "success" and valid_sha(candidate)
+                and not (run.get("display_title") or "").startswith(DEFERRED_RUN_TITLE_PREFIX)
                 and ancestor(candidate, head)
                 and (not lower_bound or ancestor(lower_bound, candidate))):
             return candidate

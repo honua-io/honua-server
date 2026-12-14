@@ -76,7 +76,6 @@ public sealed class AgentProposalReplayIntegrationTests : IAsyncLifetime
             .ConfigureServices(ConfigureReplayServices);
         await _fixture.InitializeAsync();
         await _fixture.Postgres.DataSource.ClearJobSubstrateAsync();
-        await ServerTestData.EnsureFixtureAttachmentsAsync(_fixture.Postgres, "honua");
         _proposals = _fixture.Services.GetRequiredService<IOperationProposalStore>();
         UnavailableOperationProposalStore.IsDurable(_proposals).Should().BeTrue("approval replay needs the durable store");
         _approver = await HumanApprovalHttpClient.AuthenticateAsync(_fixture, _identity, "agent-change-approver", Tenant);

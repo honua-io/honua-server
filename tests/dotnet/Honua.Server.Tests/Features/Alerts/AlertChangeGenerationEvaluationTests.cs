@@ -5,7 +5,6 @@ using System.Collections.Immutable;
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
-using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
 using Honua.Alerts;
@@ -39,46 +38,12 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
     private const long ThresholdRuleId = 38641001;
     private const long EnterRuleId = 38641101;
     private const long ExitRuleId = 38641102;
-    private static readonly SemaphoreSlim _migrationGate = new(1, 1);
-    private static readonly HashSet<string> _migratedConnections = new(StringComparer.Ordinal);
-
-    private async Task EnsureMigrationsAppliedAsync()
-    {
-        var key = database.ConnectionString;
-        await _migrationGate.WaitAsync();
-        try
-        {
-            if (_migratedConnections.Contains(key))
-            {
-                return;
-            }
-
-            var migrationSchema = await database.CreateIsolatedSchemaAsync(nameof(AlertChangeGenerationEvaluationTests));
-            try
-            {
-                var migration = await database.RunEmbeddedMigrationsUnderLockAsync(
-                    migrationSchema,
-                    Assembly.GetAssembly(typeof(Program))!);
-                migration.Successful.Should().BeTrue(migration.Error?.ToString());
-                _migratedConnections.Add(key);
-            }
-            finally
-            {
-                await database.DropSchemaAsync(migrationSchema);
-            }
-        }
-        finally
-        {
-            _migrationGate.Release();
-        }
-    }
 
     [IntegrationTest(Timeout = 180000)]
     public async Task OrderedBursts_UseTheCommittedGeneration_AcrossBatchAndRestart()
     {
-        await EnsureMigrationsAppliedAsync();
 
-        var features = await FindFeatureTableAsync();
+        var features = RuntimeFeatureTable;
         await CleanupAsync(features);
         try
         {
@@ -144,9 +109,8 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
         const int layerId = 386412;
         const long objectId = 38641201;
         const long branchObjectId = 38641299;
-        await EnsureMigrationsAppliedAsync();
 
-        var features = await FindFeatureTableAsync();
+        var features = RuntimeFeatureTable;
         var provider = new TestConnectionProvider(database.DataSource);
         await CleanupLayerAsync(features, layerId);
         try
@@ -357,7 +321,7 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
                 cursor = (await checkpoints.GetAsync(worker)).LastGeneration;
             }
 
-            var next = await active.ProcessChangesAsync(cursor, batchSize);
+            var next = await active.ProcessChangesAsync(cursor, batchSize, DateTimeOffset.UtcNow);
             if (next == cursor)
             {
                 break;
@@ -534,29 +498,8 @@ public sealed partial class AlertChangeGenerationEvaluationTests(PrivateDatabase
         return events;
     }
 
-    private async Task<FeatureTable> FindFeatureTableAsync()
-    {
-        // Migrations create the unqualified features table on the migration search_path,
-        // which the isolated-schema cleanup then drops. The runtime table is honua.features.
-        await using var connection = await database.DataSource.OpenConnectionAsync();
-        await using var command = new NpgsqlCommand("""
-            CREATE TABLE IF NOT EXISTS honua.features (
-                objectid BIGSERIAL PRIMARY KEY,
-                layer_id INT NOT NULL,
-                geometry GEOMETRY,
-                attributes JSONB,
-                created_at TIMESTAMPTZ DEFAULT NOW(),
-                updated_at TIMESTAMPTZ DEFAULT NOW()
-            );
-            DROP TRIGGER IF EXISTS trigger_track_feature_changes ON honua.features;
-            CREATE TRIGGER trigger_track_feature_changes
-                AFTER INSERT OR UPDATE OR DELETE ON honua.features
-                FOR EACH ROW
-                EXECUTE FUNCTION honua.track_feature_changes();
-            """, connection);
-        _ = await command.ExecuteNonQueryAsync();
-        return new FeatureTable("honua", "features");
-    }
+    // The migrated database's runtime feature table, with the change-tracking trigger production attaches.
+    private static readonly FeatureTable RuntimeFeatureTable = new("honua", "features");
 
     private async Task CleanupAsync(FeatureTable? features)
     {

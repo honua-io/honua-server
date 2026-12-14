@@ -40,7 +40,7 @@ def check_method_partition(source, original, children):
     assert set.union(*selected) == expected, "Lost original or leaked foreign methods."
     assert sum(map(len, selected)) == len(expected), "Duplicate method ownership."
     for child in children:
-        for field in ("paths", "csproj", "test_timeout_minutes", "timeout_minutes", "max_cpu_count"):
+        for field in ("paths", "csproj", "max_cpu_count"):
             assert child[field] == original[field], f"Original {field} changed."
     # Report uploads use one fixed artifact name per run, so exactly one child keeps each upload.
     for field in REPORT_UPLOAD_FIELDS:

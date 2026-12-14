@@ -212,6 +212,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            yield break;
+        }
+
         var wrapperLocalName = reader.LocalName;
         var wrapperDepth = reader.Depth;
 
@@ -255,6 +260,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var featureLocalName = reader.LocalName;
         var featureDepth = reader.Depth;
         var attributes = new AttributesTable();
@@ -555,6 +565,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
@@ -634,6 +649,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var memberLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
@@ -641,6 +661,7 @@ internal static class GmlFormatReader
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
 
             if (reader.NodeType == XmlNodeType.EndElement &&
                 reader.LocalName == memberLocalName &&
@@ -664,6 +685,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
@@ -673,6 +699,7 @@ internal static class GmlFormatReader
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
 
             if (reader.NodeType == XmlNodeType.EndElement &&
                 reader.LocalName == elementLocalName &&
@@ -711,6 +738,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
@@ -720,6 +752,7 @@ internal static class GmlFormatReader
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
 
             if (reader.NodeType == XmlNodeType.EndElement &&
                 reader.LocalName == elementLocalName &&
@@ -765,6 +798,11 @@ internal static class GmlFormatReader
         GmlSrs inheritedSrs,
         CancellationToken cancellationToken)
     {
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, inheritedSrs);
@@ -774,6 +812,7 @@ internal static class GmlFormatReader
         while (await reader.ReadAsync())
         {
             cancellationToken.ThrowIfCancellationRequested();
+            EnsureXmlDepth(reader);
 
             if (reader.NodeType == XmlNodeType.EndElement &&
                 reader.LocalName == elementLocalName &&
@@ -825,6 +864,11 @@ internal static class GmlFormatReader
         }
 
         var reader = context.Reader;
+        if (reader.IsEmptyElement)
+        {
+            return null;
+        }
+
         var elementLocalName = reader.LocalName;
         var depth = reader.Depth;
         var srs = ResolveElementSrs(reader, context.InheritedSrs);
@@ -912,15 +956,21 @@ internal static class GmlFormatReader
         }
 
         if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
-            !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+            !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) ||
+            !double.IsFinite(x) ||
+            !double.IsFinite(y))
         {
             return null;
         }
 
-        if (srsDimension != 2 &&
-            parts.Length >= 3 &&
-            double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+        if (srsDimension != 2 && parts.Length >= 3)
         {
+            if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z) ||
+                !double.IsFinite(z))
+            {
+                return null;
+            }
+
             return new CoordinateZ(x, y, z);
         }
 
@@ -979,14 +1029,21 @@ internal static class GmlFormatReader
         }
 
         if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
-            !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+            !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) ||
+            !double.IsFinite(x) ||
+            !double.IsFinite(y))
         {
             return null;
         }
 
-        if (parts.Length >= 3 &&
-            double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+        if (parts.Length >= 3)
         {
+            if (!double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z) ||
+                !double.IsFinite(z))
+            {
+                return null;
+            }
+
             return new CoordinateZ(x, y, z);
         }
 
@@ -994,9 +1051,9 @@ internal static class GmlFormatReader
     }
 
     private static double ParseOrdinate(string text)
-        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
             ? value
-            : throw new UnreadableGeometryException("the posList holds a value that is not a number");
+            : throw new UnreadableGeometryException("the posList holds a value that is not a finite number");
 
     private static Coordinate[] ParseGml3PosList(string text, int? srsDimension = null)
     {

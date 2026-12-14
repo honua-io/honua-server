@@ -249,7 +249,7 @@ internal static partial class SpatialAnalyticsRequestHandlers
         };
     }
 
-    private static bool TryExtractGeoJsonGeometry(
+    internal static bool TryExtractGeoJsonGeometry(
         Dictionary<string, object?> properties,
         string key,
         out SpatialAnalyticsGeometry? geometry)
@@ -274,10 +274,15 @@ internal static partial class SpatialAnalyticsRequestHandlers
                 ? coords.GetRawText()
                 : null;
 
+            string? geometriesJson = root.TryGetProperty("geometries", out var geometries)
+                ? geometries.GetRawText()
+                : null;
+
             geometry = new SpatialAnalyticsGeometry
             {
                 Type = geoType,
-                CoordinatesJson = coordsJson
+                CoordinatesJson = coordsJson,
+                GeometriesJson = geometriesJson
             };
             return true;
         }

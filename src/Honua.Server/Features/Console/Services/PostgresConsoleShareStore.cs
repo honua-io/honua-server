@@ -161,7 +161,7 @@ internal sealed class PostgresConsoleShareStore(ConsoleStateStorage storage, ISe
         var minted = JsonSerializer.Deserialize(stored.Payload, ConsoleStateJsonContext.Default.StoredConsoleEmbedToken)
             ?? throw new JsonException("Embed token payload is empty.");
         var shares = await _shares.ReadCurrentByKeyAsync(cancellationToken).ConfigureAwait(false);
-        if (!shares.TryGetValue(minted.ItemId, out var share) || !share.EmbedEnabled || minted.ExpiresAt <= storage.Time.GetUtcNow())
+        if (!shares.TryGetValue(minted.ItemId, out var share) || !IsEmbedTokenValid(share, minted, storage.Time.GetUtcNow()))
         {
             return null;
         }
@@ -173,6 +173,9 @@ internal sealed class PostgresConsoleShareStore(ConsoleStateStorage storage, ISe
             TokenId = minted.TokenId,
         };
     }
+
+    internal static bool IsEmbedTokenValid(StoredConsoleShare share, StoredConsoleEmbedToken minted, DateTimeOffset now)
+        => share.EmbedEnabled && share.EmbedAudience == minted.Audience && minted.ExpiresAt > now;
 
     // The first write for an item keeps the caller's effective tier instead of resetting it to private.
     private async Task<StoredConsoleShare> ChangeAsync(

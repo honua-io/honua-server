@@ -289,17 +289,26 @@ internal sealed partial class FeatureServerEditsHandler(
                     return StandardErrorHelpers.CreateBadRequest(httpContext, IdempotencyCaller.UnbindableCallerMessage);
                 }
 
-                idempotencyScope = new ApplyEditsIdempotencyScope(serviceId, layerId, caller, idempotencyKey);
+                var requestFingerprint = idempotencyOverride?.RequestFingerprint ?? ApplyEditsRequestFingerprint.Of(request);
+                idempotencyScope = new ApplyEditsIdempotencyScope(
+                    serviceId, layerId, caller, new ApplyEditsRequestIdentity(idempotencyKey, requestFingerprint));
             }
 
             if (idempotencyScope is { } replayScope)
             {
                 var replay = await _idempotencyStore.TryGetAsync(replayScope, cancellationToken).ConfigureAwait(false);
-                if (replay is not null)
+                if (replay is not null && !replay.IsFor(replayScope))
+                {
+                    FeatureServerLog.ApplyEditsIdempotencyKeyReused(_logger, serviceId, layerId);
+                    return StandardErrorHelpers.CreateConflict(httpContext,
+                        "The Idempotency-Key was already used for a different request. Send new edits with a new Idempotency-Key.");
+                }
+
+                if (replay is { } recorded)
                 {
                     FeatureServerLog.ApplyEditsReplayed(_logger, serviceId, layerId);
                     scope.SetSuccess(0);
-                    return Results.Json(replay, FeatureServerJsonContext.Default.ApplyEditsResponse,
+                    return Results.Json(recorded.Response, FeatureServerJsonContext.Default.ApplyEditsResponse,
                         contentType: "application/json");
                 }
 
@@ -389,13 +398,12 @@ internal sealed partial class FeatureServerEditsHandler(
                     cancellationToken,
                     ambientTransaction?.Transaction);
                 writeOutcome.MayHaveCommitted = editResult.MayHaveCommitted;
-                if (!retryStaleUpdate || attempt >= 15 || editResult.MayHaveCommitted ||
-                    !HasPreconditionFailure(editResult.UpdateResults))
+                if (!retryStaleUpdate || !StaleSnapshotRetry.ShouldRetry(attempt + 1, editResult))
                 {
                     break;
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(5 * (attempt + 1)), cancellationToken).ConfigureAwait(false);
+                await StaleSnapshotRetry.DelayBeforeRetryAsync(attempt + 1, cancellationToken).ConfigureAwait(false);
             }
             var editCommittedRows = !editResult.WasRolledBack &&
                 (editResult.CreatedCount + editResult.UpdatedCount + editResult.DeletedCount) > 0;
@@ -2209,10 +2217,6 @@ internal sealed partial class FeatureServerEditsHandler(
 
     private static bool UpdatesReadStoredFields(MetadataV2Object resource)
         => resource.AttributeRules.Count > 0 || resource.ContingentValueGroups.Count > 0;
-
-    private static bool HasPreconditionFailure(ImmutableArray<EditOperationResult> results)
-        => !results.IsDefaultOrEmpty && results.Any(static result =>
-            result.IsPreconditionFailure || result.ErrorCode == EditOperationResult.PreconditionFailedErrorCode);
 
     // A null owner load means this caller does not need the stored owner, so inserts and administrators skip the query.
     private async Task<IReadOnlyDictionary<long, OwnerFieldSnapshot>?> ReadOwnerSnapshotsAsync(

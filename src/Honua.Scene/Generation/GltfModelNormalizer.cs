@@ -319,6 +319,12 @@ internal static class GltfModelNormalizer
 
     private static NormalizedModelResult ValidateGlb(byte[] glbBytes, CancellationToken cancellationToken)
     {
+        if (glbBytes.Length < 12 || !glbBytes.AsSpan(0, 4).SequenceEqual("glTF"u8))
+        {
+            throw new ValidationException(
+                $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Model payload is not a valid binary glTF 2.0 (.glb) container.");
+        }
+
         // Decode with the production SceneGlbAssetReader in Z-up identity space so we prove the
         // GLB is structurally sound, self-contained, and renderable by both 3D Tiles and I3S pipelines.
         IReadOnlyList<SceneDecodedMesh> meshes;
@@ -331,7 +337,7 @@ internal static class GltfModelNormalizer
                 _ => throw new InvalidDataException("External relative assets are not permitted in single-file model ingest."),
                 cancellationToken);
         }
-        catch (Exception ex) when (ex is InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException or IndexOutOfRangeException)
+        catch (Exception ex) when (ex is InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException or IndexOutOfRangeException or ArgumentOutOfRangeException)
         {
             throw new ValidationException(
                 $"{SceneGenerationErrorCodes.ModelAssetInvalid}: Model GLB validation failed.",

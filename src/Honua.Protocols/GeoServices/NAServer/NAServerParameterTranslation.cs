@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Shared.Models;
 using Honua.Routing.Features.Routing.Domain;
 
@@ -19,13 +20,31 @@ internal readonly record struct NAServerInputCaps(
     int MaxDestinations = 1000,
     int MaxLocationAllocationFacilities = 1000,
     int MaxDemandPoints = 1000,
-    int MaxSolvePairs = 10_000)
+    int MaxSolvePairs = 10_000,
+    double MaxServiceAreaBreakMinutes = 60,
+    int MaxVerticesPerBarrier = RoutingBarrierValidation.DefaultMaxVerticesPerBarrier,
+    int MaxTotalBarrierVertices = RoutingBarrierValidation.DefaultMaxTotalBarrierVertices,
+    int MaxPartsPerBarrier = RoutingBarrierValidation.DefaultMaxPartsPerBarrier)
 {
     public static NAServerInputCaps Default => new(1000, 1000, 50, 1000);
 
-    public static NAServerInputCaps FromConfiguration(RoutingConfiguration configuration)
+    public static NAServerInputCaps FromConfiguration(
+        RoutingConfiguration configuration,
+        LimitsOptions? limits = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
+        var configPerBarrier = configuration.MaxVerticesPerBarrier > 0
+            ? configuration.MaxVerticesPerBarrier
+            : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
+        var maxVerticesPerBarrier = limits?.Geometry.MaxVerticesPerGeometry is > 0
+            ? Math.Min(configPerBarrier, limits.Geometry.MaxVerticesPerGeometry)
+            : configPerBarrier;
+        var maxTotalBarrierVertices = configuration.MaxTotalBarrierVertices > 0
+            ? configuration.MaxTotalBarrierVertices
+            : RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
+        var maxPartsPerBarrier = configuration.MaxPartsPerBarrier > 0
+            ? configuration.MaxPartsPerBarrier
+            : RoutingBarrierValidation.DefaultMaxPartsPerBarrier;
         return new NAServerInputCaps(
             configuration.MaxStops,
             configuration.MaxFacilities,
@@ -37,7 +56,11 @@ internal readonly record struct NAServerInputCaps(
             configuration.MaxDestinations,
             configuration.MaxLocationAllocationFacilities,
             configuration.MaxDemandPoints,
-            configuration.MaxSolvePairs);
+            configuration.MaxSolvePairs,
+            configuration.MaxTravelTimeAreaMinutes,
+            maxVerticesPerBarrier,
+            maxTotalBarrierVertices,
+            maxPartsPerBarrier);
     }
 }
 
@@ -125,6 +148,17 @@ internal static class NAServerParameterTranslation
                 $"'defaultBreaks' count {breaks.Count} exceeds the maximum of {caps.MaxBreaks}.");
         }
 
+        if (breaks.Any(b => b > caps.MaxServiceAreaBreakMinutes))
+        {
+            throw new NAServerParameterException(
+                $"'defaultBreaks' contains a value exceeding the maximum of {caps.MaxServiceAreaBreakMinutes.ToString(CultureInfo.InvariantCulture)} minutes.");
+        }
+
+        EnsureSolvePairs(
+            RoutingSolveBudget.MatrixPairCount(facilities.Count, breaks.Count),
+            caps,
+            "Service area");
+
         var travelDirection = ParseTravelDirection(GetValue(parameters, "travelDirection"));
         var barriers = ParseBarriers(parameters, caps);
         var travelMode = ParseTravelMode(parameters);
@@ -184,7 +218,7 @@ internal static class NAServerParameterTranslation
         }
 
         EnsureSolvePairs(
-            RoutingSolveBudget.RankedPairCount(incidents.Count, facilities.Count, targetCount),
+            RoutingSolveBudget.MatrixPairCount(incidents.Count, facilities.Count),
             caps,
             "Closest facility");
         var cutoff = ParseCutoff(parameters, "defaultCutoff", "cutoff");
@@ -256,11 +290,8 @@ internal static class NAServerParameterTranslation
                 $"'defaultTargetDestinationCount' {destinationCount} exceeds the maximum of {caps.MaxDestinations}.");
         }
 
-        var rankedDestinations = destinationCount is > 0
-            ? Math.Min(destinationCount.Value, destinations.Count)
-            : destinations.Count;
         EnsureSolvePairs(
-            RoutingSolveBudget.RankedPairCount(origins.Count, destinations.Count, rankedDestinations),
+            RoutingSolveBudget.MatrixPairCount(origins.Count, destinations.Count),
             caps,
             "OD cost matrix");
         var barriers = ParseBarriers(parameters, caps);
@@ -317,7 +348,7 @@ internal static class NAServerParameterTranslation
         }
 
         EnsureSolvePairs(
-            RoutingSolveBudget.RankedPairCount(facilities.Count, demandPoints.Count, null),
+            RoutingSolveBudget.MatrixPairCount(facilities.Count, demandPoints.Count),
             caps,
             "Location allocation");
 
@@ -538,7 +569,7 @@ internal static class NAServerParameterTranslation
         return null;
     }
 
-    private static void EnsureSolvePairs(int pairCount, NAServerInputCaps caps, string operation)
+    private static void EnsureSolvePairs(long pairCount, NAServerInputCaps caps, string operation)
     {
         try
         {
@@ -612,9 +643,10 @@ internal static class NAServerParameterTranslation
         ArgumentNullException.ThrowIfNull(parameters);
 
         var barriers = new List<RouteBarrier>();
-        AppendBarriers(barriers, GetValue(parameters, "barriers"), RouteBarrierKind.Point, "barriers");
-        AppendBarriers(barriers, GetValue(parameters, "polylineBarriers"), RouteBarrierKind.Line, "polylineBarriers");
-        AppendBarriers(barriers, GetValue(parameters, "polygonBarriers"), RouteBarrierKind.Polygon, "polygonBarriers");
+        var totalVertices = 0;
+        AppendBarriers(barriers, GetValue(parameters, "barriers"), RouteBarrierKind.Point, "barriers", caps, ref totalVertices);
+        AppendBarriers(barriers, GetValue(parameters, "polylineBarriers"), RouteBarrierKind.Line, "polylineBarriers", caps, ref totalVertices);
+        AppendBarriers(barriers, GetValue(parameters, "polygonBarriers"), RouteBarrierKind.Polygon, "polygonBarriers", caps, ref totalVertices);
 
         if (barriers.Count > caps.MaxBarriers)
         {
@@ -629,7 +661,9 @@ internal static class NAServerParameterTranslation
         List<RouteBarrier> sink,
         string? value,
         RouteBarrierKind kind,
-        string parameterName)
+        string parameterName,
+        NAServerInputCaps caps,
+        ref int totalVertices)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
@@ -665,18 +699,35 @@ internal static class NAServerParameterTranslation
                              .Where(geometry => geometry.HasValue)
                              .Select(geometry => geometry.GetValueOrDefault()))
                 {
-                    sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(geometry, kind, parameterName)));
+                    if (sink.Count >= caps.MaxBarriers)
+                    {
+                        throw new NAServerParameterException(
+                            $"barrier count {sink.Count + 1} exceeds the maximum of {caps.MaxBarriers}.");
+                    }
+
+                    sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(geometry, kind, parameterName, caps, ref totalVertices)));
                 }
 
                 return;
             }
 
+            if (sink.Count >= caps.MaxBarriers)
+            {
+                throw new NAServerParameterException(
+                    $"barrier count {sink.Count + 1} exceeds the maximum of {caps.MaxBarriers}.");
+            }
+
             // A bare geometry object (no FeatureSet wrapper).
-            sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName)));
+            sink.Add(new RouteBarrier(kind, GeoServicesGeometryToGeoJson(root, kind, parameterName, caps, ref totalVertices)));
         }
     }
 
-    private static string GeoServicesGeometryToGeoJson(JsonElement geometry, RouteBarrierKind kind, string parameterName)
+    private static string GeoServicesGeometryToGeoJson(
+        JsonElement geometry,
+        RouteBarrierKind kind,
+        string parameterName,
+        NAServerInputCaps caps,
+        ref int totalVertices)
     {
         if (geometry.ValueKind != JsonValueKind.Object)
         {
@@ -685,14 +736,18 @@ internal static class NAServerParameterTranslation
 
         return kind switch
         {
-            RouteBarrierKind.Point => PointToGeoJson(geometry, parameterName),
-            RouteBarrierKind.Line => PathsToGeoJson(geometry, parameterName),
-            RouteBarrierKind.Polygon => RingsToGeoJson(geometry, parameterName),
+            RouteBarrierKind.Point => PointToGeoJson(geometry, parameterName, caps, ref totalVertices),
+            RouteBarrierKind.Line => PathsToGeoJson(geometry, parameterName, caps, ref totalVertices),
+            RouteBarrierKind.Polygon => RingsToGeoJson(geometry, parameterName, caps, ref totalVertices),
             _ => throw new NAServerParameterException($"'{parameterName}' has an unsupported barrier kind."),
         };
     }
 
-    private static string PointToGeoJson(JsonElement geometry, string parameterName)
+    private static string PointToGeoJson(
+        JsonElement geometry,
+        string parameterName,
+        NAServerInputCaps caps,
+        ref int totalVertices)
     {
         if (!geometry.TryGetProperty("x", out var x) || x.ValueKind != JsonValueKind.Number ||
             !geometry.TryGetProperty("y", out var y) || y.ValueKind != JsonValueKind.Number)
@@ -700,12 +755,30 @@ internal static class NAServerParameterTranslation
             throw new NAServerParameterException($"'{parameterName}' point geometry must have numeric 'x' and 'y'.");
         }
 
+        var xv = x.GetDouble();
+        var yv = y.GetDouble();
+        if (!double.IsFinite(xv) || !double.IsFinite(yv))
+        {
+            throw new NAServerParameterException($"'{parameterName}' point geometry coordinates must be finite.");
+        }
+
+        totalVertices++;
+        if (totalVertices > caps.MaxTotalBarrierVertices)
+        {
+            throw new NAServerParameterException(
+                $"'{parameterName}' total barrier vertex count exceeds the maximum of {caps.MaxTotalBarrierVertices}.");
+        }
+
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{{\"type\":\"Point\",\"coordinates\":[{x.GetDouble()},{y.GetDouble()}]}}");
+            $"{{\"type\":\"Point\",\"coordinates\":[{xv},{yv}]}}");
     }
 
-    private static string PathsToGeoJson(JsonElement geometry, string parameterName)
+    private static string PathsToGeoJson(
+        JsonElement geometry,
+        string parameterName,
+        NAServerInputCaps caps,
+        ref int totalVertices)
     {
         if (!geometry.TryGetProperty("paths", out var paths) || paths.ValueKind != JsonValueKind.Array)
         {
@@ -714,12 +787,16 @@ internal static class NAServerParameterTranslation
 
         var builder = new System.Text.StringBuilder();
         builder.Append("{\"type\":\"MultiLineString\",\"coordinates\":");
-        AppendCoordinateArray(builder, paths, parameterName);
+        AppendCoordinateArray(builder, paths, parameterName, caps, ref totalVertices);
         builder.Append('}');
         return builder.ToString();
     }
 
-    private static string RingsToGeoJson(JsonElement geometry, string parameterName)
+    private static string RingsToGeoJson(
+        JsonElement geometry,
+        string parameterName,
+        NAServerInputCaps caps,
+        ref int totalVertices)
     {
         if (!geometry.TryGetProperty("rings", out var rings) || rings.ValueKind != JsonValueKind.Array)
         {
@@ -731,20 +808,38 @@ internal static class NAServerParameterTranslation
         // outer/hole winding is not material to edge exclusion.
         var builder = new System.Text.StringBuilder();
         builder.Append("{\"type\":\"Polygon\",\"coordinates\":");
-        AppendCoordinateArray(builder, rings, parameterName);
+        AppendCoordinateArray(builder, rings, parameterName, caps, ref totalVertices);
         builder.Append('}');
         return builder.ToString();
     }
 
-    private static void AppendCoordinateArray(System.Text.StringBuilder builder, JsonElement partArray, string parameterName)
+    private static void AppendCoordinateArray(
+        System.Text.StringBuilder builder,
+        JsonElement partArray,
+        string parameterName,
+        NAServerInputCaps caps,
+        ref int totalVertices)
     {
+        var maxParts = caps.MaxPartsPerBarrier > 0 ? caps.MaxPartsPerBarrier : RoutingBarrierValidation.DefaultMaxPartsPerBarrier;
+        var maxPerBarrier = caps.MaxVerticesPerBarrier > 0 ? caps.MaxVerticesPerBarrier : RoutingBarrierValidation.DefaultMaxVerticesPerBarrier;
+        var maxTotal = caps.MaxTotalBarrierVertices > 0 ? caps.MaxTotalBarrierVertices : RoutingBarrierValidation.DefaultMaxTotalBarrierVertices;
+
         builder.Append('[');
         var firstPart = true;
+        var partCount = 0;
+        var barrierVertices = 0;
         foreach (var part in partArray.EnumerateArray())
         {
             if (part.ValueKind != JsonValueKind.Array)
             {
                 throw new NAServerParameterException($"'{parameterName}' contains a malformed coordinate part.");
+            }
+
+            partCount++;
+            if (partCount > maxParts)
+            {
+                throw new NAServerParameterException(
+                    $"'{parameterName}' part/ring count exceeds the maximum of {maxParts}.");
             }
 
             if (!firstPart)
@@ -786,6 +881,25 @@ internal static class NAServerParameterTranslation
                 if (vx is not { } xv || vy is not { } yv)
                 {
                     throw new NAServerParameterException($"'{parameterName}' vertex is missing x/y ordinates.");
+                }
+
+                if (!double.IsFinite(xv) || !double.IsFinite(yv))
+                {
+                    throw new NAServerParameterException($"'{parameterName}' vertex coordinates must be finite.");
+                }
+
+                barrierVertices++;
+                if (barrierVertices > maxPerBarrier)
+                {
+                    throw new NAServerParameterException(
+                        $"'{parameterName}' barrier vertex count exceeds the maximum of {maxPerBarrier}.");
+                }
+
+                totalVertices++;
+                if (totalVertices > maxTotal)
+                {
+                    throw new NAServerParameterException(
+                        $"'{parameterName}' total barrier vertex count exceeds the maximum of {maxTotal}.");
                 }
 
                 if (!firstVertex)
@@ -1024,10 +1138,11 @@ internal static class NAServerParameterTranslation
         var breaks = new SortedSet<double>();
         foreach (var part in parts)
         {
-            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+            if (!double.TryParse(part, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                || !double.IsFinite(parsed))
             {
                 throw new NAServerParameterException(
-                    $"'defaultBreaks' value '{part}' is not a valid number.");
+                    $"'defaultBreaks' value '{part}' is not a valid finite number.");
             }
 
             if (parsed > 0)

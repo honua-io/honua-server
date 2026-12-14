@@ -62,6 +62,38 @@ public sealed class DigestAlertDeliverySinkTests
     }
 
     [UnitTest]
+    public async Task FlushAsync_ClaimsSignsAndMarksWithTheInjectedClock()
+    {
+        var dispatchStore = Substitute.For<IAlertDispatchStore>();
+        var eventStore = Substitute.For<IAlertEventStore>();
+        var dispatchItem = AlertTestFixtures.CreateDispatchItem(AlertChannelType.Digest) with { DispatchId = 31, EventId = 301 };
+        var clock = new AdjustableAlertClock();
+
+        dispatchStore.ClaimPendingDigestAsync(2, clock.Now, Arg.Any<CancellationToken>())
+            .Returns([dispatchItem]);
+        eventStore.GetAsync(301, Arg.Any<CancellationToken>())
+            .Returns(AlertTestFixtures.CreateAlertEvent(dedupeKey: "evt-301"));
+
+        using var handler = new CapturingHandler(HttpStatusCode.OK);
+        using var httpClient = new HttpClient(handler);
+        var httpClientFactory = Substitute.For<IHttpClientFactory>();
+        httpClientFactory.CreateClient("alerts-digest").Returns(httpClient);
+
+        using var provider = CreateServiceProvider(dispatchStore, eventStore);
+        using var service = new DigestFlushBackgroundService(
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            httpClientFactory,
+            Options.Create(CreateDigestOptions()),
+            NullLogger<DigestFlushBackgroundService>.Instance,
+            time: clock);
+
+        await service.FlushAsync(CancellationToken.None);
+
+        handler.EventTimestampHeader.Should().Be(clock.Now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture));
+        await dispatchStore.Received(1).MarkDeliveredAsync(31, dispatchItem.ClaimToken, clock.Now, Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
     public async Task FlushAsync_WithServerError_MarksDispatchItemsFailedForRetry()
     {
         var dispatchStore = Substitute.For<IAlertDispatchStore>();
@@ -233,6 +265,7 @@ public sealed class DigestAlertDeliverySinkTests
     private static AlertOptions CreateDigestOptions(string? webhookUrl = null) =>
         new()
         {
+            Enabled = true,
             Dispatch = new AlertDispatchOptions
             {
                 Digest = new DigestAlertOptions

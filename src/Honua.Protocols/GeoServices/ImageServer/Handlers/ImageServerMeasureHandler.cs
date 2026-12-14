@@ -265,7 +265,9 @@ internal sealed class ImageServerMeasureHandler
             var parts = trimmed.Split(',', StringSplitOptions.TrimEntries);
             if (parts.Length < 2 ||
                 !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x) ||
-                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+                !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y) ||
+                !double.IsFinite(x) ||
+                !double.IsFinite(y))
             {
                 error = $"{parameterName} point syntax must be x,y.";
                 return false;
@@ -543,6 +545,12 @@ internal sealed class ImageServerMeasureHandler
         {
             // No DEM modeled (or a non-layer-id source we cannot resolve yet): be honest with 501.
             return StandardErrorHelpers.CreateNotImplemented(context, SensorMetadataMissing);
+        }
+
+        if (await ImageServerCatalogSecurity.AuthorizeSecondaryLayerReadAsync(context, demLayerId, cancellationToken)
+                .ConfigureAwait(false) is { } demAccessError)
+        {
+            return demAccessError;
         }
 
         ElevationPointResult baseElevation;

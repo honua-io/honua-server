@@ -67,7 +67,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         h3Query.RejectSummaryDefinitions();
 
         ArgumentNullException.ThrowIfNull(mapping);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
         {

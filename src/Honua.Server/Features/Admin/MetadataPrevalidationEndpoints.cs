@@ -20,7 +20,8 @@ internal static class MetadataPrevalidationEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("Admin", "Metadata", "Validation")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         var prevalidate = AdminHttpOperationRouteBinding.ForOperate("admin.metadata.prevalidate", "/metadata");
         group.MapMethods(prevalidate.RoutePattern, prevalidate.Methods, HandlePrevalidate)

@@ -122,8 +122,7 @@ public sealed class PostgresStaleAttemptFencingIntegrationTests(
                 [],
                 harness.LogStore,
                 NullLogger<JobReconciliationService>.Instance,
-                harness.JobStore,
-                harness.JobStore);
+                new JobReconciliationContext(harness.JobStore, harness.JobStore));
             await reconciler.SweepActiveJobsAsync(CancellationToken.None);
 
             var requeued = await WaitForJobAsync(

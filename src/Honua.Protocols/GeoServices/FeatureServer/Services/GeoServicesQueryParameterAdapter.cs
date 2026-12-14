@@ -163,7 +163,8 @@ internal sealed class GeoServicesQueryParameterAdapter(
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             GeoServicesPreparedAdaptersLog.QueryParameterConversionFailed(_logger, ex);
-            return QueryAdapterResult.Failure("Invalid query parameters.");
+            return QueryAdapterResult.Failure(
+                GeoServicesParameterErrors.NamesInvalidParameterValue(ex) ? ex.Message : "Invalid query parameters.");
         }
     }
 

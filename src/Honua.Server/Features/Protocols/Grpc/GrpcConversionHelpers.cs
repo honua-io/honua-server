@@ -25,7 +25,10 @@ namespace Honua.Server.Features.Protocols.Grpc;
 
 internal static partial class GrpcConversionHelpers
 {
+    internal const int MaxQueryObjectIds = 10_000;
+
     private static readonly GeometryFactory _geoFactory = new();
+    private static readonly GeometryLimits _defaultGeometryLimits = new();
 
     [ThreadStatic]
     private static WKBReader? _wkbReader;
@@ -44,8 +47,15 @@ internal static partial class GrpcConversionHelpers
         return (int)value;
     }
 
-    public static FeatureQuery ToFeatureQuery(Proto.QueryFeaturesRequest request)
+    public static FeatureQuery ToFeatureQuery(Proto.QueryFeaturesRequest request, GeometryLimits? geometryLimits = null)
     {
+        var selectorCount = (long)request.ObjectIds.Count + request.GlobalIds.Count;
+        if (selectorCount > MaxQueryObjectIds)
+        {
+            throw InvalidArgument(
+                $"object_ids and global_ids combined cannot exceed {MaxQueryObjectIds.ToString(CultureInfo.InvariantCulture)} values.");
+        }
+
         var query = new FeatureQuery
         {
             Where = string.IsNullOrEmpty(request.Where) ? null : request.Where,
@@ -58,7 +68,7 @@ internal static partial class GrpcConversionHelpers
             OutputSrid = TryResolveOutputSrid(request.OutSr),
             Distinct = request.ReturnDistinct,
             SpatialFilter = request.SpatialFilter != null
-                ? ToSpatialFilter(request.SpatialFilter)
+                ? ToSpatialFilter(request.SpatialFilter, geometryLimits)
                 : null,
         };
 
@@ -100,16 +110,16 @@ internal static partial class GrpcConversionHelpers
                 : fields;
     }
 
-    public static FeatureEditBatch ToFeatureEditBatch(Proto.ApplyEditsRequest request)
+    public static FeatureEditBatch ToFeatureEditBatch(Proto.ApplyEditsRequest request, GeometryLimits? geometryLimits = null)
     {
         GrpcGlobalIds.EnsureSelectorMode(request);
         var creates = request.Adds.Count == 0
             ? ImmutableArray<Feature>.Empty
-            : request.Adds.Select(feature => ToDomainFeature(feature, requireId: false)).ToImmutableArray();
+            : request.Adds.Select(feature => ToDomainFeature(feature, requireId: false, geometryLimits)).ToImmutableArray();
 
         var updates = request.Updates.Count == 0
             ? ImmutableArray<Feature>.Empty
-            : request.Updates.Select(feature => ToDomainFeature(feature, requireId: !request.UseGlobalIds)).ToImmutableArray();
+            : request.Updates.Select(feature => ToDomainFeature(feature, requireId: !request.UseGlobalIds, geometryLimits)).ToImmutableArray();
 
         // Global-ID deletes count as deletes for authorization, capabilities and limits now;
         // the placeholders are replaced by resolved object IDs before any read or write.
@@ -398,7 +408,7 @@ internal static partial class GrpcConversionHelpers
         return schemaFields.Where(field => names.Contains(field.Name)).ToArray();
     }
 
-    private static Feature ToDomainFeature(Proto.Feature feature, bool requireId)
+    private static Feature ToDomainFeature(Proto.Feature feature, bool requireId, GeometryLimits? geometryLimits)
     {
         var attributes = feature.Attributes.Count == 0
             ? ImmutableDictionary<string, object?>.Empty.WithComparers(StringComparer.OrdinalIgnoreCase)
@@ -420,7 +430,7 @@ internal static partial class GrpcConversionHelpers
 
         var geometry = feature.Geometry == null || feature.Geometry.ShapeCase == Proto.Geometry.ShapeOneofCase.None
             ? null
-            : ProtoGeometryToWkb(feature.Geometry);
+            : ProtoGeometryToWkb(feature.Geometry, geometryLimits);
 
         return Feature.Create(featureId, geometry, attributes);
     }
@@ -522,7 +532,18 @@ internal static partial class GrpcConversionHelpers
             GlobalId = result.GlobalId is { Length: > 0 } globalId ? GrpcGlobalIds.Normalize(globalId) : string.Empty
         };
 
-        if (!result.IsSuccess)
+        // gRPC edits carry no caller precondition, so a failed precondition is always the server's
+        // own snapshot guard losing a race with another writer: report it as a concurrent change.
+        if (result.IsPreconditionFailure)
+        {
+            proto.Error = new Proto.ErrorDetail
+            {
+                Code = EditOperationResult.ConcurrentChangeErrorCode,
+                Message = EditOperationResult.ConcurrentChangeMessage,
+                Category = Proto.ErrorCategory.Execution
+            };
+        }
+        else if (!result.IsSuccess)
         {
             proto.Error = new Proto.ErrorDetail
             {
@@ -693,10 +714,10 @@ internal static partial class GrpcConversionHelpers
         };
     }
 
-    private static DomainSpatialFilter ToSpatialFilter(Proto.SpatialFilter filter)
+    private static DomainSpatialFilter ToSpatialFilter(Proto.SpatialFilter filter, GeometryLimits? geometryLimits)
     {
         // Dropping an unusable filter would answer with every row the caller can read.
-        var geometryWkb = filter.Geometry is null ? null : ProtoGeometryToWkb(filter.Geometry);
+        var geometryWkb = filter.Geometry is null ? null : ProtoGeometryToWkb(filter.Geometry, geometryLimits);
         if (geometryWkb is null)
         {
             throw InvalidArgument("spatial_filter.geometry is required when spatial_filter is set.");
@@ -720,69 +741,100 @@ internal static partial class GrpcConversionHelpers
         };
     }
 
-    private static byte[]? ProtoGeometryToWkb(Proto.Geometry geometry)
+    private static byte[]? ProtoGeometryToWkb(Proto.Geometry geometry, GeometryLimits? geometryLimits = null)
     {
+        var limits = geometryLimits ?? _defaultGeometryLimits;
+        EnsureGeometrySizeWithinLimit(geometry.CalculateSize(), limits.MaxGeometrySize);
+        var budget = new GeometryDecodeBudget(limits.MaxVerticesPerGeometry);
+
         Geometry? ntsGeometry = geometry.ShapeCase switch
         {
-            Proto.Geometry.ShapeOneofCase.Point => _geoFactory.CreatePoint(ToCoordinate(geometry.Point)),
-            Proto.Geometry.ShapeOneofCase.Polygon => BuildPolygon(geometry.Polygon),
-            Proto.Geometry.ShapeOneofCase.Polyline => BuildPolyline(geometry.Polyline),
-            Proto.Geometry.ShapeOneofCase.MultiPoint => BuildMultiPoint(geometry.MultiPoint),
-            Proto.Geometry.ShapeOneofCase.MultiPolygon => BuildMultiPolygon(geometry.MultiPolygon),
+            Proto.Geometry.ShapeOneofCase.Point => BuildPoint(geometry.Point, budget),
+            Proto.Geometry.ShapeOneofCase.Polygon => BuildPolygon(geometry.Polygon, budget),
+            Proto.Geometry.ShapeOneofCase.Polyline => BuildPolyline(geometry.Polyline, budget),
+            Proto.Geometry.ShapeOneofCase.MultiPoint => BuildMultiPoint(geometry.MultiPoint, budget),
+            Proto.Geometry.ShapeOneofCase.MultiPolygon => BuildMultiPolygon(geometry.MultiPolygon, budget),
             _ => null
         };
 
         if (ntsGeometry == null)
+        {
             return null;
+        }
 
-        return GeometryTypeEnforcement.WriteWkb(ntsGeometry);
+        var wkb = GeometryTypeEnforcement.WriteWkb(ntsGeometry);
+        EnsureGeometrySizeWithinLimit(wkb.Length, limits.MaxGeometrySize);
+        return wkb;
     }
 
-    private static Polygon BuildPolygon(Proto.PolygonGeometry poly)
+    private static void EnsureGeometrySizeWithinLimit(long sizeBytes, long maxGeometrySize)
+    {
+        if (maxGeometrySize > 0 && sizeBytes > maxGeometrySize)
+        {
+            throw InvalidArgument(
+                $"Geometry size ({sizeBytes.ToString(CultureInfo.InvariantCulture)} bytes) exceeds Limits:Geometry:MaxGeometrySize ({maxGeometrySize.ToString(CultureInfo.InvariantCulture)} bytes).");
+        }
+    }
+
+    private static Point BuildPoint(Proto.PointGeometry point, GeometryDecodeBudget budget)
+    {
+        budget.Consume(1);
+        return _geoFactory.CreatePoint(ToCoordinate(point));
+    }
+
+    private static Polygon BuildPolygon(Proto.PolygonGeometry poly, GeometryDecodeBudget budget)
     {
         if (poly.Rings.Count == 0)
+        {
             return Polygon.Empty;
+        }
 
-        var shell = ClosedRing(poly.Rings[0]);
-        var holes = poly.Rings.Skip(1).Select(ClosedRing).ToArray();
+        var shell = ClosedRing(poly.Rings[0], budget);
+        var holes = poly.Rings.Skip(1).Select(ring => ClosedRing(ring, budget)).ToArray();
 
         return _geoFactory.CreatePolygon(shell, holes);
     }
 
     // Clients often leave a ring open; repeating its first point closes it as they meant it.
-    private static LinearRing ClosedRing(Proto.CoordinateSequence ring)
+    private static LinearRing ClosedRing(Proto.CoordinateSequence ring, GeometryDecodeBudget budget)
     {
-        var coordinates = ToCoordinates(ring);
-        return _geoFactory.CreateLinearRing(coordinates.Length > 2 && !coordinates[0].Equals2D(coordinates[^1])
-            ? [.. coordinates, coordinates[0].Copy()]
-            : coordinates);
+        var coordinates = ToCoordinates(ring, budget);
+        if (coordinates.Length > 2 && !coordinates[0].Equals2D(coordinates[^1]))
+        {
+            budget.Consume(1);
+            return _geoFactory.CreateLinearRing([.. coordinates, coordinates[0].Copy()]);
+        }
+
+        return _geoFactory.CreateLinearRing(coordinates);
     }
 
-    private static MultiLineString BuildPolyline(Proto.PolylineGeometry polyline)
+    private static MultiLineString BuildPolyline(Proto.PolylineGeometry polyline, GeometryDecodeBudget budget)
     {
-        var lines = polyline.Paths.Select(p => _geoFactory.CreateLineString(ToCoordinates(p)))
+        var lines = polyline.Paths.Select(path => _geoFactory.CreateLineString(ToCoordinates(path, budget)))
             .ToArray();
         return _geoFactory.CreateMultiLineString(lines);
     }
 
-    private static MultiPoint BuildMultiPoint(Proto.MultiPointGeometry mp)
+    private static MultiPoint BuildMultiPoint(Proto.MultiPointGeometry mp, GeometryDecodeBudget budget)
     {
+        budget.Consume(mp.Points.Count);
         var points = mp.Points.Select(p => _geoFactory.CreatePoint(ToCoordinate(p))).ToArray();
         return _geoFactory.CreateMultiPoint(points);
     }
 
-    private static MultiPolygon BuildMultiPolygon(Proto.MultiPolygonGeometry multiPoly)
+    private static MultiPolygon BuildMultiPolygon(Proto.MultiPolygonGeometry multiPoly, GeometryDecodeBudget budget)
     {
-        var polygons = multiPoly.Polygons.Select(BuildPolygon).ToArray();
+        var polygons = multiPoly.Polygons.Select(poly => BuildPolygon(poly, budget)).ToArray();
         return _geoFactory.CreateMultiPolygon(polygons);
     }
 
     // Input sequences may use per-vertex coords or packed ordinates (geospatial.v1 spec).
     // delta_coords needs a CoordinateTransform, which requests do not carry.
-    private static Coordinate[] ToCoordinates(Proto.CoordinateSequence sequence)
+    private static Coordinate[] ToCoordinates(Proto.CoordinateSequence sequence, GeometryDecodeBudget budget)
     {
         if (sequence.Coords.Count > 0)
         {
+            budget.Consume(sequence.Coords.Count);
             return sequence.Coords.Select(ToCoordinate).ToArray();
         }
 
@@ -791,7 +843,32 @@ internal static partial class GrpcConversionHelpers
             throw InvalidArgument("delta_coords geometry input is not supported; send coords or packed ordinates.");
         }
 
-        return GrpcPackedOrdinates.Decode(sequence);
+        var vertexCount = GrpcPackedOrdinates.CountVertices(sequence);
+        budget.Consume(vertexCount);
+        return GrpcPackedOrdinates.Decode(sequence, budget.MaxVertices);
+    }
+
+    private sealed class GeometryDecodeBudget(int maxVertices)
+    {
+        private int _vertices;
+
+        public int MaxVertices { get; } = maxVertices;
+
+        public void Consume(int count)
+        {
+            if (MaxVertices <= 0)
+            {
+                return;
+            }
+
+            if (count > MaxVertices - _vertices)
+            {
+                throw InvalidArgument(
+                    $"Geometry exceeds Limits:Geometry:MaxVerticesPerGeometry ({MaxVertices.ToString(CultureInfo.InvariantCulture)} vertices).");
+            }
+
+            _vertices += count;
+        }
     }
 
     internal static RpcException InvalidArgument(string message)

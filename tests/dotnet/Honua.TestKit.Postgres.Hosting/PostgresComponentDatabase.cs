@@ -16,12 +16,12 @@ public sealed class PostgresComponentDatabase : IAsyncDisposable
     public string ConnectionString => _connectionString
         ?? throw new InvalidOperationException("Component database has not been provisioned.");
 
-    public async Task InitializeAsync(string seedPath)
+    public async Task InitializeAsync(params string[] seedPaths)
     {
         try
         {
             await _fixture.InitializeAsync().ConfigureAwait(false);
-            _connectionString = await _fixture.ProvisionDatabaseAsync(seedPath).ConfigureAwait(false);
+            _connectionString = await _fixture.ProvisionDatabaseAsync(seedPaths).ConfigureAwait(false);
         }
         catch
         {

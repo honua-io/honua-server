@@ -30,9 +30,23 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        var (token, hasConflictingValues, fromQuery) = await ExtractTokenAsync().ConfigureAwait(false);
+        // Beside a credential that already authenticated, only the GeoServices header is judged, so its refusal is not
+        // masked; it never replaces that identity or its live-stream credential.
+        var besideAnotherCredential = Context.User.Identity?.IsAuthenticated == true;
+        var (token, hasConflictingValues, hasMalformedHeader, transport) = besideAnotherCredential
+            ? ReadGeoServicesHeader()
+            : await ReadSoleCredentialTokenAsync().ConfigureAwait(false);
+        var fromQuery = transport == PortalTokenTransport.Query;
+        if (hasMalformedHeader)
+        {
+            ApiKeyAuthenticationFailure.MarkRefusedCredential(Context);
+            return AuthenticateResult.Fail("Malformed X-Esri-Authorization header.");
+        }
+
         if (hasConflictingValues)
         {
+            // Two different values leave no single credential to judge; one of them may be a refused key.
+            ApiKeyAuthenticationFailure.MarkRefusedCredential(Context);
             return AuthenticateResult.Fail("Conflicting portal token values were supplied.");
         }
 
@@ -48,23 +62,31 @@ internal sealed class PortalTokenAuthenticationHandler(
         var validation = await _tokenIssuer.ValidateAsync(token, binding, Context.RequestAborted).ConfigureAwait(false);
         if (validation is not null)
         {
-            MarkQueryCredential(fromQuery);
-            Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
+            if (!besideAnotherCredential)
             {
-                BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
-            });
+                if (transport == PortalTokenTransport.Authorization)
+                {
+                    ApiKeyAuthenticationFailure.ClearBearerFailure(Context);
+                }
+
+                MarkQueryCredential(fromQuery);
+                AdmitIssuedTokenToLiveStreams(token, validation);
+            }
+
             return AuthenticateResult.Success(new AuthenticationTicket(validation.Principal, Scheme.Name));
         }
 
         // An unknown or expired issued token is never an API key, so it neither reaches the key check nor counts as a failed attempt.
         if (HasIssuedTokenShape(token))
         {
+            MarkRejectedCredential(token, transport);
             return AuthenticateResult.Fail(InvalidTokenMessage);
         }
 
         var apiKey = await TryAuthenticateApiKeyAsync(token).ConfigureAwait(false);
         if (apiKey.Rejection == ApiKeyRejection.SourceRefused)
         {
+            MarkRejectedCredential(token, transport);
             return AuthenticateResult.Fail(SourceRefusedMessage);
         }
 
@@ -74,15 +96,68 @@ internal sealed class PortalTokenAuthenticationHandler(
             {
                 // Admin keys must never travel in a URL; require a header transport.
                 PortalTokenLog.QueryStringAdminApiKeyRefused(Logger);
+                ApiKeyAuthenticationFailure.MarkRefusedCredential(Context);
                 return AuthenticateResult.Fail(
                     "API keys with administrative authority must not be sent in the token query parameter; use the X-API-Key header.");
+            }
+
+            if (!besideAnotherCredential && transport == PortalTokenTransport.Authorization)
+            {
+                ApiKeyAuthenticationFailure.ClearBearerFailure(Context);
             }
 
             MarkQueryCredential(fromQuery);
             return AuthenticateResult.Success(new AuthenticationTicket(apiKeyPrincipal, apiKey.Success!.Properties!, Scheme.Name));
         }
 
+        MarkRejectedCredential(token, transport);
         return AuthenticateResult.Fail(InvalidTokenMessage);
+    }
+
+    // A token from any transport must match a GeoServices header value sent with it.
+    private async ValueTask<(string? Token, bool HasConflictingValues, bool HasMalformedHeader, PortalTokenTransport Transport)> ReadSoleCredentialTokenAsync()
+    {
+        var (token, hasConflictingValues, hasMalformedHeader, transport) = await ExtractTokenAsync().ConfigureAwait(false);
+        if (transport != PortalTokenTransport.GeoServicesHeader)
+        {
+            var geoServicesHeader = ReadGeoServicesHeader();
+            hasMalformedHeader |= geoServicesHeader.HasMalformedHeader;
+            hasConflictingValues |= geoServicesHeader.HasConflictingValues ||
+                (geoServicesHeader.Token is not null && !string.Equals(geoServicesHeader.Token, token, StringComparison.Ordinal));
+        }
+
+        return (token, hasConflictingValues, hasMalformedHeader, transport);
+    }
+
+    private void AdmitIssuedTokenToLiveStreams(string token, PortalTokenValidation validation)
+    {
+        Context.Features.Set(LiveStreamCredentialFeature.ForSecret("PortalToken", token, validation.ExpiresAt) with
+        {
+            BackingCredential = validation.SourceApiKeyId is { } keyId ? new("AdminApiKey", keyId.ToString("D")) : null
+        });
+    }
+
+    // A rejected value shaped like a managed API key, an issued portal/bearer token, or any value
+    // in the dedicated GeoServices credential header is a refused credential, never an anonymous request.
+    private void MarkRejectedCredential(string token, PortalTokenTransport transport)
+    {
+        if (transport == PortalTokenTransport.GeoServicesHeader || InMemoryAdminApiKeyStore.HasManagedKeyShape(token))
+        {
+            ApiKeyAuthenticationFailure.MarkRefusedCredential(Context);
+            return;
+        }
+
+        if (ApiKeyAuthenticationFailure.IsEndpointOwnedBearerPath(Request.Path))
+        {
+            return;
+        }
+
+        if (HasPortalTokenShape(token)
+            || HasJwtShape(token)
+            || transport == PortalTokenTransport.Authorization)
+        {
+            ApiKeyAuthenticationFailure.MarkRefusedBearerCredential(Context);
+        }
     }
 
     // A credential that arrived in the request URI is recorded so the response can be marked private.
@@ -103,8 +178,13 @@ internal sealed class PortalTokenAuthenticationHandler(
 
     // Portal tokens are 64 lowercase hex characters and OIDC access tokens are JWTs; managed keys carry their own prefix.
     private static bool HasIssuedTokenShape(string token)
-        => (token.Length == PortalTokenLength && token.All(char.IsAsciiHexDigitLower))
-           || (token.StartsWith("eyJ", StringComparison.Ordinal) && token.Count(character => character == '.') == 2);
+        => HasPortalTokenShape(token) || HasJwtShape(token);
+
+    private static bool HasPortalTokenShape(string token)
+        => token.Length == PortalTokenLength && token.All(char.IsAsciiHexDigitLower);
+
+    private static bool HasJwtShape(string token)
+        => token.StartsWith("eyJ", StringComparison.Ordinal) && token.Count(character => character == '.') == 2;
 
     private async Task<ApiKeyValidation> TryAuthenticateApiKeyAsync(string token)
     {
@@ -127,7 +207,7 @@ internal sealed class PortalTokenAuthenticationHandler(
         return apiKey;
     }
 
-    private async ValueTask<(string? Token, bool HasConflictingValues, bool FromQuery)> ExtractTokenAsync()
+    private async ValueTask<(string? Token, bool HasConflictingValues, bool HasMalformedHeader, PortalTokenTransport Transport)> ExtractTokenAsync()
     {
         if (Request.Query.TryGetValue(TokenQueryParameter, out var queryToken) &&
             !StringValues.IsNullOrEmpty(queryToken) &&
@@ -136,17 +216,14 @@ internal sealed class PortalTokenAuthenticationHandler(
             var extracted = ReadRepeatedToken(queryToken);
             if (extracted.HasConflictingValues || extracted.Token is not null)
             {
-                return (extracted.Token, extracted.HasConflictingValues, true);
+                return (extracted.Token, extracted.HasConflictingValues, false, PortalTokenTransport.Query);
             }
         }
 
-        if (Request.Headers.TryGetValue(GeoServicesAuthorizationHeader, out var esriHeader))
+        var fromGeoServicesHeader = ReadGeoServicesHeader();
+        if (fromGeoServicesHeader.HasMalformedHeader || fromGeoServicesHeader.HasConflictingValues || fromGeoServicesHeader.Token is not null)
         {
-            var fromEsri = TryReadBearerHeader(esriHeader);
-            if (!string.IsNullOrEmpty(fromEsri))
-            {
-                return (fromEsri, false, false);
-            }
+            return fromGeoServicesHeader;
         }
 
         if (Request.Headers.TryGetValue("Authorization", out var authHeader))
@@ -154,12 +231,51 @@ internal sealed class PortalTokenAuthenticationHandler(
             var fromAuthorization = TryReadBearerHeader(authHeader);
             if (!string.IsNullOrEmpty(fromAuthorization))
             {
-                return (fromAuthorization, false, false);
+                return (fromAuthorization, false, false, PortalTokenTransport.Authorization);
             }
         }
 
         var fromForm = await TryReadFormTokenAsync().ConfigureAwait(false);
-        return (fromForm.Token, fromForm.HasConflictingValues, false);
+        return (fromForm.Token, fromForm.HasConflictingValues, false, PortalTokenTransport.Form);
+    }
+
+    // Every value in the dedicated GeoServices credential header is judged: blank, non-Bearer, or
+    // empty-Bearer values fail closed and cannot hide behind another valid credential.
+    private (string? Token, bool HasConflictingValues, bool HasMalformedHeader, PortalTokenTransport Transport) ReadGeoServicesHeader()
+    {
+        if (!Request.Headers.TryGetValue(GeoServicesAuthorizationHeader, out var values))
+        {
+            return (null, false, false, PortalTokenTransport.GeoServicesHeader);
+        }
+
+        if (values.Count == 0)
+        {
+            return (null, false, true, PortalTokenTransport.GeoServicesHeader);
+        }
+
+        string? token = null;
+        foreach (var value in values)
+        {
+            if (string.IsNullOrWhiteSpace(value) || !value.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, false, true, PortalTokenTransport.GeoServicesHeader);
+            }
+
+            var candidate = value[BearerPrefix.Length..].Trim();
+            if (candidate.Length == 0)
+            {
+                return (null, false, true, PortalTokenTransport.GeoServicesHeader);
+            }
+
+            if (token is not null && !string.Equals(token, candidate, StringComparison.Ordinal))
+            {
+                return (null, true, false, PortalTokenTransport.GeoServicesHeader);
+            }
+
+            token = candidate;
+        }
+
+        return (token, false, false, PortalTokenTransport.GeoServicesHeader);
     }
 
     private bool IsStacPaginationCursor(StringValues queryToken)
@@ -264,4 +380,12 @@ internal sealed class PortalTokenAuthenticationHandler(
 
         return null;
     }
+}
+
+internal enum PortalTokenTransport
+{
+    Query,
+    GeoServicesHeader,
+    Authorization,
+    Form,
 }

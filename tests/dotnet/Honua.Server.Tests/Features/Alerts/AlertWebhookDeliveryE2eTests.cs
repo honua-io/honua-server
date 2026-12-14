@@ -461,7 +461,7 @@ public sealed class AlertWebhookDeliveryE2eTests(PrivateDatabaseFixtureAdapter d
         migration.Successful.Should().BeTrue(migration.Error?.ToString());
         await database.DropSchemaAsync(migrationSchema);
         await database.ApplyGlobalSeedSqlAsync("""
-            TRUNCATE TABLE honua.alert_event_lifecycle, honua.alert_dispatch, honua.alert_events, honua.alert_rules
+            TRUNCATE TABLE honua.alert_event_lifecycle, honua.alert_dispatch, honua.alert_events, honua.alert_rules, honua.alert_channel_state
             RESTART IDENTITY CASCADE;
             INSERT INTO honua.alert_rules
                 (rule_id, service_id, layer_id, rule_name, trigger_type, conditions,
@@ -603,20 +603,17 @@ public sealed class AlertWebhookDeliveryE2eTests(PrivateDatabaseFixtureAdapter d
         services.AddSingleton<IAlertEventStore>(eventStore);
         services.AddSingleton<IAlertLifecycleStore>(lifecycleStore);
         services.AddSingleton<IAlertEditionPolicy>(editionPolicy);
+        services.AddAlertChannelGate(options, new PostgresAlertChannelDeliveryStateStore(connectionProvider));
         var provider = services.BuildServiceProvider();
         var dispatcher = new AlertDispatchBackgroundService(
             provider.GetRequiredService<IServiceScopeFactory>(),
             [sink],
-            new AlertNotificationRateLimiter(),
-            new AlertChannelCircuitBreaker(options),
             options,
             metrics,
             NullLogger<AlertDispatchBackgroundService>.Instance);
         var secondDispatcher = new AlertDispatchBackgroundService(
             provider.GetRequiredService<IServiceScopeFactory>(),
             [sink],
-            new AlertNotificationRateLimiter(),
-            new AlertChannelCircuitBreaker(options),
             options,
             metrics,
             NullLogger<AlertDispatchBackgroundService>.Instance);
@@ -789,7 +786,7 @@ public sealed class AlertWebhookDeliveryE2eTests(PrivateDatabaseFixtureAdapter d
 
         public async Task EvaluateOnlyAsync()
         {
-            (await pipeline.ProcessChangesAsync(0, 10, cancellationToken: CancellationToken.None)).Should().Be(1);
+            (await pipeline.ProcessChangesAsync(0, 10, DateTimeOffset.UtcNow, CancellationToken.None)).Should().Be(1);
             await using var connection = await dataSource.OpenConnectionAsync();
             await using var command = new NpgsqlCommand("""
                 UPDATE honua.alert_dispatch SET max_attempts = @max_attempts;

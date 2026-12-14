@@ -20,8 +20,6 @@ relations:
     target: "/concepts/domain/sharing.md"
   - predicate: relates_to
     target: "/guides/workflows/publish-share-map.md"
-  - predicate: relates_to
-    target: "/studio/README.md"
 ---
 
 # Go live and activation
@@ -42,6 +40,6 @@ a preview is not a published artifact.[^contract]
 
 Activation and [sharing](sharing.md) are related but distinct. “Public” must refer to the effective audience, including access to dependent data; it cannot be inferred from a URL. A Released Map or App can require authentication.
 
-Use [publish and share a map](../../guides/workflows/publish-share-map.md). Recheck the resulting status and route. The [Studio release boundary](../../studio/README.md#release-boundary) remains a separate qualification statement.
+Use [publish and share a map](../../guides/workflows/publish-share-map.md). Recheck the resulting status and route. See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current publication architecture.
 
-[^contract]: [Studio publication contract](../../studio/mcp-tools.md).
+[^contract]: [Publication contract](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md).

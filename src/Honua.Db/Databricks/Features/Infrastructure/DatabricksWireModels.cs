@@ -128,6 +128,7 @@ internal sealed record DatabricksStatementResult
 
 [JsonSerializable(typeof(DatabricksStatementRequest))]
 [JsonSerializable(typeof(DatabricksStatementResponse))]
+[JsonSerializable(typeof(DatabricksStatementResult))]
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal sealed partial class DatabricksJsonContext : JsonSerializerContext
 {

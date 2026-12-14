@@ -164,6 +164,14 @@ internal sealed partial class MultiAuthorityConfigurationManager
         OpenIdConnectConfiguration configuration,
         PublishAccumulator accumulator)
     {
+        // RFC 8414 §3.3 / OIDC Discovery §4.3: a discovery document's issuer must match the
+        // configured authority or one of its explicitly configured issuer aliases. Rejecting
+        // mismatches prevents a secondary or compromised IdP from poisoning another issuer's keys.
+        if (!IsAllowedDiscoveryIssuer(configuration.Issuer, state.Authority, state.IssuerAliases))
+        {
+            return;
+        }
+
         accumulator.Merged.Issuer ??= configuration.Issuer;
         var signingKeys = configuration.SigningKeys?.ToList() ?? [];
         foreach (var key in signingKeys)
@@ -183,6 +191,37 @@ internal sealed partial class MultiAuthorityConfigurationManager
             AddIssuerKeys(accumulator.KeysByIssuer, alias, signingKeys);
             IndexAuthority(accumulator.AuthorityIndex, alias, state);
         }
+    }
+
+    internal static bool IsAllowedDiscoveryIssuer(
+        string? discoveryIssuer,
+        string authority,
+        IReadOnlyList<string>? issuerAliases = null)
+    {
+        if (string.IsNullOrWhiteSpace(discoveryIssuer) || string.IsNullOrWhiteSpace(authority))
+        {
+            return false;
+        }
+
+        var normalizedDiscovery = discoveryIssuer.Trim().TrimEnd('/');
+        if (string.Equals(normalizedDiscovery, authority.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (issuerAliases is not null)
+        {
+            foreach (var alias in issuerAliases)
+            {
+                if (!string.IsNullOrWhiteSpace(alias)
+                    && string.Equals(normalizedDiscovery, alias.Trim().TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal static void AddIssuerKeys(

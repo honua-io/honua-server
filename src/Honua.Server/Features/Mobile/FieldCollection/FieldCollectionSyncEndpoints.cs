@@ -12,6 +12,7 @@ using Honua.Core.Features.Mobile.FieldCollection.Domain;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Licensing;
 using Honua.Infrastructure.Models;
+using Honua.Server.Features.Admin;
 using Honua.ServiceDefaults;
 using Microsoft.AspNetCore.Mvc;
 
@@ -44,7 +45,8 @@ internal static class FieldCollectionSyncEndpoints
             .HasApiVersion(1, 0)
             .WithTags("Mobile", "FieldCollection")
             .WithDescription("FieldCollection mobile sync endpoints (#894)")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthority();
 
         _ = group.Map("/generation", HandleGetGeneration)
             .WithName("GetFieldCollectionGeneration")

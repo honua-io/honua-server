@@ -377,7 +377,7 @@ public sealed class Cql2Parser
 
         if (Match(Cql2TokenType.Caret))
         {
-            var right = ParsePowerTerm();
+            var right = ParseWithDepth(ParsePowerTerm);
             expr = new BinaryExpression(expr, BinaryOperator.Power, right);
         }
 

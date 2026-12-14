@@ -51,6 +51,18 @@ public sealed class ProviderErrorBodyRedactorTests
             .Should().Contain("The security token");
 
     [UnitTest]
+    public void Redact_CredentialAfterAnExceptionName_IsStillRemoved()
+        => ProviderErrorBodyRedactor.Redact("AccessTokenException: password=hunter2")
+            .Should().StartWith("AccessTokenException:").And.NotContain("hunter2");
+
+    [UnitTheory]
+    [InlineData("TokenException=secret=hunter2")]
+    [InlineData("TokenException=password=\"hunter2\"")]
+    [InlineData("TokenException: password='hunter2'")]
+    public void Redact_CredentialAsTheValueOfAnExceptionName_IsStillRemoved(string body)
+        => ProviderErrorBodyRedactor.Redact(body).Should().NotContain("hunter2").And.Contain(CredentialPathRedaction.Redacted);
+
+    [UnitTest]
     public void Redact_HugeBody_KeepsTheLeadingDiagnostic()
     {
         var body = "<html>Service Unavailable" + string.Concat(Enumerable.Repeat("<div class=\"x\">padding</div>", 200_000));

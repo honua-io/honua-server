@@ -18,8 +18,6 @@ public enum OperationApprovalModel
 
     OperatorGate,
 
-    StudioPublishRequest,
-
     DevOpsDelegatedSession
 }
 

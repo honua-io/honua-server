@@ -25,7 +25,7 @@ public sealed class ClientCompatSeedSequenceTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await _postgres.InitializeAsync();
-        _connectionString = await _postgres.CreateIsolatedDatabaseAsync(nameof(ClientCompatSeedSequenceTests));
+        _connectionString = await _postgres.CreateMigratedDatabaseAsync(nameof(ClientCompatSeedSequenceTests));
         _databaseName = new NpgsqlConnectionStringBuilder(_connectionString).Database!;
     }
 

@@ -151,8 +151,15 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     public const string ReadableName = "readable-row";
     public const string FilteredName = "filtered-row";
     public const string GrantedLayer = "Test Layer";
-    private const string ReaderRole = "named-layer-reader";
     private const string ReadableCategory = "open";
+
+    // The policy stores live in the shared system schema, so policies left on the seeded layer
+    // would fail closed every later non-admin read of it in the same database.
+    // Deleted roles keep their name reserved, so each fixture takes a name of its own.
+    private readonly string _readerRole = $"named-layer-reader-{Guid.NewGuid():N}";
+    private readonly Guid _readerRoleId = Guid.NewGuid();
+    private readonly Guid _rowPolicyId = Guid.NewGuid();
+    private readonly Guid _fieldMaskPolicyId = Guid.NewGuid();
 
     public WebAppFixture App { get; } = new WebAppFixture()
         .ConfigureWebHost(builder => builder.UseSetting("HONUA_DEV_AUTH", "false"))
@@ -171,7 +178,7 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
     public HttpClient CreateReaderClient() => App.CreateClient(client =>
     {
         client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.UserHeader, "named-layer-user");
-        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, ReaderRole);
+        client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.RolesHeader, _readerRole);
         client.DefaultRequestHeaders.Add(RlsClaimsTestAuthHandler.CategoryHeader, ReadableCategory);
     });
 
@@ -184,13 +191,14 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await using var scope = App.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IRoleStore>().CreateRoleAsync(new RoleDefinition
         {
-            Name = ReaderRole,
+            RoleId = _readerRoleId,
+            Name = _readerRole,
             Permissions = [new PermissionGrant { Service = WebAppFixture.TestServiceId, Layer = GrantedLayer, Operation = "query" }],
         });
         await scope.ServiceProvider.GetRequiredService<IRlsPolicyStore>().CreatePolicyAsync(new RlsPolicy
         {
-            PolicyId = Guid.NewGuid(),
-            Role = ReaderRole,
+            PolicyId = _rowPolicyId,
+            Role = _readerRole,
             Service = "*",
             Layer = GrantedLayer,
             Attribute = "category",
@@ -198,8 +206,8 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         });
         await scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>().CreatePolicyAsync(new FieldMaskPolicy
         {
-            PolicyId = Guid.NewGuid(),
-            Role = ReaderRole,
+            PolicyId = _fieldMaskPolicyId,
+            Role = _readerRole,
             Service = "*",
             Layer = GrantedLayer,
             Attribute = MaskedField,
@@ -208,7 +216,47 @@ public sealed class NamedQueryGrantDrawingFixture : IAsyncLifetime
         await InsertAsync(-122.25, $$"""{"name":"{{FilteredName}}","category":"closed","notes":"{{MaskedValue}}"}""");
     }
 
-    public Task DisposeAsync() => App.DisposeAsync();
+    public async Task DisposeAsync()
+    {
+        try
+        {
+            await RemoveSharedSecurityStateAsync();
+        }
+        finally
+        {
+            await App.DisposeAsync();
+        }
+    }
+
+    // Every removal is attempted even when an earlier one fails, so no policy outlives the fixture.
+    private async Task RemoveSharedSecurityStateAsync()
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        Func<Task>[] removals =
+        [
+            () => services.GetRequiredService<IRlsPolicyStore>().DeletePolicyAsync(_rowPolicyId),
+            () => services.GetRequiredService<IFieldMaskPolicyStore>().DeletePolicyAsync(_fieldMaskPolicyId),
+            () => services.GetRequiredService<IRoleStore>().DeleteRoleAsync(_readerRoleId),
+        ];
+        var failures = new List<Exception>();
+        foreach (var remove in removals)
+        {
+            try
+            {
+                await remove();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failures.Add(ex);
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new AggregateException(failures);
+        }
+    }
 
     private async Task InsertAsync(double longitude, string attributes)
     {

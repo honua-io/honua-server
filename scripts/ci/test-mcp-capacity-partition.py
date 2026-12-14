@@ -56,4 +56,4 @@ else:
     raise AssertionError("Duplicate parent was accepted.")
 print(f"mcp-capacity-partition=ok original_methods={len(EXPECTED)} child_methods={counts} "
       f"classes={sum(MODULE._eval(PARENT, entry['fqn']) for entry in CLASSES.values())} "
-      f"duplicate_parent_rejected=true budgets=unchanged")
+      f"duplicate_parent_rejected=true")

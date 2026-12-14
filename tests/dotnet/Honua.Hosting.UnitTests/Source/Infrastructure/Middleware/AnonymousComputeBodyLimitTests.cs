@@ -278,7 +278,7 @@ public sealed class AnonymousComputeBodyLimitTests
         context.Request.Method = HttpMethods.Post;
         context.Request.Path = "/rest/services/test/GPServer/Buffer/submitJob";
         context.Request.ContentType = "application/x-www-form-urlencoded";
-        context.Request.Headers.Authorization = "Bearer test-token";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "operator")], "Test"));
         var oversizedBytes = Encoding.UTF8.GetBytes("f=json&payload=" + new string('x', 1_048_600));
         context.Request.Body = new MemoryStream(oversizedBytes);
         context.Request.ContentLength = oversizedBytes.Length;

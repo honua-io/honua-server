@@ -60,6 +60,7 @@ internal sealed partial class JobReconciliationService
             ClaimedBy = null,
             ClaimedAt = null,
             LastHeartbeatAt = null,
+            ProviderOperationId = null,
             UpdatedAt = now,
             CompletedAt = null,
             NextRetryAt = now.Add(ImportRecoveryDelay),

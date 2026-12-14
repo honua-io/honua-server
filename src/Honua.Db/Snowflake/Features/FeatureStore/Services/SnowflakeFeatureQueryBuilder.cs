@@ -34,7 +34,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
     {
         ArgumentNullException.ThrowIfNull(mapping);
         ArgumentNullException.ThrowIfNull(attributeColumns);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
         GuardUnsupportedOutputSrid(mapping, query);
 
         var context = CreateQueryContext(mapping, attributeColumns, query);
@@ -65,7 +65,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         IReadOnlyList<string>? attributeColumns = null)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         var context = CreateQueryContext(mapping, attributeColumns, query);
         var sb = context.Sql;
@@ -86,7 +86,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         IReadOnlyList<string>? attributeColumns = null)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         var context = CreateQueryContext(mapping, attributeColumns, query);
         var sb = context.Sql;
@@ -118,7 +118,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         }
 
         var effective = query ?? new FeatureQuery();
-        GuardUnsupportedTemporalFilter(effective);
+        GuardUnsupportedQueryFeatures(effective);
         GuardUnsupportedOutputSrid(mapping, effective);
 
         var context = CreateQueryContext(mapping, attributeColumns, effective);
@@ -146,7 +146,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
         IReadOnlyList<string>? attributeColumns = null)
     {
         ArgumentNullException.ThrowIfNull(mapping);
-        GuardUnsupportedTemporalFilter(query);
+        GuardUnsupportedQueryFeatures(query);
 
         if (query.OutStatistics is not { IsDefaultOrEmpty: false } statistics)
         {
@@ -322,7 +322,7 @@ internal static partial class SnowflakeFeatureQueryBuilder
                 $"Having operator '{op}' is not supported by the Snowflake provider."),
         };
 
-    private static void GuardUnsupportedTemporalFilter(FeatureQuery query)
+    private static void GuardUnsupportedQueryFeatures(FeatureQuery query)
     {
         if (query.TemporalFilter.HasValue)
         {
@@ -330,11 +330,41 @@ internal static partial class SnowflakeFeatureQueryBuilder
                 "Temporal filters are not supported by the Snowflake provider in this slice. " +
                 "Apply temporal filtering in the calling layer or use a PostGIS-backed layer.");
         }
+
+        if (query.VersionContext is { IsDefault: false } version)
+        {
+            var versionLabel = string.IsNullOrWhiteSpace(version.VersionName)
+                ? version.VersionId?.ToString("D", CultureInfo.InvariantCulture) ?? "non-default"
+                : version.VersionName;
+            throw new NotSupportedException(
+                $"Versioned queries (gdbVersion='{versionLabel}') are not supported by the Snowflake provider in this slice. " +
+                "Query the default version or use a PostGIS-backed layer.");
+        }
+
+        if (query.Distinct)
+        {
+            throw new NotSupportedException(
+                "Distinct queries are not supported by the Snowflake provider in this slice. " +
+                "Apply distinct deduplication in the calling layer or use a PostGIS-backed layer.");
+        }
     }
 
     private static void GuardUnsupportedOutputSrid(SnowflakeLayerMapping mapping, FeatureQuery query)
     {
-        if (query.OutputSrid is > 0 && mapping.Srid is > 0 && query.OutputSrid.Value != mapping.Srid.Value)
+        if (query.OutputSrid is not > 0 || string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            return;
+        }
+
+        if (mapping.Srid is not > 0)
+        {
+            throw new NotSupportedException(
+                $"Output SRID transforms are not supported by the Snowflake provider " +
+                $"(layer {mapping.LayerId} has no configured storage SRID, requested {query.OutputSrid.Value}). " +
+                "Configure the layer's storage SRID or use a PostGIS-backed layer.");
+        }
+
+        if (query.OutputSrid.Value != mapping.Srid.Value)
         {
             throw new NotSupportedException(
                 $"Output SRID transforms are not supported by the Snowflake provider " +
@@ -517,22 +547,33 @@ internal static partial class SnowflakeFeatureQueryBuilder
         // Snowflake ST_* relationship functions require both operands to share a spatial reference.
         // Mirror the SqlServer/MySQL contract: reject cross-SRID filters with a clear error rather
         // than returning a silently empty result set.
-        if (filter.Srid is > 0 && mapping.Srid.HasValue && filter.Srid.Value != mapping.Srid.Value)
+        if (filter.Srid is > 0)
         {
-            throw new NotSupportedException(
-                $"Cross-SRID spatial filter is not supported by the Snowflake provider: " +
-                $"filter SRID {filter.Srid.Value} differs from layer SRID {mapping.Srid.Value}. " +
-                $"Pre-project the filter geometry to SRID {mapping.Srid.Value} before submitting the request.");
+            if (mapping.Srid is not > 0)
+            {
+                throw new NotSupportedException(
+                    $"Cross-SRID spatial filter is not supported by the Snowflake provider: " +
+                    $"filter SRID {filter.Srid.Value} cannot be verified because layer {mapping.LayerId} has no configured storage SRID.");
+            }
+
+            if (filter.Srid.Value != mapping.Srid.Value)
+            {
+                throw new NotSupportedException(
+                    $"Cross-SRID spatial filter is not supported by the Snowflake provider: " +
+                    $"filter SRID {filter.Srid.Value} differs from layer SRID {mapping.Srid.Value}. " +
+                    $"Pre-project the filter geometry to SRID {mapping.Srid.Value} before submitting the request.");
+            }
         }
 
         parameters.Add(WkbSridNormalizer.RemoveEmbeddedSrid(filter.Geometry));
 
-        if (mapping.GeometryColumnType == SnowflakeGeometryColumnType.Geometry && mapping.Srid is > 0)
+        if (mapping.GeometryColumnType == SnowflakeGeometryColumnType.Geometry)
         {
-            return $"TO_GEOMETRY(?, {mapping.Srid.Value.ToString(CultureInfo.InvariantCulture)}, TRUE)";
+            var srid = mapping.Srid is > 0 ? mapping.Srid.Value : 0;
+            return $"TO_GEOMETRY(?, {srid.ToString(CultureInfo.InvariantCulture)}, TRUE)";
         }
 
-        // TO_GEOGRAPHY/TO_GEOMETRY parse a WKB byte string when the trailing argument is true.
+        // TO_GEOGRAPHY parses a WKB byte string when the trailing argument is true.
         return $"{mapping.SpatialConstructor}(?, TRUE)";
     }
 
@@ -561,12 +602,17 @@ internal static partial class SnowflakeFeatureQueryBuilder
             sb.Append(" ORDER BY ").Append(mapping.QuotedPrimaryKeyColumn);
         }
 
+        var offset = query.Offset.GetValueOrDefault(0);
         if (query.Limit.HasValue)
         {
             sb.Append(" LIMIT ").Append(query.Limit.Value.ToString(CultureInfo.InvariantCulture));
         }
+        else if (offset > 0)
+        {
+            // Snowflake SQL requires a LIMIT clause before OFFSET; LIMIT NULL means unbounded.
+            sb.Append(" LIMIT NULL");
+        }
 
-        var offset = query.Offset.GetValueOrDefault(0);
         if (offset > 0)
         {
             sb.Append(" OFFSET ").Append(offset.ToString(CultureInfo.InvariantCulture));

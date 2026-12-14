@@ -119,7 +119,7 @@ internal static class SkiaFeatureDrawing
 
                         if (lineStyle.DashArray is { Length: > 0 })
                         {
-                            using var dashEffect = SKPathEffect.CreateDash(lineStyle.DashArray, 0);
+                            using var dashEffect = SKPathEffect.CreateDash(NormalizeDashArray(lineStyle.DashArray), 0);
                             linePaint.PathEffect = dashEffect;
                         }
 
@@ -244,5 +244,18 @@ internal static class SkiaFeatureDrawing
         {
             canvas.DrawCircle(rented[i], radius, paint);
         }
+    }
+
+    internal static float[] NormalizeDashArray(float[] dashArray)
+    {
+        if (dashArray.Length % 2 == 0)
+        {
+            return dashArray;
+        }
+
+        var doubled = new float[dashArray.Length * 2];
+        Array.Copy(dashArray, 0, doubled, 0, dashArray.Length);
+        Array.Copy(dashArray, 0, doubled, dashArray.Length, dashArray.Length);
+        return doubled;
     }
 }

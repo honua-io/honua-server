@@ -2,13 +2,23 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
 using Honua.Core.Features.Shared.Models;
+using NetTopologySuite.Geometries;
 
 namespace Honua.Worker.Gdal.Execution;
 
 internal static class GdalOutputGridGuard
 {
     public static bool TryAdmit(long width, long height, GdalWorkerOptions options, out string error)
+        => TryAdmitWithFootprint(width, height, bytesPerPixel: 8L, options, out error);
+
+    public static bool TryAdmitWithFootprint(
+        long width,
+        long height,
+        long bytesPerPixel,
+        GdalWorkerOptions options,
+        out string error)
     {
         ArgumentNullException.ThrowIfNull(options);
         error = "";
@@ -16,6 +26,12 @@ internal static class GdalOutputGridGuard
         if (width < 1 || height < 1)
         {
             error = "requested output grid width and height must both be positive";
+            return false;
+        }
+
+        if (bytesPerPixel <= 0)
+        {
+            error = "estimated output bytes per pixel must be positive";
             return false;
         }
 
@@ -42,14 +58,9 @@ internal static class GdalOutputGridGuard
             return false;
         }
 
-        // Estimated fully-decoded OUTPUT footprint. gdal_rasterize (-ts) and gdal_grid
-        // (-outsize) emit a single-band Float64 grid (8 bytes/pixel), so the decoded
-        // output size is pixels × 8. Compare via division to avoid an Int64 overflow on
-        // the multiply when the pixel caps are configured very high.
-        const long BytesPerFloat64Pixel = 8L;
-        if (pixels > (double)options.MaxDecodedRasterBytes / BytesPerFloat64Pixel)
+        if (pixels > (double)options.MaxDecodedRasterBytes / bytesPerPixel)
         {
-            error = $"estimated output grid size {pixels.ToString(CultureInfo.InvariantCulture)} pixels × 8 bytes/pixel (single-band Float64) exceeds configured MaxDecodedRasterBytes={options.MaxDecodedRasterBytes.ToString(CultureInfo.InvariantCulture)}";
+            error = $"estimated output grid size {pixels.ToString(CultureInfo.InvariantCulture)} pixels × {bytesPerPixel.ToString(CultureInfo.InvariantCulture)} bytes/pixel exceeds configured MaxDecodedRasterBytes={options.MaxDecodedRasterBytes.ToString(CultureInfo.InvariantCulture)}";
             return false;
         }
 
@@ -102,16 +113,18 @@ internal static class GdalOutputGridGuard
             return false;
         }
 
-        // A zero/degenerate finite extent (single point or empty envelope) has no span to bound.
-        if (extentX <= 0d || extentY <= 0d)
+        // A zero/degenerate finite extent in both axes (single point or empty envelope) has no span to bound.
+        // When only one axis is zero (e.g., a horizontal/vertical 1D line), the non-zero axis still spans
+        // multiple output pixels and must be checked with the zero axis clamped to 1 pixel.
+        if (extentX <= 0d && extentY <= 0d)
         {
             return true;
         }
 
         // One output pixel per target cell across the extent, rounded up — the grid
         // gdalwarp / gdal_rasterize materialize for -tr.
-        double width = Math.Ceiling(extentX / cellSizeX);
-        double height = Math.Ceiling(extentY / cellSizeY);
+        double width = extentX <= 0d ? 1d : Math.Ceiling(extentX / cellSizeX);
+        double height = extentY <= 0d ? 1d : Math.Ceiling(extentY / cellSizeY);
 
         if (!double.IsFinite(width) || width > options.MaxRasterWidth)
         {
@@ -151,6 +164,454 @@ internal static class GdalOutputGridGuard
         return true;
     }
 
+    internal sealed class CutlineGridCheck
+    {
+        public GdalRasterInput Source { get; init; }
+
+        public required Envelope CutlineEnvelope { get; init; }
+
+        public int? CutlineEpsg { get; init; }
+
+        public string? CutlineCrsName { get; init; }
+
+        public string? GdalInfoJson { get; init; }
+
+        public required GdalWorkerOptions Options { get; init; }
+    }
+
+    internal static GridAdmissionDecision EvaluateCutlineExtent(CutlineGridCheck check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        ArgumentNullException.ThrowIfNull(check.CutlineEnvelope);
+        ArgumentNullException.ThrowIfNull(check.Options);
+
+        ResolveCutlineSourceMetadata(
+            check.Source,
+            check.GdalInfoJson,
+            out var scaleX,
+            out var scaleY,
+            out var bytesPerPixel,
+            out var rasterHasCrs,
+            out var rasterEpsg);
+
+        if (!check.Source.IsInline && string.IsNullOrWhiteSpace(check.GdalInfoJson))
+        {
+            return GridAdmissionDecision.NeedsProbe(
+                "referenced raster CRS requires output-grid verification before clip materialization");
+        }
+
+        var cutlineHasUnrecognizedCrs = !check.CutlineEpsg.HasValue
+            && !string.IsNullOrWhiteSpace(check.CutlineCrsName)
+            && ParseEpsgCode(check.CutlineCrsName) is null;
+        // GeoJSON without an explicit CRS defaults to RFC 7946 WGS 84 (EPSG:4326) in GDAL.
+        var cutlineEpsg = NormalizeEpsg(check.CutlineEpsg ?? ParseEpsgCode(check.CutlineCrsName) ?? 4326);
+        var normalizedRasterEpsg = NormalizeEpsg(rasterEpsg);
+
+        double extentX;
+        double extentY;
+        if (!rasterHasCrs)
+        {
+            if (!IsPositiveFinite(scaleX) || !IsPositiveFinite(scaleY))
+            {
+                return check.Source.IsInline
+                    ? GridAdmissionDecision.Admitted
+                    : GridAdmissionDecision.NeedsProbe(
+                        "referenced raster pixel scale could not be determined; VRT output-grid probe required");
+            }
+
+            extentX = check.CutlineEnvelope.Width;
+            extentY = check.CutlineEnvelope.Height;
+        }
+        else if (!cutlineHasUnrecognizedCrs
+            && normalizedRasterEpsg.HasValue
+            && cutlineEpsg.HasValue
+            && normalizedRasterEpsg.Value == cutlineEpsg.Value)
+        {
+            if (!IsPositiveFinite(scaleX) || !IsPositiveFinite(scaleY))
+            {
+                return GridAdmissionDecision.NeedsProbe(
+                    "raster pixel scale could not be determined; VRT output-grid probe required");
+            }
+
+            extentX = check.CutlineEnvelope.Width;
+            extentY = check.CutlineEnvelope.Height;
+        }
+        else
+        {
+            if (cutlineHasUnrecognizedCrs || !normalizedRasterEpsg.HasValue || !cutlineEpsg.HasValue)
+            {
+                return GridAdmissionDecision.NeedsProbe(
+                    "cutline and raster CRSs differ and cannot be analytically aligned; VRT output-grid probe required");
+            }
+
+            var transformed = TransformEnvelopeExtent(
+                check.CutlineEnvelope,
+                cutlineEpsg.Value,
+                normalizedRasterEpsg.Value);
+            if (transformed.Error is not null)
+            {
+                return GridAdmissionDecision.Rejected(transformed.Error);
+            }
+
+            if (!transformed.HasExtent)
+            {
+                return GridAdmissionDecision.NeedsProbe(
+                    $"cutline CRS EPSG:{cutlineEpsg.Value.ToString(CultureInfo.InvariantCulture)} differs from raster CRS EPSG:{normalizedRasterEpsg.Value.ToString(CultureInfo.InvariantCulture)} and cannot be analytically bounded; VRT output-grid probe required");
+            }
+
+            if (!IsPositiveFinite(scaleX) || !IsPositiveFinite(scaleY))
+            {
+                return GridAdmissionDecision.NeedsProbe(
+                    "raster pixel scale could not be determined; VRT output-grid probe required");
+            }
+
+            extentX = transformed.ExtentX;
+            extentY = transformed.ExtentY;
+        }
+
+        return TryAdmitResolutionWithFootprint(
+            extentX,
+            extentY,
+            scaleX,
+            scaleY,
+            bytesPerPixel,
+            check.Options,
+            out var error)
+            ? GridAdmissionDecision.Admitted
+            : GridAdmissionDecision.Rejected(error);
+    }
+
+    private static void ResolveCutlineSourceMetadata(
+        GdalRasterInput sourceInput,
+        string? gdalInfoJson,
+        out double scaleX,
+        out double scaleY,
+        out long bytesPerPixel,
+        out bool rasterHasCrs,
+        out int? rasterEpsg)
+    {
+        scaleX = 0d;
+        scaleY = 0d;
+        bytesPerPixel = 8L;
+        rasterHasCrs = false;
+        rasterEpsg = null;
+
+        if (sourceInput.InlineBytes is { } inlineBytes)
+        {
+            if (GdalRasterDimensionGuard.TryReadRasterDimensions(inlineBytes, out var dims))
+            {
+                bytesPerPixel = EstimateBytesPerPixelWithAlpha(dims.Bands, dims.BitsPerSample);
+                var bounds = GdalGeoTiffBoundsReader.ReadBounds(inlineBytes, dims);
+                if (bounds is not null)
+                {
+                    scaleX = bounds.ScaleX;
+                    scaleY = bounds.ScaleY;
+                    rasterEpsg = bounds.EpsgCode;
+                    rasterHasCrs = bounds.EpsgCode.HasValue;
+                }
+                else
+                {
+                    GdalRasterDimensionGuard.ReadGeoTiffPixelScale(inlineBytes, out scaleX, out scaleY);
+                    rasterEpsg = GdalGeoTiffBoundsReader.ReadEpsgCode(inlineBytes);
+                    rasterHasCrs = rasterEpsg.HasValue;
+                }
+            }
+        }
+        else if (sourceInput.DeclaredDimensions is { } declared)
+        {
+            bytesPerPixel = EstimateBytesPerPixelWithAlpha(declared.BandCount, declared.BitsPerSample);
+            if (sourceInput.DeclaredPixelScale is { } declaredScale)
+            {
+                scaleX = declaredScale.X;
+                scaleY = declaredScale.Y;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(gdalInfoJson))
+        {
+            if ((!IsPositiveFinite(scaleX) || !IsPositiveFinite(scaleY))
+                && TryParseGdalInfoPixelScale(gdalInfoJson, out var infoScaleX, out var infoScaleY))
+            {
+                scaleX = infoScaleX;
+                scaleY = infoScaleY;
+            }
+
+            if (TryParseGdalInfoCrs(gdalInfoJson, out var infoHasCrs, out var infoEpsg))
+            {
+                rasterHasCrs |= infoHasCrs;
+                rasterEpsg ??= infoEpsg;
+            }
+        }
+    }
+
+    internal static bool TryParseGdalInfoCrs(string gdalInfoJson, out bool hasCrs, out int? epsgCode)
+    {
+        hasCrs = false;
+        epsgCode = null;
+        if (string.IsNullOrWhiteSpace(gdalInfoJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(gdalInfoJson);
+            var root = document.RootElement;
+
+            if (root.TryGetProperty("stac", out var stac)
+                && stac.ValueKind == JsonValueKind.Object
+                && stac.TryGetProperty("proj:epsg", out var stacEpsg)
+                && stacEpsg.ValueKind == JsonValueKind.Number
+                && stacEpsg.TryGetInt32(out var parsedStacEpsg)
+                && parsedStacEpsg > 0)
+            {
+                hasCrs = true;
+                epsgCode = parsedStacEpsg;
+            }
+
+            if (root.TryGetProperty("coordinateSystem", out var cs) && cs.ValueKind == JsonValueKind.Object)
+            {
+                if (cs.TryGetProperty("projjson", out var projjson)
+                    && projjson.ValueKind == JsonValueKind.Object
+                    && projjson.TryGetProperty("id", out var idElem)
+                    && idElem.ValueKind == JsonValueKind.Object
+                    && idElem.TryGetProperty("authority", out var authElem)
+                    && authElem.ValueKind == JsonValueKind.String
+                    && string.Equals(authElem.GetString(), "EPSG", StringComparison.OrdinalIgnoreCase)
+                    && idElem.TryGetProperty("code", out var codeElem))
+                {
+                    hasCrs = true;
+                    if (codeElem.ValueKind == JsonValueKind.Number && codeElem.TryGetInt32(out var numCode) && numCode > 0)
+                    {
+                        epsgCode ??= numCode;
+                    }
+                    else if (codeElem.ValueKind == JsonValueKind.String
+                        && int.TryParse(codeElem.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var strCode)
+                        && strCode > 0)
+                    {
+                        epsgCode ??= strCode;
+                    }
+                }
+
+                if (cs.TryGetProperty("wkt", out var wktElem) && wktElem.ValueKind == JsonValueKind.String)
+                {
+                    var wkt = wktElem.GetString();
+                    if (!string.IsNullOrWhiteSpace(wkt))
+                    {
+                        hasCrs = true;
+                        epsgCode ??= TryParseRootWktEpsg(wkt);
+                    }
+                }
+            }
+
+            return hasCrs;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static int? TryParseRootWktEpsg(string wkt)
+    {
+        // Locate top-level ID["EPSG",<code>] (WKT2) or AUTHORITY["EPSG","<code>"] (WKT1)
+        // at bracket depth 1 so inner GEOGCS/datum/unit authorities are never confused
+        // with the root CRS EPSG code.
+        var depth = 0;
+        var inQuotes = false;
+        int? rootEpsg = null;
+        for (var i = 0; i < wkt.Length; i++)
+        {
+            var c = wkt[i];
+            if (c == '"')
+            {
+                inQuotes = !inQuotes;
+                continue;
+            }
+
+            if (inQuotes)
+            {
+                continue;
+            }
+
+            if (c == '[')
+            {
+                if (depth == 1)
+                {
+                    var tokenStart = i - 1;
+                    while (tokenStart >= 0 && (char.IsAsciiLetter(wkt[tokenStart]) || wkt[tokenStart] == '_'))
+                    {
+                        tokenStart--;
+                    }
+
+                    var keyword = wkt.AsSpan(tokenStart + 1, i - tokenStart - 1);
+                    if (keyword.Equals("ID", StringComparison.OrdinalIgnoreCase)
+                        || keyword.Equals("AUTHORITY", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var closeBracket = wkt.IndexOf(']', i + 1);
+                        if (closeBracket > i + 1
+                            && TryParseWktEpsgBody(wkt.AsSpan(i + 1, closeBracket - i - 1), out var parsed))
+                        {
+                            rootEpsg = parsed;
+                        }
+                    }
+                }
+
+                depth++;
+            }
+            else if (c == ']')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+        }
+
+        return rootEpsg;
+    }
+
+    private static bool TryParseWktEpsgBody(ReadOnlySpan<char> body, out int epsg)
+    {
+        epsg = 0;
+        var comma = body.IndexOf(',');
+        if (comma <= 0 || comma >= body.Length - 1)
+        {
+            return false;
+        }
+
+        var authority = body[..comma].Trim().Trim('"');
+        if (!authority.Equals("EPSG", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rest = body[(comma + 1)..];
+        var nextComma = rest.IndexOf(',');
+        var codeSpan = (nextComma >= 0 ? rest[..nextComma] : rest).Trim().Trim('"');
+        return int.TryParse(codeSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out epsg) && epsg > 0;
+    }
+
+    private readonly record struct EnvelopeExtentOutcome(bool HasExtent, double ExtentX, double ExtentY, string? Error)
+    {
+        public static EnvelopeExtentOutcome Unsupported => new(false, 0d, 0d, null);
+
+        public static EnvelopeExtentOutcome FromExtent(double extentX, double extentY) => new(true, extentX, extentY, null);
+
+        public static EnvelopeExtentOutcome Failed(string error) => new(false, 0d, 0d, error);
+    }
+
+    private static EnvelopeExtentOutcome TransformEnvelopeExtent(Envelope envelope, int sourceEpsg, int targetEpsg)
+    {
+        if (!double.IsFinite(envelope.MinX) || !double.IsFinite(envelope.MaxX)
+            || !double.IsFinite(envelope.MinY) || !double.IsFinite(envelope.MaxY))
+        {
+            return EnvelopeExtentOutcome.Failed("cutline envelope coordinates must be finite");
+        }
+
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(targetEpsg)
+            && GeographicSridClassifier.IsGeographicSrid(sourceEpsg))
+        {
+            if (envelope.MinY <= -90d || envelope.MaxY >= 90d)
+            {
+                return EnvelopeExtentOutcome.Failed(
+                    "derived output grid for geographic-to-WebMercator cutline clip is unbounded at latitude +/-90 degrees");
+            }
+
+            var minX = MercatorX(envelope.MinX);
+            var maxX = MercatorX(envelope.MaxX);
+            var minY = MercatorY(envelope.MinY);
+            var maxY = MercatorY(envelope.MaxY);
+            return EnvelopeExtentOutcome.FromExtent(Math.Abs(maxX - minX), Math.Abs(maxY - minY));
+        }
+
+        if (GeographicSridClassifier.IsGeographicSrid(targetEpsg)
+            && SpatialReferenceExtensions.IsWebMercatorSrid(sourceEpsg))
+        {
+            var minX = InverseMercatorX(envelope.MinX);
+            var maxX = InverseMercatorX(envelope.MaxX);
+            var minY = InverseMercatorY(envelope.MinY);
+            var maxY = InverseMercatorY(envelope.MaxY);
+            return EnvelopeExtentOutcome.FromExtent(Math.Abs(maxX - minX), Math.Abs(maxY - minY));
+        }
+
+        if (SpatialReferenceExtensions.IsWebMercatorSrid(targetEpsg)
+            && IsPolarStereographicEpsg(sourceEpsg))
+        {
+            var minRadius = double.Hypot(
+                Math.Clamp(0d, envelope.MinX, envelope.MaxX),
+                Math.Clamp(0d, envelope.MinY, envelope.MaxY));
+            if (minRadius <= 1e-6)
+            {
+                return EnvelopeExtentOutcome.Failed(
+                    "derived output grid for polar-to-WebMercator cutline clip is unbounded when cutline covers a pole");
+            }
+
+            var maxRadius = Math.Max(
+                Math.Max(double.Hypot(envelope.MinX, envelope.MinY), double.Hypot(envelope.MaxX, envelope.MinY)),
+                Math.Max(double.Hypot(envelope.MinX, envelope.MaxY), double.Hypot(envelope.MaxX, envelope.MaxY)));
+            var maxAbsLat = PolarRadiusToLatitude(minRadius);
+            var minAbsLat = PolarRadiusToLatitude(maxRadius);
+            if (maxAbsLat >= 90d)
+            {
+                return EnvelopeExtentOutcome.Failed(
+                    "derived output grid for polar-to-WebMercator cutline clip is unbounded near a pole");
+            }
+
+            var extentX = Math.Min(
+                2d * Math.PI * EarthRadiusMeters,
+                Math.Max(envelope.MaxX - envelope.MinX, envelope.MaxY - envelope.MinY));
+            var extentY = Math.Abs(MercatorY(maxAbsLat) - MercatorY(minAbsLat));
+            return EnvelopeExtentOutcome.FromExtent(extentX, extentY);
+        }
+
+        return EnvelopeExtentOutcome.Unsupported;
+    }
+
+    internal static bool TryParseGdalInfoPixelScale(string gdalInfoJson, out double scaleX, out double scaleY)
+    {
+        scaleX = 0d;
+        scaleY = 0d;
+        if (string.IsNullOrWhiteSpace(gdalInfoJson))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(gdalInfoJson);
+            if (!document.RootElement.TryGetProperty("geoTransform", out var gt)
+                || gt.ValueKind != System.Text.Json.JsonValueKind.Array
+                || gt.GetArrayLength() < 6)
+            {
+                return false;
+            }
+
+            var gx = gt[1].GetDouble();
+            var rx = gt[2].GetDouble();
+            var ry = gt[4].GetDouble();
+            var gy = gt[5].GetDouble();
+            var sx = Math.Sqrt(gx * gx + ry * ry);
+            var sy = Math.Sqrt(rx * rx + gy * gy);
+            if (!IsPositiveFinite(sx) || !IsPositiveFinite(sy))
+            {
+                return false;
+            }
+
+            scaleX = sx;
+            scaleY = sy;
+            return true;
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static long EstimateBytesPerPixelWithAlpha(int bandCount, int bitsPerSample)
+    {
+        var bytesPerSample = Math.Max(1L, (bitsPerSample + 7L) / 8L);
+        var bands = Math.Max(1L, bandCount) + 1L; // +1 for -dstalpha
+        return bands * bytesPerSample;
+    }
+
     private const double EarthRadiusMeters = 6_378_137.0;
     private const double DegreesToRadians = Math.PI / 180.0;
     private const double PolarStereographicScaleFactor = 0.97276901289;
@@ -159,11 +620,20 @@ internal static class GdalOutputGridGuard
     {
         public bool IsAdmitted { get; init; }
 
+        public bool RequiresProbe { get; init; }
+
         public string Error { get; init; } = "";
 
         public static GridAdmissionDecision Admitted { get; } = new() { IsAdmitted = true };
 
         public static GridAdmissionDecision Rejected(string error) => new() { IsAdmitted = false, Error = error };
+
+        public static GridAdmissionDecision NeedsProbe(string reason) => new()
+        {
+            IsAdmitted = false,
+            RequiresProbe = true,
+            Error = reason,
+        };
     }
 
     internal sealed class ReprojectGridCheck
@@ -182,6 +652,10 @@ internal static class GdalOutputGridGuard
         public GdalRasterDimensionGuard.RasterDimensions Dimensions { get; init; }
 
         public GeoTiffBounds? Bounds { get; init; }
+
+        public bool IsReferenced { get; init; }
+
+        public bool HasUnparsedGeoreferencing { get; init; }
     }
 
     private sealed class ProjectedBoundsOutcome
@@ -245,6 +719,9 @@ internal static class GdalOutputGridGuard
     {
         private bool _hasBounds;
         private bool _hasScale;
+        private bool _hasGeoreferencedWithoutEpsg;
+        private bool _requiresProbe;
+        private string? _probeReason;
         private int? _targetEpsg;
         private double _unionMinX = double.PositiveInfinity;
         private double _unionMinY = double.PositiveInfinity;
@@ -275,6 +752,12 @@ internal static class GdalOutputGridGuard
                 return;
             }
 
+            if (GdalGeoTiffBoundsReader.HasGeoreferencingTags(source))
+            {
+                _requiresProbe = true;
+                _probeReason ??= "mosaic tile georeferencing could not be derived analytically; VRT output-grid probe required";
+            }
+
             GdalRasterDimensionGuard.ReadGeoTiffPixelScale(source, out var sx, out var sy);
             _hasScale = true;
             _minScaleX = Math.Min(_minScaleX, sx);
@@ -295,9 +778,10 @@ internal static class GdalOutputGridGuard
                 return GridAdmissionDecision.Admitted;
             }
 
+            GridAdmissionDecision decision;
             if (_hasBounds)
             {
-                return EvaluateResolution(
+                decision = EvaluateResolution(
                     new GridResolutionRequest
                     {
                         ExtentX = _unionMaxX - _unionMinX,
@@ -308,9 +792,9 @@ internal static class GdalOutputGridGuard
                     },
                     options);
             }
-
-            return _hasScale
-                ? EvaluateResolution(
+            else if (_hasScale)
+            {
+                decision = EvaluateResolution(
                     new GridResolutionRequest
                     {
                         ExtentX = _maxExtentX,
@@ -319,7 +803,20 @@ internal static class GdalOutputGridGuard
                         CellSizeY = _minScaleY,
                         BytesPerPixel = MaxBytesPerPixel,
                     },
-                    options)
+                    options);
+            }
+            else
+            {
+                decision = GridAdmissionDecision.Admitted;
+            }
+
+            if (!decision.IsAdmitted)
+            {
+                return decision;
+            }
+
+            return _requiresProbe
+                ? GridAdmissionDecision.NeedsProbe(_probeReason ?? "mosaic output grid requires VRT verification")
                 : GridAdmissionDecision.Admitted;
         }
 
@@ -328,12 +825,33 @@ internal static class GdalOutputGridGuard
             GdalRasterDimensionGuard.RasterDimensions dims)
         {
             var normalizedSource = NormalizeEpsg(bounds.EpsgCode);
-            if (!_targetEpsg.HasValue && normalizedSource.HasValue)
+            if (!normalizedSource.HasValue)
             {
-                _targetEpsg = normalizedSource;
+                if (_targetEpsg.HasValue)
+                {
+                    _requiresProbe = true;
+                    _probeReason ??= "mosaic combines tiles with and without declared EPSG codes; VRT output-grid probe required";
+                }
+
+                _hasGeoreferencedWithoutEpsg = true;
+                UnionBounds(bounds);
+                return;
             }
 
-            if (!normalizedSource.HasValue || !_targetEpsg.HasValue || normalizedSource.Value == _targetEpsg.Value)
+            if (!_targetEpsg.HasValue)
+            {
+                _targetEpsg = normalizedSource;
+                if (_hasGeoreferencedWithoutEpsg)
+                {
+                    _requiresProbe = true;
+                    _probeReason ??= "mosaic combines tiles with and without declared EPSG codes; VRT output-grid probe required";
+                }
+
+                UnionBounds(bounds);
+                return;
+            }
+
+            if (normalizedSource.Value == _targetEpsg.Value)
             {
                 UnionBounds(bounds);
                 return;
@@ -355,7 +873,11 @@ internal static class GdalOutputGridGuard
             if (transformed.Bounds is not null)
             {
                 UnionBounds(transformed.Bounds);
+                return;
             }
+
+            _requiresProbe = true;
+            _probeReason ??= $"mosaic CRS pair EPSG:{normalizedSource.Value.ToString(CultureInfo.InvariantCulture)} -> EPSG:{_targetEpsg.Value.ToString(CultureInfo.InvariantCulture)} cannot be analytically bounded; VRT output-grid probe required";
         }
 
         private void UnionBounds(GeoTiffBounds bounds)
@@ -378,14 +900,31 @@ internal static class GdalOutputGridGuard
         var source = ResolveReprojectSource(check.Source);
         if (source is null)
         {
-            return GridAdmissionDecision.Admitted;
+            return check.Source.IsInline
+                ? GridAdmissionDecision.Admitted
+                : GridAdmissionDecision.NeedsProbe(
+                    "referenced raster dimensions and bounds require VRT output-grid verification");
         }
 
         var bytesPerPixel = ComputeBytesPerPixel(source.Dimensions);
         var baseDecision = EvaluateResolution(GridResolutionRequest.ForPixels(source.Dimensions, bytesPerPixel), check.Options);
-        if (!baseDecision.IsAdmitted || source.Bounds is null)
+        if (!baseDecision.IsAdmitted)
         {
             return baseDecision;
+        }
+
+        if (source.IsReferenced)
+        {
+            return GridAdmissionDecision.NeedsProbe(
+                "referenced raster bounds cannot be verified analytically; VRT output-grid probe required");
+        }
+
+        if (source.Bounds is null)
+        {
+            return source.HasUnparsedGeoreferencing
+                ? GridAdmissionDecision.NeedsProbe(
+                    "georeferenced source bounds could not be derived analytically; VRT output-grid probe required")
+                : GridAdmissionDecision.Admitted;
         }
 
         return EvaluateProjectedBounds(check, source, bytesPerPixel);
@@ -398,9 +937,15 @@ internal static class GdalOutputGridGuard
     {
         var sourceEpsg = NormalizeEpsg(ParseEpsgCode(check.SourceSrs) ?? source.Bounds!.EpsgCode);
         var targetEpsg = NormalizeEpsg(ParseEpsgCode(check.TargetSrs));
-        if (!sourceEpsg.HasValue || !targetEpsg.HasValue || sourceEpsg.Value == targetEpsg.Value)
+        if (sourceEpsg.HasValue && targetEpsg.HasValue && sourceEpsg.Value == targetEpsg.Value)
         {
             return GridAdmissionDecision.Admitted;
+        }
+
+        if (!sourceEpsg.HasValue || !targetEpsg.HasValue)
+        {
+            return GridAdmissionDecision.NeedsProbe(
+                "reprojection source or target CRS could not be resolved to an EPSG code; VRT output-grid probe required");
         }
 
         var projected = TransformBounds(new CrsTransformRequest
@@ -416,7 +961,8 @@ internal static class GdalOutputGridGuard
         }
 
         return projected.Bounds is null
-            ? GridAdmissionDecision.Admitted
+            ? GridAdmissionDecision.NeedsProbe(
+                $"reprojection CRS pair EPSG:{sourceEpsg.Value.ToString(CultureInfo.InvariantCulture)} -> EPSG:{targetEpsg.Value.ToString(CultureInfo.InvariantCulture)} cannot be analytically bounded; VRT output-grid probe required")
             : EvaluateResolution(GridResolutionRequest.FromBounds(projected.Bounds, bytesPerPixel), check.Options);
     }
 
@@ -459,10 +1005,12 @@ internal static class GdalOutputGridGuard
                 return null;
             }
 
+            var bounds = GdalGeoTiffBoundsReader.ReadBounds(inlineBytes, dims);
             return new ResolvedReprojectSource
             {
                 Dimensions = dims,
-                Bounds = GdalGeoTiffBoundsReader.ReadBounds(inlineBytes, dims),
+                Bounds = bounds,
+                HasUnparsedGeoreferencing = bounds is null && GdalGeoTiffBoundsReader.HasGeoreferencingTags(inlineBytes),
             };
         }
 
@@ -478,6 +1026,7 @@ internal static class GdalOutputGridGuard
                 declared.Height,
                 declared.BandCount,
                 declared.BitsPerSample),
+            IsReferenced = true,
         };
     }
 
@@ -641,7 +1190,19 @@ internal static class GdalOutputGridGuard
         }
 
         var trimmed = srs.Trim();
-        if (trimmed.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, "OGC:CRS84", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "CRS84", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "urn:ogc:def:crs:OGC:1.3:CRS84", StringComparison.OrdinalIgnoreCase))
+        {
+            return 4326;
+        }
+
+        const string urnPrefix = "urn:ogc:def:crs:EPSG::";
+        if (trimmed.StartsWith(urnPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[urnPrefix.Length..];
+        }
+        else if (trimmed.StartsWith("EPSG:", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed[5..];
         }

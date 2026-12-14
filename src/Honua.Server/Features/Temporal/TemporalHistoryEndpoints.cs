@@ -43,7 +43,7 @@ internal static partial class TemporalHistoryEndpoints
         return endpoints;
     }
 
-    private static async Task<IResult> HandleGetCapabilityAsync(
+    internal static async Task<IResult> HandleGetCapabilityAsync(
         string serviceId,
         int layerId,
         [FromServices] ITemporalHistoryService service,
@@ -51,6 +51,12 @@ internal static partial class TemporalHistoryEndpoints
     {
         try
         {
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             var capability = await service.GetCapabilityAsync(serviceId, layerId, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(capability), TemporalHistoryApiJsonContext.Default.TemporalCapabilityResponse);
         }
@@ -68,37 +74,29 @@ internal static partial class TemporalHistoryEndpoints
         }
     }
 
-    private static async Task<IResult> HandleReadAsOfAsync(
+    internal static async Task<IResult> HandleReadAsOfAsync(
         string serviceId,
         int layerId,
-        [FromQuery] long? generation,
+        [FromQuery] string? generation,
         [FromQuery] string? timestamp,
-        [FromQuery] int? limit,
+        [FromQuery] string? limit,
         [FromServices] ITemporalHistoryService service,
         HttpContext context)
     {
         try
         {
-            DateTimeOffset? parsedTimestamp = null;
-            if (!string.IsNullOrWhiteSpace(timestamp))
+            if (await TemporalHistoryAuthorization.AuthorizeAsync(
+                    context, serviceId, layerId, requireWrite: false, context.RequestAborted).ConfigureAwait(false) is { } denied)
             {
-                if (!DateTimeOffset.TryParse(
-                        timestamp,
-                        CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                        out var ts))
-                {
-                    return ProblemDetailsHelpers.CreateAdminProblem(
-                        context,
-                        StatusCodes.Status400BadRequest,
-                        ProblemDetailsHelpers.GetTitle(StatusCodes.Status400BadRequest),
-                        "Query parameter 'timestamp' must be a valid ISO-8601 date-time.");
-                }
-
-                parsedTimestamp = ts;
+                return denied;
             }
 
-            var request = new TemporalAsOfRequest(generation, parsedTimestamp, limit);
+            var parsed = TemporalRequestValues.AsOfRequest(context, new TemporalAsOfQuery(generation, timestamp, limit));
+            if (parsed is not { Value: { } request })
+            {
+                return parsed.Problem!;
+            }
+
             var result = await service.ReadAsOfAsync(serviceId, layerId, request, context.RequestAborted).ConfigureAwait(false);
             return Results.Json(ToResponse(result), TemporalHistoryApiJsonContext.Default.TemporalAsOfResponse);
         }

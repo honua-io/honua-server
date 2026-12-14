@@ -2568,11 +2568,10 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
     [IntegrationTest]
     [Operation(Operations.Create)]
     [Endpoint("POST /api/v1/admin/connections/{id}/layers")]
-    public async Task PublishLayer_WithExternalConnectionWithoutMirroredRegistryRecord_ReturnsCreated()
+    public async Task PublishLayer_WithExternalConnectionWithoutMirroredRegistryRecord_ReturnsCreatedAndStaysOffOtherRoutes()
     {
         var externalDatabaseName = await CreateConnectionDatabaseAsync();
         var externalTableName = $"layer_ext_{Guid.NewGuid():N}";
-        var externalServiceName = $"svc_ext_{Guid.NewGuid():N}";
         var externalConnectionId = Guid.Empty;
 
         try
@@ -2594,21 +2593,28 @@ public sealed partial class LayerPublishingIntegrationTests : IClassFixture<Laye
                 Srid = 4326,
                 PrimaryKey = "id",
                 Fields = new[] { "id", "name", "population" },
-                ServiceName = externalServiceName,
+                ServiceName = _serviceName,
                 Enabled = true
             };
 
-            var publishResponse = await _client.PostAsync(
-                $"/api/v1/admin/connections/{externalConnectionId}/layers",
-                JsonContent.Create(publishRequest, options: _jsonOptions));
+            using var publishContent = JsonContent.Create(publishRequest, options: _jsonOptions);
+            using var publishResponse = await _client.PostAsync(
+                $"/api/v1/admin/connections/{externalConnectionId}/layers", publishContent);
 
             var publishPayload = await publishResponse.Content.ReadAsStringAsync();
             publishResponse.StatusCode.Should().Be(HttpStatusCode.Created, $"response: {publishPayload}");
+            var layerId = JsonSerializer.Deserialize<ApiResponse<PublishedLayerSummary>>(publishPayload, _jsonOptions)!.Data!.StorageLayerId;
+            using var disable = JsonContent.Create(new LayerEnabledRequest { Enabled = false }, options: _jsonOptions);
+            using var otherRoute = await _client.PutAsync(
+                $"/api/v1/admin/connections/{_connectionId}/layers/{layerId}/enabled?serviceName={_serviceName}", disable);
+            otherRoute.StatusCode.Should().Be(HttpStatusCode.NotFound, await otherRoute.Content.ReadAsStringAsync());
         }
         finally
         {
             if (externalConnectionId != Guid.Empty)
             {
+                using var deleteService = await _client.DeleteAsync(
+                    $"/api/v1/admin/connections/{externalConnectionId}/services/{_serviceName}");
                 await DeleteSecureConnectionAsync(externalConnectionId);
             }
 

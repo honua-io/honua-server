@@ -22,15 +22,6 @@
       "testAttributes": 4
     },
     {
-      "original": "tests/dotnet/Honua.Architecture.Tests/StudioDraftMutationArchitectureTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/StudioDraftMutationArchitectureTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "StudioDraftMutationArchitectureTests"
-      ],
-      "testAttributes": 3
-    },
-    {
       "original": "tests/dotnet/Honua.Architecture.Tests/DocumentationMatrixDriftTests.cs",
       "current": "tests/dotnet/Honua.Architecture.SourceTests/DocumentationMatrixDriftTests.cs",
       "namespace": "Honua.Architecture.Tests",
@@ -274,29 +265,11 @@
       "testAttributes": 2
     },
     {
-      "original": "tests/dotnet/Honua.Architecture.Tests/SeedRbacTableParityTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/SeedRbacTableParityTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "SeedRbacTableParityTests"
-      ],
-      "testAttributes": 1
-    },
-    {
       "original": "tests/dotnet/Honua.Architecture.Tests/ImportAuthorizationArchitectureTests.cs",
       "current": "tests/dotnet/Honua.Architecture.SourceTests/ImportAuthorizationArchitectureTests.cs",
       "namespace": "Honua.Architecture.Tests",
       "classes": [
         "ImportAuthorizationArchitectureTests"
-      ],
-      "testAttributes": 1
-    },
-    {
-      "original": "tests/dotnet/Honua.Architecture.Tests/StudioMcpOwnershipAuthorizationGuardTests.cs",
-      "current": "tests/dotnet/Honua.Architecture.SourceTests/StudioMcpOwnershipAuthorizationGuardTests.cs",
-      "namespace": "Honua.Architecture.Tests",
-      "classes": [
-        "StudioMcpOwnershipAuthorizationGuardTests"
       ],
       "testAttributes": 1
     },

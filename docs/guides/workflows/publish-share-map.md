@@ -49,15 +49,6 @@ workflow:
   actions:
     -
       id: "inspect"
-      interfaces:
-        -
-          kind: "mcp"
-          operation: "honua_studio_get_version"
-          contract: "/studio/mcp-tools.md"
-        -
-          kind: "mcp"
-          operation: "honua_validate_package"
-          contract: "/guides/connect/ai-agents-mcp.md"
       verb: "validate_publication_intent"
       inputs:
         -
@@ -90,8 +81,8 @@ workflow:
       interfaces:
         -
           kind: "mcp"
-          operation: "honua_studio_propose_publication"
-          contract: "/studio/mcp-tools.md"
+          operation: "honua_publish_map"
+          contract: "/guides/connect/ai-agents-mcp.md"
       verb: "submit_publication"
       inputs:
         -
@@ -198,7 +189,7 @@ published pointer moves only after a person approves the proposal in Console;
 see [Approve agent changes](../secure/approve-agent-changes.md). A pending result
 stops short of the workflow's successful output.
 
-See [Studio MCP tools](../../studio/mcp-tools.md) for this operation's contract.
+See [ADR-0081](../../adr/0081-supersede-studio-skills-primary-agent-sdk.md) for the current `honua_publish_map` contract.
 Publication policy does not add approval to every creative edit or every other
 operational API.
 

@@ -25,7 +25,8 @@ internal static partial class OgcWcsImportEndpoints
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags("OgcWcsImport")
-            .RequireAdminAuthorization();
+            .RequireAdminAuthorization()
+            .RequirePlatformAdminAuthorization();
 
         _ = group.MapPost("/import", HandleImportCoverages)
             .WithName("ImportOgcWcsCoverages")

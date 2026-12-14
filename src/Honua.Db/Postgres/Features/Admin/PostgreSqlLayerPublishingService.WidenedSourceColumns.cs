@@ -12,12 +12,15 @@ internal sealed partial class PostgreSqlLayerPublishingService
 {
     private sealed record RetypedField(int LayerId, string FieldName, MetadataV2FieldType Type);
 
+    private sealed record PublishedWholeNumberField(int LayerId, string FieldName, (string Schema, string Table) SourceTable);
+
     private async Task FollowWidenedSourceColumnsAsync(SourceRefresh refresh, CancellationToken cancellationToken)
     {
-        await using var connection = new NpgsqlConnection(refresh.ConnectionString);
-        await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        var widened = await ReadWidenedFieldsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
+        await using var databases = await OpenPublicationDatabasesAsync(refresh.ConnectionString, refresh.ConnectionId, cancellationToken)
+            .ConfigureAwait(false);
+        await using var transaction = await databases.Catalog.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        var wholeNumberFields = await ReadWholeNumberFieldsAsync(transaction, refresh.SourceLayerIds, cancellationToken).ConfigureAwait(false);
+        var widened = await ReadWidenedFieldsAsync(databases.Source, wholeNumberFields, cancellationToken).ConfigureAwait(false);
         if (widened.Count == 0)
         {
             return;
@@ -35,31 +38,64 @@ internal sealed partial class PostgreSqlLayerPublishingService
         await CommitLayerFieldsChangeAsync(transaction, change, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<List<RetypedField>> ReadWidenedFieldsAsync(
+    private async Task<List<PublishedWholeNumberField>> ReadWholeNumberFieldsAsync(
         NpgsqlTransaction transaction,
         IReadOnlyCollection<int> layerIds,
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            SELECT field.layer_id, field.field_name, field.field_type, source.data_type::text
+            SELECT field.layer_id, field.field_name, field.field_type, layer.table_schema, layer.table_name
             FROM {LayerFieldsTable} field
             INNER JOIN {LayersTable} layer ON layer.layer_id = field.layer_id
-            INNER JOIN information_schema.columns source
-                ON source.table_schema = layer.table_schema
-               AND source.table_name = layer.table_name
-               AND source.column_name = field.field_name
             WHERE field.layer_id = ANY(@layerIds);
             """;
         await using var command = new NpgsqlCommand(sql, transaction.Connection, transaction);
         command.Parameters.AddWithValue("@layerIds", layerIds.ToArray());
-        var widened = new List<RetypedField>();
+        var fields = new List<PublishedWholeNumberField>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            var current = PublishFieldTypePolicy.MapPostgresType(reader.GetString(3));
-            if (IsWholeNumber(reader.GetString(2)) && current == MetadataV2FieldType.Double)
+            if (IsWholeNumber(reader.GetString(2)))
             {
-                widened.Add(new RetypedField(reader.GetInt32(0), reader.GetString(1), current));
+                fields.Add(new PublishedWholeNumberField(reader.GetInt32(0), reader.GetString(1), (reader.GetString(3), reader.GetString(4))));
+            }
+        }
+
+        return fields;
+    }
+
+    // A whole-number field whose source column now stores doubles.
+    private static async Task<List<RetypedField>> ReadWidenedFieldsAsync(
+        NpgsqlConnection source,
+        IReadOnlyList<PublishedWholeNumberField> fields,
+        CancellationToken cancellationToken)
+    {
+        var widened = new List<RetypedField>();
+        if (fields.Count == 0)
+        {
+            return widened;
+        }
+
+        const string sql = """
+            SELECT field.ordinality::int, source.data_type::text
+            FROM unnest(@schemas, @tables, @columns) WITH ORDINALITY AS field(table_schema, table_name, column_name, ordinality)
+            INNER JOIN information_schema.columns source
+                ON source.table_schema = field.table_schema
+               AND source.table_name = field.table_name
+               AND source.column_name = field.column_name;
+            """;
+        await using var command = new NpgsqlCommand(sql, source);
+        command.Parameters.AddWithValue("@schemas", fields.Select(static field => field.SourceTable.Schema).ToArray());
+        command.Parameters.AddWithValue("@tables", fields.Select(static field => field.SourceTable.Table).ToArray());
+        command.Parameters.AddWithValue("@columns", fields.Select(static field => field.FieldName).ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var current = PublishFieldTypePolicy.MapPostgresType(reader.GetString(1));
+            if (current == MetadataV2FieldType.Double)
+            {
+                var field = fields[reader.GetInt32(0) - 1];
+                widened.Add(new RetypedField(field.LayerId, field.FieldName, current));
             }
         }
 

@@ -201,6 +201,14 @@ internal static class OutputCachingRegistration
                 policy.Tag("ogc-metadata", "metadata");
             });
 
+            options.AddPolicy("OgcGmlApplicationSchema", policy =>
+            {
+                policy.Expire(ttl.OgcOpenApi);
+                policy.SetVaryByQuery("f");
+                policy.SetVaryByHeader("Accept");
+                policy.Tag("ogc-metadata", "metadata");
+            });
+
             // OGC API Tiles landing page caching policy
             options.AddPolicy("OgcTilesLandingPage", policy =>
             {

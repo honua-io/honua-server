@@ -77,6 +77,10 @@ WARNING:
   Cross-repo work needs an umbrella and linked children.
 - **Required checks (`trunk`)**: `PR Gate`, `PR Gate / Affected shards`, `clean-code / Clean code`,
   `repo-hygiene / Repository hygiene`, resolved threads; full CI trails on trunk.
+- **Red trunk: stop the line.** Within an hour a red `CI full` run opens or updates one owner issue
+  (`CI / Trunk full run (stop the line)`) and a rolling issue per failing job (`scheduled-failure`).
+  Until a full run is green, merge into the failing jobs' area only fixes or reverts labelled `trunk-fix`;
+  auto-merge holds other PRs (`trunk-red-hold`). Org skill `honua-trunk-red` has the procedure.
 - **Scope**: plan in issues; build nothing unscoped. Before committing, delete scratch plans/notes or fold them into canonical docs/ADRs.
 
 ## Release component versions

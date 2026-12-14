@@ -95,11 +95,9 @@ class PullRequestLoadTests(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertIn("github.event.pull_request.number", concurrency.get("group", ""))
                 cancellation = concurrency.get("cancel-in-progress")
-                if name in ("auto-merge-ready.yml", "review-gate.yml"):
-                    # Queued helpers. Auto-merge eligibility is applied in event
-                    # order: cancelling an in-flight enable can let that mutation
-                    # land after a newer hold or draft event has been shed. A
-                    # cancelled review helper would be a red mark on the PR page.
+                if name == "pull-request-event-bridge.yml":
+                    # Queued helper: a cancelled bridge run is a red mark on the PR
+                    # page, and each completion re-reads the live pull request.
                     self.assertEqual(cancellation, "false")
                     self.assertEqual(concurrency.get("queue"), "max")
                 elif name == "normalize-derived-artifacts.yml":
@@ -232,8 +230,8 @@ class PullRequestLoadTests(unittest.TestCase):
     def test_required_aggregate_admits_drafts_and_fails_closed_for_ready_prs(self):
         jobs = workflow("pr-gate.yml")["jobs"]
         required = jobs["required"]
-        # Protocol proofs run only when the diff selects them, so a skip is a pass.
-        optional_proofs = {"protocol-client-tests", "serving-smoke-verdict"}
+        # Protocol proofs and path-gated lanes run only when the diff selects them, so a skip is a pass.
+        optional_proofs = {"protocol-client-tests", "serving-smoke-verdict", "postgres-compat", "aot-publish-smoke"}
         dependencies = {"pr-gate", "fast-tests", "fast-server-tests", "format", "ci-router-validation",
                         "affected-shards", *optional_proofs}
         if "server-test-producer" in jobs:
@@ -427,7 +425,7 @@ class PullRequestLoadTests(unittest.TestCase):
             self.assertEqual(completed.stdout, expected, event_name)
 
     def test_auto_merge_control_admits_draft_cleanup_only(self):
-        condition = workflow("auto-merge-ready.yml")["jobs"]["enable"]["if"]
+        condition = workflow("pull-request-event-bridge.yml")["jobs"]["notify"]["if"]
         event = {"repository": "owner/repo", "event": {
             "action": "synchronize", "pull_request": {
                 "draft": True, "head": {"repo": {"full_name": "owner/repo"}},
@@ -437,11 +435,16 @@ class PullRequestLoadTests(unittest.TestCase):
         self.assertFalse(evaluate(condition, event))
         event["event"]["action"] = "converted_to_draft"
         self.assertTrue(evaluate(condition, event))
-        event["event"]["pull_request"]["head"]["repo"]["full_name"] = "fork/repo"
-        self.assertFalse(evaluate(condition, event))
+        trusted = workflow("auto-merge-ready.yml")["jobs"]["enable"]["if"]
+        completion = {"repository": "owner/repo", "event": {"workflow_run": {
+            "event": "pull_request", "conclusion": "success",
+            "head_repository": {"full_name": "owner/repo"}}}}
+        self.assertTrue(evaluate(trusted, completion))
+        completion["event"]["workflow_run"]["head_repository"]["full_name"] = "fork/repo"
+        self.assertFalse(evaluate(trusted, completion))
 
     def test_auto_merge_control_skips_label_and_edit_events_that_cannot_change_admission(self):
-        condition = workflow("auto-merge-ready.yml")["jobs"]["enable"]["if"]
+        condition = workflow("pull-request-event-bridge.yml")["jobs"]["notify"]["if"]
 
         def admitted(action, **fields):
             event = {"repository": "owner/repo", "event": {"action": action, **fields, "pull_request": {
@@ -459,15 +462,26 @@ class PullRequestLoadTests(unittest.TestCase):
         self.assertTrue(admitted("synchronize"))
 
     def test_review_gate_admits_draft_conversion_to_shed_it(self):
-        gate = workflow("review-gate.yml")
-        condition = gate["jobs"]["resolve"]["if"]
+        bridge = workflow("pull-request-event-bridge.yml")["jobs"]["notify"]["if"]
         for action, draft, admitted in (("opened", True, False),
                                          ("synchronize", True, False),
                                          ("converted_to_draft", True, True),
                                          ("ready_for_review", False, True)):
             with self.subTest(action=action):
-                event = {"event_name": "pull_request_target", "event": {
-                    "action": action, "pull_request": {"draft": draft}}}
+                event = {"event_name": "pull_request", "repository": "owner/repo", "event": {
+                    "action": action, "pull_request": {
+                        "draft": draft, "head": {"repo": {"full_name": "owner/repo"}},
+                        "base": {"ref": "trunk"}, "user": {"login": "contributor"}}}}
+                self.assertEqual(evaluate(bridge, event), admitted)
+        gate = workflow("review-gate.yml")
+        condition = gate["jobs"]["resolve"]["if"]
+        for name, conclusion, admitted in (("Pull Request Event Bridge", "success", True),
+                                           ("Pull Request Event Bridge", "skipped", False),
+                                           ("Review Event Bridge", "skipped", False),
+                                           ("PR Gate", "failure", True)):
+            with self.subTest(workflow=name, conclusion=conclusion):
+                event = {"event_name": "workflow_run", "event": {
+                    "workflow_run": {"name": name, "conclusion": conclusion}}}
                 self.assertEqual(evaluate(condition, event), admitted)
         attest = gate["jobs"]["attest"]["concurrency"]
         self.assertEqual(attest["cancel-in-progress"], "false")

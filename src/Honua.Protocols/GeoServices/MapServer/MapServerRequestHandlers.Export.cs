@@ -430,6 +430,8 @@ internal static partial class MapServerEndpoints
                 RasterStylePlan stylePlan;
                 if (renderLayer.DrawingInfoJson is { } dynamicDrawingInfoJson)
                 {
+                    var withheldFields = await GeoServicesWithheldFields.WithheldFieldNamesAsync(
+                        context, resource, cancellationToken).ConfigureAwait(false);
                     if (!TryConvertDynamicLayerDrawingInfo(
                             renderLayer.Id,
                             dynamicDrawingInfoJson,
@@ -438,13 +440,19 @@ internal static partial class MapServerEndpoints
                             resource.ReadGeometryType(),
                             geoServicesStyleConverter,
                             out var dynamicMapLibreStyleJson,
-                            out var dynamicStyleError))
+                            out var dynamicStyleError,
+                            withheldFields))
                     {
                         return CreateExportBadRequest(context, responseFormat,
                             dynamicStyleError ?? "Invalid dynamicLayers drawingInfo renderer.");
                     }
 
                     stylePlan = BuildRasterStylePlanFromJson(dynamicMapLibreStyleJson);
+                    if (withheldFields.Count > 0 && stylePlan.ReferencedFields.Any(withheldFields.Contains))
+                    {
+                        return CreateExportBadRequest(context, responseFormat,
+                            $"dynamicLayers entry '{renderLayer.Id}' drawingInfo renderer references an unavailable field.");
+                    }
                 }
                 else
                 {
@@ -1329,7 +1337,8 @@ internal static partial class MapServerEndpoints
         MetadataV2GeometryType geometryType,
         IGeoServicesStyleConverter geoServicesStyleConverter,
         out string? mapLibreStyleJson,
-        out string? error)
+        out string? error,
+        IReadOnlySet<string>? withheldFields = null)
     {
         mapLibreStyleJson = null;
         error = null;
@@ -1340,6 +1349,12 @@ internal static partial class MapServerEndpoints
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 error = $"dynamicLayers entry '{dynamicLayerId}' has an invalid drawingInfo object.";
+                return false;
+            }
+
+            if (withheldFields is { Count: > 0 } && GeoServicesWithheldFields.NamesWithheldField(document.RootElement, withheldFields))
+            {
+                error = $"dynamicLayers entry '{dynamicLayerId}' drawingInfo renderer references an unavailable field.";
                 return false;
             }
 

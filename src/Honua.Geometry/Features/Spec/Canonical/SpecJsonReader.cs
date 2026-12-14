@@ -10,8 +10,6 @@ namespace Honua.Core.Features.Spec.Canonical;
 
 public static class SpecJsonReader
 {
-    private static readonly WKTReader _wktReader = new();
-
     public static SpecDocument Read(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -315,7 +313,7 @@ public static class SpecJsonReader
             var wkt = wktEl.GetString() ?? string.Empty;
             try
             {
-                var geometry = _wktReader.Read(wkt);
+                var geometry = Honua.Core.Queries.Filters.FilterParserGeometryGuard.ParseWktGeometry(wkt, "Canonical spec WKT geometry");
                 literal = new GeometryLiteral(
                     SourceSpan.Synthetic,
                     geometry,

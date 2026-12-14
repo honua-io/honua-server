@@ -37,9 +37,8 @@ using Honua.Server.Features.Admin.Services;
 using Honua.Server.Features.Admin.TileOperations;
 using Honua.Server.Features.CloudDemo;
 using Honua.Server.Features.Collaboration;
+using Honua.Server.Features.Collaboration.FeatureLocks;
 using Honua.Server.Features.Console;
-using Honua.Server.Features.Console.Collaboration;
-using Honua.Server.Features.Collaboration.Sessions;
 using Honua.Infrastructure.Logging;
 using Honua.Io.Export;
 #if !HONUA_EXCLUDE_GEOSERVICES
@@ -76,7 +75,6 @@ using Honua.Server.Features.Mobile.Auth;
 using Honua.Server.Features.Mobile.Diagnostics;
 using Honua.Server.Features.Mobile.FieldCollection;
 using Honua.Server.Features.Orchestration;
-using Honua.Server.Features.Studio;
 using Honua.PackageReview;
 using Honua.Server.Features.Operations;
 using Honua.Server.Features.Operations.Status;
@@ -523,8 +521,6 @@ if (hostHasSystemDatabase)
     builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationGateway,
         Honua.ControlPlane.OperationGateway>();
     builder.Services.AddSingleton<Honua.ControlPlane.OperationProposerApiKeyAuthority>();
-    builder.Services.AddSingleton<Honua.Core.Features.ControlPlane.Abstractions.IOperationProposalEvidenceValidator,
-        Honua.ControlPlane.OperationProposalEvidenceValidator>();
     builder.Services.AddPreMigrationRestore(builder.Configuration);
     if (!isTestEnvironment && !Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.IsEventHandlerProfile(builder.Configuration))
     {
@@ -821,7 +817,7 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<Honu
 builder.Services.AddScoped<Honua.Server.Features.Console.Services.ICatalogDiscoveryRegistryStore,
     Honua.Server.Features.Console.Services.ProjectedCatalogDiscoveryRegistryStore>();
 
-// Content publication registry for Studio-generated maps/dashboards/reports/apps.
+// Content publication registry for hosted maps, dashboards, reports, and apps.
 // In-memory store is the default; Postgres registration (AddPostgreSqlServices) overrides
 // it with durable storage when Postgres is active.
 Honua.Core.Features.Publishing.Content.ContentPublishingServiceCollectionExtensions.AddContentPublishingServices(builder.Services);
@@ -994,7 +990,7 @@ builder.Services.AddRealtimeFanout(
     builder.Configuration,
     Honua.ControlPlane.ControlPlaneLambdaConnectionRelease.HostsDatabasePollingLoops(builder.Configuration));
 // ---- End block
-builder.Services.AddCollaborationSessionTransport();
+builder.Services.AddFeatureLockCollaboration();
 
 // Tile-operation job service + warming/background hosted services are registered by
 // AddHonuaImportExportAndTileOperations above.
@@ -1477,6 +1473,7 @@ _ = grpcSurfaceEnabled;
 
 if (mcpSurfaceEnabled)
 {
+    Honua.Ai.Protocols.Mcp.McpModernHttp.UseClientErrorJsonRpc(app);
     Honua.Ai.Protocols.Mcp.McpModernHttp.UseOriginValidation(app);
 }
 
@@ -1503,9 +1500,7 @@ if (runtimeEnabledProtocols.Contains("geoservices"))
 }
 #endif
 
-// Keep retired two-segment /api/v1/studio/* POST routes returning 404 rather than
-// tripping HttpMethodMatcherPolicy's pre-constraint 405 node for DELETE /{kind}/{id:guid}.
-Honua.Server.Features.Studio.StudioPackageEndpoints.UseStudioArtifactDeleteRouteGuard(app);
+app.UseClientErrorEnvelope();
 
 // Qualification gate stacks inject a serving fault here; without the setting this middleware is inert.
 Honua.Server.Features.HealthCheck.QualificationFaultExtensions.UseQualificationFault(app);
@@ -1534,6 +1529,7 @@ app.UseHonuaClientCertificateAuthentication();
 
 // Authenticate the default scheme before hydrating additional credential types.
 app.UseAuthentication();
+app.UsePresentedApiKeyCheck();
 
 // Bridge GSR-style portal tokens (?token=, form POST token, X-GSR-Authorization,
 // Authorization: Bearer)
@@ -1599,6 +1595,14 @@ if (mcpSurfaceEnabled)
         });
 }
 #endif
+
+// A presented API key that did not authenticate is refused on every route, anonymous ones included,
+// after audit and the invalid-credential throttle and before tenant routing can observe the request.
+app.UseWhen(ApiKeyAuthenticationFailure.HasFailure, static invalidApiKey =>
+{
+    invalidApiKey.UseInvalidCredentialThrottle();
+    invalidApiKey.UseApiKeyAuthenticationRejection();
+});
 
 // Invalid GSR portal tokens are metered here, before tenant routing or status checks can end the
 // request; the GeoServices 498 is written later so the response keeps its protocol shape.
@@ -1924,13 +1928,8 @@ app.MapConsoleSharePublicEndpoints();
 // Console open-data DCAT + STAC publication API
 app.MapConsoleOpenDataEndpoints();
 app.MapConsoleOpenDataPublicEndpoints();
-app.MapStudioPackageEndpoints();
-app.MapStudioPublishedRouteEndpoints();
-app.MapStudioSessionEndpoints();
 app.MapLocalProcessWorkspaces();
-app.MapStudioMapCollaborationEndpoints();
 app.MapWorkflowPackageEndpoints();
-Honua.Server.Features.Studio.Ai.StudioAiProxyEndpoints.MapStudioAiProxyEndpoints(app);
 app.MapOperationsEndpoints();
 Honua.Server.Features.Console.Publications.ContentPublicationEndpoints.MapContentPublicationEndpoints(app);
 Honua.Server.Features.Console.Publications.PublishedRouteEndpoints.MapPublishedRouteEndpoints(app);
@@ -1960,7 +1959,8 @@ app.MapServerFeatureEndpoints();
 if (grpcSurfaceEnabled)
 {
     // Configure gRPC feature service endpoint (gRPC-Web enabled via middleware)
-    app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>();
+    Honua.Server.Features.Protocols.Grpc.HonuaFeatureService.ConfigureReadOnlyEndpoints(
+        app.MapGrpcService<Honua.Server.Features.Protocols.Grpc.HonuaFeatureService>());
     Honua.Server.Features.Protocols.Grpc.AttachmentDownloadEndpoints.MapAttachmentDownloadEndpoints(app);
     app.MapGrpcService<Honua.Geoprocessing.HonuaProcessService>();
     app.MapGrpcService<Honua.Server.Features.Spec.HonuaSpecService>()

@@ -1,6 +1,7 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
 using Honua.Core.Features.AuditLog.Abstractions;
@@ -146,7 +147,7 @@ internal static class ObservabilityAlertEndpoints
             AlertLifecycleAction.Suppress,
             body.Note,
             body.SuppressUntil,
-            details: $"{{\"suppressUntil\":\"{body.SuppressUntil.ToString("O", CultureInfo.InvariantCulture)}\"}}",
+            details: $"{{\"suppressUntil\":\"{body.SuppressUntil.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)}\"}}",
             lifecycleStore,
             query,
             auditCompleter,
@@ -218,7 +219,19 @@ internal static class ObservabilityAlertEndpoints
             Details = details
         };
 
-        var transition = await lifecycleStore.ApplyAsync(command, cancellationToken).ConfigureAwait(false);
+        AlertLifecycleTransition transition;
+        try
+        {
+            transition = await lifecycleStore.ApplyAsync(command, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ResourceConflictException ex)
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status409Conflict,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status409Conflict),
+                ex.Message);
+        }
+
         if (transition.RefusalReason is { } refusal)
         {
             return BadRequest(refusal);

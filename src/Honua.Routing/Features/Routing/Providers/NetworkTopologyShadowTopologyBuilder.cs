@@ -14,11 +14,43 @@ public sealed class NetworkTopologyShadowTopologyBuilder
     public NetworkTopologyShadowTopologyBuilder(IDatabaseSessionFactory sessionFactory)
         => _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
 
+    private const int PostgresMaxIdentifierLength = 63;
+    private const string ShadowTablePrefix = "topology_shadow_";
+    private const string EdgeTableSuffix = "_edges";
+    private const string VertexTableSuffix = "_vertices";
+
     public static (string EdgeTable, string VertexTable) ComputeShadowTableNames(string datasetId, long generation, long attempt)
     {
-        var slug = SanitizeForIdentifier(datasetId);
-        var suffix = $"{slug}_{generation}_{attempt}";
-        return ($"honua.topology_shadow_{suffix}_edges", $"honua.topology_shadow_{suffix}_vertices");
+        ArgumentException.ThrowIfNullOrWhiteSpace(datasetId);
+
+        // Include a collision-resistant SHA-256 hash of the raw unsanitized datasetId so
+        // distinct valid slugs that sanitize identically (e.g., "city-roads" vs "city_roads")
+        // never collide, and enforce PostgreSQL's 63-byte NAMEDATALEN limit on the unqualified
+        // table name so edge/vertex tables and distinct generations never truncate into each other.
+        var datasetHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(datasetId)))[..16].ToLowerInvariant();
+        var tail = FormattableString.Invariant($"_{datasetHash}_{generation}_{attempt}");
+        var maxRoleSuffixLen = Math.Max(EdgeTableSuffix.Length, VertexTableSuffix.Length);
+        var slugBudget = PostgresMaxIdentifierLength - ShadowTablePrefix.Length - tail.Length - maxRoleSuffixLen;
+
+        string unqualifiedStem;
+        if (slugBudget > 0)
+        {
+            var slug = SanitizeForIdentifier(datasetId);
+            if (slug.Length > slugBudget)
+            {
+                slug = slug[..slugBudget];
+            }
+
+            unqualifiedStem = $"{ShadowTablePrefix}{slug}{tail}";
+        }
+        else
+        {
+            var fullHash = Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant($"{datasetId}|{generation}|{attempt}"))))[..32].ToLowerInvariant();
+            unqualifiedStem = $"{ShadowTablePrefix}{fullHash}";
+        }
+
+        return ($"honua.{unqualifiedStem}{EdgeTableSuffix}", $"honua.{unqualifiedStem}{VertexTableSuffix}");
     }
 
     public async Task<ShadowTopologyBuildResult> BuildAsync(

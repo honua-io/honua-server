@@ -13,6 +13,9 @@ internal static class ImportAddedColumns
 {
     internal const string Marker = "honua:import-added";
 
+    // Separates the mark from the comment the column keeps once the mark is cleared.
+    internal const string MarkSeparator = "\n";
+
     internal sealed record AppendedTable(PublishedImportLayers.Table Table, IReadOnlySet<string> ColumnsBefore);
 
     public static async Task<AppendedTable> ReadBeforeAppendAsync(

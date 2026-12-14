@@ -190,8 +190,9 @@ internal sealed partial class AlertEvaluationBackgroundService : BackgroundServi
             .ProcessChangesAsync(previousGeneration, _options.Evaluation.ChangeBatchSize, now, passToken)
             .ConfigureAwait(false);
 
-        var shouldSweep = !checkpoint.LastDwellSweepAt.HasValue ||
-            now - checkpoint.LastDwellSweepAt.Value >= _options.Evaluation.DwellSweepInterval;
+        // A last sweep in the future means the clock went backwards; sweep now rather than wait it out.
+        var sinceSweep = now - checkpoint.LastDwellSweepAt;
+        var shouldSweep = sinceSweep is null || sinceSweep < TimeSpan.Zero || sinceSweep >= _options.Evaluation.DwellSweepInterval;
         if (shouldSweep)
         {
             var evaluated = await pipeline

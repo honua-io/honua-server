@@ -68,8 +68,8 @@ public class SkiaPointBatchTests
         using var fill = SkiaFeatureDrawing.CreateBatchedCirclePaint(style.FillColor, 8);
         using var stroke = SkiaFeatureDrawing.CreateBatchedCirclePaint(strokeColor, 9);
         SKPoint[] visible = [new(4, 7), new(8, 6)];
-        reference.DrawPoints(SKPointMode.Points, visible, fill);
         reference.DrawPoints(SKPointMode.Points, visible, stroke);
+        reference.DrawPoints(SKPointMode.Points, visible, fill);
 
         SkiaFeatureDrawing.RenderCirclePoints(canvas, dense, Transform, style);
 

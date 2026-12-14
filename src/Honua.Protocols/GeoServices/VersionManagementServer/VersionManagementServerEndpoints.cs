@@ -2,12 +2,15 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Infrastructure.Caching;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Licensing.Domain;
 using Honua.Core.Features.Metadata.Abstractions;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Security.Domain;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
@@ -641,6 +644,11 @@ public static class VersionManagementServerEndpoints
                 serverGeneration = post.ServerGeneration;
             }
 
+            var visibleConflicts = result.Conflicts.IsDefaultOrEmpty
+                ? Array.Empty<VersionConflictInfo>()
+                : await ScopeAndRedactConflictsAsync(
+                    serviceId, context, result.Conflicts, AuthorizationOperation.Query, cancellationToken)
+                    .ConfigureAwait(false);
             var response = new ReconcileResponse
             {
                 HasConflicts = hasConflicts,
@@ -649,9 +657,7 @@ public static class VersionManagementServerEndpoints
                 Posted = posted,
                 AppliedChanges = appliedChanges,
                 ServerGeneration = serverGeneration,
-                Conflicts = result.Conflicts.IsDefaultOrEmpty
-                    ? []
-                    : result.Conflicts.Select(ToConflictInfo).ToArray(),
+                Conflicts = visibleConflicts,
             };
 
             await ResponseCacheUtilities.InvalidateSharedQueryResponsesAsync(context).ConfigureAwait(false);
@@ -674,11 +680,11 @@ public static class VersionManagementServerEndpoints
     {
         // Read-only review surface: gate on the entitlement + service validation, but no write auth and
         // no request body (GET). Resolve the version directly.
-        var problem = await ValidateServiceAsync(serviceId, context, resourceValidator, cancellationToken)
+        var serviceValidation = await ValidateReadableServiceAsync(serviceId, context, resourceValidator, cancellationToken)
             .ConfigureAwait(false);
-        if (problem is not null)
+        if (!serviceValidation.IsValid)
         {
-            return problem;
+            return serviceValidation.ErrorResult!;
         }
 
         var entitlementGate = LicenseGate.RequireEntitlement(
@@ -723,10 +729,13 @@ public static class VersionManagementServerEndpoints
         }
 
         var conflicts = await versionManager.GetPendingConflictsAsync(versionId, cancellationToken).ConfigureAwait(false);
+        var scopedConflicts = await ScopeAndRedactConflictsAsync(
+                serviceValidation.Service!, context, conflicts, AuthorizationOperation.Query, cancellationToken)
+            .ConfigureAwait(false);
         var response = new InspectConflictsResponse
         {
-            HasConflicts = conflicts.Count > 0,
-            Conflicts = conflicts.Select(ToConflictInfo).ToArray(),
+            HasConflicts = scopedConflicts.Length > 0,
+            Conflicts = scopedConflicts,
         };
 
         return Results.Json(response, VersionManagementJsonContext.Default.InspectConflictsResponse,
@@ -753,17 +762,32 @@ public static class VersionManagementServerEndpoints
             return parseError;
         }
 
-        var result = await versionManager.ResolveConflictsAsync(versionId, resolutions!, cancellationToken)
+        var resolutionScopeError = await RequireAuthorizedConflictLayersAsync(
+                serviceId, context, resolutions!, cancellationToken)
             .ConfigureAwait(false);
-        var response = new ResolveConflictsResponse
+        if (resolutionScopeError is not null)
         {
-            Resolved = result.Resolved,
-            Remaining = result.Remaining,
-            CanPost = result.CanPost,
-        };
+            return resolutionScopeError;
+        }
 
-        return Results.Json(response, VersionManagementJsonContext.Default.ResolveConflictsResponse,
-            contentType: "application/json");
+        try
+        {
+            var result = await versionManager.ResolveConflictsAsync(versionId, resolutions!, cancellationToken)
+                .ConfigureAwait(false);
+            var response = new ResolveConflictsResponse
+            {
+                Resolved = result.Resolved,
+                Remaining = result.Remaining,
+                CanPost = result.CanPost,
+            };
+
+            return Results.Json(response, VersionManagementJsonContext.Default.ResolveConflictsResponse,
+                contentType: "application/json");
+        }
+        catch (VersionLockedException ex)
+        {
+            return InProgress(context, ex);
+        }
     }
 
     private static async Task<IResult> HandlePost(
@@ -1040,6 +1064,251 @@ public static class VersionManagementServerEndpoints
         return accessError is null
             ? validation
             : new FeatureServerResourceValidationHelpers.ServiceValidationV2Result(false, null, accessError);
+    }
+
+    private static async Task<VersionConflictInfo[]> ScopeAndRedactConflictsAsync(
+        string serviceId,
+        HttpContext context,
+        IReadOnlyList<VersionReconcileConflict> conflicts,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken)
+    {
+        if (conflicts.Count == 0)
+        {
+            return [];
+        }
+
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is null)
+        {
+            return conflicts.Select(ToConflictInfo).ToArray();
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var service = snapshot.Graph.Services.FirstOrDefault(s =>
+            string.Equals(s.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(s.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (service is null)
+        {
+            return [];
+        }
+
+        return await ScopeAndRedactConflictsAsync(service, snapshot, context, conflicts, operation, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<VersionConflictInfo[]> ScopeAndRedactConflictsAsync(
+        MetadataV2Service service,
+        HttpContext context,
+        IReadOnlyList<VersionReconcileConflict> conflicts,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken)
+    {
+        if (conflicts.Count == 0)
+        {
+            return [];
+        }
+
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is null)
+        {
+            return [];
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        return await ScopeAndRedactConflictsAsync(service, snapshot, context, conflicts, operation, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static async Task<VersionConflictInfo[]> ScopeAndRedactConflictsAsync(
+        MetadataV2Service service,
+        MetadataV2GraphSnapshot snapshot,
+        HttpContext context,
+        IReadOnlyList<VersionReconcileConflict> conflicts,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken)
+    {
+        var authorizedLayers = await ResolveAuthorizedServiceLayersAsync(
+                service, snapshot, context, operation, cancellationToken)
+            .ConfigureAwait(false);
+        if (authorizedLayers.Count == 0)
+        {
+            return [];
+        }
+
+        var withheldByLayer = new Dictionary<int, IReadOnlySet<string>>();
+        var projected = new List<VersionConflictInfo>(conflicts.Count);
+        foreach (var conflict in conflicts)
+        {
+            if (!authorizedLayers.TryGetValue(conflict.LayerId, out var resource))
+            {
+                continue;
+            }
+
+            if (!withheldByLayer.TryGetValue(conflict.LayerId, out var withheld))
+            {
+                withheld = await GeoServicesWithheldFields
+                    .WithheldFieldNamesAsync(context, resource, cancellationToken)
+                    .ConfigureAwait(false);
+                withheldByLayer[conflict.LayerId] = withheld;
+            }
+
+            var info = ToConflictInfo(conflict);
+            if (withheld.Count > 0)
+            {
+                info = new VersionConflictInfo
+                {
+                    LayerId = info.LayerId,
+                    ObjectId = info.ObjectId,
+                    ConflictType = info.ConflictType,
+                    BaseAttributes = StripWithheldJsonFields(info.BaseAttributes, withheld),
+                    DefaultAttributes = StripWithheldJsonFields(info.DefaultAttributes, withheld),
+                    VersionAttributes = StripWithheldJsonFields(info.VersionAttributes, withheld),
+                    BaseGeometry = info.BaseGeometry,
+                    DefaultGeometry = info.DefaultGeometry,
+                    VersionGeometry = info.VersionGeometry,
+                    FieldDiffs = info.FieldDiffs
+                        .Where(diff => !withheld.Contains(diff.Name))
+                        .ToArray(),
+                };
+            }
+
+            projected.Add(info);
+        }
+
+        return projected.ToArray();
+    }
+
+    private static async Task<IResult?> RequireAuthorizedConflictLayersAsync(
+        string serviceId,
+        HttpContext context,
+        IReadOnlyList<VersionConflictResolution> resolutions,
+        CancellationToken cancellationToken)
+    {
+        if (resolutions.Count == 0)
+        {
+            return null;
+        }
+
+        var graphProvider = context.RequestServices.GetService<IMetadataV2GraphProvider>();
+        if (graphProvider is null)
+        {
+            return null;
+        }
+
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var service = snapshot.Graph.Services.FirstOrDefault(s =>
+            string.Equals(s.Metadata.Name, serviceId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(s.EffectivePublicName, serviceId, StringComparison.OrdinalIgnoreCase));
+        if (service is null)
+        {
+            return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+        }
+
+        var authorizedLayers = await ResolveAuthorizedServiceLayersAsync(
+                service, snapshot, context, AuthorizationOperation.Update, cancellationToken)
+            .ConfigureAwait(false);
+        foreach (var resolution in resolutions)
+        {
+            if (!authorizedLayers.ContainsKey(resolution.LayerId))
+            {
+                return StandardErrorHelpers.CreateForbidden(context, AccessPolicyHelpers.AccessForbiddenMessage);
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task<Dictionary<int, MetadataV2Object>> ResolveAuthorizedServiceLayersAsync(
+        MetadataV2Service service,
+        MetadataV2GraphSnapshot snapshot,
+        HttpContext context,
+        AuthorizationOperation operation,
+        CancellationToken cancellationToken)
+    {
+        var candidates = new List<(int StorageLayerId, MetadataV2Object Resource)>();
+        foreach (var publication in snapshot.Graph.Publications)
+        {
+            if (!string.Equals(publication.ServiceId, service.Metadata.Id, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!snapshot.Index.ResourcesById.TryGetValue(publication.ResourceId, out var resource))
+            {
+                continue;
+            }
+
+            if (!TenantScopeHelpers.IsTenantVisible(context, resource, service))
+            {
+                continue;
+            }
+
+            var storageLayerId = snapshot.ResolveStorageLayerId(publication)
+                ?? snapshot.ResolveStorageLayerId(resource);
+            if (storageLayerId is null)
+            {
+                continue;
+            }
+
+            candidates.Add((storageLayerId.Value, resource));
+        }
+
+        var authorized = new Dictionary<int, MetadataV2Object>();
+        if (candidates.Count == 0)
+        {
+            return authorized;
+        }
+
+        var (accessible, _) = await AccessPolicyHelpers.FilterAccessibleResourcesAsync(
+            context,
+            candidates,
+            static item => item.Resource,
+            service,
+            operation,
+            cancellationToken).ConfigureAwait(false);
+        foreach (var (storageLayerId, resource) in accessible)
+        {
+            authorized.TryAdd(storageLayerId, resource);
+        }
+
+        return authorized;
+    }
+
+    private static string? StripWithheldJsonFields(string? json, IReadOnlySet<string> withheld)
+    {
+        if (string.IsNullOrWhiteSpace(json) || withheld.Count == 0)
+        {
+            return json;
+        }
+
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject obj)
+            {
+                return json;
+            }
+
+            var toRemove = obj
+                .Where(kvp => withheld.Contains(kvp.Key))
+                .Select(kvp => kvp.Key)
+                .ToArray();
+            if (toRemove.Length == 0)
+            {
+                return json;
+            }
+
+            foreach (var key in toRemove)
+            {
+                obj.Remove(key);
+            }
+
+            return obj.ToJsonString();
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
     }
 
     private static async Task<(IResult? Gate, IReadOnlyDictionary<string, StringValues>? Values)> AuthorizeAndReadAsync(

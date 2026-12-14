@@ -90,6 +90,7 @@ internal static class DatabricksFeatureQueryBuilder
         sql.Append(" FROM ").Append(mapping.QualifiedTable());
         AppendWhere(sql, mapping, query, parameters);
         AppendOrderBy(sql, mapping, query);
+        AppendPaging(sql, query);
 
         return new DatabricksSqlStatement(sql.ToString(), parameters);
     }
@@ -224,7 +225,7 @@ internal static class DatabricksFeatureQueryBuilder
 
     private static void AppendPaging(StringBuilder sql, FeatureQuery query)
     {
-        if (query.Limit is int limit && limit > 0)
+        if (query.Limit is int limit && limit >= 0)
         {
             sql.Append(" LIMIT ").Append(limit.ToString(CultureInfo.InvariantCulture));
         }
@@ -488,13 +489,69 @@ internal static class DatabricksFeatureQueryBuilder
     {
         var sql = fragment.Sql;
         var first = parameters.Count;
-        // Highest marker first, so replacing :p1 cannot rewrite the prefix of :p10.
-        for (var i = fragment.Parameters.Count - 1; i >= 0; i--)
+        var count = fragment.Parameters.Count;
+        if (count > 0)
         {
-            sql = sql.Replace($":p{i}", $":f{first + i}", StringComparison.Ordinal);
+            // Scan outside backtick-quoted identifiers and single-quoted string literals so
+            // colon-containing attribute names such as `eo:p0_band` are never rewritten.
+            var sb = new StringBuilder(sql.Length + 16);
+            var i = 0;
+            while (i < sql.Length)
+            {
+                var ch = sql[i];
+                if (ch is '`' or '\'')
+                {
+                    var quote = ch;
+                    sb.Append(quote);
+                    i++;
+                    while (i < sql.Length)
+                    {
+                        var inner = sql[i++];
+                        sb.Append(inner);
+                        if (inner == quote)
+                        {
+                            if (i < sql.Length && sql[i] == quote)
+                            {
+                                sb.Append(sql[i++]);
+                                continue;
+                            }
+
+                            break;
+                        }
+                    }
+
+                    continue;
+                }
+
+                if (ch == ':' && i + 2 < sql.Length && sql[i + 1] == 'p' && char.IsAsciiDigit(sql[i + 2]))
+                {
+                    var startDigits = i + 2;
+                    var endDigits = startDigits;
+                    while (endDigits < sql.Length && char.IsAsciiDigit(sql[endDigits]))
+                    {
+                        endDigits++;
+                    }
+
+                    var nextIsIdent = endDigits < sql.Length && (char.IsLetterOrDigit(sql[endDigits]) || sql[endDigits] == '_');
+                    if (!nextIsIdent &&
+                        int.TryParse(sql.AsSpan(startDigits, endDigits - startDigits), NumberStyles.None, CultureInfo.InvariantCulture, out var paramIndex) &&
+                        paramIndex >= 0 &&
+                        paramIndex < count)
+                    {
+                        sb.Append(":f").Append((first + paramIndex).ToString(CultureInfo.InvariantCulture));
+                        i = endDigits;
+                        continue;
+                    }
+                }
+
+                sb.Append(ch);
+                i++;
+            }
+
+            sql = sb.ToString();
         }
 
-        for (var i = 0; i < fragment.Parameters.Count; i++)
+        for (var i = 0; i < count; i++)
         {
             var (rendered, type) = RenderParameter(fragment.Parameters[i]);
             parameters.Add(new DatabricksSqlParameter($"f{first + i}", rendered, type));

@@ -53,6 +53,12 @@ internal sealed class PortalTokenSourceValidator(
                     ResolveAdminPasswordVersionAsync,
                     cancellationToken).ConfigureAwait(false);
 
+            case PortalCredentialSourceKind.OAuthClient:
+                return await MatchesAsync(
+                    source.Version,
+                    ct => ResolveOAuthClientVersionAsync(source.Reference, ct),
+                    cancellationToken).ConfigureAwait(false);
+
             default:
                 // An unrecognised kind is a record this build cannot reason about.
                 return false;
@@ -140,5 +146,33 @@ internal sealed class PortalTokenSourceValidator(
             cancellationToken).ConfigureAwait(false);
 
         return string.IsNullOrEmpty(resolved) ? null : PortalCredentialSourceVersion.ForAdminPassword(resolved);
+    }
+
+    private async Task<string?> ResolveOAuthClientVersionAsync(string? reference, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(reference, out var id))
+        {
+            return null;
+        }
+
+        var store = _serviceProvider.GetService<IOAuthClientStore>();
+        if (store is null)
+        {
+            return null;
+        }
+
+        var record = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
+        if (record is null)
+        {
+            return null;
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        if (record.RevokedAt is not null || (record.ExpiresAt.HasValue && record.ExpiresAt.Value <= now))
+        {
+            return null;
+        }
+
+        return PortalCredentialSourceVersion.ForOAuthClient(record);
     }
 }

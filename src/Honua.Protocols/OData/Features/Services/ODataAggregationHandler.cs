@@ -64,9 +64,25 @@ internal sealed partial class ODataAggregationHandler
         var hiddenFields = resource.HiddenSchemaFieldNames();
 
         // The terminal (last) transform decides whether the result is an aggregation or features.
-        var terminal = ParseApplyExpression(segments[^1]);
-        ValidateNoHiddenFields(terminal, hiddenFields);
-        foreach (var parsed in (segments.Select(ParseApplyExpression)).Where(parsed => parsed.Type == AggregationType.Filter && !string.IsNullOrWhiteSpace(parsed.FilterExpression)))
+        // Only leading filter(...) transforms are supported before the terminal transform;
+        // rejecting other non-terminal transforms avoids silently dropping groupby/compute/aggregate stages.
+        var parsedSegments = segments.Select(ParseApplyExpression).ToArray();
+        for (var i = 0; i < parsedSegments.Length - 1; i++)
+        {
+            if (parsedSegments[i].Type != AggregationType.Filter)
+            {
+                throw new ArgumentException(
+                    $"Unsupported $apply transformation pipeline: only leading filter(...) transforms may precede '{segments[^1]}'.");
+            }
+        }
+
+        var terminal = parsedSegments[^1];
+        foreach (var parsed in parsedSegments)
+        {
+            ValidateNoHiddenFields(parsed, hiddenFields);
+        }
+
+        foreach (var parsed in parsedSegments.Where(parsed => parsed.Type == AggregationType.Filter && !string.IsNullOrWhiteSpace(parsed.FilterExpression)))
         {
             // filter() narrows rows before aggregation; apply every filter segment to the query
             // (a trailing filter-only pipeline then simply returns the filtered features).

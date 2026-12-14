@@ -14,7 +14,7 @@ using NetTopologySuite.IO;
 
 namespace Honua.Server.Tests.Features.Alerts;
 
-public sealed class DefaultAlertEvaluatorTests
+public sealed partial class DefaultAlertEvaluatorTests
 {
     private static readonly WKBWriter WkbWriter = new();
 

@@ -129,7 +129,7 @@ public sealed class ProductionWorkerContainerHandoffTests(ITestOutputHelper outp
 
             using var reconciler = new JobReconciliationService(
                 store, queue, queue, new ExecutionJobCancellationTokens(), [], logStore,
-                NullLogger<JobReconciliationService>.Instance, store, store);
+                NullLogger<JobReconciliationService>.Instance, new JobReconciliationContext(store, store));
             await reconciler.SweepActiveJobsAsync(CancellationToken.None);
 
             var failed = await store.GetAsync(crash.OperationId);

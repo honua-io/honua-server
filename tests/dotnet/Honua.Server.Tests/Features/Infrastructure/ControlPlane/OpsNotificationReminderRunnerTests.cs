@@ -8,6 +8,7 @@ using Honua.Alerts.Ops;
 using Honua.ControlPlane;
 using Honua.Core.Features.Alerts.Abstractions;
 using Honua.Core.Features.Alerts.Domain;
+using Honua.Server.Tests.Features.Alerts;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Domain;
 using Honua.Core.Features.Observability.Abstractions;
@@ -613,7 +614,7 @@ public sealed class OpsNotificationReminderRunnerTests(DatabaseFixtureAdapter da
         var configured = Options.Create(options);
         var metrics = TestTelemetry.CreateAlertPipelineMetrics();
         return new OpsNotificationService(new AlertDispatchWriter(outbox, metrics, NullLogger<AlertDispatchWriter>.Instance),
-            new AlertChannelCircuitBreaker(configured), configured, metrics, NullLogger<OpsNotificationService>.Instance);
+            AlertChannelGateTestServices.CreateBreaker(configured), configured, metrics, NullLogger<OpsNotificationService>.Instance);
     }
 
     private sealed class ReminderClock(DateTimeOffset now) : TimeProvider

@@ -240,6 +240,32 @@ public sealed class SingleTransactionLayerPublishingTests(PostgresFixture fixtur
     }
 
     [IntegrationTest]
+    public async Task SetLayerEnabledAsync_WithoutServiceName_ChangesTheLayerInTheOneServicePublishingIt()
+    {
+        var (publisher, _) = CreatePublisher();
+        var layerId = (await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest())).StorageLayerId;
+
+        var disabled = await publisher.SetLayerEnabledAsync(ConnectionString(), layerId, serviceName: null, enabled: false);
+
+        disabled.Should().NotBeNull();
+        disabled!.Enabled.Should().BeFalse();
+        disabled.ServiceName.Should().Be(_serviceName);
+    }
+
+    [IntegrationTest]
+    public async Task SetLayerEnabledAsync_WithoutServiceNameForALayerInTwoServices_AsksForTheServiceName()
+    {
+        var (publisher, _) = CreatePublisher();
+        var layerId = (await publisher.PublishLayerAsync(ConnectionString(), ParcelsRequest())).StorageLayerId;
+        await publisher.LinkExistingLayerToServiceAsync(ConnectionString(), layerId, _otherServiceName, enabled: true);
+
+        var act = () => publisher.SetLayerEnabledAsync(ConnectionString(), layerId, serviceName: null, enabled: false);
+
+        (await act.Should().ThrowAsync<LayerPublishingException>())
+            .Which.Message.Should().Contain("serviceName");
+    }
+
+    [IntegrationTest]
     public async Task RefreshLayerExtentsAsync_ExtentUnchanged_WritesNothing()
     {
         var (publisher, _) = CreatePublisher();

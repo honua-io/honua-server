@@ -32,8 +32,8 @@ public sealed class FeatureServerCalculateDurableCommitTests
         transaction.CommitAsync(Arg.Any<CancellationToken>())
             .Returns(FeatureWriterTransactionCommitOutcome.Committed);
         var handler = CreateHandler(store);
-        var committedScope = new ApplyEditsIdempotencyScope("svc", 1, new IdempotencyCaller("none", "user"), "calc-key-0");
-        var idleScope = new ApplyEditsIdempotencyScope("svc", 1, new IdempotencyCaller("none", "user"), "calc-key-idle");
+        var committedScope = new ApplyEditsIdempotencyScope("svc", 1, new IdempotencyCaller("none", "user"), new ApplyEditsRequestIdentity("calc-key-0", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
+        var idleScope = new ApplyEditsIdempotencyScope("svc", 1, new IdempotencyCaller("none", "user"), new ApplyEditsRequestIdentity("calc-key-idle", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         store.Hold(committedScope.IdempotencyKey);
         store.Hold(idleScope.IdempotencyKey);
         var ambient = new AmbientFeatureEditTransaction { Transaction = transaction };
@@ -59,7 +59,7 @@ public sealed class FeatureServerCalculateDurableCommitTests
         transaction.CommitAsync(Arg.Any<CancellationToken>())
             .Returns(FeatureWriterTransactionCommitOutcome.Committed);
         var handler = CreateHandler(store);
-        var scope = new ApplyEditsIdempotencyScope("svc", 1, new IdempotencyCaller("none", "user"), "calc-key-hook");
+        var scope = new ApplyEditsIdempotencyScope("svc", 1, new IdempotencyCaller("none", "user"), new ApplyEditsRequestIdentity("calc-key-hook", ApplyEditsRequestFingerprint.Of(new ApplyEditsRequest())));
         store.Hold(scope.IdempotencyKey);
         var ambient = new AmbientFeatureEditTransaction { Transaction = transaction };
         ambient.HeldReservations.Add((scope, "token-hook"));
@@ -125,10 +125,10 @@ public sealed class FeatureServerCalculateDurableCommitTests
 
         public void Hold(string idempotencyKey) => _held.Add(idempotencyKey);
 
-        public Task<ApplyEditsResponse?> TryGetAsync(
+        public Task<ApplyEditsReceipt?> TryGetAsync(
             ApplyEditsIdempotencyScope scope,
             CancellationToken cancellationToken = default)
-            => Task.FromResult<ApplyEditsResponse?>(null);
+            => Task.FromResult<ApplyEditsReceipt?>(null);
 
         public Task<string?> TryReserveAsync(
             ApplyEditsIdempotencyScope scope,

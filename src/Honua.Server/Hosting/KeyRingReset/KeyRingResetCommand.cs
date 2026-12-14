@@ -150,12 +150,18 @@ internal static class KeyRingResetCommand
             return;
         }
 
+        var (auditKeyValid, chainKey) = await TryResolveAuditChainKeyAsync(run, cancellationToken).ConfigureAwait(false);
+        if (!auditKeyValid)
+        {
+            return;
+        }
+
         var schema = run.Summary.MetadataSchema;
         try
         {
             await using var dataSource = NpgsqlDataSource.Create(connectionString);
             await DiscardProtectedStateAsync(run, dataSource, cancellationToken).ConfigureAwait(false);
-            run.Summary.AuditId = await RecordAuditEventAsync(run, new AuditTarget(dataSource, connectionString), cancellationToken).ConfigureAwait(false);
+            run.Summary.AuditId = await RecordAuditEventAsync(run, new AuditTarget(dataSource, connectionString), chainKey, cancellationToken).ConfigureAwait(false);
             run.Summary.Finish(KeyRingResetOutcome.Completed,
                 "Operation key ring and its protected state were discarded. Re-enter every item in reentryChecklist before serving production traffic.");
             KeyRingResetLog.Completed(run.Logger, schema, run.Summary.Actor, run.Summary.AuditId ?? "unavailable");
@@ -253,6 +259,54 @@ internal static class KeyRingResetCommand
         }
     }
 
+    private static async Task<(bool Ok, ReadOnlyMemory<byte> ChainKey)> TryResolveAuditChainKeyAsync(
+        ResetRun run, CancellationToken cancellationToken)
+    {
+        const string keyPath = AuditChainVerificationOptions.SectionName + ":Key";
+        const string envPrefix = "env:";
+        const string awsSecretsManagerPrefix = "aws:secretsmanager:";
+
+        var rawKey = run.Input.Configuration[keyPath];
+        var resolvedKey = rawKey;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(rawKey))
+            {
+                if (rawKey.StartsWith(envPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var envName = rawKey[envPrefix.Length..].Trim();
+                    resolvedKey = string.IsNullOrEmpty(envName) ? null : run.Input.GetEnvironmentVariable(envName);
+                    if (string.IsNullOrWhiteSpace(resolvedKey))
+                    {
+                        run.Summary.Finish(KeyRingResetOutcome.Refused,
+                            $"{keyPath} references environment variable '{envName}' which is not set; refused before any state was modified.");
+                        return (false, default);
+                    }
+                }
+                else if (rawKey.StartsWith(awsSecretsManagerPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    var resolver = run.Services.GetRequiredService<IConnectionSecretResolver>();
+                    resolvedKey = await resolver.ResolveSecretAsync(rawKey, cancellationToken).ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(resolvedKey))
+                    {
+                        run.Summary.Finish(KeyRingResetOutcome.Refused,
+                            $"{keyPath} secret reference could not be resolved before any state was modified.");
+                        return (false, default);
+                    }
+                }
+            }
+
+            var chainKey = new AuditChainKeySnapshot(resolvedKey).Key;
+            return (true, chainKey);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+        {
+            run.Summary.Finish(KeyRingResetOutcome.Refused,
+                $"{keyPath} validation failed before any state was modified: {ex.Message}");
+            return (false, default);
+        }
+    }
+
     private static async Task DiscardProtectedStateAsync(
         ResetRun run, NpgsqlDataSource dataSource, CancellationToken cancellationToken)
     {
@@ -289,11 +343,9 @@ internal static class KeyRingResetCommand
     private readonly record struct AuditTarget(NpgsqlDataSource DataSource, string ConnectionString);
 
     private static async Task<string?> RecordAuditEventAsync(
-        ResetRun run, AuditTarget target, CancellationToken cancellationToken)
+        ResetRun run, AuditTarget target, ReadOnlyMemory<byte> chainKey, CancellationToken cancellationToken)
     {
         var configuration = run.Input.Configuration;
-        var chainKeyText = configuration[AuditChainVerificationOptions.SectionName + ":Key"];
-        var chainKey = new AuditChainKeySnapshot(chainKeyText).Key;
         var logger = run.Services.GetRequiredService<ILoggerFactory>().CreateLogger<PostgresAuditLog>();
         var auditLog = new PostgresAuditLog(
             new DataSourceConnectionProvider(target.DataSource, target.ConnectionString),

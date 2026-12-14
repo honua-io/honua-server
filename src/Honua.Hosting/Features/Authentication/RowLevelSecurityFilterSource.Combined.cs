@@ -55,6 +55,7 @@ internal sealed partial class RowLevelSecurityFilterSource
             : UnmatchedPolicyFallback.FailClosed;
         var filter = ResolveCombinedRowFilter(policies, new CombinedRowResolutionContext(principal, resource, fallbackMode));
         var masked = ResolveCombinedMaskedFields(policies, fallbackMode);
+        ((FieldMaskSource)fieldSource).RefuseObjectIdMask(resource, masked);
         return new ReadSecurityResolution(filter, masked);
     }
 
