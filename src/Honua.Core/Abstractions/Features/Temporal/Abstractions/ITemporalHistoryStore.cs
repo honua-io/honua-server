@@ -20,10 +20,7 @@ public interface ITemporalHistoryStore
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<TemporalUpdateImages>> GetUpdateImagesAsync(
-        int storageLayerId,
-        long fromGeneration,
-        long toGeneration,
-        IReadOnlyCollection<long> objectIds,
+        TemporalUpdateImageQuery query,
         CancellationToken cancellationToken = default);
 
     Task<int> CountChangedFeaturesAsync(

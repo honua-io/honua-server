@@ -260,7 +260,7 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
             Current = current,
             VersionIds = versionIds,
             Job = job,
-            SourceJob = SourceJob(exportJobs, current, versionIds.Count > 0),
+            SourceJob = SourceJob(exportJobs, current, versionIds),
             PublicDelivery = publicDelivery
         };
     }
@@ -268,12 +268,12 @@ internal sealed partial class ExportCatalog(ExportCatalogDependencies deps)
     // The source is the Layer the Versions were made from: the job that published the current Version, else the
     // newest job that published one. Only an Export without Versions takes its source from the newest job.
     private static TileOperationProgress? SourceJob(
-        IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current, bool hasVersions)
+        IReadOnlyList<TileOperationProgress> exportJobs, ExportVersion? current, IReadOnlyCollection<string> versionIds)
     {
         var publishing = exportJobs.Where(candidate => candidate.PublishedExportVersion is not null).ToList();
         return publishing.FirstOrDefault(candidate => candidate.PublishedExportVersion!.Version == current?.Version)
             ?? publishing.MaxBy(candidate => candidate.StartedAt)
-            ?? (current is null && !hasVersions ? exportJobs.MaxBy(candidate => candidate.StartedAt) : null);
+            ?? (current is null && versionIds.Count == 0 ? exportJobs.MaxBy(candidate => candidate.StartedAt) : null);
     }
 
     private async Task<ExportVersion?> ReadCurrentAsync(

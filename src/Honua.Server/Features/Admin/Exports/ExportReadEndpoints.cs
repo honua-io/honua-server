@@ -34,7 +34,7 @@ internal static class ExportReadEndpoints
             return unauthorized;
         }
         var target = await reader.ResolveCurrentAsync(exportId, cancellationToken).ConfigureAwait(false);
-        var error = await RequireAccessAsync(context, exportId, target, cancellationToken).ConfigureAwait(false) ??
+        var error = await RequireAccessAsync(context, target, cancellationToken).ConfigureAwait(false) ??
             await ImmutableArchiveReadPolicy.RequireReadScopeAsync(context, target!.Archive, cancellationToken).ConfigureAwait(false);
         return error ?? Results.Redirect(
             $"{context.Request.PathBase}/api/v1/exports/{exportId}/{target!.Descriptor.Version}/{ExportCollectionDocument.FileName}",
@@ -51,7 +51,7 @@ internal static class ExportReadEndpoints
             return unauthorized;
         }
         var current = await reader.ResolveCurrentAsync(exportId, cancellationToken).ConfigureAwait(false);
-        var error = await RequireAccessAsync(context, exportId, current, cancellationToken).ConfigureAwait(false);
+        var error = await RequireAccessAsync(context, current, cancellationToken).ConfigureAwait(false);
         if (error is not null)
         {
             return error;
@@ -64,7 +64,7 @@ internal static class ExportReadEndpoints
 
         if (!ExportReader.IsAllowedFile(target.Descriptor, fileName))
         {
-            return FileNotFound(context, exportId, version, fileName);
+            return StandardErrorHelpers.CreateNotFound(context, MissingFile(exportId, version, fileName));
         }
         // Each version carries the read scope it was captured with.
         var scopeRefusal = await ImmutableArchiveReadPolicy.RequireReadScopeAsync(
@@ -74,7 +74,7 @@ internal static class ExportReadEndpoints
             return scopeRefusal;
         }
         var metadata = await reader.GetFileAsync(target, fileName, cancellationToken).ConfigureAwait(false);
-        return metadata is null ? FileNotFound(context, exportId, version, fileName) :
+        return metadata is null ? StandardErrorHelpers.CreateNotFound(context, MissingFile(exportId, version, fileName)) :
             await ArtifactHttpResponse.ServeAsync(context, metadata, byteReader, cancellationToken).ConfigureAwait(false);
     }
 
@@ -89,16 +89,17 @@ internal static class ExportReadEndpoints
         return StandardErrorHelpers.CreateUnauthorized(context, AccessPolicyHelpers.AuthRequiredMessage);
     }
 
-    private static IResult FileNotFound(HttpContext context, string exportId, string version, string fileName)
-        => StandardErrorHelpers.CreateNotFound(context, $"Version '{version}' of Export '{exportId}' has no file '{fileName}'.");
+    private static string MissingFile(string exportId, string version, string fileName)
+        => $"Version '{version}' of Export '{exportId}' has no file '{fileName}'.";
 
     // An unpublished Export and one the caller cannot see answer alike, so the answer does not reveal which.
     private static async Task<IResult?> RequireAccessAsync(
-        HttpContext context, string exportId, ExportReadTarget? target, CancellationToken cancellationToken)
+        HttpContext context, ExportReadTarget? target, CancellationToken cancellationToken)
     {
         if (target is null || !TenantScopeHelpers.IsPublicationVisible(
             context, target.Source.Publication, target.Source.Resource, target.Source.Service))
         {
+            var exportId = context.GetRouteValue("exportId");
             return StandardErrorHelpers.CreateNotFound(context, $"Export '{exportId}' was not found or is not published.");
         }
         return await AccessPolicyHelpers.RequireResourceAccessAsync(

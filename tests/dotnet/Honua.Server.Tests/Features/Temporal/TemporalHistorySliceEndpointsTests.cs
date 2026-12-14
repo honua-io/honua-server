@@ -102,7 +102,6 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         var summary = root.GetProperty("summary");
         summary.GetProperty("added").GetInt32().Should().Be(1);
         summary.GetProperty("removed").GetInt32().Should().Be(1);
-        summary.GetProperty("attributeChanged").GetInt32().Should().Be(0);
         summary.GetProperty("updated").GetInt32().Should().Be(1, "the update's row images were not kept");
         summary.GetProperty("total").GetInt32().Should().Be(3);
 
@@ -113,9 +112,6 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         // Attribution (slice 4) is surfaced on the diff change.
         changes[0].GetProperty("attribution").GetProperty("actor").GetString().Should().Be("alice");
         changes[0].GetProperty("attribution").GetProperty("source").GetString().Should().Be("EditSession");
-        changes[1].GetProperty("primaryClass").GetString().Should().Be("Updated");
-        changes[1].GetProperty("geometryChanged").ValueKind.Should().Be(JsonValueKind.Null);
-        changes[1].GetProperty("fieldChanges").GetArrayLength().Should().Be(0);
         changes[2].GetProperty("primaryClass").GetString().Should().Be("Removed");
     }
 
@@ -128,7 +124,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         _store.WindowRows = [new TemporalChangeRecord(5, 200, TemporalChangeKind.Update, changedAt, null)];
         _store.UpdateImages =
         [
-            new TemporalUpdateImages(200, Json("""{"name":"a","score":1}"""), Json("""{"name":"a","score":1}"""), GeometryChanged: true)
+            Images(200, """{"name":"a","score":1}""", """{"name":"a","score":1}""", geometryChanged: true)
         ];
         _store.ChangedCount = 1;
 
@@ -157,7 +153,7 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         ];
         _store.UpdateImages =
         [
-            new TemporalUpdateImages(200, Json("""{"name":"a","score":1,"cat":"x"}"""), Json("""{"name":"a","score":2,"cat":"x"}"""), GeometryChanged: false)
+            Images(200, """{"name":"a","score":1,"cat":"x"}""", """{"name":"a","score":2,"cat":"x"}""", geometryChanged: false)
         ];
         _store.ChangedCount = 1;
 
@@ -175,10 +171,37 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         field.GetProperty("newValue").GetInt32().Should().Be(2);
     }
 
-    private static JsonElement Json(string json)
+    [IntegrationTest]
+    [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    public async Task Diff_UpdateWithoutRowImages_ReportsUpdatedWithUnknownGeometryAndNoFields()
     {
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.Clone();
+        _changeTracker.CurrentGeneration = 20;
+        var changedAt = DateTimeOffset.Parse("2026-05-01T00:00:00Z", System.Globalization.CultureInfo.InvariantCulture);
+        _store.WindowRows = [new TemporalChangeRecord(5, 200, TemporalChangeKind.Update, changedAt, null)];
+        _store.ChangedCount = 1;
+
+        var root = (await ReadJsonAsync(await _client.GetAsync(
+            $"/api/v1/temporal/services/{ServiceId}/layers/{TemporalLayerId}/diff?from=2&to=20"))).RootElement;
+
+        root.GetProperty("summary").GetProperty("attributeChanged").GetInt32().Should().Be(0);
+        root.GetProperty("summary").GetProperty("updated").GetInt32().Should().Be(1);
+        var change = root.GetProperty("changes")[0];
+        change.GetProperty("primaryClass").GetString().Should().Be("Updated");
+        change.GetProperty("geometryChanged").ValueKind.Should().Be(JsonValueKind.Null);
+        change.GetProperty("fieldChanges").GetArrayLength().Should().Be(0);
+    }
+
+    private static TemporalUpdateImages Images(long objectId, string before, string after, bool geometryChanged)
+    {
+        using var beforeDocument = JsonDocument.Parse(before);
+        using var afterDocument = JsonDocument.Parse(after);
+        return new TemporalUpdateImages
+        {
+            ObjectId = objectId,
+            AttributesBefore = beforeDocument.RootElement.Clone(),
+            AttributesAfter = afterDocument.RootElement.Clone(),
+            GeometryChanged = geometryChanged
+        };
     }
 
     [IntegrationTest]
@@ -377,8 +400,8 @@ public sealed partial class TemporalHistorySliceEndpointsTests : IAsyncLifetime
         public IReadOnlyList<TemporalUpdateImages> UpdateImages { get; set; } = Array.Empty<TemporalUpdateImages>();
 
         public Task<IReadOnlyList<TemporalUpdateImages>> GetUpdateImagesAsync(
-            int storageLayerId, long fromGeneration, long toGeneration, IReadOnlyCollection<long> objectIds, CancellationToken cancellationToken = default)
-            => Task.FromResult<IReadOnlyList<TemporalUpdateImages>>(UpdateImages.Where(images => objectIds.Contains(images.ObjectId)).ToArray());
+            TemporalUpdateImageQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<TemporalUpdateImages>>(UpdateImages.Where(images => query.ObjectIds.Contains(images.ObjectId)).ToArray());
 
         public Task<IReadOnlyList<TemporalChangeRecord>> GetFeatureRevisionsAsync(
             TemporalFeatureRevisionQuery query, CancellationToken cancellationToken = default)

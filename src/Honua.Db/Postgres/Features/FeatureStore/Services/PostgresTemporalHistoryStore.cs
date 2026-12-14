@@ -128,36 +128,35 @@ internal sealed class PostgresTemporalHistoryStore : ITemporalHistoryStore
     }
 
     public async Task<IReadOnlyList<TemporalUpdateImages>> GetUpdateImagesAsync(
-        int storageLayerId,
-        long fromGeneration,
-        long toGeneration,
-        IReadOnlyCollection<long> objectIds,
+        TemporalUpdateImageQuery query,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(objectIds);
-        if (objectIds.Count == 0)
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.ObjectIds.Count == 0)
         {
             return Array.Empty<TemporalUpdateImages>();
         }
 
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(GetUpdateImagesSql, connection);
-        command.Parameters.AddWithValue(NpgsqlDbType.Integer, storageLayerId);
-        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, fromGeneration);
-        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, toGeneration);
-        command.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Bigint, objectIds.ToArray());
+        command.Parameters.AddWithValue(NpgsqlDbType.Integer, query.StorageLayerId);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, query.FromGeneration);
+        command.Parameters.AddWithValue(NpgsqlDbType.Bigint, query.ToGeneration);
+        command.Parameters.AddWithValue(NpgsqlDbType.Array | NpgsqlDbType.Bigint, query.ObjectIds.ToArray());
 
-        var images = new List<TemporalUpdateImages>(objectIds.Count);
+        var images = new List<TemporalUpdateImages>(query.ObjectIds.Count);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            images.Add(new TemporalUpdateImages(
-                ObjectId: reader.GetInt64(0),
-                AttributesBefore: await ReadJsonAsync(reader, 1, cancellationToken).ConfigureAwait(false),
-                AttributesAfter: await ReadJsonAsync(reader, 2, cancellationToken).ConfigureAwait(false),
-                GeometryChanged: await reader.IsDBNullAsync(3, cancellationToken).ConfigureAwait(false)
+            images.Add(new TemporalUpdateImages
+            {
+                ObjectId = reader.GetInt64(0),
+                AttributesBefore = await ReadJsonAsync(reader, 1, cancellationToken).ConfigureAwait(false),
+                AttributesAfter = await ReadJsonAsync(reader, 2, cancellationToken).ConfigureAwait(false),
+                GeometryChanged = await reader.IsDBNullAsync(3, cancellationToken).ConfigureAwait(false)
                     ? null
-                    : reader.GetBoolean(3)));
+                    : reader.GetBoolean(3)
+            });
         }
 
         return images;

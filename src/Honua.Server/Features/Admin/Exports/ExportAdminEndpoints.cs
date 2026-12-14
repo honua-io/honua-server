@@ -85,27 +85,17 @@ internal static class ExportAdminEndpoints
         }
 
         var catalog = services.GetRequiredService<ExportCatalog>();
-        var isVisible = await ExportAdminTenantAuthorization.CreateVisibilityFilterAsync(context, cancellationToken)
-            .ConfigureAwait(false);
-        var requestedId = resolved.Start!.ExportId!;
-        if (await ExistsForAnotherTenantAsync(catalog, requestedId, isVisible, cancellationToken).ConfigureAwait(false))
-        {
-            return Failure($"Export '{requestedId}' is not available.", StatusCodes.Status409Conflict);
-        }
-
-        resolved = await ClaimExportIdAsync(catalog, request, resolved, cancellationToken).ConfigureAwait(false);
+        var claim = new ExportIdClaim(
+            catalog,
+            request,
+            await ExportAdminTenantAuthorization.CreateVisibilityFilterAsync(context, cancellationToken).ConfigureAwait(false));
+        resolved = await ClaimExportIdAsync(claim, resolved, cancellationToken).ConfigureAwait(false);
         if (resolved.Problem is { } claimProblem)
         {
             return Failure(claimProblem, resolved.StatusCode);
         }
 
         var start = resolved.Start!;
-        if (start.ExportId != requestedId
-            && await ExistsForAnotherTenantAsync(catalog, start.ExportId!, isVisible, cancellationToken).ConfigureAwait(false))
-        {
-            return Failure($"Export '{start.ExportId}' is not available.", StatusCodes.Status409Conflict);
-        }
-
         if (await catalog.HasActiveJobAsync(start.ExportId!, cancellationToken).ConfigureAwait(false))
         {
             return Failure($"An export job is already running for Export '{start.ExportId}'.", StatusCodes.Status409Conflict);
@@ -114,46 +104,55 @@ internal static class ExportAdminEndpoints
         return await SubmitCreateJobAsync(context, resolved, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<bool> ExistsForAnotherTenantAsync(
-        ExportCatalog catalog,
-        string exportId,
-        Func<ExportVisibilitySubject, CancellationToken, ValueTask<bool>>? isVisible,
-        CancellationToken cancellationToken)
-        => isVisible is not null
-            && await ExportCatalogVisibility.ExistsForAnotherTenantAsync(
-                catalog,
-                new ExportCatalogLookupRequest(exportId, new ExportCatalogReadOptions(string.Empty, isVisible)),
-                cancellationToken).ConfigureAwait(false);
+    private sealed record ExportIdClaim(
+        ExportCatalog Catalog,
+        ExportCreateRequest Request,
+        Func<ExportVisibilitySubject, CancellationToken, ValueTask<bool>>? IsVisible);
 
     // An Export id belongs to the Layer its Versions were made from. A default id another Layer already holds
     // (a same-named Layer in another Service) takes the Service-qualified slug; an explicit one is refused.
+    // An id another tenant's Export holds is refused without saying which Layer holds it.
     private static async Task<ExportCreatePlan> ClaimExportIdAsync(
-        ExportCatalog catalog, ExportCreateRequest request, ExportCreatePlan resolved, CancellationToken cancellationToken)
+        ExportIdClaim claim, ExportCreatePlan resolved, CancellationToken cancellationToken)
     {
         var source = resolved.Source!;
         var exportId = resolved.Start!.ExportId!;
-        if (!await catalog.IsHeldByAnotherLayerAsync(exportId, source, cancellationToken).ConfigureAwait(false))
+        if (await ExistsForAnotherTenantAsync(claim, exportId, cancellationToken).ConfigureAwait(false))
+        {
+            return Conflict($"Export '{exportId}' is not available.");
+        }
+
+        if (!await claim.Catalog.IsHeldByAnotherLayerAsync(exportId, source, cancellationToken).ConfigureAwait(false))
         {
             return resolved;
         }
 
-        if (request.ExportId is null)
+        if (claim.Request.ExportId is not null)
         {
-            var qualified = ExportCreateDefaults.ServiceQualifiedId(source);
-            if (!await catalog.IsHeldByAnotherLayerAsync(qualified, source, cancellationToken).ConfigureAwait(false))
-            {
-                return resolved with { Start = resolved.Start with { ExportId = qualified } };
-            }
-
-            exportId = qualified;
+            return Conflict($"Export '{exportId}' already exports a different layer; choose another export id.");
         }
 
-        return new ExportCreatePlan
+        var qualified = ExportCreateDefaults.ServiceQualifiedId(source);
+        if (await ExistsForAnotherTenantAsync(claim, qualified, cancellationToken).ConfigureAwait(false))
         {
-            Problem = $"Export '{exportId}' already exports a different layer; choose another export id.",
-            StatusCode = StatusCodes.Status409Conflict
-        };
+            return Conflict($"Export '{qualified}' is not available.");
+        }
+
+        return await claim.Catalog.IsHeldByAnotherLayerAsync(qualified, source, cancellationToken).ConfigureAwait(false)
+            ? Conflict($"Export '{qualified}' already exports a different layer; choose another export id.")
+            : resolved with { Start = resolved.Start with { ExportId = qualified } };
     }
+
+    private static async Task<bool> ExistsForAnotherTenantAsync(
+        ExportIdClaim claim, string exportId, CancellationToken cancellationToken)
+        => claim.IsVisible is not null
+            && await ExportCatalogVisibility.ExistsForAnotherTenantAsync(
+                claim.Catalog,
+                new ExportCatalogLookupRequest(exportId, new ExportCatalogReadOptions(string.Empty, claim.IsVisible)),
+                cancellationToken).ConfigureAwait(false);
+
+    private static ExportCreatePlan Conflict(string problem)
+        => new() { Problem = problem, StatusCode = StatusCodes.Status409Conflict };
 
     private static async Task<Microsoft.AspNetCore.Http.HttpResults.JsonHttpResult<ApiResponse<ExportResponse>>> SubmitCreateJobAsync(
         HttpContext context, ExportCreatePlan resolved, CancellationToken cancellationToken)

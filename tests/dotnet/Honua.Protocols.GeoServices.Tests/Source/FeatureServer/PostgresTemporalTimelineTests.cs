@@ -63,7 +63,13 @@ public sealed class PostgresTemporalTimelineTests(WebAppFixture fixture) : IClas
             var from = await InsertImagedRevisionsAsync();
             var store = fixture.GetService<ITemporalHistoryStore>();
 
-            var images = await store.GetUpdateImagesAsync(990107, from, long.MaxValue, [190107, 190108]);
+            var images = await store.GetUpdateImagesAsync(new TemporalUpdateImageQuery
+            {
+                StorageLayerId = 990107,
+                FromGeneration = from,
+                ToGeneration = long.MaxValue,
+                ObjectIds = [190107, 190108]
+            });
 
             var edited = images.Should().ContainSingle(image => image.ObjectId == 190107).Subject;
             edited.GeometryChanged.Should().BeTrue("the Z ordinate changed while x and y stayed");

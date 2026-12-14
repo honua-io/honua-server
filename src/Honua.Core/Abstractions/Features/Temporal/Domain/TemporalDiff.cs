@@ -34,13 +34,20 @@ public sealed record TemporalFeatureDiff(
     ImmutableArray<TemporalFieldChange> FieldChanges,
     TemporalAttribution? Attribution = null);
 
-public sealed record TemporalDiffSummary(
-    int Added,
-    int Removed,
-    int AttributeChanged,
-    int GeometryChanged,
-    int Updated,
-    int Total);
+public sealed record TemporalDiffSummary
+{
+    public required int Added { get; init; }
+
+    public required int Removed { get; init; }
+
+    public required int AttributeChanged { get; init; }
+
+    public required int GeometryChanged { get; init; }
+
+    public required int Updated { get; init; }
+
+    public required int Total { get; init; }
+}
 
 public sealed record TemporalDiffResult(
     string ServiceId,

@@ -25,10 +25,7 @@ public sealed class NoOpTemporalHistoryStore : ITemporalHistoryStore
         => Task.FromResult(Empty);
 
     public Task<IReadOnlyList<TemporalUpdateImages>> GetUpdateImagesAsync(
-        int storageLayerId,
-        long fromGeneration,
-        long toGeneration,
-        IReadOnlyCollection<long> objectIds,
+        TemporalUpdateImageQuery query,
         CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<TemporalUpdateImages>>(Array.Empty<TemporalUpdateImages>());
 
