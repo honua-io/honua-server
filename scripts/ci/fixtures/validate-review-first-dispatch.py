@@ -189,7 +189,7 @@ def main() -> None:
     require(review_gate, "  actions: write", "trusted review transition needs actions: write")
     require(
         review_gate,
-        "group: review-resolve-pr-${{ github.event.pull_request.number || github.event.issue.number || github.event.client_payload.pr || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) || github.run_id }}",
+        "group: review-resolve-pr-${{ github.event.issue.number || github.event.client_payload.pr || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) || github.run_id }}",
         "resolver concurrency must group identified PR events and isolate unidentified completions",
     )
     require(
@@ -197,14 +197,16 @@ def main() -> None:
         "group: review-event-bridge-pr-${{ github.event.pull_request.number }}",
         "review bridge concurrency must group events for the same PR",
     )
+    if re.search(r"^  pull_request(_target)?:", review_gate, re.MULTILINE):
+        raise AssertionError("status-writing review workflow must take pull request events through the bridge")
     require(
         review_gate,
-        'workflows: ["PR Gate", "Review Event Bridge"]',
-        "PR Gate and review-event completion must re-evaluate trusted review",
+        'workflows: ["PR Gate", "Review Event Bridge", "Pull Request Event Bridge"]',
+        "PR Gate, review-event and pull-request-event completion must re-evaluate trusted review",
     )
     require(
         review_gate,
-        "github.event.workflow_run.name != 'Review Event Bridge' ||",
+        "github.event.workflow_run.name == 'PR Gate' ||",
         "non-successful bridge runs must skip the trusted resolver job",
     )
     require(
@@ -340,7 +342,7 @@ def main() -> None:
             )
     review_gate_without_routing = re.sub(r"(?m)^\s*runs-on:.*$", "", review_gate)
     if "github.event.pull_request.head" in review_gate_without_routing or "github.head_ref" in review_gate_without_routing:
-        raise AssertionError("pull_request_target workflow must never check out the PR head")
+        raise AssertionError("trusted review workflow must never check out the PR head")
     if "secrets." in review_gate:
         raise AssertionError("review-first transition must use its bounded GITHUB_TOKEN permissions")
     for untrusted_trigger in ("pull_request_review:", "pull_request_review_comment:"):

@@ -1,0 +1,44 @@
+name: Pull Request Event Bridge
+
+# GitHub refuses pull_request_target on this public repository, and pull_request runs the PR's own
+# copy of a workflow without the bot App key. This bridge is that inert pull_request half: it holds
+# no token scope, checks out nothing and only completes. Its completion is a workflow_run event, which
+# GitHub runs from the trunk copy of auto-merge-ready.yml and review-gate.yml with a trunk ref.
+# Those trusted workflows re-read the live pull request and decide from that, so a PR that edits
+# or suppresses this bridge can only delay them, never widen what they arm or attest.
+# GitHub does not raise pull_request events for a PR whose merge ref cannot be built; the bridge
+# fires again when the conflict is resolved and the branch is pushed, and that new head waits for
+# PR Gate, so a hold added meanwhile is applied before the PR can merge. Fork and Dependabot PRs
+# reach the bridge too: Review Gate attests them, and auto-merge-ready leaves them alone.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, edited]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      (!github.event.pull_request.draft || github.event.action == 'converted_to_draft')
+      && (github.event.pull_request.base.ref == 'trunk' || github.event.action == 'edited')
+      && (github.event.action != 'edited' || github.event.changes.base != null)
+      && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
+        || github.event.label.name == 'hold' || github.event.label.name == 'train:hold'
+        || github.event.label.name == 'train:escalated' || github.event.label.name == 'trunk-fix'
+        || github.event.label.name == 'trunk-red-hold')
+    name: Notify trusted pull request workflows
+    runs-on: ${{ vars.HONUA_LIGHT_RUNNER && (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && (!github.event.workflow_run || github.event.workflow_run.head_repository.full_name == github.repository) && fromJSON(vars.HONUA_LIGHT_RUNNER) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    concurrency:
+      # Queue rather than cancel: a cancelled bridge run is a red mark on the PR page, and every
+      # completion lets the trusted workflows re-read the live pull request.
+      group: pull-request-event-bridge-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Record pull request event
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "Pull request event ${EVENT_ACTION} recorded for pull request ${PR_NUMBER}."
