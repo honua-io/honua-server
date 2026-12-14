@@ -70,17 +70,13 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
         => !ProtocolRequestClassifier.IsGeoServices(request.Path)
             && !request.Path.StartsWithSegments("/rest/admin")
             && !request.Path.StartsWithSegments("/mcp")
-            && (IsHttpApiSurface(request.Path) || !IsGrpcRequest(request));
+            && !IsGrpcCall(request);
 
-    private static bool IsHttpApiSurface(PathString path)
-        => ProtocolRequestClassifier.IsWfs(path)
-            || path.StartsWithSegments("/api")
-            || path.StartsWithSegments("/ogc")
-            || path.StartsWithSegments("/rest")
-            || path.StartsWithSegments("/stac");
-
-    private static bool IsGrpcRequest(HttpRequest request)
-        => request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true;
+    // A gRPC call names its method as /package.Service/Method; gRPC reports errors in trailers, not a body.
+    private static bool IsGrpcCall(HttpRequest request)
+        => request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true
+            && request.Path.Value?.Split('/', 3, StringSplitOptions.RemoveEmptyEntries) is [var service, _]
+            && service.Contains('.', StringComparison.Ordinal);
 }
 
 internal static class ClientErrorEnvelopeMiddlewareExtensions

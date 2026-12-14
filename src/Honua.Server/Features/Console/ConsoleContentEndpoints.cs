@@ -276,6 +276,11 @@ internal static class ConsoleContentEndpoints
             }
 
             var projected = ConsoleContentMapper.FromUpdateRequest(id, request, existing, context.User);
+            if (expectedGeneration is not null && projected.Generation is { } authorized && authorized != expectedGeneration)
+            {
+                return ConsoleContentPreconditions.PreconditionFailed();
+            }
+
             projected = projected with { Generation = expectedGeneration ?? projected.Generation };
 
             ConsoleContentItem? updated;

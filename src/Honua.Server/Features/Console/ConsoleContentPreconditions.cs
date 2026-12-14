@@ -40,7 +40,7 @@ internal static class ConsoleContentPreconditions
             return false;
         }
 
-        expectedGeneration = current.Generation;
+        expectedGeneration = current.Generation ?? 0;
         return true;
     }
 

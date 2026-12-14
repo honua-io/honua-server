@@ -52,7 +52,7 @@ public sealed record ConsoleContentItemPatch
 
     public void EnsureGeneration(ConsoleContentItem stored)
     {
-        if (ExpectedGeneration is { } expected && stored.Generation != expected)
+        if (ExpectedGeneration is { } expected && (stored.Generation ?? 0) != expected)
             throw new ConsoleContentStaleGenerationException();
     }
 }
