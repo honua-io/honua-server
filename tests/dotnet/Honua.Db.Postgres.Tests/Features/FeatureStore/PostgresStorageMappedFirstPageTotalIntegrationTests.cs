@@ -216,8 +216,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
         var reader = CreateReader("points", Reads.OnePass);
         var query = new FeatureQuery
         {
-            Where = "1=1", OrderBy = [new OrderByClause { Field = "id", Ascending = true }],
-            Offset = 10249, Limit = 2
+            Where = "1=1",
+            OrderBy = [new OrderByClause { Field = "id", Ascending = true }],
+            Offset = 10249,
+            Limit = 2
         };
 
         var page = await reader.QueryGeoServicesRawPointPageAsync(1, query);
@@ -353,7 +355,7 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests(
             ProviderOptions: new Dictionary<string, string> { [FeatureStorageMapping.SourceBackedOption] = "True" }),
         connection: null, connectionEncryptionService: null,
         preferSerialBoundedSpatialReads: reads == Reads.OnePass ? null : false)
-    {
-        ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports
-    };
+        {
+            ForceCustomPlanForPointViewports = _forceCustomPlanForPointViewports
+        };
 }

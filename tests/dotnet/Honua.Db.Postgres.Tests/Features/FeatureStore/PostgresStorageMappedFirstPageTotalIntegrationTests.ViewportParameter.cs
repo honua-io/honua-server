@@ -86,8 +86,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         {
             SpatialFilter = viewport.SpatialFilter!.Value with
             {
-                EnvelopeMinX = -0.05, EnvelopeMaxX = 0.05,
-                EnvelopeMinY = -0.05, EnvelopeMaxY = 0.05
+                EnvelopeMinX = -0.05,
+                EnvelopeMaxX = 0.05,
+                EnvelopeMinY = -0.05,
+                EnvelopeMaxY = 0.05
             }
         };
 
@@ -139,7 +141,10 @@ public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
         {
             SpatialFilter = viewport.SpatialFilter!.Value with
             {
-                EnvelopeMinX = -0.05, EnvelopeMaxX = 0.05, EnvelopeMinY = -0.05, EnvelopeMaxY = 0.05
+                EnvelopeMinX = -0.05,
+                EnvelopeMaxX = 0.05,
+                EnvelopeMinY = -0.05,
+                EnvelopeMaxY = 0.05
             }
         };
         (await reader.QueryPageAsync(1, query)).Items.Should().ContainSingle(f => f.Id == 1);

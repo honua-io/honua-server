@@ -56,7 +56,10 @@ public partial class SecureConnectionRegistryTests
         var lookup = Assert.IsAssignableFrom<IRegisteredLayerPolicyLookup>(store);
         var mask = await store.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Service = "alpha", Layer = $"parcels-{Guid.NewGuid():N}", Role = "*", Attribute = "name"
+            Service = "alpha",
+            Layer = $"parcels-{Guid.NewGuid():N}",
+            Role = "*",
+            Attribute = "name"
         });
         try
         {

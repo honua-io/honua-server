@@ -49,12 +49,12 @@ internal static class PngEncoder
     }
 
     private static byte SampleColorType(int bands, byte[]? transparency) => bands switch
-        {
-            1 => 0, // Grayscale.
-            2 when transparency is null => 4, // Grayscale with explicit alpha.
-            3 => 2, // RGB.
-            _ => throw new ArgumentException("Unsupported PNG band or transparency layout.", nameof(bands)),
-        };
+    {
+        1 => 0, // Grayscale.
+        2 when transparency is null => 4, // Grayscale with explicit alpha.
+        3 => 2, // RGB.
+        _ => throw new ArgumentException("Unsupported PNG band or transparency layout.", nameof(bands)),
+    };
 
     public static byte[] Encode(byte[] rgba, int width, int height)
     {

@@ -42,7 +42,10 @@ public sealed partial class WfsWmsStorageBoundReadTests
         var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
         var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Role = "*", Service = ServiceName, Layer = TypeName, Attribute = "name"
+            Role = "*",
+            Service = ServiceName,
+            Layer = TypeName,
+            Attribute = "name"
         });
         try
         {
@@ -78,7 +81,10 @@ public sealed partial class WfsWmsStorageBoundReadTests
         var store = scope.ServiceProvider.GetRequiredService<IFieldMaskPolicyStore>();
         var policy = await store.CreatePolicyAsync(new FieldMaskPolicy
         {
-            Role = "*", Service = ServiceName, Layer = TypeName, Attribute = "objectid"
+            Role = "*",
+            Service = ServiceName,
+            Layer = TypeName,
+            Attribute = "objectid"
         });
         try
         {
