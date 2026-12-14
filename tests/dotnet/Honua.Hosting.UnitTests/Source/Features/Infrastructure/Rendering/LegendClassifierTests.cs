@@ -83,6 +83,26 @@ public class LegendClassifierTests
     }
 
     [UnitTest]
+    public void Classify_MatchBehindAPredicateOnAnotherField_IsUnrepresentable()
+    {
+        var layer = ParseLayer("""
+            {
+              "id": "sites", "type": "circle",
+              "paint": { "circle-color": [
+                "case",
+                ["==", ["get", "enabled"], "yes"],
+                ["match", ["get", "kind"], "a", "#0000ff", "#808080"],
+                "#808080"
+              ] }
+            }
+            """);
+
+        var result = LegendClassifier.Classify(layer);
+
+        result.UnrepresentableReason.Should().NotBeNull();
+    }
+
+    [UnitTest]
     public void Classify_MatchExpression_ReturnsOneClassPerLabelPlusFallback()
     {
         var layer = ParseLayer("""

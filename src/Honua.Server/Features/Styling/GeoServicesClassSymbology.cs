@@ -18,7 +18,9 @@ internal static class GeoServicesClassSymbology
     private const string DefaultKey = "default";
     private const string LabelKey = "label";
     private const string MarkerStyleKey = "markerStyle";
+    private const string FieldsKey = "fields";
     private const string MarkerSymbolType = "esriSMS";
+    private static readonly string[] RendererFieldProperties = ["field", "field1", "field2", "field3", "normalizationField"];
 
     public static string Record(string mapLibreStyleJson, JsonElement drawingInfo)
     {
@@ -58,14 +60,17 @@ internal static class GeoServicesClassSymbology
         {
             foreach (var info in infos.OfType<JsonObject>())
             {
-                if (ClassKey(info, rendererType) is { } key && classes.TryGetProperty(key, out var authored))
+                if (ClassKey(info, rendererType) is { } key
+                    && classes.TryGetProperty(key, out var authored)
+                    && authored.ValueKind == JsonValueKind.Object)
                 {
                     Apply(authored, new SymbolTarget(info, "label", info["symbol"]));
                 }
             }
         }
 
-        if (symbology.TryGetProperty(DefaultKey, out var authoredDefault))
+        if (symbology.TryGetProperty(DefaultKey, out var authoredDefault)
+            && authoredDefault.ValueKind == JsonValueKind.Object)
         {
             if (rendererType == "simple")
             {
@@ -109,6 +114,20 @@ internal static class GeoServicesClassSymbology
         if (defaultDescription is not null)
         {
             symbology[DefaultKey] = defaultDescription;
+        }
+
+        // The class values belong to these fields, so a caller from whom one is withheld gets the
+        // style without this metadata, as it gets the style without the expressions that read it.
+        var fields = new JsonArray(RendererFieldProperties
+            .Select(property => renderer.TryGetProperty(property, out var field) && field.ValueKind == JsonValueKind.String
+                ? field.GetString()
+                : null)
+            .Where(field => !string.IsNullOrEmpty(field))
+            .Select(field => (JsonNode?)JsonValue.Create(field))
+            .ToArray());
+        if (symbology.Count > 0 && fields.Count > 0)
+        {
+            symbology[FieldsKey] = fields;
         }
 
         return symbology;

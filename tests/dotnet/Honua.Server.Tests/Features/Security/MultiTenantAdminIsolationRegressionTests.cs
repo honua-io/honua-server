@@ -177,24 +177,24 @@ public sealed class MultiTenantAdminIsolationRegressionTests
     }
 
     [UnitTest]
-    public async Task OgcStyles_AuthorizeStyleWriteAsync_EnforcesTenantVisibilityForNamedMirroredAndStandaloneStyles()
+    public async Task OgcStyles_AuthorizeStyleWriteAsync_EnforcesTenantVisibilityForLayerMirroredAndStandaloneStyles()
     {
         var graphProvider = BuildTwoTenantGraph();
         var tenantAContext = BuildMultiTenantContext(TenantAAdminScenario(graphProvider));
         var singleTenantContext = BuildSingleTenantContext(SingleTenantAdminScenario(graphProvider));
 
-        var otherTenantNamed = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "layer-b", CancellationToken.None);
+        var otherTenantLayer = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "res-b", CancellationToken.None);
         var otherTenantMirrored = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "style-layer-202", CancellationToken.None);
-        var ownTenantNamed = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "layer-a", CancellationToken.None);
+        var ownTenantLayer = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "res-a", CancellationToken.None);
         var ownTenantMirrored = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "style-layer-101", CancellationToken.None);
         var standaloneInMultiTenant = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(tenantAContext, "standalone-style", CancellationToken.None);
         var standaloneInSingleTenant = await OgcStylesEndpoints.AuthorizeStyleWriteAsync(singleTenantContext, "standalone-style", CancellationToken.None);
 
-        otherTenantNamed.Should().BeAssignableTo<IStatusCodeHttpResult>()
+        otherTenantLayer.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
         otherTenantMirrored.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status404NotFound);
-        ownTenantNamed.Should().BeNull();
+        ownTenantLayer.Should().BeNull();
         ownTenantMirrored.Should().BeNull();
         standaloneInMultiTenant.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);

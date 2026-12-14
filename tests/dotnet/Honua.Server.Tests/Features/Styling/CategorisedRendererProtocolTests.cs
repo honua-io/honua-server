@@ -5,6 +5,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Server.Features.Styling;
 using Honua.TestKit;
 using Honua.TestKit.Attributes;
 using Honua.TestKit.Constants;
@@ -18,7 +19,6 @@ namespace Honua.Server.Tests.Features.Styling;
 [Protocol(TestProtocols.OgcApiStyles)]
 public sealed class CategorisedRendererProtocolTests : IAsyncLifetime
 {
-    private const string DrawingInfoMediaType = "application/vnd.esri.drawinginfo+json";
     private const string Bbox4326LatLon = "37,-123,38,-122";
     private const string Bbox3857 = "-13692297.3676,4439106.7873,-13580977.8768,4579425.8129";
 
@@ -223,7 +223,7 @@ public sealed class CategorisedRendererProtocolTests : IAsyncLifetime
         await PutDrawingInfoAsync(CategoryDrawingInfo);
 
         var client = _fixture.CreateAdminClient();
-        using var content = new StringContent(drawingInfo, Encoding.UTF8, DrawingInfoMediaType);
+        using var content = new StringContent(drawingInfo, Encoding.UTF8, OgcStyleMediaTypes.GeoServicesDrawingInfo);
         using var response = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(TestLayerStyleId())}", content);
         var body = await response.Content.ReadAsStringAsync();
 
@@ -244,7 +244,7 @@ public sealed class CategorisedRendererProtocolTests : IAsyncLifetime
     private async Task PutDrawingInfoAsync(string drawingInfo)
     {
         var client = _fixture.CreateAdminClient();
-        using var content = new StringContent(drawingInfo, Encoding.UTF8, DrawingInfoMediaType);
+        using var content = new StringContent(drawingInfo, Encoding.UTF8, OgcStyleMediaTypes.GeoServicesDrawingInfo);
         var response = await client.PutAsync($"/ogc/styles/{Uri.EscapeDataString(TestLayerStyleId())}", content);
         response.StatusCode.Should().Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
     }

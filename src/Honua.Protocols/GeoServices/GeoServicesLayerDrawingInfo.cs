@@ -13,7 +13,6 @@ namespace Honua.Protocols.GeoServices;
 // Clients read it to draw and to build legends, so every renderable layer carries one.
 internal static class GeoServicesLayerDrawingInfo
 {
-    private const string DrawingInfoEncoding = "esri-drawing-info";
     private static readonly int[] DefaultSymbolRgb = [45, 105, 165];
     private const int DefaultFillAlpha = 64;
     private static readonly string[] SavedPresentationKeys = ["geoservices:drawingInfo", "drawingInfo"];
@@ -38,7 +37,7 @@ internal static class GeoServicesLayerDrawingInfo
             .Select(styleResourceId => snapshot.Index.ResourcesById.GetValueOrDefault(styleResourceId))
             .Where(styleResource => styleResource is { Type: MetadataV2ObjectType.Style, Style: not null })
             .SelectMany(styleResource => styleResource!.Style!.Encodings ?? Array.Empty<MetadataV2StyleEncoding>())
-            .Where(encoding => string.Equals(encoding.Encoding, DrawingInfoEncoding, StringComparison.OrdinalIgnoreCase)
+            .Where(encoding => string.Equals(encoding.Encoding, MetadataV2StyleResourceFactory.DrawingInfoEncoding, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(encoding.Body))
             .Select(encoding => ParseOrNull(encoding.Body!))
             .FirstOrDefault(drawingInfo => drawingInfo is not null);
