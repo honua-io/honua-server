@@ -10,6 +10,38 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 public sealed partial class PostgresStorageMappedFirstPageTotalIntegrationTests
 {
     [IntegrationTest]
+    public async Task QueryAsync_RegionalFirstPageWithTotal_BindsOneGeometryAndRechecksExactEdges()
+    {
+        var reader = CreateReader("points", Reads.OnePass);
+        var viewport = Viewport(49, 2);
+        await using (var setup = await _source.OpenConnectionAsync())
+        await using (var force = new NpgsqlCommand("SET plan_cache_mode = force_generic_plan", setup))
+        {
+            await force.ExecuteNonQueryAsync();
+        }
+
+        foreach (var east in new[] { 49d, Math.BitDecrement(49d), Math.BitIncrement(49d), 49d })
+        {
+            var result = await reader.QueryAsync(1, viewport with
+            {
+                SpatialFilter = viewport.SpatialFilter!.Value with { EnvelopeMaxX = east }
+            });
+
+            var matches = Enumerable.Range(1, 150).Where(id => (id - 1) % 50 <= east).ToArray();
+            result.TotalCount.Should().Be(matches.Length);
+            result.Items.Select(item => item.Id).Should().Equal(matches.Take(100).Select(id => (long)id));
+        }
+
+        await using var connection = await _source.OpenConnectionAsync();
+        await using var command = new NpgsqlCommand("""
+            SELECT generic_plans FROM pg_prepared_statements
+            WHERE statement LIKE 'SELECT ALL /* honua:first-page-total */%'
+              AND cardinality(array_positions(parameter_types, 'geometry'::regtype)) = 1
+            """, connection);
+        (await command.ExecuteScalarAsync()).Should().Be(4L);
+    }
+
+    [IntegrationTest]
     public async Task StreamRasterGeometryBatchesAsync_RegionalView_BindsGeometryAndPreservesExactEdges()
     {
         var reader = CreateReader("points", Reads.OnePass);

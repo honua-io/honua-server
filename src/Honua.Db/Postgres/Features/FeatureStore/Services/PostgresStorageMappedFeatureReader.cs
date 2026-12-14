@@ -673,7 +673,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
         {
             SmallintComparison = comparison,
             CountsMatchedKeys = countsMatchedKeys,
-            IsFeaturePage = projection is FeatureSelectProjection.Default or
+            IsFeaturePage = projection is FeatureSelectProjection.Default or FeatureSelectProjection.FirstPageWithTotal or
                 FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints
         };
         // Preserve Z/M ordinates through extended WKB when the canonical query requests it (returnZ/
