@@ -13,26 +13,10 @@ internal static class RbacRoleClaims
         ClaimsPrincipal principal,
         RbacOptions options,
         IServiceProvider? serviceProvider)
-        => Enumerate(
-            principal,
-            options,
-            serviceProvider is not null &&
-            LicenseGate.HasLiveEntitlement(serviceProvider, FeatureCatalog.OidcAuthenticationKey));
-
-    public static List<string> Enumerate(
-        ClaimsPrincipal principal,
-        RbacOptions options,
-        bool roleClaimSelectionEntitled)
     {
         ArgumentNullException.ThrowIfNull(principal);
-        ArgumentNullException.ThrowIfNull(options);
 
-        // A non-default Rbac:RoleClaimType is role claim selection, just like OIDC's
-        // provider-specific role claim configuration, and needs identity.oidc. Consult the live snapshot on
-        // every authorization decision so applying or expiring a license takes
-        // effect without a restart. Normalized and default role claims remain
-        // available in every edition.
-        var customClaimType = roleClaimSelectionEntitled ? ResolveCustomClaimType(options) : null;
+        var customClaimType = ResolveEntitledCustomClaimType(options, serviceProvider);
         var roles = new List<string>();
         foreach (var claim in principal.Claims)
         {
@@ -64,21 +48,21 @@ internal static class RbacRoleClaims
         ClaimsPrincipal principal,
         RbacOptions options,
         IServiceProvider? serviceProvider)
-        => IsAdmin(
-            principal,
-            options,
-            serviceProvider is not null &&
-            LicenseGate.HasLiveEntitlement(serviceProvider, FeatureCatalog.OidcAuthenticationKey));
+        => IsAdmin(principal, ResolveEntitledCustomClaimType(options, serviceProvider));
 
     public static bool IsAdmin(
         ClaimsPrincipal principal,
         RbacOptions options,
         bool roleClaimSelectionEntitled)
     {
-        ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(options);
+        return IsAdmin(principal, roleClaimSelectionEntitled ? ResolveCustomClaimType(options) : null);
+    }
 
-        var customClaimType = roleClaimSelectionEntitled ? ResolveCustomClaimType(options) : null;
+    private static bool IsAdmin(ClaimsPrincipal principal, string? customClaimType)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+
         foreach (var claim in principal.Claims)
         {
             if (IsAcceptedRoleClaimType(claim.Type, customClaimType)
@@ -89,6 +73,21 @@ internal static class RbacRoleClaims
         }
 
         return false;
+    }
+
+    private static string? ResolveEntitledCustomClaimType(RbacOptions options, IServiceProvider? serviceProvider)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var customClaimType = ResolveCustomClaimType(options);
+        if (customClaimType is null || serviceProvider is null)
+        {
+            return null;
+        }
+
+        // Only custom role selection needs identity.oidc. Check it live so expiry takes effect immediately.
+        return LicenseGate.HasLiveEntitlement(serviceProvider, FeatureCatalog.OidcAuthenticationKey)
+            ? customClaimType
+            : null;
     }
 
     private static string? ResolveCustomClaimType(RbacOptions options)
