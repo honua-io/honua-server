@@ -32,11 +32,19 @@ internal sealed class OracleFeatureDataAccess
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<ImmutableArray<Feature>> ExecuteSelectAsync(
+    public Task<ImmutableArray<Feature>> ExecuteSelectAsync(
         OracleLayerMapping mapping,
         ParameterizedQuery query,
         IReadOnlyList<string> attributeColumns,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => ExecuteSelectAsync(mapping, query, attributeColumns, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<ImmutableArray<Feature>> ExecuteSelectAsync(
+        OracleLayerMapping mapping,
+        ParameterizedQuery query,
+        IReadOnlyList<string> attributeColumns,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         using var activity = _activitySource.StartActivity("oracle.feature.select");
@@ -46,7 +54,7 @@ internal sealed class OracleFeatureDataAccess
 
         try
         {
-            await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+            await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
             var features = ImmutableArray.CreateBuilder<Feature>();
@@ -89,10 +97,17 @@ internal sealed class OracleFeatureDataAccess
         }
     }
 
-    public async Task<long> ExecuteCountAsync(
+    public Task<long> ExecuteCountAsync(
         OracleLayerMapping mapping,
         ParameterizedQuery query,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => ExecuteCountAsync(mapping, query, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<long> ExecuteCountAsync(
+        OracleLayerMapping mapping,
+        ParameterizedQuery query,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         using var activity = _activitySource.StartActivity("oracle.feature.count");
@@ -102,7 +117,7 @@ internal sealed class OracleFeatureDataAccess
 
         try
         {
-            await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+            await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
             var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
@@ -126,10 +141,17 @@ internal sealed class OracleFeatureDataAccess
         }
     }
 
-    public async Task<FeatureExtent?> ExecuteExtentAsync(
+    public Task<FeatureExtent?> ExecuteExtentAsync(
         OracleLayerMapping mapping,
         ParameterizedQuery query,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => ExecuteExtentAsync(mapping, query, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<FeatureExtent?> ExecuteExtentAsync(
+        OracleLayerMapping mapping,
+        ParameterizedQuery query,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         using var activity = _activitySource.StartActivity("oracle.feature.extent");
@@ -139,7 +161,7 @@ internal sealed class OracleFeatureDataAccess
 
         try
         {
-            await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+            await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
@@ -173,10 +195,17 @@ internal sealed class OracleFeatureDataAccess
         }
     }
 
-    public async Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
+    public Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
         OracleLayerMapping mapping,
         ParameterizedQuery query,
         DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => ExecuteObjectIdsAsync(mapping, query, new OracleConnectionTarget(dataConnection), cancellationToken);
+
+    public async Task<ImmutableArray<long>> ExecuteObjectIdsAsync(
+        OracleLayerMapping mapping,
+        ParameterizedQuery query,
+        OracleConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         using var activity = _activitySource.StartActivity("oracle.feature.objectids");
@@ -186,7 +215,7 @@ internal sealed class OracleFeatureDataAccess
 
         try
         {
-            await using var connection = await _connectionFactory.OpenAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+            await using var connection = await _connectionFactory.OpenAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
             await using var command = CreateCommand(connection, query);
 
             var ids = ImmutableArray.CreateBuilder<long>();

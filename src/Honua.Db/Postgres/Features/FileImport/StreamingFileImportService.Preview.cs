@@ -104,7 +104,7 @@ internal sealed partial class StreamingFileImportService
             else if (format.Value == SupportedFileFormat.FileGdb)
             {
                 fileGdbScratch = await PrepareFileGdbScratchAsync(fileStream, cancellationToken);
-                var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath);
+                var layers = FileGdb.FileGdbReader.DiscoverLayers(fileGdbScratch.GdbPath, cancellationToken);
                 availableLayers = layers.Select(layer => layer.Name).ToArray();
                 var chooseLayer = layers.Length > 1 && string.IsNullOrWhiteSpace(request.SourceLayer);
                 FileGdb.FileGdbReader.FileGdbLayerInfo? chosenLayer = layers.Length == 0 || chooseLayer ? null : FileGdb.FileGdbReader.ResolveImportLayer(layers, request.SourceLayer);

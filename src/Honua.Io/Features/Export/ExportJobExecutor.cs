@@ -43,12 +43,16 @@ internal sealed class ExportJobExecutor(
             return NotRetryable("Export request is missing or unreadable.");
         }
 
-        request = request with { Query = request.Query with { StatementBudget = ReadBudget(job) } };
-
         if (job.Audit.SubmitterSecurityContext is null)
         {
             return NotRetryable("Export request has no captured submitter identity.");
         }
+
+        request = request with
+        {
+            Submitter = job.Audit.SubmitterSecurityContext,
+            Query = request.Query with { StatementBudget = ReadBudget(job) }
+        };
 
         var start = await StartProcessingAsync(new ExportAdmission(job, request, context), cancellationToken).ConfigureAwait(false);
         return start switch
@@ -188,6 +192,7 @@ internal sealed class ExportJobExecutor(
         {
             var uploadResult = await cloudStorage.UploadAsync(new FileUploadRequest
             {
+                TenantId = run.Request.Submitter?.TenantId,
                 Content = fileStream,
                 FileName = Path.GetFileName(output.Path),
                 ContentType = GetContentType(run.Request.Format),

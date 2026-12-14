@@ -68,7 +68,9 @@ public class DatabricksMetadataV2QueryTests
             Name = "warehouse",
             Host = "example.cloud.databricks.com",
             DatabaseName = "wh-123",
-            Username = "token"
+            Username = "token",
+            ConnectionString = "Host=example.cloud.databricks.com;WarehouseId=wh-123;Token=dapi-test",
+            IsEncrypted = false
         };
         var router = new FeatureProviderQueryRouter(
             new FakeSecureConnectionRegistry(connection),
@@ -268,7 +270,9 @@ public class DatabricksMetadataV2QueryTests
             Name = "warehouse",
             Host = "example.cloud.databricks.com",
             DatabaseName = "wh-123",
-            Username = "token"
+            Username = "token",
+            ConnectionString = "Host=example.cloud.databricks.com;WarehouseId=wh-123;Token=dapi-test",
+            IsEncrypted = false
         };
         var reader = await ResolveLayer0ReaderAsync(handler, connection);
 

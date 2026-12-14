@@ -148,7 +148,7 @@ internal static partial class ServiceSettingsEndpoints
         return (resolvedQuery, scope);
     }
 
-    private static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
+    internal static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
         HandleGetSettings(
             string serviceName,
             [FromServices] IMetadataV2GraphProvider graphProvider,
@@ -158,8 +158,8 @@ internal static partial class ServiceSettingsEndpoints
     {
         try
         {
-            var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveServicesByName(snapshot, serviceName, out var services))
+            var snapshot = await GetSnapshotForVisibleServiceAsync(context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
+            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out var services))
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
@@ -178,7 +178,7 @@ internal static partial class ServiceSettingsEndpoints
         }
     }
 
-    private static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
+    internal static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>>
         HandleUpdateProtocols(
             string serviceName,
             UpdateProtocolsRequest request,
@@ -212,21 +212,29 @@ internal static partial class ServiceSettingsEndpoints
                     $"Invalid protocol(s): {string.Join(", ", invalid)}. Valid values: {string.Join(", ", MetadataV2ServiceProtocols.All)}"));
             }
 
-            var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveServicesByName(snapshot, serviceName, out _))
+            var snapshot = await GetSnapshotForVisibleServiceAsync(context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
+            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out _))
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
 
-            await MutateServicesByNameAsync(
-                new ServiceMutation(graphStore, serviceName,
-                    svc => svc with { Protocols = normalizedProtocols }),
+            var mutated = await MutateServicesByNameAsync(
+                new ServiceMutation(
+                    graphStore,
+                    serviceName,
+                    svc => svc with { Protocols = normalizedProtocols },
+                    svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc)),
                 context.RequestAborted).ConfigureAwait(false);
+            if (!mutated)
+            {
+                return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
+            }
+
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
 
             // Re-read to return updated state
             var refreshed = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-            TryResolveServicesByName(refreshed, serviceName, out var updatedServices);
+            TryResolveVisibleServicesByName(context, refreshed, serviceName, out var updatedServices);
             var response = BuildSettingsResponse(serviceName, updatedServices ?? Array.Empty<MetadataV2Service>());
             return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(response));
         }
@@ -267,7 +275,7 @@ internal static partial class ServiceSettingsEndpoints
                 statusCode: StatusCodes.Status501NotImplemented));
     }
 
-    private static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
+    internal static async Task<Results<Ok<ApiResponse<ServiceSettingsResponse>>, NotFound<ApiResponse<object>>, ProblemHttpResult>>
         HandleUpdateAccessPolicy(
             string serviceName,
             UpdateAccessPolicyRequest request,
@@ -278,13 +286,13 @@ internal static partial class ServiceSettingsEndpoints
     {
         try
         {
-            var snapshot = await GetSnapshotForServiceAsync(graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
-            if (!TryResolveServicesByName(snapshot, serviceName, out _))
+            var snapshot = await GetSnapshotForVisibleServiceAsync(context, graphProvider, graphStore, serviceName, context.RequestAborted).ConfigureAwait(false);
+            if (!TryResolveVisibleServicesByName(context, snapshot, serviceName, out _))
             {
                 return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
             }
 
-            await MutateServicesByNameAsync(
+            var mutated = await MutateServicesByNameAsync(
                 new ServiceMutation(graphStore, serviceName, svc =>
                 {
                     var existing = svc.AccessPolicy ?? new AccessPolicy();
@@ -298,12 +306,17 @@ internal static partial class ServiceSettingsEndpoints
                             AllowedWriteRoles = request.AllowedWriteRoles ?? existing.AllowedWriteRoles,
                         },
                     };
-                }),
+                }, svc => ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, svc)),
                 context.RequestAborted, request.ExpectedMetadataEtag).ConfigureAwait(false);
+            if (!mutated)
+            {
+                return TypedResults.NotFound(ApiResponse<object>.Failure($"Service '{serviceName}' not found."));
+            }
+
             await InvalidateServiceCatalogCacheAsync(context, graphProvider, serviceName, logger).ConfigureAwait(false);
 
             var refreshed = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-            TryResolveServicesByName(refreshed, serviceName, out var updatedServices);
+            TryResolveVisibleServicesByName(context, refreshed, serviceName, out var updatedServices);
             var response = BuildSettingsResponse(serviceName, updatedServices ?? Array.Empty<MetadataV2Service>());
             return TypedResults.Ok(ApiResponse<ServiceSettingsResponse>.CreateSuccess(response));
         }
@@ -545,6 +558,37 @@ internal static partial class ServiceSettingsEndpoints
         }
 
         return await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<MetadataV2GraphSnapshot> GetSnapshotForVisibleServiceAsync(
+        HttpContext context,
+        IMetadataV2GraphProvider graphProvider,
+        IMetadataV2GraphStore? graphStore,
+        string serviceName,
+        CancellationToken cancellationToken)
+    {
+        var snapshot = await graphProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        if (graphStore is null || TryResolveVisibleServicesByName(context, snapshot, serviceName, out _))
+        {
+            return snapshot;
+        }
+
+        return await graphStore.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool TryResolveVisibleServicesByName(
+        HttpContext context,
+        MetadataV2GraphSnapshot snapshot,
+        string serviceName,
+        out IReadOnlyList<MetadataV2Service> services)
+    {
+        var matches = snapshot.Graph.Services
+            .Where(s =>
+                string.Equals(s.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) &&
+                ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, s))
+            .ToArray();
+        services = matches;
+        return matches.Length > 0;
     }
 
     private static bool TryResolveServicesByName(
@@ -847,7 +891,9 @@ internal static partial class ServiceSettingsEndpoints
             // still carry only the legacy top-level layerIndex value.
             var snapshot = await graphProvider.GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
             var serviceIds = snapshot.Graph.Services
-                .Where(s => string.Equals(s.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase))
+                .Where(s =>
+                    string.Equals(s.Metadata.Name, serviceName, StringComparison.OrdinalIgnoreCase) &&
+                    (resourceId is not null || ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(context, s)))
                 .Select(s => s.Metadata.Id)
                 .ToHashSet(StringComparer.Ordinal);
             var layerIds = snapshot.Graph.Publications

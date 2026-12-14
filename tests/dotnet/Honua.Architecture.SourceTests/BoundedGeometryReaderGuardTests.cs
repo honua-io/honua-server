@@ -12,6 +12,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
 {
     private static readonly HashSet<string> ApprovedBoundedHelpers = new(StringComparer.Ordinal)
     {
+        "src/Honua.Db/Postgres/Features/FileImport/GeoPackageRows.cs",
         "src/Honua.Geometry/Queries/Filters/FilterParserGeometryGuard.cs",
         "src/Honua.Hosting/Features/Services/GeometryService.cs",
         "src/Honua.Core/Core/Features/Geometry/Services/VertexDimensions.cs",
@@ -85,7 +86,7 @@ public sealed partial class BoundedGeometryReaderGuardTests
             .ToArray();
 
         unauthorized.Should().BeEmpty(
-            "direct WKTReader/WKBReader construction must go through a bounded helper that enforces nesting depth limits before parsing");
+            "direct WKTReader/WKBReader/GeoPackageGeoReader construction must go through a bounded helper that enforces nesting depth limits before parsing");
 
         var filterDirectReaders = directReaderFiles
             .Where(path => path.Contains("/Queries/Filters/", StringComparison.Ordinal)
@@ -100,6 +101,6 @@ public sealed partial class BoundedGeometryReaderGuardTests
         => file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
             || file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
 
-    [GeneratedRegex(@"\bnew\s+WK[TB]Reader\b|\bWK[TB]Reader\s+[^;]*=\s*new\s*\(")]
+    [GeneratedRegex(@"\bnew\s+(?:WK[TB]Reader|GeoPackageGeoReader)\b|\b(?:WK[TB]Reader|GeoPackageGeoReader)\s+[^;]*=\s*new\s*\(")]
     private static partial Regex ReaderConstructionPattern();
 }

@@ -251,13 +251,18 @@ internal static class McpBearerAuthenticationEndpointExtensions
         var identity = new ClaimsIdentity(
             principal.Claims.Where(static claim =>
                 !claim.Type.StartsWith("honua:", StringComparison.OrdinalIgnoreCase)
-                || (claim.Type == OperatorScopeCatalog.ScopeGovernedClaimType
+                || (IsPreservedFrameworkClaim(claim.Type)
                     && CanonicalSecurityActor.IsFrameworkOwnedClaim(claim))),
             scheme,
             sourceIdentity?.NameClaimType ?? ClaimTypes.Name,
             sourceIdentity?.RoleClaimType ?? ClaimTypes.Role);
         return new ClaimsPrincipal(identity);
     }
+
+    private static bool IsPreservedFrameworkClaim(string claimType) =>
+        string.Equals(claimType, OperatorScopeCatalog.ScopeGovernedClaimType, StringComparison.Ordinal)
+        || string.Equals(claimType, OwnerIdentityScope.SubjectIssuerClaim, StringComparison.Ordinal)
+        || string.Equals(claimType, OwnerIdentityScope.OwnerClaim, StringComparison.Ordinal);
 
     internal static IResult BuildInvalidTokenResult() => BuildUnauthorizedResult(McpErrorMapper.InvalidToken());
 

@@ -2,6 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
@@ -58,6 +59,25 @@ internal sealed class MySqlFeatureStore :
     public IFeatureReader CreateReaderForBinding(FeatureProviderBinding binding)
     {
         ArgumentNullException.ThrowIfNull(binding);
+
+        if (binding.Connection is not null || !string.IsNullOrWhiteSpace(binding.StorageBinding.ConnectionId))
+        {
+            throw MySqlUnsupportedFeature.Create(
+                "The MySQL/MariaDB provider does not support bound DataConnection overrides; " +
+                "remove connectionId from the Metadata v2 storage binding or use a provider that supports bound connections.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(binding.StorageMapping.LayerDiscriminatorColumn))
+        {
+            var column = binding.StorageMapping.LayerDiscriminatorColumn.Trim();
+            var value = binding.StorageMapping.LayerDiscriminatorValue?.ToString(CultureInfo.InvariantCulture) ?? "(missing)";
+            throw new ArgumentException(
+                $"MySQL/MariaDB layer {binding.StorageLayerId} declares storage layer discriminator '{column}' = {value}, " +
+                "but this provider cannot enforce a shared-table discriminator. Remove layerDiscriminatorColumn " +
+                "from the Metadata v2 storage binding, or bind the layer to a table that contains only this layer's rows.",
+                nameof(binding));
+        }
+
         return new MySqlFeatureStore(
             _queryBuilder,
             _dataAccess,
@@ -155,6 +175,7 @@ internal sealed class MySqlFeatureStore :
 
     public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
     {
+        EnsureBoundLayerMatches(layerId);
         var countTask = CountAsync(layerId, new FeatureQuery(), cancellationToken);
         var extentTask = GetExtentAsync(layerId, null, cancellationToken);
         await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
@@ -301,6 +322,15 @@ internal sealed class MySqlFeatureStore :
         => throw MySqlUnsupportedFeature.Create(
             "Streaming GML features is not supported by the MySQL/MariaDB provider in this slice.");
 
+    private void EnsureBoundLayerMatches(int layerId)
+    {
+        if (_binding is not null && _binding.StorageLayerId != layerId)
+        {
+            throw new InvalidOperationException(
+                $"MySQL/MariaDB provider binding targets storage layer {_binding.StorageLayerId}, not requested layer {layerId}.");
+        }
+    }
+
     private Task EnsureRowAndFieldPolicyEnforceableAsync(int layerId, CancellationToken cancellationToken)
         => _readSecurity.EnsureNoUnenforcedPolicyAsync(
                 "MySQL/MariaDB", layerId, _binding?.Resource, rejectPermanentFilter: false, cancellationToken);
@@ -310,6 +340,7 @@ internal sealed class MySqlFeatureStore :
         FeatureQuery query,
         CancellationToken cancellationToken)
     {
+        EnsureBoundLayerMatches(layerId);
         await EnsureRowAndFieldPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
 
         if (query.EnforcedSqlFilter != null)

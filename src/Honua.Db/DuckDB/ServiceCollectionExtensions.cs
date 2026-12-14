@@ -79,7 +79,8 @@ internal static class ServiceCollectionExtensions
                     : DuckDBExternalSourceSql.GetRequiredExtensions(options),
                 DuckDBExternalSourceSql.BuildConnectionSettingCommands(options),
                 DuckDBExternalSourceSql.BuildExternalSourcePlans(options.Layers),
-                sp.GetRequiredService<ILogger<DuckDBSpatialBootstrap>>()));
+                sp.GetRequiredService<ILogger<DuckDBSpatialBootstrap>>(),
+                DuckDBResourceLimits.FromOptions(options)));
 
         services.AddSingleton<DuckDBLayerRegistry>(sp =>
         {
@@ -211,6 +212,7 @@ internal static class ServiceCollectionExtensions
     {
         var options = new DuckDBOptions();
         configuration.GetSection("DuckDB").Bind(options);
+        DuckDBOptionsValidator.ThrowIfInvalid(options);
         AddManagedSourceServices(services, options);
         services.AddScoped<IFeatureDataProvider>(sp =>
         {
@@ -245,7 +247,8 @@ internal static class ServiceCollectionExtensions
                 options.EnableH3 ? ["h3"] : [],
                 [],
                 [],
-                sp.GetRequiredService<ILogger<DuckDBSpatialBootstrap>>()));
+                sp.GetRequiredService<ILogger<DuckDBSpatialBootstrap>>(),
+                DuckDBResourceLimits.ForManagedInstance(options)));
         services.AddScoped<DuckDBManagedDataAccessFactory>();
         services.AddScoped(sp => new DuckDBManagedSource(
             sp.GetRequiredKeyedService<DuckDBSpatialBootstrap>(managedBootstrap),

@@ -24,7 +24,7 @@ internal sealed partial class SqlServerFeatureStore
             SqlConnection? connection = null;
             try
             {
-                connection = await store._dataAccess.OpenConnectionAsync(store._boundConnection!, cancellationToken);
+                connection = await store._dataAccess.OpenConnectionAsync(store._connectionTarget.Connection!, cancellationToken);
                 var transaction = (SqlTransaction)await connection.BeginTransactionAsync(isolationLevel, cancellationToken);
                 return new WriteTransaction(store, connection, transaction);
             }

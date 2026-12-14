@@ -318,6 +318,13 @@ internal sealed partial class PortalOAuthTokenService(
             return PortalOAuthTokenResult.Failure("invalid_request", "Authorization code is required.");
         }
 
+        // RFC 6749 §4.1.3: authenticate confidential clients before consuming the authorization code.
+        if (await AuthenticateConfidentialClientAsync(request.ClientId, request.ClientSecret, cancellationToken)
+                .ConfigureAwait(false) is { } clientAuthFailure)
+        {
+            return clientAuthFailure;
+        }
+
         var record = await _store.ConsumeAuthorizationCodeAsync(request.Code, cancellationToken).ConfigureAwait(false);
         if (record is null)
         {
@@ -389,6 +396,33 @@ internal sealed partial class PortalOAuthTokenService(
             cancellationToken).ConfigureAwait(false);
     }
 
+    private async Task<PortalOAuthTokenResult?> AuthenticateConfidentialClientAsync(
+        string? clientId,
+        string? clientSecret,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            return null;
+        }
+
+        var registered = await _clientStore.FindByClientIdAsync(clientId, cancellationToken).ConfigureAwait(false);
+        if (registered is null || registered.ClientType != OAuthClientType.Confidential)
+        {
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(clientSecret))
+        {
+            return PortalOAuthTokenResult.Failure("invalid_client", "client_secret is required for confidential clients.");
+        }
+
+        var validated = await _clientStore.ValidateSecretAsync(clientId, clientSecret, cancellationToken).ConfigureAwait(false);
+        return validated is null
+            ? PortalOAuthTokenResult.Failure("invalid_client", "Client authentication failed.")
+            : null;
+    }
+
     // A code or refresh token outlives its authorize request, so the client's
     // registration is re-read: a deleted, revoked or expired client, or one no
     // longer allowed the code flow, cannot redeem or refresh.
@@ -422,6 +456,13 @@ internal sealed partial class PortalOAuthTokenService(
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
         {
             return PortalOAuthTokenResult.Failure("invalid_request", "refresh_token is required.");
+        }
+
+        // RFC 6749 §6: confidential clients must authenticate before exchanging a refresh token.
+        if (await AuthenticateConfidentialClientAsync(request.ClientId, request.ClientSecret, cancellationToken)
+                .ConfigureAwait(false) is { } clientAuthFailure)
+        {
+            return clientAuthFailure;
         }
 
         // BH2-023/BH2-024 fix: the validation and the atomic consume are split into

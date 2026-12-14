@@ -15,6 +15,10 @@ namespace Honua.Db.Databricks.Features.Infrastructure;
 
 internal sealed record DatabricksResultSet(IReadOnlyList<string> Columns, IReadOnlyList<JsonElement[]> Rows);
 
+internal readonly record struct DatabricksConnectionTarget(
+    DataConnection? Connection,
+    string? RequiredConnectionId = null);
+
 internal sealed class DatabricksStatementClient
 {
     private const string SubmitPath = "/api/2.0/sql/statements/";
@@ -37,16 +41,22 @@ internal sealed class DatabricksStatementClient
     }
 
     public Task<DatabricksResultSet> ExecuteAsync(DatabricksSqlStatement statement, CancellationToken cancellationToken)
-        => ExecuteAsync(statement, dataConnection: null, cancellationToken);
+        => ExecuteAsync(statement, default(DatabricksConnectionTarget), cancellationToken);
+
+    public Task<DatabricksResultSet> ExecuteAsync(
+        DatabricksSqlStatement statement,
+        DataConnection? dataConnection,
+        CancellationToken cancellationToken)
+        => ExecuteAsync(statement, new DatabricksConnectionTarget(dataConnection), cancellationToken);
 
     public async Task<DatabricksResultSet> ExecuteAsync(
         DatabricksSqlStatement statement,
-        DataConnection? dataConnection,
+        DatabricksConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(statement);
 
-        var target = await ResolveExecutionTargetAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        var target = await ResolveExecutionTargetAsync(connectionTarget, cancellationToken).ConfigureAwait(false);
 
         var request = new DatabricksStatementRequest
         {
@@ -90,28 +100,42 @@ internal sealed class DatabricksStatementClient
     }
 
     private async Task<ExecutionTarget> ResolveExecutionTargetAsync(
-        DataConnection? dataConnection,
+        DatabricksConnectionTarget connectionTarget,
         CancellationToken cancellationToken)
     {
+        var dataConnection = connectionTarget.Connection;
         if (dataConnection is null)
         {
+            if (!string.IsNullOrWhiteSpace(connectionTarget.RequiredConnectionId))
+            {
+                throw new InvalidOperationException(
+                    $"The bound Databricks connection '{connectionTarget.RequiredConnectionId}' could not be resolved.");
+            }
+
             return ResolveDefaultTarget();
         }
 
-        var connectionString = await ResolveBoundConnectionStringAsync(dataConnection, cancellationToken).ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(connectionString))
+        if (!dataConnection.IsActive)
         {
-            var (endpoint, warehouseId, token) = DatabricksConnectionDriver.ParseConnectionString(connectionString);
-            return new ExecutionTarget(endpoint, warehouseId, token);
+            throw new InvalidOperationException("The bound Databricks connection is inactive.");
         }
 
-        return ResolveBoundFallbackTarget(dataConnection);
+        var connectionString = await ResolveBoundConnectionStringAsync(dataConnection, cancellationToken).ConfigureAwait(false);
+        var (endpoint, warehouseId, token) = DatabricksConnectionDriver.ParseConnectionString(connectionString);
+        return new ExecutionTarget(endpoint, warehouseId, token);
     }
 
-    private async Task<string?> ResolveBoundConnectionStringAsync(
+    private async Task<string> ResolveBoundConnectionStringAsync(
         DataConnection dataConnection,
         CancellationToken cancellationToken)
     {
+        if (!string.IsNullOrWhiteSpace(dataConnection.SecretRef)
+            && (_connectionResolver is null || dataConnection.ConnectionId == Guid.Empty))
+        {
+            throw new InvalidOperationException(
+                "Bound Databricks connection has a secret reference that cannot be resolved without ISecureConnectionResolver.");
+        }
+
         if (dataConnection.ConnectionId != Guid.Empty && _connectionResolver is not null)
         {
             var connectionString = await _connectionResolver
@@ -126,53 +150,19 @@ internal sealed class DatabricksStatementClient
             return connectionString;
         }
 
-        if (string.IsNullOrWhiteSpace(dataConnection.ConnectionString))
-        {
-            return null;
-        }
-
-        if (dataConnection.IsEncrypted)
-        {
-            throw new InvalidOperationException(
-                "Bound Databricks connection has an encrypted connection string that cannot be resolved without ISecureConnectionResolver.");
-        }
-
-        return dataConnection.ConnectionString;
-    }
-
-    private ExecutionTarget ResolveBoundFallbackTarget(DataConnection dataConnection)
-    {
-        // Fail closed before comparing against the default workspace whenever the bound
-        // DataConnection carries an unresolved secret reference or encrypted credential
-        // payload so it can never silently execute under the host's default token.
-        if (!string.IsNullOrWhiteSpace(dataConnection.SecretRef))
-        {
-            throw new InvalidOperationException(
-                "Bound Databricks connection has a secret reference that cannot be resolved without ISecureConnectionResolver.");
-        }
-
-        if (dataConnection.EncryptedConnectionString.Length > 0)
+        if (dataConnection.IsEncrypted || dataConnection.EncryptedConnectionString.Length > 0)
         {
             throw new InvalidOperationException(
                 "Bound Databricks connection has encrypted credentials that cannot be resolved without ISecureConnectionResolver.");
         }
 
-        // Fail closed if the bound DataConnection names a different workspace host or warehouse
-        // than the default options without providing resolvable credentials.
-        var fallback = ResolveDefaultTarget();
-        if (!MatchesDefaultTarget(dataConnection, fallback))
+        if (!string.IsNullOrWhiteSpace(dataConnection.ConnectionString))
         {
-            if (dataConnection.IsEncrypted)
-            {
-                throw new InvalidOperationException(
-                    "Bound Databricks connection has encrypted credentials that cannot be resolved.");
-            }
-
-            throw new InvalidOperationException(
-                $"Bound Databricks connection '{dataConnection.Name}' could not be resolved to workspace credentials.");
+            return dataConnection.ConnectionString;
         }
 
-        return fallback;
+        throw new InvalidOperationException(
+            $"Bound Databricks connection '{dataConnection.Name}' could not be resolved to workspace credentials.");
     }
 
     private ExecutionTarget ResolveDefaultTarget()
@@ -189,41 +179,6 @@ internal sealed class DatabricksStatementClient
         }
 
         return new ExecutionTarget(baseUri, _options.WarehouseId, _options.Token);
-    }
-
-    private static bool MatchesDefaultTarget(DataConnection dataConnection, ExecutionTarget defaultTarget)
-    {
-        if (string.IsNullOrWhiteSpace(defaultTarget.Token) || string.IsNullOrWhiteSpace(defaultTarget.WarehouseId))
-        {
-            return false;
-        }
-
-        var hasHost = !string.IsNullOrWhiteSpace(dataConnection.Host);
-        var hasWarehouse = !string.IsNullOrWhiteSpace(dataConnection.DatabaseName);
-        if (!hasHost && !hasWarehouse && dataConnection.ConnectionId != Guid.Empty)
-        {
-            return false;
-        }
-
-        if (hasHost)
-        {
-            var boundHost = dataConnection.Host.Trim();
-            var defaultHost = defaultTarget.WorkspaceBaseUri.IdnHost;
-            var defaultAuthority = defaultTarget.WorkspaceBaseUri.GetLeftPart(UriPartial.Authority);
-            if (!boundHost.Equals(defaultHost, StringComparison.OrdinalIgnoreCase)
-                && !boundHost.Equals(defaultAuthority, StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-        }
-
-        if (hasWarehouse
-            && !dataConnection.DatabaseName.Trim().Equals(defaultTarget.WarehouseId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return true;
     }
 
     private async Task CancelStatementAsync(string statementId, ExecutionTarget target)

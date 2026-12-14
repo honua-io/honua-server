@@ -16,9 +16,11 @@ public static class RasterWorkEstimators
         var width = Math.Max(1, input.Width);
         var height = Math.Max(1, input.Height);
         var bands = Math.Max(1, input.Bands);
+        var bytesPerSample = Math.Max(1, input.BytesPerSample);
         var sources = Math.Max(1, input.Sources);
         var cells = SaturatingMultiply(width, height);
-        var decodedBytes = SaturatingMultiply(cells, Math.Max(DefaultRgbaBytesPerPixel, bands));
+        var bytesPerCell = Math.Max(DefaultRgbaBytesPerPixel, SaturatingMultiply(bands, bytesPerSample));
+        var decodedBytes = SaturatingMultiply(cells, bytesPerCell);
         var dbReadBytes = input.IncludesDatabaseRead ? SaturatingMultiply(decodedBytes, sources) : 0L;
 
         return new RasterWorkEstimate
@@ -31,6 +33,23 @@ public static class RasterWorkEstimators
             DecodedBytes = decodedBytes,
             DbReadBytes = dbReadBytes,
             PromotionProcessId = input.PromotionProcessId
+        };
+    }
+
+    public static int ResolveBytesPerSample(string? pixelType)
+    {
+        if (string.IsNullOrWhiteSpace(pixelType))
+        {
+            return 1;
+        }
+
+        return pixelType.Trim().ToUpperInvariant() switch
+        {
+            "1BB" or "2BUI" or "4BUI" or "8BUI" or "8BSI" or "U8" or "S8" or "UINT8" or "INT8" or "BYTE" => 1,
+            "16BUI" or "16BSI" or "U16" or "S16" or "UINT16" or "INT16" => 2,
+            "32BUI" or "32BSI" or "32BF" or "U32" or "S32" or "F32" or "UINT32" or "INT32" or "FLOAT32" => 4,
+            "64BF" or "64BUI" or "64BSI" or "F64" or "U64" or "S64" or "UINT64" or "INT64" or "FLOAT64" or "DOUBLE" => 8,
+            _ => 1
         };
     }
 
@@ -179,6 +198,8 @@ public readonly record struct GridRenderWorkInput
     public required int Height { get; init; }
 
     public int Bands { get; init; } = 1;
+
+    public int BytesPerSample { get; init; } = 1;
 
     public int Sources { get; init; } = 1;
 

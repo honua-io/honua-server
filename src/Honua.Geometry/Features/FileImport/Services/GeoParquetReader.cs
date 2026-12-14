@@ -1,10 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
+using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text;
 using Honua.Core.Features.FeatureStore.Services;
+using Honua.Core.Features.Infrastructure.IO;
 using NetTopologySuite.Features;
 using NetTopologySuite.IO;
 using Parquet;
@@ -92,13 +95,8 @@ internal static class GeoParquetReader
             cancellationToken.ThrowIfCancellationRequested();
 
             var rowGroupMetadata = reader.Metadata?.RowGroups[rg];
-            if (limits.MaxMemoryBytes > 0 && rowGroupMetadata?.TotalByteSize > limits.MaxMemoryBytes)
-            {
-                throw new InvalidDataException(
-                    $"GeoParquet row group {rg} declares {rowGroupMetadata.TotalByteSize:N0} uncompressed bytes, "
-                    + $"which exceeds ImportLimits.MaxMemoryBytes ({limits.MaxMemoryBytes:N0}). "
-                    + "Split the file into smaller row groups or increase the configured memory limit.");
-            }
+            await ValidateRowGroupMemoryBudgetAsync(stream, rowGroupMetadata, rg, limits, cancellationToken)
+                .ConfigureAwait(false);
 
             var nestedAttributes = await GeoParquetNestedAttributeReader.ReadRowGroupAsync(
                 stream, schema.Fields.Where(field => field is not DataField && !geometryColumnNames.Contains(field.Name))
@@ -692,6 +690,919 @@ internal static class GeoParquetReader
         }
 
         return GeoParquetCrsResolver.Resolve(crs);
+    }
+
+    private const int MaxPagesPerColumnChunk = 65_536;
+    private const int InitialPageHeaderReadBytes = 4096;
+    private const int MaxPageHeaderBytes = 1024 * 1024;
+    private const int DecompressionProbeBufferSize = 8 * 1024;
+    private const int MaxThriftSkipDepth = 32;
+
+    private static async Task ValidateRowGroupMemoryBudgetAsync(
+        Stream stream,
+        Parquet.Meta.RowGroup? rowGroupMetadata,
+        int rowGroupIndex,
+        ImportLimits limits,
+        CancellationToken cancellationToken)
+    {
+        if (rowGroupMetadata is null)
+        {
+            throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} is missing metadata.");
+        }
+
+        if (rowGroupMetadata.TotalByteSize < 0)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} declares a negative TotalByteSize ({rowGroupMetadata.TotalByteSize}).");
+        }
+
+        if (rowGroupMetadata.NumRows < 0)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} declares a negative NumRows ({rowGroupMetadata.NumRows}).");
+        }
+
+        if (rowGroupMetadata.TotalCompressedSize is < 0)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} declares a negative TotalCompressedSize ({rowGroupMetadata.TotalCompressedSize}).");
+        }
+
+        var columns = rowGroupMetadata.Columns;
+        if (columns is null)
+        {
+            throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} is missing column chunk metadata.");
+        }
+
+        foreach (var chunk in columns)
+        {
+            ValidateColumnChunkHeaderNonNegative(chunk, rowGroupIndex);
+        }
+
+        var maxMemoryBytes = limits.MaxMemoryBytes;
+        if (maxMemoryBytes <= 0)
+        {
+            return;
+        }
+
+        if (rowGroupMetadata.TotalByteSize > maxMemoryBytes)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} declares {rowGroupMetadata.TotalByteSize:N0} uncompressed bytes, "
+                + $"which exceeds ImportLimits.MaxMemoryBytes ({maxMemoryBytes:N0}). "
+                + "Split the file into smaller row groups or increase the configured memory limit.");
+        }
+
+        ValidateColumnChunkMetadataBudget(rowGroupMetadata, rowGroupIndex, maxMemoryBytes);
+        await ValidateRowGroupPagesBudgetAsync(stream, rowGroupMetadata, rowGroupIndex, maxMemoryBytes, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private static void ValidateColumnChunkHeaderNonNegative(Parquet.Meta.ColumnChunk chunk, int rowGroupIndex)
+    {
+        var meta = chunk.MetaData;
+        if (meta is null)
+        {
+            throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} contains a column chunk with missing metadata.");
+        }
+
+        if (meta.TotalUncompressedSize < 0
+            || meta.TotalCompressedSize < 0
+            || meta.NumValues < 0
+            || meta.DataPageOffset < 0
+            || meta.DictionaryPageOffset is < 0)
+        {
+            throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} contains negative column chunk metadata sizes or offsets.");
+        }
+    }
+
+    private static void ValidateColumnChunkMetadataBudget(Parquet.Meta.RowGroup rowGroupMetadata, int rowGroupIndex, long maxMemoryBytes)
+    {
+        long declaredUncompressedTotal = 0;
+        long estimatedDecodedArrayBytes = 0;
+
+        foreach (var chunk in rowGroupMetadata.Columns)
+        {
+            var meta = chunk.MetaData!;
+            if (meta.TotalUncompressedSize > maxMemoryBytes - declaredUncompressedTotal)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "column chunk uncompressed size");
+            }
+
+            declaredUncompressedTotal += meta.TotalUncompressedSize;
+
+            var minElementBytes = MinManagedElementBytes(meta.Type);
+            var effectiveValues = Math.Max(rowGroupMetadata.NumRows, meta.NumValues);
+            if (effectiveValues > (maxMemoryBytes - estimatedDecodedArrayBytes) / minElementBytes)
+            {
+                throw CreateRowGroupMemoryLimitException(
+                    rowGroupIndex,
+                    maxMemoryBytes,
+                    $"decoded array footprint for {effectiveValues:N0} values");
+            }
+
+            estimatedDecodedArrayBytes += effectiveValues * minElementBytes;
+        }
+    }
+
+    private static async Task ValidateRowGroupPagesBudgetAsync(
+        Stream stream,
+        Parquet.Meta.RowGroup rowGroupMetadata,
+        int rowGroupIndex,
+        long maxMemoryBytes,
+        CancellationToken cancellationToken)
+    {
+        var originalPosition = stream.Position;
+        var probeBuffer = ArrayPool<byte>.Shared.Rent(DecompressionProbeBufferSize);
+        try
+        {
+            long totalPageUncompressedBytes = 0;
+            foreach (var chunk in rowGroupMetadata.Columns)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                totalPageUncompressedBytes = await ValidateColumnChunkPagesAsync(
+                    stream,
+                    chunk.MetaData!,
+                    rowGroupMetadata.NumRows,
+                    rowGroupIndex,
+                    totalPageUncompressedBytes,
+                    maxMemoryBytes,
+                    probeBuffer,
+                    cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(probeBuffer);
+            stream.Position = originalPosition;
+        }
+    }
+
+    private static async Task<long> ValidateColumnChunkPagesAsync(
+        Stream stream,
+        Parquet.Meta.ColumnMetaData meta,
+        long rowGroupNumRows,
+        int rowGroupIndex,
+        long totalPageUncompressedBytes,
+        long maxMemoryBytes,
+        byte[] probeBuffer,
+        CancellationToken cancellationToken)
+    {
+        if (meta.TotalCompressedSize == 0)
+        {
+            if (meta.NumValues == 0 && rowGroupNumRows == 0)
+            {
+                return totalPageUncompressedBytes;
+            }
+
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} contains a zero-byte column chunk for non-empty rows.");
+        }
+
+        var startOffset = meta.DictionaryPageOffset is > 0 and var dictOffset
+            ? Math.Min(dictOffset, meta.DataPageOffset)
+            : meta.DataPageOffset;
+        if (startOffset < 4 || meta.TotalCompressedSize > stream.Length - startOffset)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} has column chunk offsets outside file bounds.");
+        }
+
+        var chunkEnd = startOffset + meta.TotalCompressedSize;
+        var offset = startOffset;
+        var pages = 0;
+        long scannedDataValues = 0;
+        var codec = (int)meta.Codec;
+
+        while (offset < chunkEnd)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (++pages > MaxPagesPerColumnChunk)
+            {
+                throw new InvalidDataException(
+                    $"GeoParquet row group {rowGroupIndex} exceeds the maximum page count ({MaxPagesPerColumnChunk}) per column chunk.");
+            }
+
+            var page = await ReadPageHeaderAsync(stream, offset, chunkEnd, cancellationToken).ConfigureAwait(false);
+            if (page.UncompressedPageSize < 0 || page.CompressedPageSize < 0)
+            {
+                throw new InvalidDataException(
+                    $"GeoParquet row group {rowGroupIndex} contains a page with negative byte length.");
+            }
+
+            var payloadStart = offset + page.HeaderByteLength;
+            if (page.CompressedPageSize > chunkEnd - payloadStart)
+            {
+                throw new InvalidDataException(
+                    $"GeoParquet row group {rowGroupIndex} contains a page extending past its column chunk.");
+            }
+
+            if (page.PageType is 0 or 3)
+            {
+                if (page.NumValues < 0)
+                {
+                    throw new InvalidDataException(
+                        $"GeoParquet row group {rowGroupIndex} contains a data page with negative value count.");
+                }
+
+                scannedDataValues = checked(scannedDataValues + page.NumValues);
+            }
+
+            var remainingBudget = maxMemoryBytes - totalPageUncompressedBytes;
+            if (page.UncompressedPageSize > remainingBudget)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "page uncompressed size");
+            }
+
+            var verifiedUncompressedBytes = await VerifyPagePayloadBudgetAsync(
+                stream,
+                payloadStart,
+                page,
+                codec,
+                remainingBudget,
+                probeBuffer,
+                rowGroupIndex,
+                maxMemoryBytes,
+                cancellationToken).ConfigureAwait(false);
+
+            var accountedBytes = Math.Max((long)page.UncompressedPageSize, verifiedUncompressedBytes);
+            if (accountedBytes > remainingBudget)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "decompressed page payload");
+            }
+
+            if (verifiedUncompressedBytes > page.UncompressedPageSize)
+            {
+                throw new InvalidDataException(
+                    $"GeoParquet row group {rowGroupIndex} decompressed page size ({verifiedUncompressedBytes:N0}) exceeds declared page header size ({page.UncompressedPageSize:N0}).");
+            }
+
+            totalPageUncompressedBytes += accountedBytes;
+            offset = payloadStart + page.CompressedPageSize;
+        }
+
+        if (scannedDataValues < meta.NumValues)
+        {
+            throw new InvalidDataException(
+                $"GeoParquet row group {rowGroupIndex} column chunk compressed byte length does not cover all declared values.");
+        }
+
+        return totalPageUncompressedBytes;
+    }
+
+    private static async Task<long> VerifyPagePayloadBudgetAsync(
+        Stream stream,
+        long payloadStart,
+        ParsedPageHeader page,
+        int codec,
+        long remainingBudget,
+        byte[] probeBuffer,
+        int rowGroupIndex,
+        long maxMemoryBytes,
+        CancellationToken cancellationToken)
+    {
+        // Codec 0 = UNCOMPRESSED; DataPageV2 (PageType == 3) can also mark IsCompressed = false.
+        if (codec == 0 || (page.PageType == 3 && !page.IsCompressed))
+        {
+            if (page.CompressedPageSize > remainingBudget)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "uncompressed page payload");
+            }
+
+            return page.CompressedPageSize;
+        }
+
+        long levelsBytes = 0;
+        if (page.PageType == 3)
+        {
+            if (page.DefinitionLevelsByteLength < 0 || page.RepetitionLevelsByteLength < 0)
+            {
+                throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} contains negative DataPageV2 level byte lengths.");
+            }
+
+            levelsBytes = (long)page.DefinitionLevelsByteLength + page.RepetitionLevelsByteLength;
+            if (levelsBytes > page.CompressedPageSize)
+            {
+                throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} DataPageV2 level lengths exceed page payload.");
+            }
+
+            if (levelsBytes > remainingBudget)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "DataPageV2 level payload");
+            }
+        }
+
+        var compressedStart = payloadStart + levelsBytes;
+        var compressedLength = page.CompressedPageSize - levelsBytes;
+        if (compressedLength == 0)
+        {
+            return levelsBytes;
+        }
+
+        var compressedBudget = remainingBudget - levelsBytes;
+        return codec switch
+        {
+            1 => levelsBytes + await ReadSnappyUncompressedLengthAsync(
+                stream, compressedStart, compressedLength, compressedBudget, rowGroupIndex, maxMemoryBytes, cancellationToken).ConfigureAwait(false),
+            2 or 4 or 6 => levelsBytes + await MeasureBoundedDecompressedBytesAsync(
+                stream, compressedStart, compressedLength, codec, compressedBudget, probeBuffer, rowGroupIndex, maxMemoryBytes, cancellationToken).ConfigureAwait(false),
+            _ => page.UncompressedPageSize
+        };
+    }
+
+    private static async Task<long> ReadSnappyUncompressedLengthAsync(
+        Stream stream,
+        long offset,
+        long compressedLength,
+        long compressedBudget,
+        int rowGroupIndex,
+        long maxMemoryBytes,
+        CancellationToken cancellationToken)
+    {
+        var headerLen = (int)Math.Min(10, compressedLength);
+        var header = new byte[headerLen];
+        stream.Position = offset;
+        await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
+
+        ulong length = 0;
+        var shift = 0;
+        for (var i = 0; i < header.Length; i++)
+        {
+            var b = header[i];
+            length |= (ulong)(b & 0x7F) << shift;
+            if ((b & 0x80) == 0)
+            {
+                if (length > (ulong)compressedBudget)
+                {
+                    throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, "Snappy decompressed page payload");
+                }
+
+                return (long)length;
+            }
+
+            shift += 7;
+            if (shift >= 64)
+            {
+                break;
+            }
+        }
+
+        throw new InvalidDataException($"GeoParquet row group {rowGroupIndex} contains a malformed Snappy page header.");
+    }
+
+    private static async Task<long> MeasureBoundedDecompressedBytesAsync(
+        Stream stream,
+        long offset,
+        long compressedLength,
+        int codec,
+        long compressedBudget,
+        byte[] probeBuffer,
+        int rowGroupIndex,
+        long maxMemoryBytes,
+        CancellationToken cancellationToken)
+    {
+        stream.Position = offset;
+        using var slice = new BoundedReadSliceStream(stream, compressedLength);
+        await using Stream decompressor = codec switch
+        {
+            2 => new GZipStream(slice, CompressionMode.Decompress, leaveOpen: true),
+            4 => new BrotliStream(slice, CompressionMode.Decompress, leaveOpen: true),
+            6 => ZstdCodec.CreateDecompressionStream(slice),
+            _ => throw new InvalidDataException($"Unsupported streaming Parquet compression codec '{codec}'.")
+        };
+
+        var codecLabel = codec switch
+        {
+            2 => "GZIP decompressed page payload",
+            4 => "Brotli decompressed page payload",
+            6 => "Zstd decompressed page payload",
+            _ => "decompressed page payload"
+        };
+
+        long totalDecompressed = 0;
+        while (true)
+        {
+            var read = await decompressor.ReadAsync(probeBuffer, cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                return totalDecompressed;
+            }
+
+            if (read > compressedBudget - totalDecompressed)
+            {
+                throw CreateRowGroupMemoryLimitException(rowGroupIndex, maxMemoryBytes, codecLabel);
+            }
+
+            totalDecompressed += read;
+        }
+    }
+
+    private static async Task<ParsedPageHeader> ReadPageHeaderAsync(
+        Stream stream,
+        long offset,
+        long chunkEnd,
+        CancellationToken cancellationToken)
+    {
+        var maxAvailable = (int)Math.Min(MaxPageHeaderBytes, chunkEnd - offset);
+        if (maxAvailable <= 0)
+        {
+            throw new InvalidDataException("Parquet page header is truncated.");
+        }
+
+        var readSize = Math.Min(InitialPageHeaderReadBytes, maxAvailable);
+        while (true)
+        {
+            var buffer = ArrayPool<byte>.Shared.Rent(readSize);
+            try
+            {
+                stream.Position = offset;
+                await stream.ReadExactlyAsync(buffer.AsMemory(0, readSize), cancellationToken).ConfigureAwait(false);
+                if (TryParsePageHeader(buffer.AsSpan(0, readSize), out var parsed))
+                {
+                    return parsed;
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+
+            if (readSize >= maxAvailable)
+            {
+                throw new InvalidDataException("Parquet page header is malformed or exceeds the supported header size.");
+            }
+
+            readSize = Math.Min(readSize * 2, maxAvailable);
+        }
+    }
+
+    private static bool TryParsePageHeader(ReadOnlySpan<byte> buffer, out ParsedPageHeader header)
+    {
+        header = default;
+        var reader = new PageHeaderThriftScanner(buffer);
+        short lastFieldId = 0;
+        var hasType = false;
+        var hasUncompressed = false;
+        var hasCompressed = false;
+        var pageType = 0;
+        var uncompressedSize = 0;
+        var compressedSize = 0;
+        var numValues = 0;
+        var defLevelsBytes = 0;
+        var repLevelsBytes = 0;
+        var isCompressed = true;
+
+        while (true)
+        {
+            if (!reader.TryReadFieldHeader(lastFieldId, out var fieldId, out var fieldType, out var isStop))
+            {
+                return false;
+            }
+
+            if (isStop)
+            {
+                if (!hasType || !hasUncompressed || !hasCompressed)
+                {
+                    throw new InvalidDataException("Parquet page header is missing required fields.");
+                }
+
+                header = new ParsedPageHeader(
+                    pageType,
+                    uncompressedSize,
+                    compressedSize,
+                    numValues,
+                    defLevelsBytes,
+                    repLevelsBytes,
+                    isCompressed,
+                    reader.Position);
+                return true;
+            }
+
+            lastFieldId = fieldId;
+            switch (fieldId)
+            {
+                case 1 when fieldType == 5:
+                    if (!reader.TryReadZigZagInt32(out pageType)) return false;
+                    hasType = true;
+                    break;
+                case 2 when fieldType == 5:
+                    if (!reader.TryReadZigZagInt32(out uncompressedSize)) return false;
+                    hasUncompressed = true;
+                    break;
+                case 3 when fieldType == 5:
+                    if (!reader.TryReadZigZagInt32(out compressedSize)) return false;
+                    hasCompressed = true;
+                    break;
+                case 5 when fieldType == 12:
+                    if (!TryParseDataPageHeaderV1(ref reader, out numValues)) return false;
+                    break;
+                case 8 when fieldType == 12:
+                    if (!TryParseDataPageHeaderV2(ref reader, out numValues, out defLevelsBytes, out repLevelsBytes, out isCompressed)) return false;
+                    break;
+                default:
+                    if (!reader.TrySkipValue(fieldType, 0)) return false;
+                    break;
+            }
+        }
+    }
+
+    private static bool TryParseDataPageHeaderV1(ref PageHeaderThriftScanner reader, out int numValues)
+    {
+        numValues = 0;
+        short lastFieldId = 0;
+        while (true)
+        {
+            if (!reader.TryReadFieldHeader(lastFieldId, out var fieldId, out var fieldType, out var isStop))
+            {
+                return false;
+            }
+
+            if (isStop)
+            {
+                return true;
+            }
+
+            lastFieldId = fieldId;
+            if (fieldId == 1 && fieldType == 5)
+            {
+                if (!reader.TryReadZigZagInt32(out numValues)) return false;
+            }
+            else if (!reader.TrySkipValue(fieldType, 1))
+            {
+                return false;
+            }
+        }
+    }
+
+    private static bool TryParseDataPageHeaderV2(
+        ref PageHeaderThriftScanner reader,
+        out int numValues,
+        out int defLevelsBytes,
+        out int repLevelsBytes,
+        out bool isCompressed)
+    {
+        numValues = 0;
+        defLevelsBytes = 0;
+        repLevelsBytes = 0;
+        isCompressed = true;
+        short lastFieldId = 0;
+        while (true)
+        {
+            if (!reader.TryReadFieldHeader(lastFieldId, out var fieldId, out var fieldType, out var isStop))
+            {
+                return false;
+            }
+
+            if (isStop)
+            {
+                return true;
+            }
+
+            lastFieldId = fieldId;
+            switch (fieldId)
+            {
+                case 1 when fieldType == 5:
+                    if (!reader.TryReadZigZagInt32(out numValues)) return false;
+                    break;
+                case 5 when fieldType == 5:
+                    if (!reader.TryReadZigZagInt32(out defLevelsBytes)) return false;
+                    break;
+                case 6 when fieldType == 5:
+                    if (!reader.TryReadZigZagInt32(out repLevelsBytes)) return false;
+                    break;
+                case 7 when fieldType is 1 or 2:
+                    isCompressed = fieldType == 1;
+                    break;
+                default:
+                    if (!reader.TrySkipValue(fieldType, 1)) return false;
+                    break;
+            }
+        }
+    }
+
+    private static int MinManagedElementBytes(Parquet.Meta.Type physicalType) => physicalType switch
+    {
+        Parquet.Meta.Type.BOOLEAN => 1,
+        Parquet.Meta.Type.INT32 or Parquet.Meta.Type.FLOAT => 4,
+        _ => 8
+    };
+
+    private static InvalidDataException CreateRowGroupMemoryLimitException(int rowGroupIndex, long maxMemoryBytes, string source)
+        => new(
+            $"GeoParquet row group {rowGroupIndex} {source} exceeds ImportLimits.MaxMemoryBytes ({maxMemoryBytes:N0}). "
+            + "Split the file into smaller row groups or increase the configured memory limit.");
+
+    private readonly record struct ParsedPageHeader(
+        int PageType,
+        int UncompressedPageSize,
+        int CompressedPageSize,
+        int NumValues,
+        int DefinitionLevelsByteLength,
+        int RepetitionLevelsByteLength,
+        bool IsCompressed,
+        int HeaderByteLength);
+
+    private ref struct PageHeaderThriftScanner(ReadOnlySpan<byte> buffer)
+    {
+        private readonly ReadOnlySpan<byte> _buffer = buffer;
+
+        public int Position { get; private set; }
+
+        public bool TryReadFieldHeader(short lastFieldId, out short fieldId, out byte fieldType, out bool isStop)
+        {
+            fieldId = 0;
+            fieldType = 0;
+            isStop = false;
+            if (!TryReadByte(out var header))
+            {
+                return false;
+            }
+
+            if (header == 0)
+            {
+                isStop = true;
+                return true;
+            }
+
+            fieldType = (byte)(header & 0x0F);
+            var delta = (header >> 4) & 0x0F;
+            if (delta != 0)
+            {
+                fieldId = (short)(lastFieldId + delta);
+                return true;
+            }
+
+            if (!TryReadZigZagInt32(out var rawId))
+            {
+                return false;
+            }
+
+            if (rawId is < short.MinValue or > short.MaxValue)
+            {
+                throw new InvalidDataException("Parquet page header field identifier is out of range.");
+            }
+
+            fieldId = (short)rawId;
+            return true;
+        }
+
+        public bool TryReadZigZagInt32(out int value)
+        {
+            value = 0;
+            if (!TryReadVarUInt32(out var encoded))
+            {
+                return false;
+            }
+
+            value = (int)((encoded >> 1) ^ (uint)-(int)(encoded & 1));
+            return true;
+        }
+
+        public bool TrySkipValue(byte fieldType, int depth)
+        {
+            if (depth > MaxThriftSkipDepth)
+            {
+                throw new InvalidDataException("Parquet page header exceeds maximum Thrift nesting depth.");
+            }
+
+            switch (fieldType)
+            {
+                case 1 or 2:
+                    return true;
+                case 3:
+                    return TrySkipBytes(1);
+                case 4 or 5:
+                    return TryReadVarUInt32(out _);
+                case 6:
+                    return TryReadVarUInt64(out _);
+                case 7:
+                    return TrySkipBytes(8);
+                case 8:
+                    return TryReadVarUInt32(out var len) && len <= int.MaxValue && TrySkipBytes((int)len);
+                case 9 or 10:
+                    return TrySkipCollection(depth + 1);
+                case 11:
+                    return TrySkipMap(depth + 1);
+                case 12:
+                    return TrySkipStruct(depth + 1);
+                case 13:
+                    return TrySkipBytes(16);
+                default:
+                    throw new InvalidDataException($"Unsupported Parquet page header Thrift type '{fieldType}'.");
+            }
+        }
+
+        private bool TrySkipCollection(int depth)
+        {
+            if (!TryReadByte(out var header))
+            {
+                return false;
+            }
+
+            var elemType = (byte)(header & 0x0F);
+            var size = (header >> 4) & 0x0F;
+            int count;
+            if (size == 15)
+            {
+                if (!TryReadVarUInt32(out var rawCount) || rawCount > int.MaxValue)
+                {
+                    return false;
+                }
+
+                count = (int)rawCount;
+            }
+            else
+            {
+                count = size;
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                if (elemType is 1 or 2)
+                {
+                    if (!TrySkipBytes(1)) return false;
+                }
+                else if (!TrySkipValue(elemType, depth))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private bool TrySkipMap(int depth)
+        {
+            if (!TryReadVarUInt32(out var rawCount) || rawCount > int.MaxValue)
+            {
+                return false;
+            }
+
+            if (rawCount == 0)
+            {
+                return true;
+            }
+
+            if (!TryReadByte(out var kvTypes))
+            {
+                return false;
+            }
+
+            var keyType = (byte)((kvTypes >> 4) & 0x0F);
+            var valType = (byte)(kvTypes & 0x0F);
+            for (var i = 0; i < (int)rawCount; i++)
+            {
+                if (!(keyType is 1 or 2 ? TrySkipBytes(1) : TrySkipValue(keyType, depth))) return false;
+                if (!(valType is 1 or 2 ? TrySkipBytes(1) : TrySkipValue(valType, depth))) return false;
+            }
+
+            return true;
+        }
+
+        private bool TrySkipStruct(int depth)
+        {
+            short lastFieldId = 0;
+            while (true)
+            {
+                if (!TryReadFieldHeader(lastFieldId, out var fieldId, out var fieldType, out var isStop))
+                {
+                    return false;
+                }
+
+                if (isStop)
+                {
+                    return true;
+                }
+
+                lastFieldId = fieldId;
+                if (!TrySkipValue(fieldType, depth))
+                {
+                    return false;
+                }
+            }
+        }
+
+        private bool TryReadByte(out byte value)
+        {
+            if (Position >= _buffer.Length)
+            {
+                value = 0;
+                return false;
+            }
+
+            value = _buffer[Position++];
+            return true;
+        }
+
+        private bool TrySkipBytes(int count)
+        {
+            if (count < 0 || count > _buffer.Length - Position)
+            {
+                return false;
+            }
+
+            Position += count;
+            return true;
+        }
+
+        private bool TryReadVarUInt32(out uint value)
+        {
+            value = 0;
+            var shift = 0;
+            while (shift < 35)
+            {
+                if (!TryReadByte(out var current))
+                {
+                    return false;
+                }
+
+                value |= (uint)(current & 0x7F) << shift;
+                if ((current & 0x80) == 0)
+                {
+                    return true;
+                }
+
+                shift += 7;
+            }
+
+            throw new InvalidDataException("Malformed Parquet page header varint32.");
+        }
+
+        private bool TryReadVarUInt64(out ulong value)
+        {
+            value = 0;
+            var shift = 0;
+            while (shift < 70)
+            {
+                if (!TryReadByte(out var current))
+                {
+                    return false;
+                }
+
+                value |= (ulong)(current & 0x7F) << shift;
+                if ((current & 0x80) == 0)
+                {
+                    return true;
+                }
+
+                shift += 7;
+            }
+
+            throw new InvalidDataException("Malformed Parquet page header varint64.");
+        }
+    }
+
+    private sealed class BoundedReadSliceStream(Stream inner, long remainingBytes) : Stream
+    {
+        private long _remaining = remainingBytes;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+            // No-op: read-only slice stream.
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+            => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (_remaining <= 0)
+            {
+                return 0;
+            }
+
+            var toRead = (int)Math.Min(buffer.Length, _remaining);
+            var read = inner.Read(buffer[..toRead]);
+            _remaining -= read;
+            return read;
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_remaining <= 0)
+            {
+                return 0;
+            }
+
+            var toRead = (int)Math.Min(buffer.Length, _remaining);
+            var read = await inner.ReadAsync(buffer[..toRead], cancellationToken).ConfigureAwait(false);
+            _remaining -= read;
+            return read;
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed record GeoParquetMetadata

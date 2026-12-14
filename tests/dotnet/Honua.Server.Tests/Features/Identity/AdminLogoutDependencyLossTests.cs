@@ -105,6 +105,9 @@ public sealed class AdminLogoutDependencyLossTests
         public Task StoreAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
             => _inner.StoreAsync(key, payload, lifetime, cancellationToken);
 
+        public Task<bool> TryUpdateAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
+            => _inner.TryUpdateAsync(key, payload, lifetime, cancellationToken);
+
         public Task<StoredSecurityToken?> FindAsync(SecurityTokenKey key, CancellationToken cancellationToken)
             => _inner.FindAsync(key, cancellationToken);
 

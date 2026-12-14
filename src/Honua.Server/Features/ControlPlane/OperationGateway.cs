@@ -14,6 +14,7 @@ using Honua.Core.Features.ControlPlane.Abstractions;
 using Honua.Core.Features.ControlPlane.Domain;
 using Honua.Core.Features.Guardrails.Abstractions;
 using Honua.Core.Features.Guardrails.Domain;
+using Honua.Core.Features.Identity.Abstractions;
 using Honua.Core.Features.Observability.Abstractions;
 using Honua.Core.Features.Observability.Domain;
 using Honua.Core.Features.Licensing.Domain;
@@ -31,12 +32,14 @@ using IOperationEnvelopeFactory = Honua.Core.Features.Operations.Abstractions.IO
 using IOperationInstanceStore = Honua.Core.Features.Operations.Abstractions.IOperationInstanceStore;
 using IOperationApprovalRequestMapper = Honua.Core.Features.Operations.Abstractions.IOperationApprovalRequestMapper;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Honua.ControlPlane;
 
 internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediationGateway
 {
     private static readonly TimeSpan CompletionPersistenceTimeout = TimeSpan.FromSeconds(10);
+    private static readonly string[] DefaultManagedAdminRoles = ["admin", "administrator"];
     private readonly IGuardrailLadder _ladder;
     private readonly IOperationProposalStore _proposalStore;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -305,6 +308,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         try
         {
             await ValidateCurrentProposerAsync(proposal.RequestedBy, cancellationToken).ConfigureAwait(false);
+            await ValidateCurrentProposerPlatformAuthorityAsync(proposal, cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException ex) when (ex is not ServiceUnavailableException)
         {
@@ -381,6 +385,7 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
             {
                 // Recheck after claim/scope/replay preparation, immediately before canonical dispatch.
                 await ValidateCurrentProposerAsync(proposal.RequestedBy, cancellationToken).ConfigureAwait(false);
+                await ValidateCurrentProposerPlatformAuthorityAsync(proposal, cancellationToken).ConfigureAwait(false);
                 if (FolderOperationCredential.IsFolderMutation(proposal.OperationId ?? string.Empty) &&
                     await FolderApprovalAuthorization.ValidateCurrentAsync(proposal, scope.ServiceProvider, cancellationToken).ConfigureAwait(false) is { } folderFailure)
                 {
@@ -547,6 +552,155 @@ internal sealed partial class OperationGateway : IOperationGateway, IOpsRemediat
         if (_proposerKeyAuthority is null)
             throw new InvalidOperationException(OperationProposerApiKeyAuthority.Refusal);
         await _proposerKeyAuthority.ValidateAsync(actor, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task ValidateCurrentProposerPlatformAuthorityAsync(
+        OperationProposal proposal,
+        CancellationToken cancellationToken)
+    {
+        if (proposal.OperationId is not (WorkflowRollbackOperations.Deploy or WorkflowRollbackOperations.CoordinatedRelease))
+        {
+            return;
+        }
+
+        if (!HasVerifiedRollbackProposerPin(proposal))
+        {
+            throw new InvalidOperationException(PlatformDeployAuthority.DenialMessage);
+        }
+
+        await using var scope = _scopeFactory.CreateAsyncScope();
+        var tenantOptions = scope.ServiceProvider.GetService<IOptions<TenantContextOptions>>()?.Value;
+        var multiTenancyEnabled = tenantOptions?.Enabled == true;
+        var actor = proposal.RequestedBy;
+
+        if (OperationProposerApiKeyAuthority.IsApiKeyActor(actor))
+        {
+            if (_proposerKeyAuthority is null)
+            {
+                throw new InvalidOperationException(OperationProposerApiKeyAuthority.Refusal);
+            }
+
+            var keyRecord = await _proposerKeyAuthority.GetCurrentRecordAsync(actor, cancellationToken).ConfigureAwait(false);
+            if (multiTenancyEnabled && IsTenantBoundApiKey(keyRecord))
+            {
+                throw new InvalidOperationException(PlatformDeployAuthority.DenialMessage);
+            }
+
+            return;
+        }
+
+        if (scope.ServiceProvider.GetService<IPrincipalMembershipSource>() is { } membershipSource
+            && TryParseSubjectActor(actor, out var subjectId, out var subjectIssuer))
+        {
+            var membership = await membershipSource
+                .ResolveMembershipAsync(subjectId, subjectIssuer, cancellationToken)
+                .ConfigureAwait(false);
+            if (membership is not null)
+            {
+                var multiTenantAdminRoles = tenantOptions?.MultiTenantAdminRoles ?? [];
+                var hasPlatformRole = HasAnyRole(membership.Roles, multiTenantAdminRoles);
+                var hasAdminRole = hasPlatformRole || HasConfiguredAdminRole(scope.ServiceProvider, membership.Roles);
+                if (!membership.IsActive
+                    || !hasAdminRole
+                    || (multiTenancyEnabled && !string.IsNullOrWhiteSpace(proposal.TenantId) && !hasPlatformRole))
+                {
+                    throw new InvalidOperationException(PlatformDeployAuthority.DenialMessage);
+                }
+            }
+        }
+    }
+
+    private static bool HasConfiguredAdminRole(IServiceProvider services, IReadOnlyList<string> roles)
+    {
+        if (HasAnyRole(roles, DefaultManagedAdminRoles))
+        {
+            return true;
+        }
+
+        if (services.GetService<IOptions<OidcAuthenticationOptions>>()?.Value.AdminRoles is { Length: > 0 } oidcRoles
+            && HasAnyRole(roles, oidcRoles))
+        {
+            return true;
+        }
+
+        return services.GetService<IOptions<Honua.Core.Features.Authorization.AdminRoleOptions>>()?.Value.AdminRoles is { Length: > 0 } adminRoles
+            && HasAnyRole(roles, adminRoles);
+    }
+
+    private static bool HasAnyRole(IReadOnlyList<string> actualRoles, IReadOnlyList<string> allowedRoles)
+    {
+        foreach (var role in actualRoles)
+        {
+            if (string.IsNullOrWhiteSpace(role))
+            {
+                continue;
+            }
+
+            foreach (var allowed in allowedRoles)
+            {
+                if (!string.IsNullOrWhiteSpace(allowed)
+                    && string.Equals(role, allowed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasVerifiedRollbackProposerPin(OperationProposal proposal)
+    {
+        var rawPayload = proposal.Plan.ExecutionPayload;
+        if (string.IsNullOrWhiteSpace(rawPayload) || string.IsNullOrWhiteSpace(proposal.RequestedBy))
+        {
+            return false;
+        }
+
+        try
+        {
+            var payload = JsonSerializer.Deserialize(
+                rawPayload,
+                AdminApiOperationApprovalJsonContext.Default.AdminApiOperationApprovalPayload);
+            return payload is not null
+                && payload.Parameters.TryGetValue(WorkflowRollbackOperations.PlatformAuthorityActorPin, out var verifiedActor)
+                && string.Equals(verifiedActor, proposal.RequestedBy, StringComparison.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsTenantBoundApiKey(AdminApiKeyRecord record) =>
+        record.Permissions.Any(static permission =>
+            permission.StartsWith(AdminApiKeyPermission.ApprovedOperationTenantGrantPrefix, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(permission[AdminApiKeyPermission.ApprovedOperationTenantGrantPrefix.Length..]));
+
+    private static bool TryParseSubjectActor(string? actor, out string subjectId, out string? subjectIssuer)
+    {
+        subjectId = string.Empty;
+        subjectIssuer = null;
+        var key = Honua.Infrastructure.Security.CanonicalSecurityActor.ResolveIdentityKey(actor);
+        if (key is null || !key.StartsWith("subject:", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var rest = key["subject:".Length..];
+        var separator = rest.IndexOf(':');
+        if (separator <= 0 || separator >= rest.Length - 1)
+        {
+            return false;
+        }
+
+        var encodedIssuer = rest[..separator];
+        var encodedSubject = rest[(separator + 1)..];
+        subjectIssuer = string.Equals(encodedIssuer, "-", StringComparison.Ordinal)
+            ? null
+            : Uri.UnescapeDataString(encodedIssuer);
+        subjectId = Uri.UnescapeDataString(encodedSubject);
+        return !string.IsNullOrWhiteSpace(subjectId);
     }
 
     public async Task<OperationProposal?> RejectProposalAsync(

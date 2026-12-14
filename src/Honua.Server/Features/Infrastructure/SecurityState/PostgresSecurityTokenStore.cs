@@ -30,6 +30,25 @@ internal sealed class PostgresSecurityTokenStore(
             new TokenWrite(payload, "now() + @lifetime", new NpgsqlParameter("lifetime", NpgsqlDbType.Interval) { Value = lifetime }),
             cancellationToken);
 
+    public Task<bool> TryUpdateAsync(SecurityTokenKey key, ReadOnlyMemory<byte> payload, TimeSpan lifetime, CancellationToken cancellationToken)
+        => database.ExecuteAsync(
+            async (connection, _, token) =>
+            {
+                await protection.VerifyCustodyAsync(token).ConfigureAwait(false);
+                await using var command = new NpgsqlCommand(
+                    $"UPDATE {_tokens} SET payload = @payload, expires_at = now() + @lifetime WHERE {LiveToken}",
+                    connection);
+                AddKeyParameters(command, key);
+                command.Parameters.Add(new NpgsqlParameter("payload", NpgsqlDbType.Bytea)
+                {
+                    Value = _payloadProtector.Protect(payload.ToArray())
+                });
+                command.Parameters.Add(new NpgsqlParameter("lifetime", NpgsqlDbType.Interval) { Value = lifetime });
+                return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
+            },
+            StatementRepeat.SafeToRepeat,
+            cancellationToken);
+
     public Task RestoreAsync(SecurityTokenKey key, StoredSecurityToken token, CancellationToken cancellationToken)
         => WriteAsync(
             key,

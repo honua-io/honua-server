@@ -38,14 +38,20 @@ internal static class HeavyWorkAdmissionHttpResults
         return (null, new BackpressureHttpResult(BackpressureKind.Saturated, decision.RetryAfterSeconds));
     }
 
-    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireWithPriorLeaseAsync(
+    internal static ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireWithPriorLeaseAsync(
         HttpContext context,
         string operation,
+        (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
+        => TryAcquireWithPriorLeaseAsync(context, new HeavyWorkOperation(operation), scope);
+
+    internal static async ValueTask<(IDisposable? Lease, IResult? Error)> TryAcquireWithPriorLeaseAsync(
+        HttpContext context,
+        HeavyWorkOperation work,
         (IDisposable? PriorLease, CancellationToken CancellationToken) scope)
     {
         try
         {
-            var result = await TryAcquireAsync(context, operation, scope.CancellationToken).ConfigureAwait(false);
+            var result = await TryAcquireAsync(context, work, scope.CancellationToken).ConfigureAwait(false);
             if (result.Error is not null)
             {
                 scope.PriorLease?.Dispose();

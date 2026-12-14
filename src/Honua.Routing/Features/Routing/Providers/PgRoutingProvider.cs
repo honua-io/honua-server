@@ -133,6 +133,47 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
     // built-in default is a trusted constant), so it is safe to embed in the SQL text
     // that pgRouting re-parses (which cannot reference bound parameters). No user
     // value is interpolated.
+    private static void ValidateFinitePoints(IReadOnlyList<RoutePoint> points, string label)
+    {
+        for (var index = 0; index < points.Count; index++)
+        {
+            var point = points[index];
+            if (!double.IsFinite(point.Lon) || !double.IsFinite(point.Lat))
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    $"{label} coordinates must be finite numbers.");
+            }
+        }
+    }
+
+    private static void ValidateDemandPoints(IReadOnlyList<DemandPoint> demandPoints)
+    {
+        for (var index = 0; index < demandPoints.Count; index++)
+        {
+            var demandPoint = demandPoints[index];
+            if (!double.IsFinite(demandPoint.Location.Lon) || !double.IsFinite(demandPoint.Location.Lat))
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    "Location allocation demand point coordinates must be finite numbers.");
+            }
+
+            if (!double.IsFinite(demandPoint.Weight) || demandPoint.Weight < 0)
+            {
+                throw new RoutingSolveBudgetExceededException(
+                    "Location allocation demand point weight must be a finite non-negative number.");
+            }
+        }
+    }
+
+    private static void ValidateOptionalCutoff(double? cutoff, string label)
+    {
+        if (cutoff is { } value && !double.IsFinite(value))
+        {
+            throw new RoutingSolveBudgetExceededException(
+                $"{label} cutoff must be a finite number.");
+        }
+    }
+
     private static string OutboundEdgesSql(NetworkDataset dataset, RoutingTravelProfile profile)
         => $"SELECT gid AS id, source, target, {profile.ForwardCostColumn} AS cost, " +
            $"{profile.ReverseCostColumn} AS reverse_cost FROM {dataset.EdgeTable}";
@@ -227,6 +268,7 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
 
         try
         {
+            ValidateFinitePoints(request.Stops, "Route stop");
             if (request.Stops.Count < 2)
             {
                 activity?.SetTag("honua.routing.solved", false);
@@ -353,6 +395,8 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
                 "Service area break values must be finite positive numbers.");
         }
 
+        ValidateFinitePoints(request.Facilities, "Service area facility");
+
         var orderedBreaks = request.Breaks
             .Where(b => b > 0)
             .Distinct()
@@ -475,6 +519,9 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
 
         try
         {
+            ValidateFinitePoints(request.Incidents, "Closest facility incident");
+            ValidateFinitePoints(request.Facilities, "Closest facility");
+            ValidateOptionalCutoff(request.Cutoff, "Closest facility");
             if (request.Incidents.Count == 0 || request.Facilities.Count == 0)
             {
                 activity?.SetTag("honua.routing.solved", false);
@@ -642,6 +689,9 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
 
         try
         {
+            ValidateFinitePoints(request.Origins, "OD cost matrix origin");
+            ValidateFinitePoints(request.Destinations, "OD cost matrix destination");
+            ValidateOptionalCutoff(request.Cutoff, "OD cost matrix");
             if (request.Origins.Count == 0 || request.Destinations.Count == 0)
             {
                 activity?.SetTag("honua.routing.solved", false);
@@ -866,6 +916,9 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
 
         try
         {
+            ValidateFinitePoints(request.Facilities, "Location allocation facility");
+            ValidateDemandPoints(request.DemandPoints);
+            ValidateOptionalCutoff(request.ImpedanceCutoff, "Location allocation");
             if (request.Facilities.Count == 0 || request.DemandPoints.Count == 0)
             {
                 activity?.SetTag("honua.routing.solved", false);
@@ -1097,6 +1150,11 @@ internal sealed partial class PgRoutingProvider : IRoutingProvider
         int inSrid,
         CancellationToken cancellationToken)
     {
+        if (!double.IsFinite(point.Lon) || !double.IsFinite(point.Lat))
+        {
+            throw new RoutingSolveBudgetExceededException("Point coordinates must be finite numbers.");
+        }
+
         // KNN nearest-vertex snap using the GiST <-> operator on the dataset's vertex
         // table. The probe point is built in the request SRID then transformed to the
         // graph SRID (4326); when @in_srid = 4326 the transform is an identity no-op.

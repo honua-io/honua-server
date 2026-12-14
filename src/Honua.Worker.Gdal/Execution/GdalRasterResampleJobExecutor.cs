@@ -113,24 +113,33 @@ internal sealed partial class GdalRasterResampleJobExecutor(
             }
 
             // Bound the caller-controlled OUTPUT resolution (-tr) before gdalwarp derives
-            // the output grid from the input extent ÷ target cell size. The input
-            // ground extent = declared pixel dimensions × ModelPixelScale (identity 1.0
-            // when the raster carries no georeferencing, matching gdalwarp's own -tr
-            // interpretation). When the header is not one we can read dimensions from, the
-            // input dimension caps plus the timeout/artifact ceilings remain the backstop.
-            if (!TryGetInputGrid(sourceInput, out var inputDims, out var scaleX, out var scaleY, out var gridError))
+            // the output grid from the input extent ÷ target cell size. When bounds are
+            // analytically readable (including sheared ModelTransformationTag), bound
+            // against the transformed bounding-box extent. When dimensions or non-affine
+            // georeferencing (GCPs, RPCs, or non-TIFF/PNG/JPEG formats) cannot be verified
+            // analytically, verify the real gdalwarp -of VRT grid before materializing.
+            if (!TryGetInputGrid(
+                    sourceInput,
+                    out var inputDims,
+                    out var extentX,
+                    out var extentY,
+                    out var requiresProbe,
+                    out var gridError))
             {
                 return JobExecutionResult.InvalidInput($"Invalid resample inputs: {gridError}");
             }
 
-            if (!GdalOutputGridGuard.TryAdmitResolutionWithFootprint(
-                    inputDims.Width * scaleX,
-                    inputDims.Height * scaleY,
+            var bytesPerPixel = inputDims.Bands > 0 && inputDims.BitsPerSample > 0
+                ? checked((long)inputDims.Bands * ((inputDims.BitsPerSample + 7L) / 8L))
+                : 8L;
+
+            if (!requiresProbe
+                && !GdalOutputGridGuard.TryAdmitResolutionWithFootprint(
+                    extentX,
+                    extentY,
                     cellSizeX,
                     cellSizeY,
-                    inputDims.Bands > 0 && inputDims.BitsPerSample > 0
-                        ? checked((long)inputDims.Bands * ((inputDims.BitsPerSample + 7L) / 8L))
-                        : 8L,
+                    bytesPerPixel,
                     opts,
                     out var resolutionError))
             {
@@ -155,6 +164,23 @@ internal sealed partial class GdalRasterResampleJobExecutor(
             sourceInput.AddReadPin(args);
             args.Add(inputPath);
             args.Add(outputPath);
+
+            if (requiresProbe)
+            {
+                var probeFailure = await GdalOutputGridProbe.VerifyWarpOutputGridAsync(
+                    runner,
+                    args,
+                    workspace,
+                    opts,
+                    minBytesPerPixel: bytesPerPixel,
+                    "Invalid resample inputs",
+                    cancellationToken).ConfigureAwait(false);
+                if (probeFailure is not null)
+                {
+                    Log.InvalidInputs(logger, job.OperationId, probeFailure.ErrorMessage ?? "output grid probe failed");
+                    return probeFailure;
+                }
+            }
 
             await GdalCommandLog.LogCommandAsync(context, "gdalwarp", args, workspace, cancellationToken).ConfigureAwait(false);
 
@@ -243,35 +269,52 @@ internal sealed partial class GdalRasterResampleJobExecutor(
     private static bool TryGetInputGrid(
         GdalRasterInput sourceInput,
         out GdalRasterDimensionGuard.RasterDimensions dimensions,
-        out double scaleX,
-        out double scaleY,
+        out double extentX,
+        out double extentY,
+        out bool requiresProbe,
         out string error)
     {
         dimensions = default;
-        scaleX = 1d;
-        scaleY = 1d;
+        extentX = 0d;
+        extentY = 0d;
+        requiresProbe = false;
         error = "";
 
         if (sourceInput.InlineBytes is { } inlineBytes)
         {
             if (!GdalRasterDimensionGuard.TryReadRasterDimensions(inlineBytes, out dimensions))
             {
-                // Preserve the legacy fallback for formats whose dimensions this
-                // cheap managed guard cannot parse. The format, timeout, and artifact
-                // ceilings remain in force; referenced COGs fail closed below because
-                // their catalog contract always includes bounded dimensions.
+                requiresProbe = true;
                 return true;
             }
 
             var bounds = GdalGeoTiffBoundsReader.ReadBounds(inlineBytes, dimensions);
             if (bounds is not null)
             {
-                scaleX = bounds.ScaleX;
-                scaleY = bounds.ScaleY;
+                extentX = bounds.MaxX - bounds.MinX;
+                extentY = bounds.MaxY - bounds.MinY;
+                if (!double.IsFinite(extentX) || !double.IsFinite(extentY) || extentX <= 0d || extentY <= 0d)
+                {
+                    requiresProbe = true;
+                }
+
                 return true;
             }
 
-            GdalRasterDimensionGuard.ReadGeoTiffPixelScale(inlineBytes, out scaleX, out scaleY);
+            if (GdalGeoTiffBoundsGeometry.HasUnresolvedWarpGeoreferencing(inlineBytes))
+            {
+                requiresProbe = true;
+                return true;
+            }
+
+            GdalRasterDimensionGuard.ReadGeoTiffPixelScale(inlineBytes, out var scaleX, out var scaleY);
+            extentX = dimensions.Width * scaleX;
+            extentY = dimensions.Height * scaleY;
+            if (!double.IsFinite(extentX) || !double.IsFinite(extentY) || extentX <= 0d || extentY <= 0d)
+            {
+                requiresProbe = true;
+            }
+
             return true;
         }
 
@@ -292,8 +335,8 @@ internal sealed partial class GdalRasterResampleJobExecutor(
             declaredDimensions.Height,
             declaredDimensions.BandCount,
             declaredDimensions.BitsPerSample);
-        scaleX = declaredPixelScale.X;
-        scaleY = declaredPixelScale.Y;
+        extentX = declaredDimensions.Width * declaredPixelScale.X;
+        extentY = declaredDimensions.Height * declaredPixelScale.Y;
         return true;
     }
 

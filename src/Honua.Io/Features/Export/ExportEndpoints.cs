@@ -13,10 +13,13 @@ using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Infrastructure.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Shared.Models;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
 using Honua.Infrastructure.Services;
 using Honua.Io.Export.Writers;
@@ -88,6 +91,19 @@ internal static partial class ExportEndpoints
         }
 
         var triple = validation.Resource;
+        if (!IsExportLayerTenantVisible(httpContext, triple))
+        {
+            return ProblemDetailsHelpers.CreateAdminProblem(
+                StatusCodes.Status404NotFound,
+                ProblemDetailsHelpers.GetTitle(StatusCodes.Status404NotFound),
+                "Resource not found");
+        }
+
+        if (await AuthorizeExportAccessAsync(httpContext, triple, cancellationToken).ConfigureAwait(false) is { } accessError)
+        {
+            return accessError;
+        }
+
         if (triple.StorageLayerId is not { } storageLayerId)
         {
             return ProblemDetailsHelpers.CreateAdminProblem(
@@ -97,6 +113,8 @@ internal static partial class ExportEndpoints
         }
 
         var resource = triple.Resource;
+        var visibleResource = await CallerVisibleSchema.HideMaskedFieldsAsync(httpContext, resource, cancellationToken)
+            .ConfigureAwait(false);
         var layerName = ResolveLayerName(resource, serviceLayerIndex);
         var geometryType = MapGeometryType(resource.ReadGeometryType());
         var layerSrid = resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
@@ -133,8 +151,8 @@ internal static partial class ExportEndpoints
 
         var sw = Stopwatch.StartNew();
 
-        var selectedFields = ResolveOutputFields(resource, outFields);
-        var objectIdFieldName = ExportObjectIds.ResolveExportedFieldName(resource, selectedFields);
+        var selectedFields = ResolveOutputFields(visibleResource, outFields);
+        var objectIdFieldName = ExportObjectIds.ResolveExportedFieldName(visibleResource, selectedFields);
         var outputSrid = outSR ?? (builtInFormat == BuiltInExportFormat.GeoParquet
             ? GeoParquetFeatureWriter.ResolveDefaultOutputSrid(layerSrid)
             : layerSrid);
@@ -211,7 +229,8 @@ internal static partial class ExportEndpoints
                 ServiceLayerIndex = serviceLayerIndex,
                 StorageBindingId = ExportLayerReader.ResolveStorageBindingId(triple),
                 ObjectIdFieldName = objectIdFieldName,
-                GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null
+                GeoParquetSpatial = builtInFormat == BuiltInExportFormat.GeoParquet ? resource.Spatial : null,
+                SubmitterHasPlatformAdminAuthority = HasCrossTenantAdminAuthority(httpContext)
             };
 
             try
@@ -646,9 +665,51 @@ internal static partial class ExportEndpoints
             ? $"layer-{serviceLayerIndex.ToString(CultureInfo.InvariantCulture)}"
             : resource.Metadata.Name;
 
+    private static bool HasCrossTenantAdminAuthority(HttpContext httpContext)
+    {
+        var tenantOptions = httpContext.RequestServices?.GetService<IOptions<TenantContextOptions>>()?.Value;
+        return PlatformAdminAuthorization.IsAuthorized(httpContext.User, tenantOptions);
+    }
+
+    private static bool IsExportLayerTenantVisible(HttpContext httpContext, MetadataV2ServiceLayerTriple triple)
+    {
+        if (!ServiceResourceValidationHelpers.IsAdminServiceTenantVisible(httpContext, triple.Service)
+            || !ServiceResourceValidationHelpers.IsAdminResourceTenantVisible(httpContext, triple.Snapshot, triple.Resource))
+        {
+            return false;
+        }
+
+        return HasCrossTenantAdminAuthority(httpContext)
+            || TenantScopeHelpers.IsPublicationVisible(httpContext, triple.Publication, triple.Resource, triple.Service);
+    }
+
+    private static async Task<IResult?> AuthorizeExportAccessAsync(
+        HttpContext httpContext,
+        MetadataV2ServiceLayerTriple triple,
+        CancellationToken cancellationToken)
+    {
+        if (httpContext.RequestServices.GetService<IAccessPolicyEvaluator>() is null)
+        {
+            return null;
+        }
+
+        var hasCrossTenantAccess = HasCrossTenantAdminAuthority(httpContext);
+        var decision = await AccessPolicyHelpers.EvaluateResourceAccessCoreAsync(
+            httpContext.RequestServices,
+            httpContext.User,
+            TenantScopeHelpers.ResolveRequestTenantId(httpContext),
+            applyTenantScope: !hasCrossTenantAccess,
+            triple.Resource,
+            triple.Service,
+            AuthorizationOperation.Export,
+            cancellationToken,
+            requestCache: httpContext.Items).ConfigureAwait(false);
+        return AccessPolicyHelpers.CreateAccessDeniedResult(httpContext, decision);
+    }
+
     private static ExportField[] ResolveOutputFields(MetadataV2Object resource, string? outFields)
     {
-        var attributeFields = resource.SchemaFields
+        var attributeFields = resource.VisibleSchemaFields()
             .Where(static field => field.Type is not (MetadataV2FieldType.Geometry or MetadataV2FieldType.Geography))
             .Select(static field => new ExportField(field.Name, MapFieldType(field.Type), field.Nullable))
             .ToArray();
@@ -727,4 +788,5 @@ internal sealed record ExportJob(
     public string? StorageBindingId { get; init; }
     public string? ObjectIdFieldName { get; init; }
     public MetadataV2ObjectSpatial? GeoParquetSpatial { get; init; }
+    public bool SubmitterHasPlatformAdminAuthority { get; init; }
 }

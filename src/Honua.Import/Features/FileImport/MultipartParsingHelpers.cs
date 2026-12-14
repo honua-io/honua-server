@@ -49,9 +49,28 @@ internal static class MultipartParsingHelpers
     }
 
     public const int MaxFormFieldBytes = 64 * 1024;
+    public const int MaxMultipartSections = 32;
+    public const int MaxTotalFormFieldBytes = 256 * 1024;
 
-    public static Task<string> ReadFormFieldStringAsync(MultipartSection section, CancellationToken cancellationToken)
-        => ReadBoundedSectionStringAsync(section, MaxFormFieldBytes, cancellationToken, "Form field");
+    public static string TooManySectionsMessage =>
+        $"Multipart request exceeds the maximum allowed section count of {MaxMultipartSections}.";
+
+    public static string FormFieldsTooLargeMessage =>
+        $"Multipart form fields exceed the maximum allowed total size of {MaxTotalFormFieldBytes:N0} bytes.";
+
+    public static async Task<(string Value, int ByteCount)> ReadBoundedFormFieldAsync(
+        MultipartSection section,
+        int remainingTotalBytes,
+        CancellationToken cancellationToken)
+    {
+        if (remainingTotalBytes <= 0)
+        {
+            throw new InvalidDataException(FormFieldsTooLargeMessage);
+        }
+
+        var limit = Math.Min(MaxFormFieldBytes, remainingTotalBytes);
+        return await ReadBoundedSectionBytesAndStringAsync(section, limit, "Form field", cancellationToken).ConfigureAwait(false);
+    }
 
     public static string? ResolveFileName(ContentDispositionHeaderValue contentDisposition)
     {
@@ -70,6 +89,17 @@ internal static class MultipartParsingHelpers
         CancellationToken cancellationToken,
         string sectionDescription = "Section")
     {
+        var (value, _) = await ReadBoundedSectionBytesAndStringAsync(section, maxBytes, sectionDescription, cancellationToken)
+            .ConfigureAwait(false);
+        return value;
+    }
+
+    private static async Task<(string Value, int ByteCount)> ReadBoundedSectionBytesAndStringAsync(
+        MultipartSection section,
+        int maxBytes,
+        string sectionDescription,
+        CancellationToken cancellationToken)
+    {
         using var ms = new MemoryStream(Math.Min(maxBytes, 4096));
         var buffer = new byte[4096];
         int bytesRead;
@@ -83,7 +113,8 @@ internal static class MultipartParsingHelpers
             ms.Write(buffer, 0, bytesRead);
         }
 
-        return Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);
+        var length = (int)ms.Length;
+        return (Encoding.UTF8.GetString(ms.GetBuffer(), 0, length), length);
     }
 
     public static async Task<long> CopyStreamToTempFileAsync(

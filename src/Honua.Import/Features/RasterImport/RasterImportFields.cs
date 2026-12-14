@@ -19,6 +19,10 @@ internal sealed class RasterImportFields
 
     public Dictionary<string, string> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    public static bool IsKnownField(string name) => _known.Contains(name);
+
+    public bool ContainsField(string name) => Values.ContainsKey(name);
+
     public void Add(string name, string value)
     {
         if (!Values.TryAdd(name, value))

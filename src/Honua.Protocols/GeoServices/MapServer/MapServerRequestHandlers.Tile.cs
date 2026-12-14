@@ -16,6 +16,7 @@ using Honua.Core.Features.Tiles;
 using Honua.Core.Features.Validation.Abstractions;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices;
 using Honua.ServiceDefaults;
@@ -138,12 +139,15 @@ internal static partial class MapServerEndpoints
             // feature database just to number a key. An enabled cache reuses a short-lived
             // observation: a hot hit does not wait on Postgres, and a database outage still
             // serves the last generation's tiles.
+            var (tenantId, activeSchema) = ResolveTileScope(context);
+            var tileScopeKey = FormatTileScopePartitionKey(tenantId, activeSchema);
             var generation = await ResolveTileCacheGenerationAsync(
                 storage,
                 storageOptions,
                 context.RequestServices.GetService<IChangeTracker>(),
                 TimeProvider.System,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                tileScopeKey).ConfigureAwait(false);
             var tileCacheKey = BuildMapServerTileCacheKey(
                 generation,
                 storageOptions,
@@ -157,7 +161,9 @@ internal static partial class MapServerEndpoints
                 fieldMaskFingerprint,
                 z,
                 y,
-                x);
+                x,
+                tenantId,
+                activeSchema);
 
             if (await GeoServicesCloudTileCache.TryReadAsync(storage, storageOptions, tileCacheKey, cancellationToken).ConfigureAwait(false) is { } cachedTile)
             {
@@ -303,7 +309,7 @@ internal static partial class MapServerEndpoints
     }
 
     // The tile-cache key includes the row-level-security predicate and its bound claim values, so one principal's tile is never served to a principal with different visibility.
-    private static async Task<string> BuildTileRlsFingerprintAsync(
+    internal static async Task<string> BuildTileRlsFingerprintAsync(
         IRowLevelSecurityFilterSource? rlsFilterSource,
         TileLayerDescriptor[] renderResources,
         CancellationToken cancellationToken)
@@ -319,14 +325,27 @@ internal static partial class MapServerEndpoints
             var fragment = await rlsFilterSource.ResolveAsync(layer.Resource, cancellationToken).ConfigureAwait(false);
             if (fragment is null)
             {
-                parts.Add($"{layer.StorageLayerId}:");
+                parts.Add($"{layer.StorageLayerId.ToString(CultureInfo.InvariantCulture)}:none");
                 continue;
             }
 
-            var values = string.Join(
-                ',',
-                fragment.Parameters.Select(static p => p?.ToString() ?? " "));
-            parts.Add($"{layer.StorageLayerId}:{fragment.Sql}={values}");
+            // Length-prefix both SQL and each parameter value (distinguishing null from non-null)
+            // so literal commas, pipes, colons, or nulls in claim values cannot collide across
+            // parameter or layer boundaries.
+            var encodedParams = string.Concat(fragment.Parameters.Select(static p =>
+            {
+                if (p is null)
+                {
+                    return "n;";
+                }
+
+                var formatted = Convert.ToString(p, CultureInfo.InvariantCulture) ?? string.Empty;
+                return $"v:{formatted.Length.ToString(CultureInfo.InvariantCulture)}:{formatted};";
+            }));
+            var sql = fragment.Sql ?? string.Empty;
+            parts.Add(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{layer.StorageLayerId}:sql:{sql.Length}:{sql}:p:{fragment.Parameters.Count}:{encodedParams}"));
         }
 
         return GeoServicesCloudTileCache.Hash(string.Join('|', parts));
@@ -373,46 +392,65 @@ internal static partial class MapServerEndpoints
         return (GeoServicesCloudTileCache.Hash(string.Join('|', parts)), [.. renderLayers]);
     }
 
+    private readonly record struct TileGenerationObservation(long Generation, long ObservedTicks);
+
+    private const int MaxCachedTileGenerationScopes = 1024;
+
     private static readonly TimeSpan TileGenerationFreshness = TimeSpan.FromSeconds(2);
 
     private static readonly object TileGenerationGate = new();
 
-    private static long _tileGeneration;
+    private static readonly Dictionary<string, TileGenerationObservation> TileGenerationByScope =
+        new(StringComparer.Ordinal);
 
-    private static long _tileGenerationObservedTicks;
+    internal static (string TenantId, string ActiveSchema) ResolveTileScope(HttpContext context)
+    {
+        var tenantId = TenantScopeHelpers.ResolveRequestTenantId(context) ?? string.Empty;
+        var activeSchema = SchemaContext.AmbientCurrentSchema
+            ?? context.RequestServices?.GetService<ISchemaContext>()?.CurrentSchema
+            ?? string.Empty;
+        return (tenantId, activeSchema);
+    }
 
-    private static bool _tileGenerationKnown;
+    internal static string FormatTileScopePartitionKey(string? tenantId, string? activeSchema)
+    {
+        var normalizedTenant = tenantId ?? string.Empty;
+        var normalizedSchema = activeSchema ?? string.Empty;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"t:{normalizedTenant.Length}:{normalizedTenant}|s:{normalizedSchema.Length}:{normalizedSchema}");
+    }
 
     internal static void ResetTileGenerationCacheForTests()
     {
         lock (TileGenerationGate)
         {
-            _tileGeneration = 0;
-            _tileGenerationObservedTicks = 0;
-            _tileGenerationKnown = false;
+            TileGenerationByScope.Clear();
         }
     }
 
-    // A failed generation read keeps the last observation, or zero when this process has never seen one, and does not fail the tile request.
+    // A failed generation read keeps the last observation for that scope, or zero when this process has never seen one, and does not fail the tile request.
     internal static async Task<long> ResolveTileCacheGenerationAsync(
         ICloudFileStorage? storage,
         CloudStorageOptions? storageOptions,
         IChangeTracker? changeTracker,
         TimeProvider timeProvider,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? scopeKey = null)
     {
         if (storage is null || storageOptions?.Enabled == false || changeTracker is null)
         {
             return 0;
         }
 
+        var normalizedScopeKey = scopeKey ?? FormatTileScopePartitionKey(null, null);
         var nowTicks = timeProvider.GetUtcNow().UtcTicks;
         lock (TileGenerationGate)
         {
-            if (_tileGenerationKnown
-                && nowTicks - _tileGenerationObservedTicks < TileGenerationFreshness.Ticks)
+            if (TileGenerationByScope.TryGetValue(normalizedScopeKey, out var cached)
+                && nowTicks - cached.ObservedTicks < TileGenerationFreshness.Ticks)
             {
-                return _tileGeneration;
+                return cached.Generation;
             }
         }
 
@@ -421,9 +459,7 @@ internal static partial class MapServerEndpoints
             var generation = await changeTracker.GetCurrentGenerationAsync(cancellationToken).ConfigureAwait(false);
             lock (TileGenerationGate)
             {
-                _tileGeneration = generation;
-                _tileGenerationObservedTicks = nowTicks;
-                _tileGenerationKnown = true;
+                StoreTileGenerationObservationLocked(normalizedScopeKey, generation, nowTicks);
             }
 
             return generation;
@@ -432,18 +468,37 @@ internal static partial class MapServerEndpoints
         {
             lock (TileGenerationGate)
             {
-                // Remember the failed attempt so the next tiles do not each wait on a down database.
-                // A process that has never observed a generation keeps the stable 0 key.
-                _tileGenerationObservedTicks = nowTicks;
-                if (!_tileGenerationKnown)
-                {
-                    _tileGeneration = 0;
-                    _tileGenerationKnown = true;
-                }
-
-                return _tileGeneration;
+                // Remember the failed attempt for this scope so the next tiles do not each wait on a down database.
+                // A process that has never observed a generation for this scope keeps the stable 0 key.
+                var heldGeneration = TileGenerationByScope.TryGetValue(normalizedScopeKey, out var previous)
+                    ? previous.Generation
+                    : 0;
+                StoreTileGenerationObservationLocked(normalizedScopeKey, heldGeneration, nowTicks);
+                return heldGeneration;
             }
         }
+    }
+
+    private static void StoreTileGenerationObservationLocked(string scopeKey, long generation, long observedTicks)
+    {
+        if (!TileGenerationByScope.ContainsKey(scopeKey) && TileGenerationByScope.Count >= MaxCachedTileGenerationScopes)
+        {
+            var expiredKeys = TileGenerationByScope
+                .Where(pair => observedTicks - pair.Value.ObservedTicks >= TileGenerationFreshness.Ticks)
+                .Select(static pair => pair.Key)
+                .ToArray();
+            foreach (var expiredKey in expiredKeys)
+            {
+                TileGenerationByScope.Remove(expiredKey);
+            }
+
+            if (TileGenerationByScope.Count >= MaxCachedTileGenerationScopes)
+            {
+                TileGenerationByScope.Clear();
+            }
+        }
+
+        TileGenerationByScope[scopeKey] = new TileGenerationObservation(generation, observedTicks);
     }
 
     // Part of every cached tile key: raise it when the way a tile is drawn changes, so tiles drawn
@@ -463,7 +518,9 @@ internal static partial class MapServerEndpoints
         string fieldMaskFingerprint,
         int z,
         int y,
-        int x)
+        int x,
+        string? tenantId = null,
+        string? activeSchema = null)
     {
         // Feature edits advance the change-log generation without changing the
         // metadata etag. Fold that generation into the key so a rendered tile is
@@ -477,6 +534,7 @@ internal static partial class MapServerEndpoints
                     layer.LayerId.ToString(CultureInfo.InvariantCulture),
                     layer.HasGeometry ? "1" : "0",
                     layer.GeometryType.ToString())));
+        var scopeKey = FormatTileScopePartitionKey(tenantId, activeSchema);
         var behaviorHash = GeoServicesCloudTileCache.Hash(string.Join(
             '|',
             snapshot.Etag,
@@ -487,7 +545,8 @@ internal static partial class MapServerEndpoints
             rlsFingerprint,
             fieldMaskFingerprint,
             generation.ToString(CultureInfo.InvariantCulture),
-            MapServerTileDrawingRevision.ToString(CultureInfo.InvariantCulture)));
+            MapServerTileDrawingRevision.ToString(CultureInfo.InvariantCulture),
+            scopeKey));
 
         return GeoServicesCloudTileCache.BuildObjectKey(
             storageOptions,

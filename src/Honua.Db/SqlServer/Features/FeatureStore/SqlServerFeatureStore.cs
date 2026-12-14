@@ -7,7 +7,6 @@ using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.FeatureStore.Services;
 using Honua.Core.Features.Metadata.Abstractions;
 using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Security.Domain;
 using Honua.Core.Queries.Filters;
 using Honua.Db.SqlServer.Features.FeatureStore.Services;
 using Honua.Db.SqlServer.Queries.Filters;
@@ -35,7 +34,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
 
     private readonly SqlServerFeatureDataAccess _dataAccess;
     private readonly FeatureProviderBinding? _binding;
-    private readonly DataConnection? _boundConnection;
+    private readonly SqlServerConnectionTarget _connectionTarget;
     private readonly IMetadataV2GraphProvider? _v2Provider;
     private readonly LayerReadSecurityResolver _readSecurity;
     private readonly IFilterExpressionService? _filterExpressions;
@@ -61,7 +60,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         _readSecurity = readSecurity ?? throw new ArgumentNullException(nameof(readSecurity));
         _filterExpressions = filterExpressions;
         _binding = binding;
-        _boundConnection = binding?.Connection;
+        _connectionTarget = new SqlServerConnectionTarget(binding?.Connection, binding?.StorageBinding.ConnectionId);
     }
 
     public string ProviderName => DataProviderNames.SqlServer;
@@ -105,7 +104,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
 
         query = PrepareQuery(query, mapping);
         var sql = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, query, attributeColumns);
-        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _boundConnection, cancellationToken).ConfigureAwait(false);
+        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
         return features.Length == 0 ? null : features[0];
     }
 
@@ -126,7 +125,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
             : query;
 
         var sql = SqlServerFeatureQueryBuilder.BuildSelectQuery(mapping, probeQuery, attributeColumns);
-        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _boundConnection, cancellationToken).ConfigureAwait(false);
+        var features = await _dataAccess.ExecuteSelectAsync(mapping, sql, attributeColumns, _connectionTarget, cancellationToken).ConfigureAwait(false);
 
         var hasMore = false;
         if (requestedLimit.HasValue && features.Length > requestedLimit.Value)
@@ -140,7 +139,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         if (hasMore || offset > 0)
         {
             var countSql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
-            exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _boundConnection, cancellationToken).ConfigureAwait(false);
+            exactMatchCount = await _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken).ConfigureAwait(false);
         }
 
         var totalCount = FeatureQueryPageTotals.ResolveReportedTotalCount(features.Length, hasMore, offset, exactMatchCount);
@@ -167,7 +166,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         }
 
         var sql = SqlServerFeatureQueryBuilder.BuildObjectIdsQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteObjectIdsAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<long> CountAsync(int layerId, FeatureQuery query, CancellationToken cancellationToken = default)
@@ -176,7 +175,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query, mapping);
         var sql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteCountAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteCountAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<FeatureExtent?> GetExtentAsync(int layerId, FeatureQuery? query = null, CancellationToken cancellationToken = default)
@@ -185,7 +184,7 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
         var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
         query = PrepareQuery(query ?? new FeatureQuery(), mapping);
         var sql = SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, query, attributeColumns);
-        return await _dataAccess.ExecuteExtentAsync(mapping, sql, _boundConnection, cancellationToken).ConfigureAwait(false);
+        return await _dataAccess.ExecuteExtentAsync(mapping, sql, _connectionTarget, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<ImmutableArray<IReadOnlyDictionary<string, object?>>> QueryStatisticsAsync(
@@ -199,11 +198,23 @@ internal sealed partial class SqlServerFeatureStore : IFeatureDataProvider, IFea
     public async Task<EstimateResult> GetEstimatesAsync(int layerId, CancellationToken cancellationToken = default)
     {
         await EnsureReadPolicyEnforceableAsync(layerId, cancellationToken).ConfigureAwait(false);
-        var (mapping, _) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
+        var (mapping, attributeColumns) = await ResolveLayerAsync(layerId, cancellationToken).ConfigureAwait(false);
 
         var emptyQuery = PrepareQuery(new FeatureQuery(), mapping);
-        var countTask = _dataAccess.ExecuteCountAsync(mapping, SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery), _boundConnection, cancellationToken);
-        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery), _boundConnection, cancellationToken);
+        var countSql = SqlServerFeatureQueryBuilder.BuildCountQuery(mapping, emptyQuery, attributeColumns);
+        if (string.IsNullOrWhiteSpace(mapping.GeometryColumn))
+        {
+            var count = await _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken).ConfigureAwait(false);
+            return new EstimateResult
+            {
+                EstimatedCount = count,
+                Extent = null
+            };
+        }
+
+        var extentSql = SqlServerFeatureQueryBuilder.BuildExtentQuery(mapping, emptyQuery, attributeColumns);
+        var countTask = _dataAccess.ExecuteCountAsync(mapping, countSql, _connectionTarget, cancellationToken);
+        var extentTask = _dataAccess.ExecuteExtentAsync(mapping, extentSql, _connectionTarget, cancellationToken);
         await Task.WhenAll(countTask, extentTask).ConfigureAwait(false);
 
         return new EstimateResult

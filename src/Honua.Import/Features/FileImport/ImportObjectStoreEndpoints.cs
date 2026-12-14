@@ -10,6 +10,7 @@ using Honua.Core.Features.ObjectStorage;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
+using Honua.Infrastructure.MultiTenancy;
 using Honua.Infrastructure.Security;
 using Microsoft.Extensions.Options;
 
@@ -31,6 +32,17 @@ internal static partial class ImportEndpoints
         CancellationToken cancellationToken = TimeoutTokenHelper.GetTimeoutAwareCancellationToken(context);
         if (!await AuthorizeImportMutationAsync(context, cancellationToken).ConfigureAwait(false))
         {
+            return;
+        }
+
+        if (!PlatformAdminAuthorization.IsAuthorized(
+                context.User,
+                context.RequestServices.GetService<IOptions<TenantContextOptions>>()?.Value))
+        {
+            await AdminResponseWriter.WriteErrorAsync(
+                context,
+                "Object storage imports require platform administrator authority.",
+                StatusCodes.Status403Forbidden);
             return;
         }
 

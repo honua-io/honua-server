@@ -1,0 +1,215 @@
+// Copyright (c) Honua Geo Inc. All rights reserved.
+// Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
+
+using FluentAssertions;
+using Honua.Core.Features.Authorization.Abstractions;
+using Honua.Core.Features.FeatureStore.Abstractions;
+using Honua.Core.Features.Infrastructure.Abstractions;
+using Honua.Core.Features.Infrastructure.Domain;
+using Honua.Core.Features.Metadata.Domain.V2;
+using Honua.Core.Features.MultiTenancy.Abstractions;
+using Honua.Core.Queries.Filters;
+using Honua.Infrastructure.Middleware;
+using Honua.Protocols.GeoServices.MapServer;
+using Honua.TestKit.Attributes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+
+namespace Honua.Server.Tests.Features.Protocols.GeoServices.MapServer;
+
+[Protocol(TestProtocols.MapServer)]
+public sealed class MapServerTileWave4Tests
+{
+    private static readonly object?[] CommaLeftParams = ["x,y", "z"];
+    private static readonly object?[] CommaRightParams = ["x", "y,z"];
+    private static readonly object?[] NullParam = [null];
+    private static readonly object?[] NulCharParam = ["\0"];
+    private static readonly object?[] EmptyParam = [""];
+    private static readonly object?[] LiteralNParam = ["n"];
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public void BuildMapServerTileCacheKey_DifferentTenantsSameMetadataSnapshot_ProducesDistinctKeys()
+    {
+        var tenantA = BuildKey(tenantId: "tenant_a", activeSchema: "public");
+        var tenantB = BuildKey(tenantId: "tenant_b", activeSchema: "public");
+        var unscoped = BuildKey(tenantId: null, activeSchema: "public");
+
+        tenantA.Should().NotBe(tenantB);
+        tenantA.Should().NotBe(unscoped);
+        tenantB.Should().NotBe(unscoped);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public void BuildMapServerTileCacheKey_DifferentActiveSchemasSameTenant_ProducesDistinctKeys()
+    {
+        var schemaA = BuildKey(tenantId: "shared", activeSchema: "tenant_a");
+        var schemaB = BuildKey(tenantId: "shared", activeSchema: "tenant_b");
+        var defaultSchema = BuildKey(tenantId: "shared", activeSchema: null);
+
+        schemaA.Should().NotBe(schemaB);
+        schemaA.Should().NotBe(defaultSchema);
+        schemaB.Should().NotBe(defaultSchema);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public void BuildMapServerTileCacheKey_SeparatorCharactersInTenantOrSchema_CannotCollide()
+    {
+        var injectedTenant = BuildKey(tenantId: "a|s:1:b", activeSchema: "");
+        var splitPair = BuildKey(tenantId: "a", activeSchema: "b");
+        var tenantOnly = BuildKey(tenantId: "a", activeSchema: "");
+        var schemaOnly = BuildKey(tenantId: "", activeSchema: "a");
+
+        new[] { injectedTenant, splitPair, tenantOnly, schemaOnly }
+            .Distinct(StringComparer.Ordinal)
+            .Should()
+            .HaveCount(4);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public void ResolveTileScope_ReadsTenantContextAndSchemaContext()
+    {
+        var tenantContext = Substitute.For<ITenantContext>();
+        tenantContext.TenantId.Returns("tenant_a");
+        var schemaContext = Substitute.For<ISchemaContext>();
+        schemaContext.CurrentSchema.Returns("schema_a");
+
+        using var services = new ServiceCollection()
+            .AddSingleton(tenantContext)
+            .AddSingleton(schemaContext)
+            .BuildServiceProvider();
+
+        var context = new DefaultHttpContext { RequestServices = services };
+
+        var (tenantId, activeSchema) = MapServerEndpoints.ResolveTileScope(context);
+
+        tenantId.Should().Be("tenant_a");
+        activeSchema.Should().Be("schema_a");
+
+        var ambient = new SchemaContext();
+        try
+        {
+            ambient.CurrentSchema = "ambient_schema";
+            var (_, ambientResolved) = MapServerEndpoints.ResolveTileScope(context);
+            ambientResolved.Should().Be("ambient_schema");
+        }
+        finally
+        {
+            ambient.CurrentSchema = null;
+        }
+    }
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public async Task ResolveTileCacheGenerationAsync_PartitionsCacheByScopeKey()
+    {
+        MapServerEndpoints.ResetTileGenerationCacheForTests();
+        var clock = new ManualTimeProvider();
+        var storage = Substitute.For<ICloudFileStorage>();
+        var options = new CloudStorageOptions { Enabled = true };
+        var trackerA = Tracker(10);
+        var trackerB = Tracker(99);
+        var scopeA = MapServerEndpoints.FormatTileScopePartitionKey("tenant_a", "tenant_a");
+        var scopeB = MapServerEndpoints.FormatTileScopePartitionKey("tenant_b", "tenant_b");
+
+        var firstA = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
+            storage, options, trackerA, clock, CancellationToken.None, scopeA);
+        var firstB = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
+            storage, options, trackerB, clock, CancellationToken.None, scopeB);
+        var cachedA = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
+            storage, options, trackerB, clock, CancellationToken.None, scopeA);
+        var cachedB = await MapServerEndpoints.ResolveTileCacheGenerationAsync(
+            storage, options, trackerA, clock, CancellationToken.None, scopeB);
+
+        firstA.Should().Be(10);
+        firstB.Should().Be(99);
+        cachedA.Should().Be(10);
+        cachedB.Should().Be(99);
+        await trackerA.Received(1).GetCurrentGenerationAsync(Arg.Any<CancellationToken>());
+        await trackerB.Received(1).GetCurrentGenerationAsync(Arg.Any<CancellationToken>());
+    }
+
+    [UnitTest]
+    [Operation(Operations.Tile)]
+    public async Task BuildTileRlsFingerprintAsync_LengthPrefixesValuesAndDistinguishesNull()
+    {
+        var layer = new MapServerEndpoints.TileLayerDescriptor(
+            PublicLayerId: 0,
+            StorageLayerId: 1,
+            Resource: new MetadataV2Object
+            {
+                Metadata = new MetadataV2ObjectMetadata { Id = "res-1", Name = "Parcels" },
+                Type = MetadataV2ObjectType.FeatureDataset
+            });
+
+        var commaLeft = await FingerprintAsync(layer, new SqlFragment("a = $1 AND b = $2", CommaLeftParams));
+        var commaRight = await FingerprintAsync(layer, new SqlFragment("a = $1 AND b = $2", CommaRightParams));
+        commaLeft.Should().NotBe(commaRight, "commas inside parameter values must not collide across parameters");
+
+        var nullParam = await FingerprintAsync(layer, new SqlFragment("a = $1", NullParam));
+        var nulCharParam = await FingerprintAsync(layer, new SqlFragment("a = $1", NulCharParam));
+        var emptyParam = await FingerprintAsync(layer, new SqlFragment("a = $1", EmptyParam));
+        var literalNParam = await FingerprintAsync(layer, new SqlFragment("a = $1", LiteralNParam));
+
+        new[] { nullParam, nulCharParam, emptyParam, literalNParam }
+            .Distinct(StringComparer.Ordinal)
+            .Should()
+            .HaveCount(4);
+    }
+
+    private static async Task<string> FingerprintAsync(
+        MapServerEndpoints.TileLayerDescriptor layer,
+        SqlFragment fragment)
+    {
+        var source = Substitute.For<IRowLevelSecurityFilterSource>();
+        source.ResolveAsync(layer.Resource, Arg.Any<CancellationToken>()).Returns(fragment);
+        return await MapServerEndpoints.BuildTileRlsFingerprintAsync(source, [layer], CancellationToken.None);
+    }
+
+    private static IChangeTracker Tracker(long generation)
+    {
+        var tracker = Substitute.For<IChangeTracker>();
+        tracker.GetCurrentGenerationAsync(Arg.Any<CancellationToken>()).Returns(generation);
+        return tracker;
+    }
+
+    private static string BuildKey(string? tenantId, string? activeSchema)
+    {
+        var snapshot = new MetadataV2GraphSnapshot(
+            new MetadataV2Graph { Revision = 1, Environment = "test" },
+            "etag-stable",
+            DateTimeOffset.UnixEpoch);
+        var service = new MetadataV2Service
+        {
+            Metadata = new MetadataV2ObjectMetadata { Id = "parcels", Name = "Parcels" }
+        };
+
+        return MapServerEndpoints.BuildMapServerTileCacheKey(
+            generation: 1,
+            storageOptions: null,
+            snapshot,
+            serviceId: "parcels",
+            service,
+            renderLayers: [],
+            serviceSrid: 3857,
+            maxFeatures: 1000,
+            rlsFingerprint: "rls",
+            fieldMaskFingerprint: "mask",
+            z: 4,
+            y: 5,
+            x: 6,
+            tenantId: tenantId,
+            activeSchema: activeSchema);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+}

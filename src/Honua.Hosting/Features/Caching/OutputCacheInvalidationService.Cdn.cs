@@ -114,7 +114,7 @@ internal sealed partial class OutputCacheInvalidationService
             return CdnPaths.Everything;
         }
 
-        var paths = new HashSet<string>(CdnCacheTags.InvalidationsForEditedStorageLayer(storageLayerId), StringComparer.Ordinal);
+        var serviceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var publication in PublicationsEditedWithStorageLayer(snapshot, storageLayerId))
         {
             if (!snapshot.Index.ServicesById.TryGetValue(publication.ServiceId, out var service))
@@ -122,11 +122,11 @@ internal sealed partial class OutputCacheInvalidationService
                 return CdnPaths.Everything;
             }
 
-            paths.UnionWith(CdnCacheTags.InvalidationsForEditedLayer(
-                publication.LayerIndex ?? storageLayerId, [service.Metadata.Name, service.EffectivePublicName]));
+            serviceNames.Add(service.Metadata.Name);
+            serviceNames.Add(service.EffectivePublicName);
         }
 
-        return [.. paths];
+        return CdnCacheTags.InvalidationsForEditedLayer([storageLayerId], serviceNames);
     }
 
     private Task InvalidateCdnAfterEditAsync(IReadOnlyCollection<string> paths, CancellationToken cancellationToken)
@@ -140,15 +140,11 @@ internal sealed partial class OutputCacheInvalidationService
     private async Task<string[]> CdnPathsForEditedLayerAsync(string? serviceId, int layerId, CancellationToken cancellationToken)
     {
         var (catalogServices, servicePaths, storageLayerIds) = await ResolveCatalogEditTargetsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
+        var tileLayerIds = ResolveEditedTileLayerIds(serviceId, layerId, storageLayerIds);
         if (_cdnInvalidation is { TagsEnabled: true })
         {
             var serviceNames = CombineServiceNames(serviceId, catalogServices);
-            var tagInvalidations = new HashSet<string>(CdnCacheTags.InvalidationsForEditedLayer(layerId, serviceNames), StringComparer.Ordinal);
-            foreach (var storageLayerId in storageLayerIds.Where(id => id != layerId))
-            {
-                tagInvalidations.UnionWith(CdnCacheTags.InvalidationsForEditedStorageLayer(storageLayerId));
-            }
-
+            var tagInvalidations = new HashSet<string>(CdnCacheTags.InvalidationsForEditedLayer(tileLayerIds, serviceNames), StringComparer.Ordinal);
             if (tagInvalidations.Count > 0)
             {
                 return [.. tagInvalidations];
@@ -156,18 +152,31 @@ internal sealed partial class OutputCacheInvalidationService
         }
 
         var resolvedServiceIds = await ResolveLayerServiceIdsAsync(serviceId, layerId, cancellationToken).ConfigureAwait(false);
+        var targetServices = string.IsNullOrWhiteSpace(serviceId)
+            ? resolvedServiceIds
+            : [.. resolvedServiceIds, serviceId.Trim()];
         var pathInvalidations = new HashSet<string>(
-            CdnPaths.ForEditedLayer(
-                layerId,
-                string.IsNullOrWhiteSpace(serviceId) ? resolvedServiceIds : [.. resolvedServiceIds, serviceId.Trim()]),
+            CdnPaths.ForEditedLayer(tileLayerIds[0], targetServices),
             StringComparer.Ordinal);
         pathInvalidations.UnionWith(CdnPaths.ForServicePaths(servicePaths));
-        foreach (var storageLayerId in storageLayerIds.Where(id => id != layerId))
+        foreach (var storageLayerId in tileLayerIds.Skip(1))
         {
             pathInvalidations.Add($"/tiles/{storageLayerId}/*");
         }
 
         return [.. pathInvalidations];
+    }
+
+    private static int[] ResolveEditedTileLayerIds(string? serviceId, int layerId, int[] storageLayerIds)
+    {
+        if (storageLayerIds.Length == 0)
+        {
+            return [layerId];
+        }
+
+        return string.IsNullOrWhiteSpace(serviceId)
+            ? [.. storageLayerIds.Append(layerId).Distinct()]
+            : storageLayerIds;
     }
 
     private async Task<string[]> CdnPathsForEditedExtentAsync(

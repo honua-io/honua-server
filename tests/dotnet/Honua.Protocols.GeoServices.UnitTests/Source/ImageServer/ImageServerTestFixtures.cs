@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Raster.Domain;
+using Honua.Core.Features.Security.Domain;
 using Honua.TestKit.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -28,12 +29,12 @@ internal static class ImageServerTestFixtures
         return context;
     }
 
-    public static TestMetadataV2GraphProvider BuildGraphWithLayer(int layerIndex)
+    public static TestMetadataV2GraphProvider BuildGraphWithLayer(int layerIndex, AccessPolicy? accessPolicy = null)
         => new TestMetadataV2GraphBuilder()
-            .AddResource($"resource-{layerIndex}", "test-layer", MetadataV2ObjectType.RasterDataset)
+            .AddResource($"resource-{layerIndex}", "test-layer", MetadataV2ObjectType.RasterDataset, accessPolicy: accessPolicy)
             .AddStorageBinding($"binding-{layerIndex}", $"resource-{layerIndex}", $"rasters:{layerIndex}",
                 storageLayerId: layerIndex)
-            .AddService($"service-{layerIndex}", $"image-svc-{layerIndex}", protocols: [ServiceProtocols.ImageServer])
+            .AddService($"service-{layerIndex}", $"image-svc-{layerIndex}", protocols: [ServiceProtocols.ImageServer], accessPolicy: accessPolicy)
             .AddPublication(
                 $"publication-{layerIndex}",
                 $"service-{layerIndex}",
