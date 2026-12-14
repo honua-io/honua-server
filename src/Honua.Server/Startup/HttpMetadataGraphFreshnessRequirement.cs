@@ -7,8 +7,9 @@ using Honua.Infrastructure.Authentication;
 namespace Honua.Server.Startup;
 
 // A read request outside the admin API may use the generation this task last polled: GET, HEAD, OPTIONS,
-// and a POST to a route marked ReadOnlyRequestMetadata (queries and searches). Every other request, and
-// any scope with no request or no matched endpoint, reads the current generation first.
+// and a POST to a route marked ReadOnlyRequestMetadata (queries and searches). Every other request, a route
+// marked CurrentConfigurationRequiredMetadata, and any scope with no request or no matched endpoint, reads
+// the current generation first.
 internal sealed class HttpMetadataGraphFreshnessRequirement(IHttpContextAccessor httpContextAccessor)
     : IMetadataGraphFreshnessRequirement
 {
@@ -18,7 +19,8 @@ internal sealed class HttpMetadataGraphFreshnessRequirement(IHttpContextAccessor
         => httpContextAccessor.HttpContext is not { } context
             || context.Features.Get<LiveStreamPolicyRefreshFeature>() is not null
             || !(IsReadMethod(context.Request.Method) || IsReadOnlyPost(context))
-            || IsAdminPath(context.Request.Path);
+            || IsAdminPath(context.Request.Path)
+            || context.GetEndpoint()?.Metadata.GetMetadata<CurrentConfigurationRequiredMetadata>() is not null;
 
     private static bool IsReadMethod(string method)
         => HttpMethods.IsGet(method) || HttpMethods.IsHead(method) || HttpMethods.IsOptions(method);

@@ -58,6 +58,27 @@ public sealed class HttpMetadataGraphFreshnessRequirementTests
             .RequireCurrentRevision.Should().BeTrue();
 
     [UnitTest]
+    public void CurrentConfigurationMarkedGet_RequiresCurrentRevision()
+        => Requirement(Request(HttpMethods.Get, "/api/v1/console/share/link/token",
+                new EndpointMetadataCollection(CurrentConfigurationRequiredMetadata.Instance)))
+            .RequireCurrentRevision.Should().BeTrue();
+
+    [UnitTest]
+    public void RouteTable_MarksEveryAnonymousShareResolutionRoute()
+    {
+        using var host = new TestWebApplicationFactory();
+        using var _ = host.CreateClient();
+        var shareRoutes = host.Services.GetServices<EndpointDataSource>()
+            .SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.RoutePattern.RawText!.Contains("/console/share/", StringComparison.Ordinal))
+            .ToArray();
+
+        shareRoutes.Select(endpoint => endpoint.RoutePattern.RawText).Should().Contain(pattern => pattern!.EndsWith("/console/share/link/{token}", StringComparison.Ordinal));
+        shareRoutes.Should().OnlyContain(endpoint => endpoint.Metadata.GetMetadata<CurrentConfigurationRequiredMetadata>() != null);
+    }
+
+    [UnitTest]
     public void RouteTable_MarksQueryAndSearchPostsOnly()
     {
         using var host = new TestWebApplicationFactory();
