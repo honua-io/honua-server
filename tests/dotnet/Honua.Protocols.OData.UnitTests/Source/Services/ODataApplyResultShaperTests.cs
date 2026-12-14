@@ -41,5 +41,24 @@ public sealed class ODataApplyResultShaperTests
         ODataAggregationHandler.GetDistinctKey("1").Should().NotBe(ODataAggregationHandler.GetDistinctKey(1L));
     }
 
+    [UnitTest]
+    public void Shape_EmptyFilterResult_StillRefusesAMalformedOrderby()
+    {
+        var empty = new ODataAggregationResult { Value = [] };
+        var filter = new ParsedAggregation { Type = AggregationType.Filter, FilterExpression = "population lt 0" };
+
+        var shape = () => ODataApplyResultShaper.Shape(
+            empty, filter, new ODataApplyResultOptions("population sideways", new ODataResultPage(null, null), IncludeCount: true));
+
+        shape.Should().Throw<Honua.Core.Exceptions.ValidationException>().WithMessage("*must be a property name followed by optional asc or desc.");
+    }
+
+    [UnitTest]
+    public void GetDistinctKey_WholeNumbersNearTheInt64Limit_MatchAcrossTypes()
+    {
+        ODataAggregationHandler.GetDistinctKey(9223372036854774784d)
+            .Should().Be(ODataAggregationHandler.GetDistinctKey(9223372036854774784L));
+    }
+
     private static Dictionary<string, object?> Row(long objectId) => new() { ["objectid"] = objectId };
 }

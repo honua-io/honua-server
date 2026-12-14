@@ -46,7 +46,7 @@ internal static class ODataApplyResultShaper
         };
     }
 
-    // Filter and compute results take their properties from the rows; an empty result has nothing to order.
+    // Filter and compute results take their properties from the rows, so an empty result has no names to check.
     private static HashSet<string>? ResultProperties(
         ParsedAggregation terminal,
         List<Dictionary<string, object?>> rows)
@@ -66,13 +66,15 @@ internal static class ODataApplyResultShaper
         HashSet<string>? properties,
         string? orderBy)
     {
-        if (string.IsNullOrWhiteSpace(orderBy) || properties is null)
+        if (string.IsNullOrWhiteSpace(orderBy))
         {
             return rows;
         }
 
+        var items = ParseOrderBy(orderBy, properties).ToList();
+
         IOrderedEnumerable<Dictionary<string, object?>>? ordered = null;
-        foreach (var (property, descending) in ParseOrderBy(orderBy, properties))
+        foreach (var (property, descending) in items)
         {
             Func<Dictionary<string, object?>, object?> key = row => row.GetValueOrDefault(property);
             ordered = (ordered, descending) switch
@@ -89,7 +91,7 @@ internal static class ODataApplyResultShaper
 
     private static IEnumerable<(string Property, bool Descending)> ParseOrderBy(
         string orderBy,
-        HashSet<string> properties)
+        HashSet<string>? properties)
     {
         foreach (var item in orderBy.Split(',', StringSplitOptions.TrimEntries))
         {
@@ -99,6 +101,12 @@ internal static class ODataApplyResultShaper
             if (!descending && !ascending)
             {
                 throw new ValidationException($"$orderby item '{item}' must be a property name followed by optional asc or desc.");
+            }
+
+            if (properties is null)
+            {
+                yield return (parts[0], descending);
+                continue;
             }
 
             var property = properties.FirstOrDefault(name => name.Equals(parts[0], StringComparison.OrdinalIgnoreCase))

@@ -467,7 +467,7 @@ internal sealed partial class ODataAggregationHandler
     };
 
     private static string NumberKey(double number)
-        => double.IsInteger(number) && Math.Abs(number) < 9.2e18
+        => double.IsInteger(number) && number >= long.MinValue && number < long.MaxValue
             ? WholeNumberKey((long)number)
             : "n:" + number.ToString("R", CultureInfo.InvariantCulture);
 
