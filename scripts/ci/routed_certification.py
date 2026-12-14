@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Routed full CI: certify a CI-scripts-or-Python-tests-only merge on its affected lanes and inherit the rest.
 
-full-ci-dispatch.py routes a per-merge full run when every path changed since the newest finished
+full-ci-dispatch.py routes a requested full run when every path changed since the newest finished
 full run is a CI script or a Python test (ROUTABLE_PREFIXES) and that run succeeded. It dispatches ci.yml
 with `selective_base` set to that run's head and `inherit_verdict_from` set to its id. ci.yml titles
 the run `CI routed ...`, runs the affected shards and lanes plus the always-run gates exactly as a
