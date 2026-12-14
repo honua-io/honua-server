@@ -12,10 +12,15 @@ internal static class RasterCorrectedNearestSql
            $"{RasterGeneralNearestSql.Sample(rasterExpression, gridExpression, preserveCoverageMask)})";
 
     // Samples only the grid cells over the raster footprint and frames the result back onto the whole grid.
-    internal static string SampleOverRaster(string rasterExpression, string gridExpression, string footprintExpression,
-        bool preserveCoverageMask = false)
+    internal static string SampleOverRaster(string rasterExpression, string gridExpression, string footprintExpression)
         => RasterGridFrameSql.FrameAlignedRaster(
-            Sample(rasterExpression, RasterGridFrameSql.GridOverRaster(footprintExpression, gridExpression), preserveCoverageMask),
+            Sample(rasterExpression, RasterGridFrameSql.GridOverRaster(footprintExpression, gridExpression)),
+            gridExpression);
+
+    // SampleOverRaster for a mosaic member, whose coverage mask the mosaic needs.
+    internal static string SampleCoverageOverRaster(string rasterExpression, string gridExpression, string footprintExpression)
+        => RasterGridFrameSql.FrameAlignedRaster(
+            Sample(rasterExpression, RasterGridFrameSql.GridOverRaster(footprintExpression, gridExpression), preserveCoverageMask: true),
             gridExpression);
 
     internal static string RestoreAfterMosaic(string rasterExpression, string referenceExpression)

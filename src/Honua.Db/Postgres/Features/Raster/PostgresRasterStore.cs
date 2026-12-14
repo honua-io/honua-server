@@ -2783,7 +2783,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         var pixels = _blocks.RequestWindow("rd", "tb.geom", new RasterOutputSize(columns, rows));
         return $"""
-            SELECT {RasterCorrectedNearestSql.SampleOverRaster("tile_source.pixels", "tile_ref.rast", "rd.convex_hull", preserveCoverageMask: true)} AS rast,
+            SELECT {RasterCorrectedNearestSql.SampleCoverageOverRaster("tile_source.pixels", "tile_ref.rast", "rd.convex_hull")} AS rast,
                    tile_source.pixels AS original,
                    rd.id,
                    rd.created_at,
