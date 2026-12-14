@@ -30,6 +30,10 @@ NAMED_OUTPUTS = (
     'docs/gis/data/feature-catalog.json',
     'docs/okf/capabilities',
 )
+# The trunk writer refreshes these from client-lane run evidence before regeneration.
+# Regeneration renders from their submitted bytes and cannot rebuild them from the tree,
+# so only the canonical producer's proof admits a change to them.
+EVIDENCE_REFRESHED_OUTPUTS = ('docs/gis/data/compatibility-matrix.v1.json',)
 
 
 def git(*args: str) -> bytes:

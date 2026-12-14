@@ -48,7 +48,8 @@ def check(base, head):
     if not protected:
         return []
     authored = [path for path in changed if path not in protected]
-    if authored and has_source_verification(base, head, authored):
+    evidence = any(path in proof.EVIDENCE_REFRESHED_OUTPUTS for path in protected)
+    if authored and not evidence and has_source_verification(base, head, authored):
         return []
     parents = [line[7:] for line in proof.git('cat-file', '-p', head).decode().splitlines()
                if line.startswith('parent ')]
