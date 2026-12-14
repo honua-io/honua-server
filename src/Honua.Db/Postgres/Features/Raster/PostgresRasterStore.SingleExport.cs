@@ -11,24 +11,19 @@ internal sealed partial class PostgresRasterStore
 {
     private sealed record SingleRasterExport(int LayerId, long RasterId, RasterQuery Query);
 
-    // Samples stored blocks in process when the request is one the block window can serve.
-    private async Task<RasterResult?> TryExportStoredBlocksAsync(
+    private readonly record struct PostgisExport(SingleRasterExport Export, string FormatName, RasterStatistics[] DisplayStats);
+
+    private async Task<PostgisExport> PreparePostgisExportAsync(
         DbConnection connection, SingleRasterExport export, CancellationToken cancellationToken)
     {
-        if (RasterNativeBlockWindow.Plan(export.Query) is not { } window)
-        {
-            return null;
-        }
-
-        var copied = await _nativeBlockWindow.TryExportAsync(
-            connection, new NativeBlockExport(export.LayerId, export.RasterId, window), cancellationToken).ConfigureAwait(false);
-        if (copied is { } result)
-        {
-            PostgresRasterLog.ImageExported(
-                _logger, export.LayerId, export.RasterId, result.Width, result.Height, result.Data.Length);
-        }
-
-        return copied;
+        var (layerId, rasterId, query) = export;
+        var formatName = ValidateSingleExportQuery(query);
+        var displayStats = IsUnrenderedPicture(query)
+            ? await ReadDisplayStatisticsAsync(
+                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
+                cancellationToken).ConfigureAwait(false)
+            : [];
+        return new PostgisExport(export, formatName, displayStats);
     }
 
     private RasterResult RasterNotFound(SingleRasterExport export)
@@ -43,7 +38,7 @@ internal sealed partial class PostgresRasterStore
         };
     }
 
-    private void ValidateEmptyExtentQuery(RasterQuery query)
+    private static void ValidateEmptyExtentQuery(RasterQuery query)
     {
         if (query.ClipRegion is not { Inverted: false })
         {
@@ -57,11 +52,29 @@ internal sealed partial class PostgresRasterStore
                 "An empty-extent export requires positive output dimensions.", nameof(query));
         }
 
+        ValidateExportFormat(query);
+    }
+
+    private static string ValidateSingleExportQuery(RasterQuery query)
+    {
+        var formatName = ValidateExportFormat(query);
+        if (query.Bands?.Any(static band => band <= 0) == true)
+        {
+            throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
+        }
+
+        return formatName;
+    }
+
+    private static string ValidateExportFormat(RasterQuery query)
+    {
         var formatName = query.OutputFormat.ToGdalDriverName();
         if (query.OutputFormat != RasterFormat.Raw && !_allowedOutputFormats.Contains(formatName))
         {
             throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
         }
+
+        return formatName;
     }
 
     private async Task<object?> ReadEmptyExtentReferenceIdAsync(

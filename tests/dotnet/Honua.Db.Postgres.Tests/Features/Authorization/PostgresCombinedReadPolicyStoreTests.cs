@@ -38,6 +38,53 @@ public sealed class PostgresCombinedReadPolicyStoreTests(PostgresFixture fixture
 
     [IntegrationTest]
     [SecurityTest]
+    public async Task GetEffectiveReadPoliciesAsync_EmptySingleService_SeesNewRestrictionsOnNextRead()
+    {
+        var store = Combined();
+        var empty = await store.GetEffectiveReadPoliciesAsync(_fields, [], ["alpha"], "parcels");
+        Assert.False(empty.HasAnyLayerRowPolicies);
+        Assert.Empty(empty.RowPolicies);
+        Assert.Empty(empty.FieldPolicies);
+        Assert.NotNull(empty.AllLayerFieldPolicies);
+        Assert.Empty(empty.AllLayerFieldPolicies);
+
+        await AddAsync("alpha", "operator", "parcels", "restricted");
+        var restricted = await store.GetEffectiveReadPoliciesAsync(_fields, [], ["alpha"], "parcels");
+        Assert.True(restricted.HasAnyLayerRowPolicies);
+        Assert.Empty(restricted.RowPolicies);
+        Assert.Empty(restricted.FieldPolicies);
+        Assert.NotNull(restricted.AllLayerFieldPolicies);
+        Assert.Equal("restricted", Assert.Single(restricted.AllLayerFieldPolicies).Attribute);
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
+    public async Task GetEffectiveReadPoliciesAsync_SingleService_BindsScalarAndPreservesWildcards()
+    {
+        await AddAsync("AlphA", "operator", "PARCELS", "restricted");
+        await AddAsync("*", "*", "*", "global");
+        await AddAsync("beta", "*", "parcels", "other_service");
+        await AddAsync("alpha", "*", "roads", "other_layer");
+        string[] services = ["alpha", "ALPHA"];
+        var commands = new List<string>();
+        using var listener = RecordCommands(commands);
+
+        var policies = await Combined().GetEffectiveReadPoliciesAsync(_fields, [], services, "parcels");
+        var masks = await _fields.GetPoliciesForLayerAsync(services, "parcels");
+        Assert.True(await _rows.HasPoliciesForLayerAsync(services, "parcels"));
+
+        Assert.Equal("global", Assert.Single(policies.RowPolicies).Attribute);
+        Assert.Equal("global", Assert.Single(policies.FieldPolicies).Attribute);
+        Assert.Equal(2, masks.Count);
+        Assert.Contains(masks, mask => mask.Attribute == "restricted");
+        Assert.NotNull(policies.AllLayerFieldPolicies);
+        Assert.Equal(masks.Select(mask => mask.PolicyId).Order(), policies.AllLayerFieldPolicies.Select(mask => mask.PolicyId).Order());
+        Assert.Equal(3, commands.Count);
+        Assert.All(commands, command => Assert.DoesNotContain("unnest", command, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [IntegrationTest]
+    [SecurityTest]
     public async Task GetEffectiveReadPoliciesAsync_MultipleScopes_ReturnsFreshPoliciesInOneLeaseAndBatch()
     {
         await ResetAsync();
@@ -53,19 +100,7 @@ public sealed class PostgresCombinedReadPolicyStoreTests(PostgresFixture fixture
         _provider.Opens = 0;
         _provider.Releases = 0;
         var commands = new List<string>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == "Npgsql",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity =>
-            {
-                if (activity.GetTagItem("db.query.text") is string text && text.Contains(_schema, StringComparison.Ordinal))
-                {
-                    commands.Add(text);
-                }
-            },
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var listener = RecordCommands(commands);
 
         var policies = await combined.GetEffectiveReadPoliciesAsync(
             _fields, [" Reader ", "reader"], ["alpha", "ALPHA", "BETA"], "PARCELS");
@@ -247,6 +282,24 @@ public sealed class PostgresCombinedReadPolicyStoreTests(PostgresFixture fixture
             Assert.Equal(created.FilterExpression, policy.FilterExpression);
             Assert.Equal(created.AreaGeometry, policy.AreaGeometry);
         }
+    }
+
+    private ActivityListener RecordCommands(List<string> commands)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.GetTagItem("db.query.text") is string text && text.Contains(_schema, StringComparison.Ordinal))
+                {
+                    commands.Add(text);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
     }
 
     private ICombinedReadPolicyStore Combined() => Assert.IsAssignableFrom<ICombinedReadPolicyStore>(_rows);

@@ -4,6 +4,7 @@
 using FluentAssertions;
 using Honua.Core.Configuration;
 using Honua.Core.Features.Geometry.Abstractions;
+using Honua.Core.Features.Infrastructure.Validation;
 using Honua.TestKit.Attributes;
 using Microsoft.Extensions.Options;
 using NetTopologySuite.Algorithm;
@@ -15,6 +16,29 @@ namespace Honua.Server.Tests.Features.Infrastructure.Services;
 public sealed class GeometryServiceTests
 {
     private readonly Honua.Infrastructure.Services.GeometryService _service = new(Options.Create(new LimitsOptions()));
+
+    [UnitTest]
+    public void Read_OverNestedWkbAfterValidGeometry_EnforcesDepthOnEveryRead()
+    {
+        var writer = new WKBWriter();
+        Geometry geometry = new Point(1, 2);
+        var firstRow = writer.Write(geometry);
+        for (var i = 0; i <= BoundedGeometryNestingGuard.MaxWkbNestingDepth; i++)
+        {
+            geometry = new GeometryCollection([geometry]);
+        }
+        var secondRow = writer.Write(geometry);
+
+        Action readRows = () =>
+        {
+            var reader = new Honua.Infrastructure.Services.BoundedWkbReader();
+            reader.Read(firstRow).Should().BeOfType<Point>();
+            reader.Read(secondRow);
+        };
+
+        readRows.Should().Throw<ArgumentException>()
+            .WithMessage($"*maximum nesting depth of {BoundedGeometryNestingGuard.MaxWkbNestingDepth}*");
+    }
 
     [Fact]
     public void DetectZM_WhenZPresentInLaterCoordinate_ReturnsHasZ()

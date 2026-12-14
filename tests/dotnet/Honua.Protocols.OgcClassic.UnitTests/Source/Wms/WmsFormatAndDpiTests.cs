@@ -48,6 +48,61 @@ public sealed class WmsFormatAndDpiTests
     [Operation(Operations.Wms)]
     [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
     [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public async Task HandleWms_GetMapPng_UsesFastCompressionAndPreservesTransparency()
+    {
+        await using var sp = WmsCqlAndHtmlTests.BuildWmsServices(
+            WmsCqlAndHtmlTests.CreateResource(), WmsCqlAndHtmlTests.CreateSampleFeatureReader(), _sql);
+
+        var (status, type, bytes) = await WmsCqlAndHtmlTests.ExecuteWmsAsync(
+            sp, "?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=" + WmsCqlAndHtmlTests.WmsLayerName +
+                "&STYLES=&CRS=CRS:84&BBOX=-1,-1,1,1&WIDTH=64&HEIGHT=64&FORMAT=image/png&TRANSPARENT=TRUE");
+
+        status.Should().Be(StatusCodes.Status200OK);
+        type.Should().Be("image/png");
+        using var bitmap = SKBitmap.Decode(bytes);
+        bitmap.GetPixel(0, 0).Alpha.Should().Be(0);
+        bitmap.GetPixel(32, 32).Alpha.Should().BePositive();
+
+        // The top two bits of the zlib FLG byte in the first IDAT give the compression level hint.
+        var idat = bytes.AsSpan().IndexOf("IDAT"u8);
+        idat.Should().BePositive();
+        (bytes[idat + 5] >> 6).Should().Be(0, "interactive maps should use the fastest lossless compression level");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
+    public void EncodeInteractiveSurface_Png_MatchesDefaultEncoderAcrossAllAlphaValues()
+    {
+        var info = new SKImageInfo(256, 17, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using var surface = SKSurface.Create(info);
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var paint = new SKPaint();
+        for (var x = 0; x < info.Width; x++)
+        {
+            paint.Color = new SKColor((byte)(255 - x), 57, (byte)x, (byte)x);
+            surface.Canvas.DrawRect(x, 0, 1, info.Height, paint);
+        }
+
+        paint.Color = SKColors.SteelBlue;
+        paint.IsAntialias = true;
+        surface.Canvas.DrawCircle(127.5f, 8.5f, 7.25f, paint);
+
+        var decodedInfo = info.WithAlphaType(SKAlphaType.Unpremul);
+        using var reference = SKBitmap.Decode(SkiaMapRenderer.EncodeSurface(surface, "png"), decodedInfo);
+        using var actual = SKBitmap.Decode(SkiaMapRenderer.EncodeInteractiveSurface(surface, "png"), decodedInfo);
+        actual.Bytes.Should().Equal(reference.Bytes);
+
+        var unfiltered = SkiaMapRenderer.EncodeInteractiveSurface(surface, "png", SKPngEncoderFilterFlags.None);
+        using var points = SKBitmap.Decode(unfiltered, decodedInfo);
+        points.Bytes.Should().Equal(reference.Bytes);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Wms)]
+    [InterfaceOperation(TestProtocols.Wms13, "GetMap")]
+    [Endpoint("GET /rest/services/{serviceId}/MapServer/WMS")]
     public void Png8Encoder_ExactPalette_PreservesAlphaAndColor()
     {
         using var surface = SKSurface.Create(new SKImageInfo(32, 32, SKColorType.Rgba8888, SKAlphaType.Premul))!;

@@ -295,7 +295,6 @@ public sealed partial class Wfs20CqlFilterTests
 
         var queryServices = new Wfs20QueryServices(
             reader,
-            Substitute.For<IGmlFeatureStore>(),
             graphProvider,
             new FilterExpressionService(translator),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),

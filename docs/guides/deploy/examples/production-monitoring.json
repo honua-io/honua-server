@@ -80,9 +80,10 @@
   },
   "Limits": {
     "Connections": {
-      "MaxPoolSize": 50,
+      "MaxConnectionPoolSize": 50,
+      "MaxConcurrentQueries": 40,
       "CommandTimeoutSeconds": 30,
-      "ConnectionTimeoutSeconds": 15
+      "ConnectionAcquisitionTimeoutSeconds": 15
     },
     "Query": {
       "MaxRecordCount": 2000,

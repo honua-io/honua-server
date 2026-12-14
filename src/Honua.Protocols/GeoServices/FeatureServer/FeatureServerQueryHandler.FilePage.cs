@@ -6,7 +6,6 @@ using System.Globalization;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Infrastructure.Models;
 using Honua.Protocols.GeoServices.FeatureServer.Models;
-using Honua.Protocols.GeoServices.FeatureServer.Services;
 using Microsoft.AspNetCore.Http;
 
 namespace Honua.Protocols.GeoServices.FeatureServer;
@@ -52,13 +51,7 @@ internal sealed partial class FeatureServerQueryHandler
         }
 
         var beyondPage = await _queryExecutor.QueryObjectIdsWithLimitProbeAsync(
-            new V2LayerQueryTarget
-            {
-                Service = request.Layer.Service,
-                Resource = request.Layer.Resource,
-                Publication = request.Layer.Publication,
-                StorageLayerId = request.Layer.StorageLayerId
-            },
+            request.Layer.Target,
             request.Query with { Offset = (request.Query.Offset ?? 0) + pageSize, Limit = 0 },
             cancellationToken).ConfigureAwait(false);
         return beyondPage.ExceededTransferLimit ? TruncationMessage(request, pageSize) : null;

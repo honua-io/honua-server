@@ -11,5 +11,7 @@ public enum FeatureProviderReadOperation
 
     Extent,
 
-    Statistics
+    Statistics,
+
+    ExtentAndCount
 }

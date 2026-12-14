@@ -316,7 +316,7 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public async Task QueryRawGeoServicesPointJsonWithValidationAsync_SanitizesStoredAttributesAndInjectsObjectId()
+    public async Task TryQueryRawGeoServicesPointJsonWithValidationAsync_SanitizesStoredAttributesAndInjectsObjectId()
     {
         var featureReader = Substitute.For<IFeatureReader, IPagedRawGeoServicesFeatureStore>();
         var rawStore = (IPagedRawGeoServicesFeatureStore)featureReader;
@@ -331,22 +331,16 @@ public sealed partial class FeatureServerQueryExecutorTests
             .Returns(Task.FromResult(PagedQueryResult<RawGeoServicesFeature>.Create(rawFeatures)));
 
         var sut = CreateSut(featureReader);
-        var service = CreateService();
         var resource = CreatePointResourceWithCustomObjectId();
-        var publication = CreatePublication(service, resource);
 
-        var (payload, count) = await sut.QueryRawGeoServicesPointJsonWithValidationAsync(
-            service,
-            resource,
-            publication,
-            7,
-            new FeatureQuery { Limit = 1 },
-            returnGeometry: true,
-            outputSrid: null,
-            cancellationToken: CancellationToken.None);
+        var result = await sut.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+            CreateQueryTarget(resource), new FeatureQuery { Limit = 1 }, CancellationToken.None);
 
+        result.Should().NotBeNull();
+        var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var feature = document.RootElement.GetProperty("features")[0];
         var attributes = feature.GetProperty("attributes");
         attributes.GetProperty("id").GetInt64().Should().Be(123);
@@ -359,7 +353,7 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public async Task QueryRawGeoServicesPointJsonWithValidationAsync_ComplexFields_ReturnJsonStrings()
+    public async Task TryQueryRawGeoServicesPointJsonWithValidationAsync_ComplexFields_ReturnJsonStrings()
     {
         var featureReader = Substitute.For<IFeatureReader, IPagedRawGeoServicesFeatureStore>();
         var rawStore = (IPagedRawGeoServicesFeatureStore)featureReader;
@@ -368,7 +362,6 @@ public sealed partial class FeatureServerQueryExecutorTests
         rawStore.QueryGeoServicesRawPointPageAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(PagedQueryResult<RawGeoServicesFeature>.Create(rawFeatures)));
         var sut = CreateSut(featureReader);
-        var service = CreateService();
         var resource = CreatePointResource() with
         {
             SchemaFields = [
@@ -378,11 +371,14 @@ public sealed partial class FeatureServerQueryExecutorTests
                 new MetadataV2Field { Name = "number", Type = MetadataV2FieldType.Integer }
             ]
         };
-        var (payload, count) = await sut.QueryRawGeoServicesPointJsonWithValidationAsync(
-            service, resource, CreatePublication(service, resource), 7, new FeatureQuery { Limit = 1 },
-            returnGeometry: true, outputSrid: null, cancellationToken: CancellationToken.None);
+        var result = await sut.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+            CreateQueryTarget(resource), new FeatureQuery { Limit = 1 }, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
         attributes.GetProperty("object_value").GetString().Should().Be("""{"name":"A"}""");
         attributes.GetProperty("array_value").GetString().Should().Be("[1,2]");
@@ -392,7 +388,7 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public async Task QueryRawGeoServicesPointJsonWithValidationAsync_TemporalFields_PreserveCalendarDateAndEpoch()
+    public async Task TryQueryRawGeoServicesPointJsonWithValidationAsync_TemporalFields_PreserveCalendarDateAndEpoch()
     {
         var featureReader = Substitute.For<IFeatureReader, IPagedRawGeoServicesFeatureStore>();
         var rawStore = (IPagedRawGeoServicesFeatureStore)featureReader;
@@ -401,7 +397,6 @@ public sealed partial class FeatureServerQueryExecutorTests
         rawStore.QueryGeoServicesRawPointPageAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(PagedQueryResult<RawGeoServicesFeature>.Create(rawFeatures)));
         var sut = CreateSut(featureReader);
-        var service = CreateService();
         var resource = CreatePointResource() with
         {
             SchemaFields = [
@@ -410,11 +405,14 @@ public sealed partial class FeatureServerQueryExecutorTests
                 new MetadataV2Field { Name = "timestamp", Type = MetadataV2FieldType.DateTime }
             ]
         };
-        var (payload, count) = await sut.QueryRawGeoServicesPointJsonWithValidationAsync(
-            service, resource, CreatePublication(service, resource), 7, new FeatureQuery { Limit = 1 },
-            returnGeometry: true, outputSrid: null, cancellationToken: CancellationToken.None);
+        var result = await sut.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+            CreateQueryTarget(resource), new FeatureQuery { Limit = 1 }, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var attributes = document.RootElement.GetProperty("features")[0].GetProperty("attributes");
         attributes.GetProperty("day").GetString().Should().Be("2024-02-29");
         attributes.GetProperty("nullable_day").ValueKind.Should().Be(JsonValueKind.Null);
@@ -423,7 +421,7 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public async Task QueryRawGeoServicesPointJsonWithValidationAsync_WithNoStoredAttributes_InjectsInternalObjectId()
+    public async Task TryQueryRawGeoServicesPointJsonWithValidationAsync_WithNoStoredAttributes_InjectsInternalObjectId()
     {
         var featureReader = Substitute.For<IFeatureReader, IPagedRawGeoServicesFeatureStore>();
         var rawStore = (IPagedRawGeoServicesFeatureStore)featureReader;
@@ -432,22 +430,16 @@ public sealed partial class FeatureServerQueryExecutorTests
             .Returns(Task.FromResult(PagedQueryResult<RawGeoServicesFeature>.Create(rawFeatures)));
 
         var sut = CreateSut(featureReader);
-        var service = CreateService();
         var resource = CreatePointResource();
-        var publication = CreatePublication(service, resource);
 
-        var (payload, count) = await sut.QueryRawGeoServicesPointJsonWithValidationAsync(
-            service,
-            resource,
-            publication,
-            7,
-            new FeatureQuery { Limit = 1 },
-            returnGeometry: true,
-            outputSrid: null,
-            cancellationToken: CancellationToken.None);
+        var result = await sut.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+            CreateQueryTarget(resource), new FeatureQuery { Limit = 1 }, CancellationToken.None);
 
+        result.Should().NotBeNull();
+        var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var attributes = document.RootElement
             .GetProperty("features")[0]
             .GetProperty("attributes");
@@ -456,7 +448,7 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [global::Xunit.Trait("Tier", "Fast")]
     [Fact]
-    public async Task QueryRawGeoServicesPointJsonWithValidationAsync_WhenReturnGeometryFalse_OmitsGeometry()
+    public async Task TryQueryRawGeoServicesPointJsonWithValidationAsync_WhenReturnGeometryFalse_OmitsGeometry()
     {
         var featureReader = Substitute.For<IFeatureReader, IPagedRawGeoServicesFeatureStore>();
         var rawStore = (IPagedRawGeoServicesFeatureStore)featureReader;
@@ -471,22 +463,16 @@ public sealed partial class FeatureServerQueryExecutorTests
             .Returns(Task.FromResult(PagedQueryResult<RawGeoServicesFeature>.Create(rawFeatures)));
 
         var sut = CreateSut(featureReader);
-        var service = CreateService();
         var resource = CreatePointResourceWithCustomObjectId();
-        var publication = CreatePublication(service, resource);
 
-        var (payload, count) = await sut.QueryRawGeoServicesPointJsonWithValidationAsync(
-            service,
-            resource,
-            publication,
-            7,
-            new FeatureQuery { Limit = 1 },
-            returnGeometry: false,
-            outputSrid: null,
-            cancellationToken: CancellationToken.None);
+        var result = await sut.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+            CreateQueryTarget(resource), new FeatureQuery { Limit = 1, ExcludeGeometry = true }, CancellationToken.None);
 
+        result.Should().NotBeNull();
+        var (payload, count) = result!.Value;
+        using var buffer = payload;
         count.Should().Be(1);
-        using var document = JsonDocument.Parse(payload);
+        using var document = JsonDocument.Parse(buffer.WrittenMemory);
         var feature = document.RootElement.GetProperty("features")[0];
         feature.GetProperty("attributes").GetProperty("id").GetInt64().Should().Be(123);
         feature.TryGetProperty("geometry", out _).Should().BeFalse();
@@ -976,46 +962,66 @@ public sealed partial class FeatureServerQueryExecutorTests
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public async Task TryQueryNonStreamingObjectIdsAsync_FederatedGeoServicesLayer_ReturnsBoundedIdsWithoutFeatureReads()
+    public async Task QueryBufferedObjectIdsAsync_FederatedGeoServicesLayer_ReturnsBoundedIdsWithoutFeatureReads()
     {
-        // The materialised ids path (f=pbf, or a small resultRecordCount) shares the bound.
         var upstream = new RecordingGeoServicesRestClient(totalIds: 25);
         var (sut, service, resource, publication) = CreateFederatedGeoServicesSut(upstream);
+        var target = new V2LayerQueryTarget
+        {
+            Service = service,
+            Resource = resource,
+            Publication = publication,
+            StorageLayerId = 7
+        };
 
-        var bounded = await sut.TryQueryNonStreamingObjectIdsAsync(
-            service,
-            resource,
-            publication,
-            7,
+        var bounded = await sut.QueryBufferedObjectIdsAsync(
+            target,
             new FeatureQuery { Limit = 10 },
             CancellationToken.None);
 
-        bounded.Should().NotBeNull();
-        bounded!.Value.ObjectIds.Should().Equal(Enumerable.Range(0, 10).Select(id => (long)id));
-        bounded.Value.ExceededTransferLimit.Should().BeTrue();
+        bounded.ObjectIds.Should().Equal(Enumerable.Range(0, 10).Select(id => (long)id));
+        bounded.ExceededTransferLimit.Should().BeTrue();
         upstream.FeatureRequests.Should().BeEmpty();
     }
 
     [UnitTest]
     [Operation(Operations.Query)]
-    public async Task TryQueryNonStreamingObjectIdsAsync_StreamingReader_ReturnsNull()
+    public async Task QueryBufferedObjectIdsAsync_UnroutedReader_ProbesPublicIdsAndForwardsCancellation()
     {
         var featureReader = Substitute.For<IFeatureReader>();
         var sut = CreateSut(featureReader);
-        var service = CreateService();
-        var resource = CreateResource();
-        var publication = CreatePublication(service, resource);
+        using var cancellation = new CancellationTokenSource();
+        featureReader.QueryObjectIdsAsync(7, Arg.Any<FeatureQuery>(), cancellation.Token)
+            .Returns(ImmutableArray.Create(4L, 9L));
 
-        var bounded = await sut.TryQueryNonStreamingObjectIdsAsync(
-            service,
-            resource,
-            publication,
+        var bounded = await sut.QueryBufferedObjectIdsAsync(
+            CreateQueryTarget(CreateResource()),
+            new FeatureQuery { Limit = 1 },
+            cancellation.Token);
+
+        bounded.ObjectIds.Should().Equal(4L);
+        bounded.ExceededTransferLimit.Should().BeTrue();
+        await featureReader.Received(1).QueryObjectIdsAsync(
             7,
+            Arg.Is<FeatureQuery>(query => query.Limit == 2 && query.ReturnPublicObjectIds),
+            cancellation.Token);
+    }
+
+    [UnitTest]
+    [Operation(Operations.Query)]
+    public async Task QueryBufferedObjectIdsAsync_UnroutedReader_PreservesValidationErrors()
+    {
+        var featureReader = Substitute.For<IFeatureReader>();
+        featureReader.QueryObjectIdsAsync(7, Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ImmutableArray<long>>(new FormatException("Invalid where clause")));
+        var sut = CreateSut(featureReader);
+
+        Func<Task> act = () => sut.QueryBufferedObjectIdsAsync(
+            CreateQueryTarget(CreateResource()),
             new FeatureQuery(),
             CancellationToken.None);
 
-        bounded.Should().BeNull();
-        await featureReader.DidNotReceive().QueryObjectIdsAsync(Arg.Any<int>(), Arg.Any<FeatureQuery>(), Arg.Any<CancellationToken>());
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Invalid query format.");
     }
 
     private static (FeatureServerQueryExecutor Sut, MetadataV2Service Service, MetadataV2Object Resource, MetadataV2Layer Publication)
@@ -1212,11 +1218,12 @@ public sealed partial class FeatureServerQueryExecutorTests
             computedFieldPipeline);
     }
 
-    private static FeatureProviderQueryRouter CreateProviderRouter(IFeatureReader reader)
+    private static FeatureProviderQueryRouter CreateProviderRouter(
+        IFeatureReader reader, FeatureProviderCapabilities? capabilities = null)
     {
         var provider = Substitute.For<IFeatureDataProvider>();
         provider.ProviderName.Returns(DataProviderNames.Postgis);
-        provider.Capabilities.Returns(FeatureProviderCapabilities.ReadOnlyAnalytical);
+        provider.Capabilities.Returns(capabilities ?? FeatureProviderCapabilities.ReadOnlyAnalytical);
         provider.Reader.Returns(reader);
         var providerRegistry = new FeatureDataProviderRegistry([provider]);
         var connectionRegistry = Substitute.For<ISecureConnectionRegistry>();
@@ -1230,6 +1237,18 @@ public sealed partial class FeatureServerQueryExecutorTests
             Metadata = new MetadataV2ObjectMetadata { Id = "maps", Name = "Maps" },
             SpatialReference = MetadataV2SpatialReference.Wgs84
         };
+
+    private static V2LayerQueryTarget CreateQueryTarget(MetadataV2Object resource)
+    {
+        var service = CreateService();
+        return new V2LayerQueryTarget
+        {
+            Service = service,
+            Resource = resource,
+            Publication = CreatePublication(service, resource),
+            StorageLayerId = 7
+        };
+    }
 
     private static MetadataV2Layer CreatePublication(
         MetadataV2Service service,

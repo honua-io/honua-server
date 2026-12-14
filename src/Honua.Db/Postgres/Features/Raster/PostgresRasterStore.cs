@@ -106,7 +106,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         _featuresTable = DatabaseSchema.GetFeaturesTableName(schemaName);
         _blocks = new RasterBlockSql(schemaName);
         _nativeBlockWindow = new RasterNativeBlockWindow(
-            _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName));
+            _rasterDataTable, SchemaSearchPath.QualifyTable("raster_blocks", schemaName),
+            _rasterStatisticsTable);
     }
 
     internal string? FeatureSchemaName
@@ -729,19 +730,45 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     public async Task<RasterResult> ExportImageAsync(int layerId, long rasterId, RasterQuery query, CancellationToken cancellationToken = default)
     {
-        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-
-        var export = new SingleRasterExport(layerId, rasterId, query);
-        if (await TryExportStoredBlocksAsync(connection, export, cancellationToken).ConfigureAwait(false) is { } copied)
+        cancellationToken.ThrowIfCancellationRequested();
+        NativeBlockExport? request = RasterNativeBlockWindow.Plan(query) is { } window
+            ? new NativeBlockExport(layerId, rasterId, window)
+            : null;
+        RasterBlockCanvas? canvas;
+        await using (var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false))
         {
-            return copied;
+            var native = request is { } first
+                ? await _nativeBlockWindow.TryReadCanvasAsync(connection, first, cancellationToken).ConfigureAwait(false)
+                : default;
+            canvas = native.Canvas;
+            if (canvas is null)
+            {
+                var fallback = await PreparePostgisExportAsync(
+                    connection, new SingleRasterExport(layerId, rasterId, query), cancellationToken).ConfigureAwait(false);
+                // Retry once after statistics backfill. SQL can reuse the computed range even if persistence failed.
+                if (native.NeedsStatistics && fallback.DisplayStats.Length > 0 && request is { } retry)
+                {
+                    canvas = (await _nativeBlockWindow.TryReadCanvasAsync(connection, retry, cancellationToken).ConfigureAwait(false)).Canvas;
+                }
+
+                if (canvas is null)
+                {
+                    return await ExportPostgisImageAsync(connection, fallback, cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
 
-        var formatName = query.OutputFormat.ToGdalDriverName();
-        if (query.OutputFormat != RasterFormat.Raw && !_allowedOutputFormats.Contains(formatName))
-        {
-            throw new ArgumentException($"Unsupported GDAL driver name: {formatName}");
-        }
+        // The canvas owns its samples. Release the database slot before interpolation and encoding.
+        var image = canvas.ToResult(cancellationToken);
+        PostgresRasterLog.ImageExported(_logger, layerId, rasterId, image.Width, image.Height, image.Data.Length);
+        return image;
+    }
+
+    private async Task<RasterResult> ExportPostgisImageAsync(
+        DbConnection connection, PostgisExport fallback, CancellationToken cancellationToken)
+    {
+        var (export, formatName, displayStats) = fallback;
+        var (layerId, rasterId, query) = export;
 
         // Build raster expression with chained transformations
         const string sourcePixels = "export_source.pixels";
@@ -753,6 +780,15 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         // are replaced by the frame CTEs below, which warp the pipeline output onto a grid spanning
         // the envelope in the output SRID at the exact requested size.
         var frameClipExtent = ShouldFrameClipExtent(query, hasOutputDimensions);
+
+        var displayBounds = BuildAutoTileStretchBounds(displayStats);
+        // Byte-range pixels need the same explicit alpha mask as stretched pixels.
+        var grayRange = displayBounds?[0] ?? new StretchBounds(0, byte.MaxValue);
+        var framedGray = frameClipExtent && CanFrameGrayPng(query, displayStats, grayRange);
+        if (framedGray)
+        {
+            rasterExpr = PrepareGraySource(sourcePixels, grayRange, query.ResamplingAlgorithm);
+        }
 
         // 1. Clip to region if specified
         if (query.ClipRegion is { } clip)
@@ -769,15 +805,10 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
         if (query.Bands is { Length: > 0 } bands)
         {
-            if (bands.Any(static band => band <= 0))
-            {
-                throw new ArgumentException("Raster band numbers must be positive.", nameof(query));
-            }
-
             rasterExpr = $"ST_Band({rasterExpr}, @bands)";
             extraParams.Add(("@bands", bands));
         }
-        else if (ShouldCapDisplayBands(query))
+        else if (!framedGray && ShouldCapDisplayBands(query))
         {
             rasterExpr = BuildDisplayBandCapExpression(rasterExpr);
         }
@@ -813,12 +844,9 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             }
         }
 
-        if (IsUnrenderedPicture(query))
+        if (!framedGray && displayBounds is { Count: > 0 })
         {
-            rasterExpr = await ApplyDefaultDisplayStretchAsync(
-                rasterExpr,
-                new SourceRangeRequest { Connection = connection, LayerId = layerId, RasterIds = [rasterId], Bands = query.Bands },
-                cancellationToken).ConfigureAwait(false);
+            rasterExpr = BuildStretchedRasterExpression(rasterExpr, displayBounds);
         }
 
         // 1c. Apply pseudocolour colormap (renderingRule Colormap) to band 1.
@@ -850,6 +878,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
             creationOptionsClause = BuildCreationOptionsClause(BuildExportCreationOptions(query, effectiveFormat));
         }
 
+        var outputPixels = framedGray ? BuildFramedGrayPng(grayRange) : "rast";
         await using var command = connection.CreateCommand();
         // Keep the source window and final raster in their own executor projections.
         // Pulling either up repeats the raster work for every downstream metadata expression.
@@ -869,7 +898,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                    ST_YMin(ST_Envelope(rast)) AS ymin,
                    ST_XMax(ST_Envelope(rast)) AS xmax,
                    ST_YMax(ST_Envelope(rast)) AS ymax
-            FROM (SELECT rast FROM transformed OFFSET 0) AS export_result
+            FROM (SELECT {outputPixels} AS rast FROM transformed OFFSET 0) AS export_result
             WHERE rast IS NOT NULL
             """;
         AddParameter(command, "@layerId", layerId);
@@ -1363,8 +1392,20 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                     0.0, 0.0, fb.srid) AS rast
                 FROM frame_bounds fb
             ),
-            frame_data AS (
-                SELECT ST_Transform(s.rast, g.rast, '{validated}') AS rast
+            {BuildAlignedFrameCtes(sourceCte, validated)}
+            """;
+    }
+
+    private static string BuildAlignedFrameCtes(string sourceCte, string validated)
+    {
+        return $"""
+            frame_data AS MATERIALIZED (
+                SELECT CASE WHEN ST_SRID(s.rast) = ST_SRID(g.rast)
+                                 AND ST_ScaleX(s.rast) > 0 AND ST_ScaleY(s.rast) < 0
+                                 AND ST_SkewX(s.rast) = 0 AND ST_SkewY(s.rast) = 0
+                                 AND ST_SameAlignment(s.rast, g.rast)
+                            THEN s.rast
+                            ELSE ST_Transform(s.rast, g.rast, '{validated}') END AS rast
                 FROM {sourceCte} s, frame_grid g
                 WHERE s.rast IS NOT NULL
             ),
@@ -2920,18 +2961,8 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 command.CommandText = $"""
                     INSERT INTO {_rasterStatisticsTable}
                         (raster_data_id, band_number, min_value, max_value, mean_value, std_dev, valid_pixel_count, nodata_pixel_count)
-                    SELECT @rasterId, sub.band,
-                           (sub.stats).min, (sub.stats).max, (sub.stats).mean, (sub.stats).stddev,
-                           (sub.stats).count,
-                           GREATEST(sub.total_pixels - (sub.stats).count, 0)
-                    FROM (
-                        SELECT generate_series(1, ST_NumBands(pixels)) AS band,
-                               ST_SummaryStats(pixels, generate_series(1, ST_NumBands(pixels))) AS stats,
-                               (ST_Width(pixels)::bigint * ST_Height(pixels)::bigint) AS total_pixels
-                        FROM {_rasterDataTable} rd,
-                             LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS statistics_source
-                        WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-                    ) sub
+                    SELECT @rasterId, sub.*
+                    FROM ({SingleRasterStatisticsSql()}) AS sub
                     ON CONFLICT (raster_data_id, band_number) DO NOTHING
                     """;
                 AddParameter(command, "@layerId", layerId);
@@ -3105,6 +3136,22 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
         }
     }
 
+    // Materialize the aggregate once per band before expanding its fields. Missing native
+    // blocks yield no statistics, while a band made entirely of NoData has a count of zero.
+    private string SingleRasterStatisticsSql() => $"""
+        WITH per_band AS MATERIALIZED (
+            SELECT g.band_num, {_blocks.NativeBandStatistics("rd", "g.band_num")} AS stats,
+                   rd.width::bigint * rd.height::bigint AS total_pixels
+            FROM {_rasterDataTable} rd
+            CROSS JOIN generate_series(1, rd.band_count) AS g(band_num)
+            WHERE rd.layer_id = @layerId AND rd.id = @rasterId
+        )
+        SELECT band_num, (stats).min, (stats).max, (stats).mean, (stats).stddev,
+               (stats).count, GREATEST(total_pixels - (stats).count, 0)
+        FROM per_band
+        WHERE (stats).count IS NOT NULL
+        """;
+
     private async Task<List<RasterStatistics>> ComputeRasterStatisticsAsync(
         DbConnection connection,
         int layerId,
@@ -3113,27 +3160,12 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
     {
         await using var command = connection.CreateCommand();
         command.CommandTimeout = StatisticsComputeTimeoutSeconds;
-        command.CommandText = $"""
-            SELECT band,
-                   (stats).min AS min_value,
-                   (stats).max AS max_value,
-                   (stats).mean AS mean_value,
-                   (stats).stddev AS std_dev,
-                   (stats).count AS valid_count
-            FROM (
-                SELECT generate_series(1, ST_NumBands(pixels)) AS band,
-                       ST_SummaryStats(pixels, generate_series(1, ST_NumBands(pixels))) AS stats
-                FROM {_rasterDataTable} rd,
-                     LATERAL (SELECT {_blocks.All("rd")} AS pixels) AS statistics_source
-                WHERE rd.layer_id = @layerId AND rd.id = @rasterId
-            ) sub
-            ORDER BY band
-            """;
+        command.CommandText = $"{SingleRasterStatisticsSql()} ORDER BY band_num";
         AddParameter(command, "@layerId", layerId);
         AddParameter(command, "@rasterId", rasterId);
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-        return await ReadStatisticsRowsAsync(reader, cancellationToken, hasNoDataColumn: false).ConfigureAwait(false);
+        return await ReadStatisticsRowsAsync(reader, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<List<RasterStatistics>> ComputeMosaicStatisticsAsync(
@@ -3244,8 +3276,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
 
     private static async Task<List<RasterStatistics>> ReadStatisticsRowsAsync(
         DbDataReader reader,
-        CancellationToken cancellationToken,
-        bool hasNoDataColumn = true)
+        CancellationToken cancellationToken)
     {
         var stats = new List<RasterStatistics>();
         while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -3258,7 +3289,7 @@ internal sealed partial class PostgresRasterStore : IRasterStore, IPrimaryRaster
                 MeanValue = reader.IsDBNull(3) ? null : reader.GetDouble(3),
                 StandardDeviation = reader.IsDBNull(4) ? null : reader.GetDouble(4),
                 ValidPixelCount = reader.IsDBNull(5) ? 0 : reader.GetInt64(5),
-                NoDataPixelCount = hasNoDataColumn && !reader.IsDBNull(6) ? reader.GetInt64(6) : 0
+                NoDataPixelCount = !reader.IsDBNull(6) ? reader.GetInt64(6) : 0
             });
         }
 

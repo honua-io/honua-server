@@ -33,6 +33,12 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         }
 
         var collected = await reader.QueryObjectIdsAsync(1, query);
+        var empty = await reader.QueryObjectIdsAsync(1, query with { SqlFilter = new SqlFragment("FALSE", []) });
+        var nextPage = await reader.QueryObjectIdsAsync(1, query with { Offset = 1, Limit = 2 });
+
+        empty.IsDefault.Should().BeFalse();
+        empty.Should().BeEmpty();
+        nextPage.Should().Equal(streamed.Skip(1).Take(2));
         streamed.Should().Equal(collected);
         streamed.Should().HaveCountGreaterThan(4_096).And.BeInDescendingOrder();
         streamed.Should().OnlyContain(objectId => objectId % 2 == 0 || objectId == 1);

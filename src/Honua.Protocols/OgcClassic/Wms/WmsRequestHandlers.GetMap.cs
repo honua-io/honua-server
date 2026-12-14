@@ -25,6 +25,9 @@ namespace Honua.Protocols.Ogc.Classic.Wms;
 
 internal static partial class WmsRequestHandlers
 {
+    // Map viewers issue GetMap requests in bursts. Share the bounded queue unless the operator overrides the wait.
+    private static readonly HeavyWorkOperation GetMapAdmission = new("wms.getmap", DefaultAcquireTimeoutMs: 250);
+
     private static async Task<IResult> HandleWmsGetMap(
         HttpContext context,
         MetadataV2Service service,
@@ -68,12 +71,8 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", "Unsupported VERSION value. Supported values are 1.3.0 and 1.1.1.");
         }
 
-        var crsValue = GetQueryValue(query, "CRS");
-        if (string.IsNullOrWhiteSpace(crsValue))
-        {
-            crsValue = GetQueryValue(query, "SRS");
-        }
-
+        var crs = GetQueryValue(query, "CRS");
+        var crsValue = string.IsNullOrWhiteSpace(crs) ? GetQueryValue(query, "SRS") : crs;
         if (!TryParseWmsCrs(crsValue, out var requestSrid, out var normalizedCrs))
         {
             return CreateWmsServiceException(context, "InvalidCRS", "Invalid or missing CRS/SRS parameter.");
@@ -91,26 +90,10 @@ internal static partial class WmsRequestHandlers
         // requested bbox, so the out-of-bounds margin simply paints as background.
         var bboxOutsideCrsBounds = !DoesExtentIntersectCrsBounds(requestedExtent, normalizedCrs);
 
-        if (!TryGetRequiredQueryValue(query, "WIDTH", out var widthValue))
+        var (imageWidth, imageHeight, sizeError) = ReadWmsImageSize(context);
+        if (sizeError is not null)
         {
-            return CreateWmsServiceException(context, "MissingParameterValue", "WIDTH parameter is required.");
-        }
-
-        if (!int.TryParse(widthValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var imageWidth) ||
-            imageWidth <= 0 || imageWidth > WmsMaxImageDimension)
-        {
-            return CreateWmsServiceException(context, "InvalidParameterValue", $"WIDTH must be an integer between 1 and {WmsMaxImageDimension.ToString(CultureInfo.InvariantCulture)}.");
-        }
-
-        if (!TryGetRequiredQueryValue(query, "HEIGHT", out var heightValue))
-        {
-            return CreateWmsServiceException(context, "MissingParameterValue", "HEIGHT parameter is required.");
-        }
-
-        if (!int.TryParse(heightValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var imageHeight) ||
-            imageHeight <= 0 || imageHeight > WmsMaxImageDimension)
-        {
-            return CreateWmsServiceException(context, "InvalidParameterValue", $"HEIGHT must be an integer between 1 and {WmsMaxImageDimension.ToString(CultureInfo.InvariantCulture)}.");
+            return sizeError;
         }
 
         if (!TryGetRequiredQueryValue(query, "FORMAT", out var formatValue))
@@ -129,23 +112,15 @@ internal static partial class WmsRequestHandlers
             return CreateWmsServiceException(context, "InvalidParameterValue", formatOptionsError);
         }
 
-        var exceptionsValue = GetQueryValue(query, "EXCEPTIONS");
-        if (!IsSupportedWmsExceptionFormat(exceptionsValue))
+        if (!IsSupportedWmsExceptionFormat(GetQueryValue(query, "EXCEPTIONS")))
         {
             return CreateWmsServiceException(context, "InvalidFormat", "Unsupported EXCEPTIONS format. Only XML exceptions are supported.");
         }
 
-        if (!TryParseWmsTransparent(GetQueryValue(query, "TRANSPARENT"), out var transparent))
+        var (transparent, backgroundColor, backgroundError) = ReadWmsBackground(context);
+        if (backgroundError is not null)
         {
-            return CreateWmsServiceException(context, "InvalidParameterValue", "TRANSPARENT must be TRUE or FALSE.");
-        }
-
-        var backgroundColor = SKColors.White;
-        var backgroundValue = GetQueryValue(query, "BGCOLOR");
-        if (!string.IsNullOrWhiteSpace(backgroundValue) &&
-            !TryParseWmsBackgroundColor(backgroundValue, out backgroundColor))
-        {
-            return CreateWmsServiceException(context, "InvalidParameterValue", "BGCOLOR must be formatted as 0xRRGGBB or #RRGGBB.");
+            return backgroundError;
         }
 
         if (!TryParseCsvTokens(layersParam, allowEmptyTokens: false, out var layerTokens))
@@ -224,8 +199,33 @@ internal static partial class WmsRequestHandlers
             }
 
             outsideSurface.Canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
-            var outsideBytes = SkiaMapRenderer.EncodeSurface(outsideSurface, imageFormat);
+            var outsideBytes = SkiaMapRenderer.EncodeInteractiveSurface(outsideSurface, imageFormat);
             return Results.Bytes(outsideBytes, contentType);
+        }
+
+        var singleTransparentPng = renderLayers.Length == 1 && effectiveTransparent
+            && imageFormat == "png" && !requestedDpi.HasValue;
+        if (singleTransparentPng && OgcClassicRasterSupport.IsRasterResource(renderLayers[0].Resource))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var input = BuildRasterMapRenderInput(renderLayers[0], requestedExtent, (requestSrid, imageWidth, imageHeight), rasterBudget);
+            var result = await OgcClassicRasterSupport.TryRenderRasterMapLayerAsync(
+                context, input, cancellationToken).ConfigureAwait(false);
+            if (result.ErrorResult is not null)
+            {
+                return result.ErrorResult;
+            }
+
+            var png = RenderSingleRasterPng(result.ImageBytes, imageWidth, imageHeight);
+            if (png is null)
+            {
+                return CreateWmsServiceException(context, "NoApplicableCode", "Failed to allocate render surface.", StatusCodes.Status500InternalServerError);
+            }
+
+            stopwatch.Stop();
+            HonuaTelemetry.SetSuccess(activity, result.ImageBytes is { Length: > 0 } ? 1 : 0);
+            HonuaTelemetry.CategorizeLatency(activity, stopwatch.Elapsed.TotalMilliseconds);
+            return Results.Bytes(png, contentType);
         }
 
         // Resolve the source SRID per requested layer: the V2 graph carries spatial
@@ -245,6 +245,7 @@ internal static partial class WmsRequestHandlers
             context.RequestServices.GetService<IGeoServicesStyleConverter>());
         var maxFeatures = service.Settings?.MaxFeaturesPerLayer ?? MaxFeaturesPerLayer;
         var totalFeatureCount = 0;
+        var pngFilter = SKPngEncoderFilterFlags.Sub;
 
         var canvas = surface.Canvas;
         canvas.Clear(effectiveTransparent ? SKColors.Transparent : backgroundColor);
@@ -356,9 +357,16 @@ internal static partial class WmsRequestHandlers
                     DrawsInDevicePixels = !requestedDpi.HasValue
                 },
                 cancellationToken).ConfigureAwait(false);
+
+            if (singleTransparentPng && totalFeatureCount > 0 && geometryType == MetadataV2GeometryType.Point
+                && stylePlan.SimpleCircleStyle is { StrokeWidth: 0, FillColor.Alpha: byte.MaxValue })
+            {
+                // Repeated circles on transparency compress better without horizontal prediction.
+                pngFilter = SKPngEncoderFilterFlags.None;
+            }
         }
 
-        var imageBytes = SkiaMapRenderer.EncodeSurface(surface, imageFormat);
+        var imageBytes = SkiaMapRenderer.EncodeInteractiveSurface(surface, imageFormat, pngFilter);
 
         stopwatch.Stop();
         HonuaTelemetry.SetSuccess(activity, totalFeatureCount);
@@ -367,11 +375,58 @@ internal static partial class WmsRequestHandlers
         return Results.Bytes(imageBytes, contentType);
     }
 
+    private static (int Width, int Height, IResult? Error) ReadWmsImageSize(HttpContext context)
+    {
+        var (width, widthError) = ReadDimension("WIDTH");
+        if (widthError is not null)
+        {
+            return (0, 0, widthError);
+        }
+
+        var (height, heightError) = ReadDimension("HEIGHT");
+        return (width, height, heightError);
+
+        (int Dimension, IResult? Error) ReadDimension(string name)
+        {
+            if (!TryGetRequiredQueryValue(context.Request.Query, name, out var value))
+            {
+                return (0, CreateWmsServiceException(context, "MissingParameterValue", $"{name} parameter is required."));
+            }
+
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var dimension) ||
+                dimension <= 0 || dimension > WmsMaxImageDimension)
+            {
+                return (0, CreateWmsServiceException(context, "InvalidParameterValue", $"{name} must be an integer between 1 and {WmsMaxImageDimension.ToString(CultureInfo.InvariantCulture)}."));
+            }
+
+            return (dimension, null);
+        }
+    }
+
+    private static (bool Transparent, SKColor BackgroundColor, IResult? Error) ReadWmsBackground(HttpContext context)
+    {
+        var query = context.Request.Query;
+        if (!TryParseWmsTransparent(GetQueryValue(query, "TRANSPARENT"), out var transparent))
+        {
+            return (false, default, CreateWmsServiceException(context, "InvalidParameterValue", "TRANSPARENT must be TRUE or FALSE."));
+        }
+
+        var backgroundColor = SKColors.White;
+        var backgroundValue = GetQueryValue(query, "BGCOLOR");
+        if (!string.IsNullOrWhiteSpace(backgroundValue) &&
+            !TryParseWmsBackgroundColor(backgroundValue, out backgroundColor))
+        {
+            return (false, default, CreateWmsServiceException(context, "InvalidParameterValue", "BGCOLOR must be formatted as 0xRRGGBB or #RRGGBB."));
+        }
+
+        return (transparent, backgroundColor, null);
+    }
+
     private static OgcClassicRasterSupport.RasterMapRenderInput BuildRasterMapRenderInput(
         WmsLayer layer,
         SkiaMapRenderer.RenderExtent extent,
         (int RequestSrid, int Width, int Height) viewport,
-        OgcClassicRasterSupport.RasterMapRenderBudget? budget = null)
+        OgcClassicRasterSupport.RasterMapRenderBudget? budget)
         => new()
         {
             StorageLayerId = layer.StorageLayerId,
@@ -442,7 +497,7 @@ internal static partial class WmsRequestHandlers
         }
 
         var (heavyLease, heavyError) = await HeavyWorkAdmissionHttpResults
-            .TryAcquireWithPriorLeaseAsync(context, "wms.getmap", (admissionLease, cancellationToken))
+            .TryAcquireWithPriorLeaseAsync(context, GetMapAdmission, (admissionLease, cancellationToken))
             .ConfigureAwait(false);
         if (heavyError is not null)
         {
