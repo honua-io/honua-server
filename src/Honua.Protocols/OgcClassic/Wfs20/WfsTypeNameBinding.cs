@@ -13,6 +13,7 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20;
 // published service.
 internal static partial class WfsTypeNameBinding
 {
+    internal const string FeatureNamespacePrefix = "honua";
     internal const string FeatureNamespaceUri = "http://honua.io/wfs";
     internal const string ServiceNamespaceUriPrefix = FeatureNamespaceUri + "/";
 
@@ -59,9 +60,11 @@ internal static partial class WfsTypeNameBinding
             return localName;
         }
 
-        return namespaceUri.StartsWith(ServiceNamespaceUriPrefix, StringComparison.Ordinal)
-            && namespaceUri.Length > ServiceNamespaceUriPrefix.Length
-            ? $"{Uri.UnescapeDataString(namespaceUri[ServiceNamespaceUriPrefix.Length..])}:{localName}"
+        var servicePrefix = namespaceUri.StartsWith(ServiceNamespaceUriPrefix, StringComparison.Ordinal)
+            ? Uri.UnescapeDataString(namespaceUri[ServiceNamespaceUriPrefix.Length..])
+            : string.Empty;
+        return servicePrefix.Length > 0 && !string.Equals(servicePrefix, FeatureNamespacePrefix, StringComparison.Ordinal)
+            ? $"{servicePrefix}:{localName}"
             : $"{{{namespaceUri}}}{localName}";
     }
 

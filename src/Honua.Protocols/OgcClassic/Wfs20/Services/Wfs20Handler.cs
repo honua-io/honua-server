@@ -43,7 +43,7 @@ namespace Honua.Protocols.Ogc.Classic.Wfs20.Services;
 
 internal sealed partial class Wfs20Handler
 {
-    private const string FeatureNamespacePrefix = "honua";
+    private const string FeatureNamespacePrefix = WfsTypeNameBinding.FeatureNamespacePrefix;
     private const string FeatureNamespaceUri = WfsTypeNameBinding.FeatureNamespaceUri;
     private const string ServiceNamespaceUriPrefix = WfsTypeNameBinding.ServiceNamespaceUriPrefix;
     private const string GetFeatureByIdStoredQueryId = "urn:ogc:def:query:OGC-WFS::GetFeatureById";

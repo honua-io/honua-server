@@ -2446,7 +2446,7 @@ internal sealed partial class Wfs20Handler
     // Every Update and Replace is guarded by the snapshot it was merged from. A transaction that only
     // changes rows of one layer is read, merged and written again when another writer commits first.
     private static bool ReplaysStaleSnapshot(TransactionPreparationResult prepared)
-        => prepared.InsertCount == 0 && prepared.DeleteCount == 0 && prepared.LayerIdCount <= 1;
+        => prepared.InsertCount == 0 && prepared.ParsedDeleteActions == 0 && prepared.LayerIdCount <= 1;
 
     // WFS carries no client precondition, so a failed one is the server's snapshot guard losing a race.
     private static FeatureEditResult AsConcurrentChanges(FeatureEditResult editResult)

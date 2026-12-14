@@ -1012,6 +1012,9 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             .ConfigureAwait(false);
         var connection = databases.Catalog;
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+
+        await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, [layerId]), cancellationToken)
+            .ConfigureAwait(false);
         var normalizedService = requestedService
             ?? await FindOnlyPublishingServiceAsync(connection, transaction, layerId, cancellationToken).ConfigureAwait(false);
         if (normalizedService is null)
@@ -1024,8 +1027,6 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             await ValidateTenantAccessAsync(normalizedService, null, null, cancellationToken).ConfigureAwait(false);
         }
 
-        await RequireLayersOnRouteAsync(transaction, new LayersOnRoute(databases.ForeignConnectionId, [layerId]), cancellationToken)
-            .ConfigureAwait(false);
         var storageScope = await ResolveLayerStorageScopeAsync(connection, transaction,
             new HashSet<int> { layerId }, connectionId, cancellationToken).ConfigureAwait(false);
         await ValidateTenantAccessAsync(normalizedService, new HashSet<int> { layerId }, storageScope, cancellationToken).ConfigureAwait(false);
@@ -1085,7 +1086,7 @@ internal sealed partial class PostgreSqlLayerPublishingService(
             1 => services[0],
             _ => throw new LayerPublishingException(
                 LayerPublishingErrorKind.Validation,
-                $"Layer {layerId} is published in more than one service ({string.Join(", ", services)}); pass serviceName to choose one.",
+                $"Layer {layerId} is published in more than one service; pass serviceName to choose one.",
                 layerId),
         };
     }
