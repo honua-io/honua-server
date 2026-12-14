@@ -64,6 +64,25 @@ public sealed partial class Wfs20EndpointsTests
             "name=\"ImplementsTransactionalWFS\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
             RegexOptions.CultureInvariant).Should().BeTrue(content);
         content.Should().Contain(">TRUE<");
+        content.Should().Contain("SpatialOperator name=\"Intersects\"");
+        content.Should().Contain("SpatialOperator name=\"DWithin\"");
+        Regex.IsMatch(
+            content,
+            "name=\"ImplementsResultPaging\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
+            RegexOptions.CultureInvariant).Should().BeTrue(content);
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Metadata)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetCapabilities")]
+    public async Task Wfs_GetCapabilities_DoesNotAdvertiseLocking()
+    {
+        var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetCapabilities&VERSION=2.0.0");
+
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
         content.Should().NotContain("Operation name=\"LockFeature\"");
         content.Should().NotContain("Operation name=\"GetFeatureWithLock\"");
         content.Should().NotContain(Wfs20Utilities.ConformanceClasses.LockingWfs);
@@ -74,12 +93,6 @@ public sealed partial class Wfs20EndpointsTests
             .Descendants()
             .Single(element => element.Name.LocalName == "DefaultValue")
             .Value.Should().Be("FALSE");
-        content.Should().Contain("SpatialOperator name=\"Intersects\"");
-        content.Should().Contain("SpatialOperator name=\"DWithin\"");
-        Regex.IsMatch(
-            content,
-            "name=\"ImplementsResultPaging\"[\\s\\S]*?<[^>]*DefaultValue>TRUE</",
-            RegexOptions.CultureInvariant).Should().BeTrue(content);
     }
 
     [IntegrationTest]
