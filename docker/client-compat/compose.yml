@@ -66,7 +66,7 @@ services:
       - compat
 
   seed:
-    # One-shot job: applies tests/seed/client-compat-v1.sql (schema +
+    # One-shot job: applies tests/seed/client-compat-v1.sql (rows for
     # test_service/layer 0 used by both the pyqgis and gdal lanes — the gdal
     # lane points at the same pair via HONUA_GDAL_SERVICE_ID /
     # HONUA_GDAL_COLLECTION_ID below) and tests/seed/browser-compat.yaml

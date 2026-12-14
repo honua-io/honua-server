@@ -1874,9 +1874,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
     {
         Skip.IfNot(postgres.Available, "Docker/PostgreSQL is not available for the late-raster seed lane.");
 
-        // The seed enables postgis_raster after the first boot: Honua boots and migrates
-        // before postgis_raster exists, the seed then enables the extension and creates the
-        // raster tables itself, and the harness restarts Honua.
+        // An operator enables postgis_raster after the first boot: Honua boots and migrates
+        // before postgis_raster exists, the operator then enables the extension and runs the
+        // raster provider scripts by hand, without journal rows, and Honua restarts.
         var connectionString = await postgres.CreateFreshDatabaseAsync(enablePostGis: true);
         var guard = new PostgresCoreSchemaGuard(ServerCoreSchemaMigrations.Manifest);
         var runner = new PostgresDatabaseMigrationRunner(guard, ServerCoreSchemaMigrations.Manifest);
@@ -1886,11 +1886,9 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             $"the vector-only first boot must migrate cleanly. Error: {firstBoot.ErrorMessage}");
         firstBoot.AppliedScripts.Should().NotContain(PostgresCoreSchemaGuard.RasterLayerStatisticsMigration);
 
-        await ExecuteAsync(
-            connectionString,
-            await File.ReadAllTextAsync(RepositoryPaths.Resolve("tests", "seed", "base-schema.sql")));
+        await CreateRasterTablesWithoutJournalAsync(connectionString);
         (await CountTablesAsync(connectionString, "honua", "raster_data", "raster_layer_statistics"))
-            .Should().Be(2, "the seed creates the raster tables directly, without journal rows");
+            .Should().Be(2, "the hand-run scripts create the raster tables without journal rows");
 
         // A 3x2 8BUI band whose zero cell is nodata. Expected statistics are derived from the
         // literal pixel values below, not from anything the server computes.
@@ -2076,6 +2074,34 @@ public sealed partial class CoreSchemaDivergenceGuardTests(LocalSubstratePostgre
             binding.ImportCleanupTable.Should().Be("\"honua\".import_attachment_cleanup");
             binding.PreambleResourceName.Should().BeNull();
             binding.PreambleResourceSha256.Should().BeNull();
+        }
+    }
+
+    private static async Task CreateRasterTablesWithoutJournalAsync(string connectionString)
+    {
+        await ExecuteAsync(connectionString, """
+            CREATE EXTENSION postgis_raster;
+            INSERT INTO honua.layers (layer_id, layer_name, table_name, geometry_type, srid)
+            VALUES (0, 'Late raster layer', 'features', 'Point', 4326);
+            """);
+        string[] providerScripts =
+        [
+            PostgresCoreSchemaGuard.RasterTablesMigration,
+            "Honua.Postgres.Migrations.002_AddRasterAcquisitionDate.sql",
+            PostgresCoreSchemaGuard.RasterLayerStatisticsMigration,
+            "Honua.Postgres.Migrations.004_CreateRasterSensorMetadata.sql",
+            PostgresCoreSchemaGuard.RasterLateProvisioningMigration,
+        ];
+        foreach (var script in providerScripts)
+        {
+            string source;
+            await using (var stream = typeof(PostgresRasterStore).Assembly.GetManifestResourceStream(script)!)
+            using (var reader = new StreamReader(stream))
+            {
+                source = await reader.ReadToEndAsync();
+            }
+
+            await ExecuteAsync(connectionString, source.Replace("$HonuaSchema$", "honua", StringComparison.Ordinal));
         }
     }
 

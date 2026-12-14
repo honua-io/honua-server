@@ -7,15 +7,17 @@ using Xunit;
 
 namespace Honua.Architecture.Tests;
 
-// Test databases are clones of a template the production migration runner builds, so tests and seeds
-// insert rows into the honua schema and never re-declare its tables. The allow-list names the tests
-// that hand-build legacy or broken shapes on purpose to prove the migrations and the schema guard.
+// Test databases are clones of a template the production migration runner builds, and the compose
+// stacks seed a server that ran its own migrations, so tests and seeds insert rows into the honua
+// schema and never re-declare its tables. The allow-list names the tests that hand-build legacy or
+// broken shapes on purpose to prove the migrations and the schema guard.
 [Trait("Category", "Architecture")]
 public sealed partial class TestSchemaCopyGuardTests
 {
     private const string RelativeAllowList = "tests/dotnet/Honua.Architecture.Tests/test-schema-copy-allowlist.txt";
     private static readonly string[] ScannedExtensions = [".cs", ".yaml", ".yml", ".sql", ".py", ".mjs", ".js", ".ts", ".sh"];
     private static readonly string[] SkippedDirectories = ["bin", "obj", "node_modules", ".venv", "__pycache__", "TestResults"];
+    private static readonly string[] ScannedRoots = ["tests", "docker"];
 
     [GeneratedRegex("""CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?honua"?\s*\.""", RegexOptions.IgnoreCase)]
     private static partial Regex HonuaTableDeclaration();
@@ -62,8 +64,7 @@ public sealed partial class TestSchemaCopyGuardTests
     private static IEnumerable<(string Path, int Line)> Declarations()
     {
         var root = ArchitectureTestHelpers.ResolveRepositoryRoot();
-        var testsRoot = Path.Join(root, "tests");
-        foreach (var file in EnumerateScannedFiles(testsRoot))
+        foreach (var file in ScannedRoots.SelectMany(scannedRoot => EnumerateScannedFiles(Path.Join(root, scannedRoot))))
         {
             var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
             var lines = File.ReadAllLines(file);
