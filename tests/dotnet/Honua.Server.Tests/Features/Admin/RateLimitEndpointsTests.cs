@@ -186,7 +186,7 @@ public sealed class RateLimitEndpointsTests : IAsyncLifetime
     public async Task Policies_WhenApplicationRateLimitingIsOff_AreReportedNotEnforced()
     {
         var key = $"api-key-{Guid.NewGuid():N}";
-        var policyId = await CreateEnabledPolicyAsync(_client, key);
+        var policyId = await CreateEnabledPolicyAsync(_client, "api-key", key);
 
         using var list = JsonDocument.Parse(await _client.GetStringAsync("/api/v1/admin/rate-limits"));
         list.RootElement.GetProperty("message").GetString().Should().Contain("not enforced").And.Contain("WAF");
@@ -203,7 +203,7 @@ public sealed class RateLimitEndpointsTests : IAsyncLifetime
 
     [IntegrationTest]
     [Endpoint("POST /api/v1/admin/rate-limits")]
-    public async Task CreatePolicy_WhenApplicationRateLimitingIsOn_IsReportedEnforced()
+    public async Task Policies_WhenApplicationRateLimitingIsOn_AreReportedEnforcedOnlyForRuntimeTiers()
     {
         var fixture = new WebAppFixture()
             .UseSeed("tests/seed/server.yaml")
@@ -218,12 +218,17 @@ public sealed class RateLimitEndpointsTests : IAsyncLifetime
         try
         {
             using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
-            var policyId = await CreateEnabledPolicyAsync(client, $"api-key-{Guid.NewGuid():N}");
+            var policyId = await CreateEnabledPolicyAsync(client, "api-key", $"api-key-{Guid.NewGuid():N}");
 
             using var policy = JsonDocument.Parse(await client.GetStringAsync($"/api/v1/admin/rate-limits/{policyId}"));
             policy.RootElement.GetProperty("data").GetProperty("enforced").GetBoolean().Should().BeTrue();
             (!policy.RootElement.TryGetProperty("message", out var message) || message.ValueKind == JsonValueKind.Null)
                 .Should().BeTrue("an enforced policy carries no not-enforced notice");
+
+            var endpointPolicyId = await CreateEnabledPolicyAsync(client, "endpoint", $"/api/v1/{Guid.NewGuid():N}");
+            using var endpointPolicy = JsonDocument.Parse(await client.GetStringAsync($"/api/v1/admin/rate-limits/{endpointPolicyId}"));
+            endpointPolicy.RootElement.GetProperty("data").GetProperty("enforced").GetBoolean().Should().BeFalse();
+            endpointPolicy.RootElement.GetProperty("message").GetString().Should().Contain("Endpoint-scope policies are stored but not enforced");
         }
         finally
         {
@@ -231,12 +236,12 @@ public sealed class RateLimitEndpointsTests : IAsyncLifetime
         }
     }
 
-    private static async Task<Guid> CreateEnabledPolicyAsync(HttpClient client, string key)
+    private static async Task<Guid> CreateEnabledPolicyAsync(HttpClient client, string scope, string key)
     {
         var response = await client.PostAsJsonAsync("/api/v1/admin/rate-limits", new
         {
             name = $"key-cap-{Guid.NewGuid():N}",
-            scope = "api-key",
+            scope,
             key,
             requestsPerWindow = 3,
             windowDurationSeconds = 120d,

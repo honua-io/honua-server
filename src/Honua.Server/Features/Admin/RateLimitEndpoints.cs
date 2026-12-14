@@ -27,6 +27,8 @@ internal static partial class RateLimitEndpoints
     private const string NotEnforcedMessage =
         "Application rate limiting is off (RateLimiting:General:Enabled), so policies are stored but not enforced. " +
         "Default installs limit request volume at the WAF.";
+    private const string EndpointScopeNotEnforcedMessage =
+        "Endpoint-scope policies are stored but not enforced; route limits come from RateLimiting configuration.";
 
     internal sealed class RateLimitEndpointsLog;
 
@@ -114,6 +116,15 @@ internal static partial class RateLimitEndpoints
     private static string? EnforcementMessage(HttpContext context)
         => IsEnforcing(context) ? null : NotEnforcedMessage;
 
+    private static bool AppliesAtRuntime(RateLimitPolicy policy)
+        => RateLimitScopes.TierPrecedence.Contains(policy.Scope, StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsEnforced(RateLimitPolicy policy, HttpContext context)
+        => policy.Enabled && IsEnforcing(context) && AppliesAtRuntime(policy);
+
+    private static string? EnforcementMessage(RateLimitPolicy policy, HttpContext context)
+        => EnforcementMessage(context) ?? (AppliesAtRuntime(policy) ? null : EndpointScopeNotEnforcedMessage);
+
     private static RateLimitPolicyResponse ToResponse(RateLimitPolicy p, HttpContext context) => new()
     {
         PolicyId = p.PolicyId,
@@ -123,7 +134,7 @@ internal static partial class RateLimitEndpoints
         RequestsPerWindow = p.RequestsPerWindow,
         WindowDurationSeconds = p.WindowDuration.TotalSeconds,
         Enabled = p.Enabled,
-        Enforced = p.Enabled && IsEnforcing(context),
+        Enforced = IsEnforced(p, context),
         CreatedAt = p.CreatedAt,
         UpdatedAt = p.UpdatedAt,
     };
@@ -197,7 +208,7 @@ internal static partial class RateLimitEndpoints
 
             RateLimitLog.PolicyCreated(logger, created.Name, created.PolicyId);
             return TypedResults.Created($"/api/v1/admin/rate-limits/{created.PolicyId}",
-                ApiResponse<RateLimitPolicyResponse>.CreateSuccess(response, EnforcementMessage(context)));
+                ApiResponse<RateLimitPolicyResponse>.CreateSuccess(response, EnforcementMessage(created, context)));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -226,7 +237,7 @@ internal static partial class RateLimitEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Rate limit policy not found"));
             }
 
-            return TypedResults.Ok(ApiResponse<RateLimitPolicyResponse>.CreateSuccess(ToResponse(policy, context), EnforcementMessage(context)));
+            return TypedResults.Ok(ApiResponse<RateLimitPolicyResponse>.CreateSuccess(ToResponse(policy, context), EnforcementMessage(policy, context)));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -274,7 +285,7 @@ internal static partial class RateLimitEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Rate limit policy not found"));
             }
 
-            return TypedResults.Ok(ApiResponse<RateLimitPolicyResponse>.CreateSuccess(ToResponse(result, context), EnforcementMessage(context)));
+            return TypedResults.Ok(ApiResponse<RateLimitPolicyResponse>.CreateSuccess(ToResponse(result, context), EnforcementMessage(result, context)));
         }
         catch (ConfigurationWriteConflictException)
         {
@@ -363,6 +374,7 @@ internal static partial class RateLimitEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("No rate limit policy found for the specified key"));
             }
 
+            var policy = await store.GetPolicyAsync(status.PolicyId, context.RequestAborted);
             var response = new RateLimitStatusResponse
             {
                 PolicyId = status.PolicyId,
@@ -370,10 +382,11 @@ internal static partial class RateLimitEndpoints
                 RequestsConsumed = status.RequestsConsumed,
                 RequestsRemaining = status.RequestsRemaining,
                 WindowResetsAt = status.WindowResetsAt,
-                Enforced = IsEnforcing(context),
+                Enforced = policy is not null && IsEnforced(policy, context),
             };
 
-            return TypedResults.Ok(ApiResponse<RateLimitStatusResponse>.CreateSuccess(response, EnforcementMessage(context)));
+            return TypedResults.Ok(ApiResponse<RateLimitStatusResponse>.CreateSuccess(
+                response, policy is null ? EnforcementMessage(context) : EnforcementMessage(policy, context)));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

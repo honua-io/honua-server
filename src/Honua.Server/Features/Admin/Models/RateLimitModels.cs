@@ -21,7 +21,8 @@ public sealed class RateLimitPolicyResponse
 
     public bool Enabled { get; init; }
 
-    // Enabled and application rate limiting is on. Default installs limit request volume at the WAF instead.
+    // Enabled, of a tier applied per request (api-key, tenant or plan), and application rate limiting is on.
+    // Default installs limit request volume at the WAF instead.
     public bool Enforced { get; init; }
 
     public DateTimeOffset CreatedAt { get; init; }
