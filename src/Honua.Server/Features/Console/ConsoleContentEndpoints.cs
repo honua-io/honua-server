@@ -54,13 +54,13 @@ internal static class ConsoleContentEndpoints
 
         group.MapPut("/{id}", HandleUpdate)
             .WithDisplayName("Replace Console Content Item")
-            .WithSummary("Full replacement update; honours optimistic concurrency via the generation field.")
+            .WithSummary("Full replacement update; honours optimistic concurrency via If-Match (412 when stale) or the generation field (409 when stale).")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Put }))
             .AddAgentApprovalFilter(AgentApprovalFilter.ContentVisibility);
 
         group.MapPatch("/{id}", HandlePatch)
             .WithDisplayName("Patch Console Content Item")
-            .WithSummary("Partial update for displayable fields (title, description, tags, labels, visibility). Does not touch generation.")
+            .WithSummary("Partial update for displayable fields (title, description, tags, labels, visibility). Advances the generation; If-Match is answered with 412 when stale.")
             .WithMetadata(new HttpMethodMetadata(new[] { HttpMethods.Patch }))
             .AddAgentApprovalFilter(AgentApprovalFilter.ContentVisibility);
 
@@ -170,6 +170,7 @@ internal static class ConsoleContentEndpoints
                 return TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found."));
 
             var withActions = await ConsoleContentMapper.WithComputedActionsAsync(item, evaluator, context.User, context.RequestAborted).ConfigureAwait(false);
+            ConsoleContentPreconditions.WriteETag(context, item);
             return TypedResults.Ok(ApiResponse<ConsoleContentItem>.CreateSuccess(withActions));
         }
         catch (OperationCanceledException)
@@ -222,6 +223,7 @@ internal static class ConsoleContentEndpoints
             var withActions = await ConsoleContentMapper.WithComputedActionsAsync(stored, evaluator, context.User, context.RequestAborted).ConfigureAwait(false);
 
             ConsoleEndpointsLog.ContentItemCreated(logger, stored.Id, stored.ItemType);
+            ConsoleContentPreconditions.WriteETag(context, stored);
             return TypedResults.Created($"/api/v1/console/content/{stored.Id}", ApiResponse<ConsoleContentItem>.CreateSuccess(withActions));
         }
         catch (ConsoleContentIdConflictException conflict)
@@ -283,11 +285,27 @@ internal static class ConsoleContentEndpoints
                 return TypedResults.BadRequest(ApiResponse<object>.Failure("itemType is immutable on update."));
             }
 
+            var boundToIfMatch = ConsoleContentPreconditions.HasIfMatch(context.Request);
+            long? expectedGeneration = null;
+            if (boundToIfMatch && !ConsoleContentPreconditions.TryBindIfMatch(context.Request, existing, out expectedGeneration))
+            {
+                return ConsoleContentPreconditions.PreconditionFailed();
+            }
+
             var projected = ConsoleContentMapper.FromUpdateRequest(id, request, existing, context.User);
+            if (boundToIfMatch)
+            {
+                projected = projected with { Generation = projected.Generation ?? expectedGeneration };
+            }
+
             ConsoleContentItem? updated;
             try
             {
                 updated = await store.UpdateAsync(projected, context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (ConsoleContentStaleGenerationException) when (boundToIfMatch)
+            {
+                return ConsoleContentPreconditions.PreconditionFailed();
             }
             catch (InvalidOperationException ioe)
             {
@@ -298,6 +316,7 @@ internal static class ConsoleContentEndpoints
 
             var withActions = await ConsoleContentMapper.WithComputedActionsAsync(updated, evaluator, context.User, context.RequestAborted).ConfigureAwait(false);
             ConsoleEndpointsLog.ContentItemUpdated(logger, updated.Id, updated.Generation);
+            ConsoleContentPreconditions.WriteETag(context, updated);
             return TypedResults.Ok(ApiResponse<ConsoleContentItem>.CreateSuccess(withActions));
         }
         catch (OperationCanceledException)
@@ -337,26 +356,21 @@ internal static class ConsoleContentEndpoints
                     $"visibility '{(int)request.Visibility.Value}' is not a defined Console visibility scope."));
             }
 
-            // Cross-field check: PATCH cannot raise visibility to team unless the
-            // stored item already has a team scope. The patch contract intentionally
-            // excludes teamScopeId, so adjusting team scope requires a full PUT.
-            if (request.Visibility == ConsoleVisibility.Team)
+            var (refusal, expectedGeneration) = await CheckPatchAgainstStoredAsync(id, request, store, context).ConfigureAwait(false);
+            if (refusal is not null)
             {
-                var existingForCheck = await store.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
-                if (existingForCheck is null)
-                    return TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found."));
-                if (string.IsNullOrWhiteSpace(existingForCheck.TeamScopeId))
-                {
-                    return TypedResults.BadRequest(ApiResponse<object>.Failure(
-                        "visibility 'team' requires a non-empty teamScopeId; use PUT to set the team scope before patching visibility."));
-                }
+                return refusal;
             }
 
-            var patch = ConsoleContentMapper.FromPatchRequest(request, context.User);
+            var patch = ConsoleContentMapper.FromPatchRequest(request, context.User) with { ExpectedGeneration = expectedGeneration };
             ConsoleContentItem? updated;
             try
             {
                 updated = await store.PatchAsync(id, patch, context.RequestAborted).ConfigureAwait(false);
+            }
+            catch (ConsoleContentStaleGenerationException)
+            {
+                return ConsoleContentPreconditions.PreconditionFailed();
             }
             catch (InvalidOperationException ioe)
             {
@@ -371,6 +385,7 @@ internal static class ConsoleContentEndpoints
 
             var withActions = await ConsoleContentMapper.WithComputedActionsAsync(updated, evaluator, context.User, context.RequestAborted).ConfigureAwait(false);
             ConsoleEndpointsLog.ContentItemUpdated(logger, updated.Id, updated.Generation);
+            ConsoleContentPreconditions.WriteETag(context, updated);
             return TypedResults.Ok(ApiResponse<ConsoleContentItem>.CreateSuccess(withActions));
         }
         catch (OperationCanceledException)
@@ -387,6 +402,38 @@ internal static class ConsoleContentEndpoints
                 detail: "An internal error occurred while patching the Console content item.",
                 statusCode: StatusCodes.Status500InternalServerError);
         }
+    }
+
+    // PATCH cannot raise visibility to team unless the stored item already has a team scope: the patch contract
+    // excludes teamScopeId, so adjusting team scope requires a full PUT. If-Match binds the patch to the stored generation.
+    private static async Task<(Results<Ok<ApiResponse<ConsoleContentItem>>, NotFound<ApiResponse<object>>, BadRequest<ApiResponse<object>>, ProblemHttpResult>? Refusal, long? ExpectedGeneration)> CheckPatchAgainstStoredAsync(
+        string id,
+        PatchConsoleContentItemRequest request,
+        ProjectedConsoleContentStore store,
+        HttpContext context)
+    {
+        var boundToIfMatch = ConsoleContentPreconditions.HasIfMatch(context.Request);
+        if (request.Visibility != ConsoleVisibility.Team && !boundToIfMatch)
+        {
+            return (null, null);
+        }
+
+        var stored = await store.GetAsync(id, context.RequestAborted).ConfigureAwait(false);
+        if (stored is null)
+        {
+            return (TypedResults.NotFound(ApiResponse<object>.Failure("Console content item not found.")), null);
+        }
+
+        if (request.Visibility == ConsoleVisibility.Team && string.IsNullOrWhiteSpace(stored.TeamScopeId))
+        {
+            return (TypedResults.BadRequest(ApiResponse<object>.Failure(
+                "visibility 'team' requires a non-empty teamScopeId; use PUT to set the team scope before patching visibility.")), null);
+        }
+
+        long? expectedGeneration = null;
+        return boundToIfMatch && !ConsoleContentPreconditions.TryBindIfMatch(context.Request, stored, out expectedGeneration)
+            ? (ConsoleContentPreconditions.PreconditionFailed(), null)
+            : (null, expectedGeneration);
     }
 
     private static async Task<Results<Ok<ApiResponse<object>>, NotFound<ApiResponse<object>>, ProblemHttpResult>> HandleDelete(

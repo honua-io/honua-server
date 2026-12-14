@@ -59,7 +59,7 @@ internal sealed class PostgresConsoleContentStore(ConsoleStateStorage storage) :
             }
             if (item.Generation is { } requested && existing.Generation is { } current && requested != current)
             {
-                throw new InvalidOperationException("Stale generation; refresh and retry.");
+                throw new ConsoleContentStaleGenerationException();
             }
             return item with
             {
@@ -82,6 +82,7 @@ internal sealed class PostgresConsoleContentStore(ConsoleStateStorage storage) :
                 return null;
             }
             patch.EnsureStillPersonal(existing);
+            patch.EnsureGeneration(existing);
             var updated = existing with
             {
                 Title = patch.Title ?? existing.Title,
@@ -91,6 +92,7 @@ internal sealed class PostgresConsoleContentStore(ConsoleStateStorage storage) :
                 Visibility = patch.Visibility ?? existing.Visibility,
                 UpdatedById = patch.UpdatedById ?? existing.UpdatedById,
                 UpdatedAt = now,
+                Generation = (existing.Generation ?? 0) + 1,
                 Actions = [],
             };
             // The patch cannot carry a team scope, so the check runs against the stored item inside the write.

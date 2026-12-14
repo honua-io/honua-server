@@ -62,7 +62,7 @@ internal sealed class InMemoryConsoleContentStore : IAuthoredConsoleContent
 
             if (item.Generation is { } requested && existing.Generation is { } current && requested != current)
             {
-                throw new InvalidOperationException("Stale generation; refresh and retry.");
+                throw new ConsoleContentStaleGenerationException();
             }
 
             var nextGeneration = (existing.Generation ?? 0) + 1;
@@ -94,6 +94,7 @@ internal sealed class InMemoryConsoleContentStore : IAuthoredConsoleContent
                 return Task.FromResult<ConsoleContentItem?>(null);
 
             patch.EnsureStillPersonal(existing);
+            patch.EnsureGeneration(existing);
             var now = _timeProvider.GetUtcNow();
             var updated = existing with
             {
@@ -104,6 +105,7 @@ internal sealed class InMemoryConsoleContentStore : IAuthoredConsoleContent
                 Visibility = patch.Visibility ?? existing.Visibility,
                 UpdatedById = patch.UpdatedById ?? existing.UpdatedById,
                 UpdatedAt = now,
+                Generation = (existing.Generation ?? 0) + 1,
                 Actions = Array.Empty<ConsoleContentAction>(),
             };
 
