@@ -57,18 +57,13 @@ internal sealed partial class FieldMaskSource : IRegisteredLayerMaskSource
     {
         ArgumentNullException.ThrowIfNull(resource);
 
-        if (ResolveCaller() is not { } caller)
+        if (ResolveCaller() is not { } caller || string.IsNullOrWhiteSpace(resource.Metadata.Name))
         {
             return ImmutableArray<string>.Empty;
         }
 
         var (principal, roles) = caller;
         var layerName = resource.Metadata.Name;
-        if (string.IsNullOrWhiteSpace(layerName))
-        {
-            return ImmutableArray<string>.Empty;
-        }
-
         var serviceNames = await ResolveServiceNamesAsync(resource, cancellationToken).ConfigureAwait(false);
         var lookupServices = RowLevelSecurityFilterSource.ResolveLookupServices(serviceNames);
         if (roles.Count == 0 && _policyStore is ILayerFieldMaskPolicyLookup layerLookup)
