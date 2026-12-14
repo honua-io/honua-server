@@ -375,17 +375,13 @@ internal static partial class RoleEndpoints
 
             var snapshot = await context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>()
                 .GetCurrentAsync(context.RequestAborted).ConfigureAwait(false);
-            if (RoleGrantVocabulary.Refusal(request.Permissions, snapshot) is { } grantRefusal)
+            var checkedGrants = RoleGrantVocabulary.Check(request.Permissions, snapshot);
+            if (checkedGrants.Refusal is { } grantRefusal)
             {
                 return TypedResults.BadRequest(ApiResponse<object>.Failure(grantRefusal));
             }
 
-            var grants = request.Permissions.Select(p => new PermissionGrant
-            {
-                Service = p.Service,
-                Layer = p.Layer,
-                Operation = p.Operation,
-            }).ToList();
+            var grants = checkedGrants.Grants.ToList();
 
             // Console-created roles encode their Environment ownership as a reserved
             // grant. The generic permission editor replaces authorizing grants, but
