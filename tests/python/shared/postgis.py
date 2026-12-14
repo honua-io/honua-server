@@ -84,15 +84,7 @@ class PostGISFixture:
             self._connection_string = self._normalize_connection_string(
                 self._external_connection_string
             )
-            # Ensure required extensions exist on external database
-            with self.get_connection() as conn:
-                conn.execute(
-                    "CREATE EXTENSION IF NOT EXISTS postgis; "
-                    "CREATE EXTENSION IF NOT EXISTS postgis_raster; "
-                    "CREATE EXTENSION IF NOT EXISTS unaccent;"
-                )
-                conn.commit()
-            self.apply_server_migrations()
+            self._prepare_database()
             return self
 
         self._container = PostgresContainer(
@@ -106,8 +98,14 @@ class PostGISFixture:
         self._connection_string = self._normalize_testcontainers_connection_url(
             self._container.get_connection_url()
         )
+        try:
+            self._prepare_database()
+        except BaseException:
+            self.stop()
+            raise
+        return self
 
-        # Enable PostGIS extensions
+    def _prepare_database(self) -> None:
         with self.get_connection() as conn:
             conn.execute(
                 "CREATE EXTENSION IF NOT EXISTS postgis; "
@@ -115,13 +113,7 @@ class PostGISFixture:
                 "CREATE EXTENSION IF NOT EXISTS unaccent;"
             )
             conn.commit()
-
-        try:
-            self.apply_server_migrations()
-        except BaseException:
-            self.stop()
-            raise
-        return self
+        self.apply_server_migrations()
 
     def apply_server_migrations(self) -> None:
         """Migrate the database with the server's own migration runner (HONUA_MIGRATE_ONLY)."""
