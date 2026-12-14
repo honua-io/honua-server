@@ -13,7 +13,11 @@ public enum TemporalDiffChangeClass
 
     AttributeChanged = 3,
 
-    GeometryChanged = 4
+    GeometryChanged = 4,
+
+    // An update with no attribute or geometry difference between the window's images, or whose images the
+    // change log did not keep (GeometryChanged is then null).
+    Updated = 5
 }
 
 public sealed record TemporalFieldChange(
@@ -26,7 +30,7 @@ public sealed record TemporalFeatureDiff(
     long ObjectId,
     TemporalDiffChangeClass PrimaryClass,
     ImmutableArray<TemporalDiffChangeClass> Classes,
-    bool GeometryChanged,
+    bool? GeometryChanged,
     ImmutableArray<TemporalFieldChange> FieldChanges,
     TemporalAttribution? Attribution = null);
 
@@ -35,6 +39,7 @@ public sealed record TemporalDiffSummary(
     int Removed,
     int AttributeChanged,
     int GeometryChanged,
+    int Updated,
     int Total);
 
 public sealed record TemporalDiffResult(

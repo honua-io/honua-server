@@ -69,7 +69,9 @@ public sealed class TemporalFeatureDiffResponse
 
     public required IReadOnlyList<string> Classes { get; init; }
 
-    public required bool GeometryChanged { get; init; }
+    // Null when the change log did not keep the row images to compare.
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public required bool? GeometryChanged { get; init; }
 
     public required IReadOnlyList<TemporalFieldChangeResponse> FieldChanges { get; init; }
 
@@ -85,6 +87,8 @@ public sealed class TemporalDiffSummaryResponse
     public required int AttributeChanged { get; init; }
 
     public required int GeometryChanged { get; init; }
+
+    public required int Updated { get; init; }
 
     public required int Total { get; init; }
 }

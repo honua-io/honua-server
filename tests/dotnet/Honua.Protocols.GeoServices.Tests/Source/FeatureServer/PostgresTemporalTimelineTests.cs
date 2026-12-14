@@ -51,6 +51,56 @@ public sealed class PostgresTemporalTimelineTests(WebAppFixture fixture) : IClas
         }
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ExtractChanges)]
+    public async Task GetUpdateImagesAsync_HeightOnlyEdits_ComparesFirstPreImageWithLastCommittedImage()
+    {
+        var schema = (Honua.Infrastructure.Middleware.SchemaContext)fixture.GetService<ISchemaContext>();
+        var previousSchema = schema.CurrentSchema;
+        schema.CurrentSchema = fixture.CurrentSchema;
+        try
+        {
+            var from = await InsertImagedRevisionsAsync();
+            var store = fixture.GetService<ITemporalHistoryStore>();
+
+            var images = await store.GetUpdateImagesAsync(990107, from, long.MaxValue, [190107, 190108]);
+
+            var edited = images.Should().ContainSingle(image => image.ObjectId == 190107).Subject;
+            edited.GeometryChanged.Should().BeTrue("the Z ordinate changed while x and y stayed");
+            edited.AttributesBefore!.Value.GetProperty("score").GetInt32().Should().Be(1);
+            edited.AttributesAfter!.Value.GetProperty("score").GetInt32().Should().Be(1);
+            edited.IsCaptured.Should().BeTrue();
+            var uncaptured = images.Should().ContainSingle(image => image.ObjectId == 190108).Subject;
+            uncaptured.IsCaptured.Should().BeFalse();
+            uncaptured.GeometryChanged.Should().BeNull();
+        }
+        finally
+        {
+            schema.CurrentSchema = previousSchema;
+        }
+    }
+
+    private async Task<long> InsertImagedRevisionsAsync()
+    {
+        await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM honua.feature_changes WHERE layer_id = 990107;
+            SELECT currval('honua.sync_generation') FROM (SELECT nextval('honua.sync_generation')) AS advanced;
+            INSERT INTO honua.feature_changes
+                (generation, layer_id, objectid, operation, pre_attributes, pre_geometry, committed_attributes, committed_geometry)
+            VALUES
+                (nextval('honua.sync_generation'), 990107, 190107, 2,
+                 '{"score":1}', ST_GeomFromEWKT('SRID=26910;POINT Z(500000 4100000 100.4)'),
+                 '{"score":1}', ST_GeomFromEWKT('SRID=26910;POINT Z(500000 4100000 250)')),
+                (nextval('honua.sync_generation'), 990107, 190107, 2,
+                 '{"score":1}', ST_GeomFromEWKT('SRID=26910;POINT Z(500000 4100000 250)'),
+                 '{"score":1}', ST_GeomFromEWKT('SRID=26910;POINT Z(500000 4100000 777.5)')),
+                (nextval('honua.sync_generation'), 990107, 190108, 2, NULL, NULL, NULL, NULL);
+            """;
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
     private async Task<long[]> InsertRevisionsAsync()
     {
         await using var connection = await fixture.Postgres.GetConnectionAsync(fixture.CurrentSchema!);
