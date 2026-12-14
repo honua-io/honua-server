@@ -21,7 +21,6 @@ internal static class Wfs20WriteTestHandler
     {
         var queryServices = new Wfs20QueryServices(
             reader,
-            Substitute.For<IGmlFeatureStore>(),
             provider,
             Substitute.For<IFilterExpressionService>(),
             new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),

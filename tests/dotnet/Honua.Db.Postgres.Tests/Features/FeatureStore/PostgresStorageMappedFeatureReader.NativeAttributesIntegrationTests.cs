@@ -4,6 +4,7 @@
 using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Core.Features.Shared.Models;
@@ -15,6 +16,42 @@ namespace Honua.Db.Postgres.Tests.Features.FeatureStore;
 
 public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsIntegrationTests
 {
+    [Fact]
+    public async Task StreamRasterGeometryBatchesAsync_ShortPage_ReleasesConnectionBeforeDrawing()
+    {
+        var connections = new FixtureConnectionProvider(_fixture.ConnectionString);
+        var reader = CreateReader(connectionProvider: connections).Should().BeAssignableTo<IRasterGeometryReader>().Which;
+        var query = new FeatureQuery { ExcludeAttributes = true, Offset = 0, OrderBy = [OrderByClause.Asc("objectid")] };
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 10).GetAsyncEnumerator();
+
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        stream.Current.Select(point => point.Id).Should().Equal(1, 2);
+        connections.LastOpenedConnection!.State.Should().Be(System.Data.ConnectionState.Closed);
+    }
+
+    [Fact]
+    public async Task StreamRasterGeometryBatchesAsync_OrderedGeometry_ReadsKeysWithoutAttributesAndHonorsCancellation()
+    {
+        var query = new FeatureQuery
+        {
+            ExcludeAttributes = true,
+            Offset = 0,
+            OrderBy = [new OrderByClause("objectid", ascending: false)]
+        };
+        using var cancellation = new CancellationTokenSource();
+        var reader = CreateReader().Should().BeAssignableTo<IRasterGeometryReader>().Which;
+        await using var stream = reader.StreamRasterGeometryBatchesAsync(query, 1, cancellation.Token).GetAsyncEnumerator();
+        (await stream.MoveNextAsync()).Should().BeTrue();
+        var point = stream.Current.Should().ContainSingle().Which;
+        point.Id.Should().Be(2);
+        point.Attributes.Should().BeEmpty();
+        point.Geometry.Should().NotBeNull();
+
+        await cancellation.CancelAsync();
+        Func<Task> next = async () => { await stream.MoveNextAsync(); };
+        await next.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -418,6 +455,40 @@ public sealed partial class PostgresStorageMappedFeatureReaderEncodedFormatsInte
         command.Parameters.AddWithValue("schema", _schema);
         ((long)(await command.ExecuteScalarAsync())!).Should().BeGreaterThan(0,
             "this regression requires a real auto-prepared projection");
+    }
+
+    [Fact]
+    public async Task BuildFeatureSelect_WideMixedProjection_BoundsTemporaryCommandAllocations()
+    {
+        var fields = Enumerable.Range(0, 24).Select(i => new MetadataV2Field
+        {
+            Name = "label_" + i,
+            Type = MetadataV2FieldType.String
+        }).ToArray();
+        var columns = string.Join(", ", fields.Select(field => $"ADD COLUMN {field.Name} text DEFAULT '{field.Name}'"));
+        await _fixture.ExecuteAsync($"ALTER TABLE {_schema}.cities {columns}, ADD COLUMN score double precision DEFAULT 2.5");
+        var provider = CreateReader(additionalFields: [.. fields, new() { Name = "score", Type = MetadataV2FieldType.Double }]);
+        var query = new FeatureQuery { Limit = 1 };
+        await using var connection = await _fixture.DataSource.OpenConnectionAsync();
+        using var warmup = CreateNativeTestCommand(provider, query, connection, out _);
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        using var command = CreateNativeTestCommand(provider, query, connection, out _);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        using var wire = await command.ExecuteReaderAsync();
+        (await wire.ReadAsync()).Should().BeTrue();
+        using var json = JsonDocument.Parse(wire.GetString(2));
+        json.RootElement.GetProperty("score").GetDouble().Should().Be(2.5);
+        for (var i = 0; i < fields.Length; i++)
+        {
+            wire.GetString(wire.FieldCount - fields.Length + i).Should().Be(fields[i].Name);
+        }
+
+        var commandBytes = command.CommandText.Length * sizeof(char);
+        Console.WriteLine($"Command construction allocated {allocated} bytes for {commandBytes} bytes of SQL.");
+        allocated.Should().BeLessThan(5L * commandBytes,
+            "the builder, final SQL, and bound parameters should fit within five command buffers");
     }
 
     [Fact]

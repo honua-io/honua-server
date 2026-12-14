@@ -40,6 +40,6 @@ internal static class PostgresSqlSafety
         }
     }
 
-    public static void ValidateReadOnlySingleStatement(string sql)
+    public static void ValidateReadOnlySingleStatement(ReadOnlySpan<char> sql)
         => ReadOnlyDynamicSql.ValidateReadOnlySingleStatement(sql);
 }

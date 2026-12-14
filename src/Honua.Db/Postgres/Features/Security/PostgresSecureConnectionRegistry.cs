@@ -5,6 +5,7 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using Honua.Core.Exceptions;
+using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Security.Abstractions;
 using Honua.Core.Features.Security.Domain;
 using Honua.Db.Postgres.Features.Infrastructure;
@@ -163,33 +164,29 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         }
     }
 
+    internal bool SharesPrimaryProvider(IAdoNetDatabaseConnectionProvider provider)
+        => ReferenceEquals(_connectionProvider, provider)
+           || provider is SecureConnectionAwareDatabaseProvider secure && secure.UsesDefaultProvider(_connectionProvider);
+
+    private static (string Sql, NpgsqlParameter Parameter) LookupById(Guid id)
+        => (ConnectionListSql + "\nWHERE connection_id = @connection_id", new NpgsqlParameter("@connection_id", id));
+
+    private static (string Sql, NpgsqlParameter Parameter) LookupByName(string name)
+        => (ConnectionListSql + "\nWHERE name = @name", new NpgsqlParameter("@name", name));
+
+    internal static NpgsqlBatchCommand CreateLookupBatchCommand(string connectionId)
+    {
+        var (sql, parameter) = Guid.TryParse(connectionId, out var id) ? LookupById(id) : LookupByName(connectionId);
+        var command = new NpgsqlBatchCommand(sql);
+        command.Parameters.Add(parameter);
+        return command;
+    }
+
     public async Task<DataConnection?> GetConnectionAsync(Guid connectionId, CancellationToken cancellationToken = default)
     {
-        const string sql = """
-            SELECT connection_id, name, description, host, port, database_name, username,
-                   provider_name, ssl_required, ssl_mode, connection_string_encrypted, encryption_key_version,
-                   secret_ref, secret_type, created_at, updated_at, created_by, is_active,
-                   last_health_check, health_status
-            FROM honua.data_connections
-            WHERE connection_id = @connection_id
-            """;
-
         try
         {
-            await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken);
-            await using var command = connection.CreateCommand();
-
-            command.CommandText = sql;
-            command.Parameters.Add(new NpgsqlParameter("@connection_id", connectionId));
-
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                return ReadDataConnection(reader);
-            }
-
-            return null;
+            return await LookupAsync(LookupById(connectionId), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -203,37 +200,27 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Connection name cannot be null or empty", nameof(name));
 
-        const string sql = """
-            SELECT connection_id, name, description, host, port, database_name, username,
-                   provider_name, ssl_required, ssl_mode, connection_string_encrypted, encryption_key_version,
-                   secret_ref, secret_type, created_at, updated_at, created_by, is_active,
-                   last_health_check, health_status
-            FROM honua.data_connections
-            WHERE name = @name
-            """;
-
         try
         {
-            await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken);
-            await using var command = connection.CreateCommand();
-
-            command.CommandText = sql;
-            command.Parameters.Add(new NpgsqlParameter("@name", name));
-
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                return ReadDataConnection(reader);
-            }
-
-            return null;
+            return await LookupAsync(LookupByName(name), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logConnectionNameRetrievalFailure(_logger, name, ex);
             throw;
         }
+    }
+
+    private async Task<DataConnection?> LookupAsync(
+        (string Sql, NpgsqlParameter Parameter) lookup,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = await _connectionProvider.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = lookup.Sql;
+        command.Parameters.Add(lookup.Parameter);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        return await reader.ReadAsync(cancellationToken).ConfigureAwait(false) ? ReadDataConnection(reader) : null;
     }
 
     private const string ConnectionListSql = """
@@ -563,7 +550,7 @@ internal sealed class PostgresSecureConnectionRegistry : ISecureConnectionRegist
         command.Parameters.Add(new NpgsqlParameter("@is_active", connection.IsActive));
     }
 
-    private static DataConnection ReadDataConnection(DbDataReader reader)
+    internal static DataConnection ReadDataConnection(DbDataReader reader)
     {
         return new DataConnection
         {

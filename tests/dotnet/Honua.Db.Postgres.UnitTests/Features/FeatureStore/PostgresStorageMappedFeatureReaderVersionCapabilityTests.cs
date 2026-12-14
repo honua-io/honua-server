@@ -21,6 +21,21 @@ public sealed partial class PostgresStorageMappedFeatureReaderVersionCapabilityT
         PrimaryKeyColumn: "objectid", GeometryColumn: "geometry", AttributesColumn: "attributes",
         LayerDiscriminatorColumn: "layer_id", LayerDiscriminatorValue: 7);
 
+    [Fact]
+    public void ReturnsStorageSnapshots_OnlyForFullSourceRows()
+    {
+        var (managed, _) = CreateReader(ManagedMapping);
+        var (source, _) = CreateReader(ManagedMapping with { TableName = "external_features" });
+        var query = new FeatureQuery { Limit = 1, PublicIdAttributeName = "id", SpatialReferenceSrid = 4326 };
+
+        source.ReturnsStorageSnapshots(query).Should().BeTrue();
+        managed.ReturnsStorageSnapshots(query).Should().BeFalse();
+        source.ReturnsStorageSnapshots(query with { OutFields = ["id"] }).Should().BeFalse();
+        source.ReturnsStorageSnapshots(query with { OutputSrid = 3857 }).Should().BeFalse();
+        source.ReturnsStorageSnapshots(query with { ExcludeGeometry = true }).Should().BeFalse();
+        source.ReturnsStorageSnapshots(query with { EnforcedMaskedFields = ["name"] }).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("managed", true)]
     [InlineData("source-managed", true)]

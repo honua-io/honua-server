@@ -1036,7 +1036,7 @@ public sealed partial class FeatureServerEndpointTests
     // Decodes the FeatureCollectionPBuffer ids-only response:
     //   QueryResult { ObjectIdsResult idsResult = 3; }
     //   ObjectIdsResult { string objectIdFieldName = 1; repeated uint64 objectIds = 3 [packed]; }
-    private static (string? FieldName, List<ulong> Ids) DecodePbfIds(byte[] bytes)
+    internal static (string? FieldName, List<ulong> Ids) DecodePbfIds(byte[] bytes)
     {
         var queryResult = ReadMessageField(bytes, 2);
         queryResult.Should().NotBeNull("the outer message must carry queryResult (field 2)");

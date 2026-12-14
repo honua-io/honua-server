@@ -72,7 +72,16 @@ internal sealed partial class FeatureServerQueryHandler(
         MetadataV2Layer Publication,
         MetadataV2Object Resource,
         int PublicLayerId,
-        int StorageLayerId);
+        int StorageLayerId)
+    {
+        public V2LayerQueryTarget Target => new()
+        {
+            Service = Service,
+            Resource = Resource,
+            Publication = Publication,
+            StorageLayerId = StorageLayerId
+        };
+    }
 
     public async Task<IResult> HandleQueryFeaturesAsync(
         string serviceId,
@@ -172,9 +181,15 @@ internal sealed partial class FeatureServerQueryHandler(
             return (null, accessError);
         }
 
-        var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
-        var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
-        var storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
+        var storageLayerId = resourceValidationResult.StorageLayerId;
+        if (!storageLayerId.HasValue)
+        {
+            // Custom validators may omit the storage binding.
+            var snapshotProvider = context.RequestServices.GetRequiredService<IMetadataV2GraphProvider>();
+            var snapshot = await snapshotProvider.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+            storageLayerId = snapshot.ResolveStorageLayerId(publication, resource);
+        }
+
         if (!storageLayerId.HasValue)
         {
             return (null, StandardErrorHelpers.CreateNotFound(
@@ -794,22 +809,8 @@ internal sealed partial class FeatureServerQueryHandler(
             if (validatedParams.ReturnExtentOnly)
             {
                 var stopwatch = Stopwatch.StartNew();
-                var extent = await _queryExecutor.GetExtentAsync(
-                    queryLayer.Service,
-                    queryLayer.Resource,
-                    queryLayer.Publication,
-                    queryLayer.StorageLayerId,
-                    query,
-                    cancellationToken).ConfigureAwait(false);
-                // the GSR returnExtentOnly response is {extent, count}; report the number of
-                // features that contributed to the computed envelope alongside the extent.
-                var extentCount = await _queryExecutor.CountAsync(
-                    queryLayer.Service,
-                    queryLayer.Resource,
-                    queryLayer.Publication,
-                    queryLayer.StorageLayerId,
-                    query,
-                    cancellationToken).ConfigureAwait(false);
+                var (extent, extentCount) = await _queryExecutor.GetExtentAndCountAsync(
+                    new(queryLayer.Target, query, ExtentFallback.Sequential), cancellationToken).ConfigureAwait(false);
                 stopwatch.Stop();
                 FeatureServerLog.QueryExecuted(_logger, "extent", serviceId, layerId, stopwatch.Elapsed.TotalMilliseconds);
                 extent ??= await ResolveExtentFallbackAsync(context, validatedParams, queryLayer.Resource, outputSrid, cancellationToken);
@@ -867,47 +868,17 @@ internal sealed partial class FeatureServerQueryHandler(
                 }
 
                 var stopwatch = Stopwatch.StartNew();
-                long[] objectIds;
-                var idsExceededTransferLimit = false;
-
-                // A provider reader that cannot stream (federated GeoServices REST) answers ids from
-                // QueryObjectIdsAsync under a hard ceiling instead of materialising every full
-                // feature with geometry. Other readers also use their ids-only path.
-                var boundedIds = await _queryExecutor.TryQueryNonStreamingObjectIdsAsync(
-                    queryLayer.Service,
-                    queryLayer.Resource,
-                    queryLayer.Publication,
-                    queryLayer.StorageLayerId,
+                var boundedIds = await _queryExecutor.QueryBufferedObjectIdsAsync(
+                    queryLayer.Target,
                     query,
                     cancellationToken).ConfigureAwait(false);
-                if (boundedIds is { } bounded)
-                {
-                    objectIds = bounded.ObjectIds.ToArray();
-                    idsExceededTransferLimit = bounded.ExceededTransferLimit;
-                }
-                else
-                {
-                    var probed = await _queryExecutor.QueryObjectIdsWithLimitProbeAsync(
-                        new V2LayerQueryTarget
-                        {
-                            Service = queryLayer.Service,
-                            Resource = queryLayer.Resource,
-                            Publication = queryLayer.Publication,
-                            StorageLayerId = queryLayer.StorageLayerId
-                        },
-                        query,
-                        cancellationToken).ConfigureAwait(false);
-                    objectIds = probed.ObjectIds.IsDefault ? [] : probed.ObjectIds.ToArray();
-                    idsExceededTransferLimit = probed.ExceededTransferLimit;
-                }
-
                 stopwatch.Stop();
                 FeatureServerLog.QueryExecuted(_logger, "ids", serviceId, layerId, stopwatch.Elapsed.TotalMilliseconds);
-                HonuaTelemetry.SetSuccess(featureActivity, objectIds.Length);
+                HonuaTelemetry.SetSuccess(featureActivity, boundedIds.ObjectIds.Length);
 
                 if (idsIsPbf)
                 {
-                    if (idsExceededTransferLimit &&
+                    if (boundedIds.ExceededTransferLimit &&
                         (!validatedParams.ResultRecordCount.HasValue ||
                          validatedParams.ResultRecordCount.Value > FeatureServerQueryExecutor.MaxNonStreamingObjectIds))
                     {
@@ -916,15 +887,15 @@ internal sealed partial class FeatureServerQueryHandler(
                             $"returnIdsOnly with f=pbf exceeds the maximum non-streaming object ID limit ({FeatureServerQueryExecutor.MaxNonStreamingObjectIds}). Narrow the query, set resultRecordCount, or use f=json.");
                     }
 
-                    var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(objectIdFieldName, objectIds);
+                    var (idsPayload, idsContentType) = PbfQueryFormatter.FormatIdsAsPbf(objectIdFieldName, boundedIds.ObjectIds.AsSpan());
                     return await CreateCachedBytesResultAsync(idsPayload, idsContentType);
                 }
 
                 var response = new QueryResponse
                 {
                     ObjectIdFieldName = objectIdFieldName,
-                    ObjectIds = objectIds,
-                    ExceededTransferLimit = idsExceededTransferLimit,
+                    ObjectIds = boundedIds.ObjectIds.ToArray(),
+                    ExceededTransferLimit = boundedIds.ExceededTransferLimit,
                     Features = null
                 };
 
@@ -1101,33 +1072,23 @@ internal sealed partial class FeatureServerQueryHandler(
                 // The raw point fast path emits a pre-serialized compact JSON payload; f=pjson
                 // needs indentation, so skip the fast path and fall through to the materialized
                 // formatter where the pretty flag is honored.
+                var rawStart = Stopwatch.GetTimestamp();
                 if (quantizationTransform is null &&
                     !prettyJson &&
                     requestedOutSrAlias is null &&
                     CanUseRawGeoServicesPointFastPath(queryLayer.Resource, validatedParams, query, outputSrid, format) &&
-                    await _queryExecutor.SupportsRawGeoServicesPointOutputAsync(
-                        queryLayer.Service,
-                        queryLayer.Resource,
-                        queryLayer.Publication,
-                        queryLayer.StorageLayerId,
-                        cancellationToken).ConfigureAwait(false))
+                    await _queryExecutor.TryQueryRawGeoServicesPointJsonWithValidationAsync(
+                        queryLayer.Target, query, cancellationToken).ConfigureAwait(false) is { } rawResult)
                 {
-                    var rawStopwatch = Stopwatch.StartNew();
-                    var (payload, featureCount) = await _queryExecutor.QueryRawGeoServicesPointJsonWithValidationAsync(
-                        queryLayer.Service,
-                        queryLayer.Resource,
-                        queryLayer.Publication,
-                        queryLayer.StorageLayerId,
-                        query,
-                        validatedParams.ReturnGeometry,
-                        outputSrid,
-                        cancellationToken).ConfigureAwait(false);
-                    rawStopwatch.Stop();
-                    FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, rawStopwatch.Elapsed.TotalMilliseconds);
+                    var (payload, featureCount) = rawResult;
+                    // Results.Bytes reads this memory after the handler returns. Cache entries own a copy.
+                    context.Response.RegisterForDispose(payload);
+                    var rawElapsed = Stopwatch.GetElapsedTime(rawStart);
+                    FeatureServerLog.QueryExecuted(_logger, "query_raw_geoservices", serviceId, layerId, rawElapsed.TotalMilliseconds);
                     FeatureServerLog.QueryCompleted(_logger, serviceId, layerId, featureCount, featureCount);
                     HonuaTelemetry.SetSuccess(featureActivity, featureCount);
 
-                    return await CreateCachedMemoryResultAsync(payload, "application/json");
+                    return await CreateCachedMemoryResultAsync(payload.WrittenMemory, "application/json");
                 }
 
                 // Providers that advertise distinct-before-pagination receive a one-row
@@ -2095,26 +2056,8 @@ internal sealed partial class FeatureServerQueryHandler(
         {
             var stopwatch = Stopwatch.StartNew();
 
-            // GetExtentAsync and CountAsync are independent reads over the same query
-            // (neither depends on the other's result), so run them concurrently instead
-            // of as two sequential round trips.
-            var extentTask = _queryExecutor.GetExtentAsync(
-                queryLayer.Service,
-                queryLayer.Resource,
-                queryLayer.Publication,
-                queryLayer.StorageLayerId,
-                query,
-                cancellationToken);
-            var extentCountTask = _queryExecutor.CountAsync(
-                queryLayer.Service,
-                queryLayer.Resource,
-                queryLayer.Publication,
-                queryLayer.StorageLayerId,
-                query,
-                cancellationToken);
-            await Task.WhenAll(extentTask, extentCountTask).ConfigureAwait(false);
-            var extent = await extentTask.ConfigureAwait(false);
-            var extentCount = await extentCountTask.ConfigureAwait(false);
+            var (extent, extentCount) = await _queryExecutor.GetExtentAndCountAsync(
+                new(queryLayer.Target, query, ExtentFallback.Concurrent), cancellationToken).ConfigureAwait(false);
             stopwatch.Stop();
             FeatureServerLog.QueryExecuted(_logger, "extent", serviceId, layerId, stopwatch.Elapsed.TotalMilliseconds);
             extent ??= await ResolveExtentFallbackAsync(context, validatedParams, queryLayer.Resource, outputSrid, cancellationToken).ConfigureAwait(false);
@@ -2899,7 +2842,7 @@ internal sealed partial class FeatureServerQueryHandler(
     // nothing about it prevents moving it there. Ordinary rows need it for the same
     // reason statistics rows do: see GeoServicesAttributeProjection.
     private static object? GeoServicesAttributeValue(object? value)
-        => GeoServicesAttributeProjection.ToEsriValue(value);
+        => GeoServicesAttributeProjection.ToWireValue(value);
 
     internal static bool TryParseStatisticsDefinitions(
         string outStatisticsJson,
