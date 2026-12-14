@@ -86,7 +86,7 @@ internal sealed partial class ODataAggregationHandler
             {
                 if (aggregate.Field != "*" && hiddenFields.Contains(aggregate.Field))
                 {
-                    throw new ArgumentException($"Unknown field '{aggregate.Field}' in $apply.");
+                    throw ODataApplyFieldRules.UnknownField(aggregate.Field);
                 }
             }
         }
@@ -96,7 +96,7 @@ internal sealed partial class ODataAggregationHandler
             var hiddenGroupField = aggregation.GroupByFields.Value.FirstOrDefault(hiddenFields.Contains);
             if (hiddenGroupField is not null)
             {
-                throw new ArgumentException($"Unknown field '{hiddenGroupField}' in $apply.");
+                throw ODataApplyFieldRules.UnknownField(hiddenGroupField);
             }
         }
     }

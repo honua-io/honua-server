@@ -42,7 +42,7 @@ On managed PostgreSQL layers, concurrent PATCH requests may return `409 Conflict
 | `$top` / `$skip` | Implemented | Normalized by server limits; `$top` is capped to the server page size (`OData:MaxPageSize`, see below). |
 | `$skiptoken` | Implemented | Opaque cursor paging; mutually exclusive with `$skip`. |
 | `$count` | Implemented | `@odata.count` in payload; `/$count` routes return text. |
-| `$expand` | Implemented | Relationship names; nested expand paths not supported. |
+| `$expand` | Implemented | Relationship names on Features; nested expand paths not supported. `Layers` refuses `$expand`: its `Features` navigation is not expandable, so read `Layers({id})/Features`. |
 | `$compute` | Implemented | Arithmetic (`add`/`sub`/`mul`/`div`/`mod`) plus `floor`/`ceiling`/`round`; not combinable with `$apply` or `$search`. See [$compute and compute()](#compute-and-compute). |
 | `$search` | Implemented | Full-text across string fields; AND/OR/NOT and quoted phrases. |
 | `$apply` | Implemented | `aggregate`, `groupby`, `filter`, `compute` transformations, composable into a `/`-separated pipeline. See [$apply aggregation](#apply-aggregation). |
@@ -109,7 +109,8 @@ later pages. `@odata.count` is reported on the first page. A request with an exp
 `$orderby` continues with `$skip` and is bounded by `Limits:Query:MaxOffset`
 (default 1,000,000).
 
-This applies to the `Layers` and feature collections. Change-tracking baselines
+This applies to the `Layers` and feature collections, except `$apply` results, which are
+answered in one response (see [$apply aggregation](#apply-aggregation)). Change-tracking baselines
 (`Prefer: odata.track-changes` and `$deltatoken` continuations) use `$top` as their page
 size and page through the whole tracked snapshot.
 
@@ -163,6 +164,11 @@ result or a feature set. Slashes inside parentheses or quoted literals (for exam
 `GET /odata/Features({layerId})/$apply?$apply=…`. A `$filter` query option composes with the
 pipeline (it is `AND`-ed with any `filter(...)` transforms).
 
+On a feature query, `$orderby`, `$skip`, `$top` and `$count` apply to the rows `$apply` produces,
+as OData Data Aggregation specifies: `$orderby` names a group-key field or an aggregate alias,
+and `@odata.count` is the number of result rows before `$skip` and `$top`. The result is not
+paged: `$top` is applied as given, and there is no `@odata.nextLink`.
+
 ### Transforms
 
 | Transform | Form | Notes |
@@ -182,8 +188,10 @@ pipeline (it is `AND`-ed with any `filter(...)` transforms).
 | `count` / `$count` | Row count (`$count as <alias>` counts all rows). |
 | `countdistinct` | Count of distinct values. |
 
-Aggregation is computed over numeric values; non-numeric or null values are skipped. An empty
-input yields `0` for `count`/`countdistinct` and `null` for the other functions.
+`sum`, `avg`, `min` and `max` need a numeric field; naming a text or other non-numeric field is
+refused with HTTP 400 naming the field, as is an unknown field or function. `count` and
+`countdistinct` work on any field. Null values are skipped. An empty input yields `0` for
+`count`/`countdistinct` and `null` for the other functions.
 
 ## $compute and compute()
 

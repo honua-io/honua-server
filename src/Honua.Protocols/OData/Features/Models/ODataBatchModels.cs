@@ -71,6 +71,9 @@ public sealed class ODataAggregationResult
     [JsonPropertyName("@odata.context")]
     public string? Context { get; init; }
 
+    [JsonPropertyName("@odata.count")]
+    public long? Count { get; init; }
+
     [JsonPropertyName("value")]
     public required object[] Value { get; init; }
 }

@@ -249,7 +249,7 @@ public sealed class ODataAuditWave3Tests
         var act = () => searchService.HandleApplyAsync(
             new ODataApplyRequest(5, "groupby((secret_salary),aggregate($count as c))", null, "https://example.test", ctx));
 
-        await act.Should().ThrowAsync<ArgumentException>()
+        await act.Should().ThrowAsync<Honua.Core.Exceptions.ValidationException>()
             .WithMessage("*Unknown field 'secret_salary' in $apply*");
         await reader.DidNotReceiveWithAnyArgs().QueryAsync(default, default!, default);
     }

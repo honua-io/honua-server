@@ -45,6 +45,23 @@ internal static class ODataRequestValidation
         return null;
     }
 
+    // Layers declare the Features navigation for Layers({id})/Features, but the navigation is not
+    // expandable: inlining every layer's features would be an unbounded read.
+    public static IResult? RefuseLayerExpand(HttpContext context)
+    {
+        var expand = GetQueryValue(context.Request.Query, "$expand");
+        if (expand is null)
+        {
+            return null;
+        }
+
+        var navigation = expand.Split('(', 2)[0].Trim();
+        var message = navigation.Equals("Features", StringComparison.Ordinal)
+            ? "$expand=Features is not supported on Layers. Read a layer's features from Layers({id})/Features."
+            : $"Unknown navigation property '{navigation}' in $expand. Layers has one navigation, Features, and it is not expandable.";
+        return ODataUtilityService.CreateODataError(context, "InvalidQueryOption", message);
+    }
+
     internal static string? GetQueryValue(IQueryCollection query, string key)
     {
         if (query.TryGetValue(key, out var values))
