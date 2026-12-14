@@ -178,4 +178,72 @@ public sealed class RateLimitEndpointsTests : IAsyncLifetime
         statusDocument.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
         statusDocument.RootElement.GetProperty("data").GetProperty("key").GetString().Should().Be(key);
     }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/rate-limits")]
+    [Endpoint("GET /api/v1/admin/rate-limits")]
+    [Endpoint("GET /api/v1/admin/rate-limits/status")]
+    public async Task Policies_WhenApplicationRateLimitingIsOff_AreReportedNotEnforced()
+    {
+        var key = $"api-key-{Guid.NewGuid():N}";
+        var policyId = await CreateEnabledPolicyAsync(_client, key);
+
+        using var list = JsonDocument.Parse(await _client.GetStringAsync("/api/v1/admin/rate-limits"));
+        list.RootElement.GetProperty("message").GetString().Should().Contain("not enforced").And.Contain("WAF");
+        var listed = list.RootElement.GetProperty("data").EnumerateArray()
+            .Single(policy => policy.GetProperty("policyId").GetGuid() == policyId);
+        listed.GetProperty("enabled").GetBoolean().Should().BeTrue();
+        listed.GetProperty("enforced").GetBoolean().Should().BeFalse();
+
+        using var status = JsonDocument.Parse(
+            await _client.GetStringAsync($"/api/v1/admin/rate-limits/status?key={Uri.EscapeDataString(key)}"));
+        status.RootElement.GetProperty("data").GetProperty("enforced").GetBoolean().Should().BeFalse();
+        status.RootElement.GetProperty("message").GetString().Should().Contain("not enforced");
+    }
+
+    [IntegrationTest]
+    [Endpoint("POST /api/v1/admin/rate-limits")]
+    public async Task CreatePolicy_WhenApplicationRateLimitingIsOn_IsReportedEnforced()
+    {
+        var fixture = new WebAppFixture()
+            .UseSeed("tests/seed/server.yaml")
+            .ConfigureWebHost(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.UseSetting("HONUA_DEV_AUTH", "false");
+                builder.UseSetting("HONUA_ADMIN_PASSWORD", AdminPassword);
+                builder.UseSetting("RateLimiting:General:Enabled", "true");
+            });
+        await fixture.InitializeAsync();
+        try
+        {
+            using var client = fixture.CreateClient(c => c.DefaultRequestHeaders.Add("X-API-Key", AdminPassword));
+            var policyId = await CreateEnabledPolicyAsync(client, $"api-key-{Guid.NewGuid():N}");
+
+            using var policy = JsonDocument.Parse(await client.GetStringAsync($"/api/v1/admin/rate-limits/{policyId}"));
+            policy.RootElement.GetProperty("data").GetProperty("enforced").GetBoolean().Should().BeTrue();
+            (!policy.RootElement.TryGetProperty("message", out var message) || message.ValueKind == JsonValueKind.Null)
+                .Should().BeTrue("an enforced policy carries no not-enforced notice");
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    private static async Task<Guid> CreateEnabledPolicyAsync(HttpClient client, string key)
+    {
+        var response = await client.PostAsJsonAsync("/api/v1/admin/rate-limits", new
+        {
+            name = $"key-cap-{Guid.NewGuid():N}",
+            scope = "api-key",
+            key,
+            requestsPerWindow = 3,
+            windowDurationSeconds = 120d,
+            enabled = true,
+        });
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.GetProperty("data").GetProperty("policyId").GetGuid();
+    }
 }
