@@ -235,6 +235,35 @@ public sealed class ODataServerPagingEndpointTests : IAsyncLifetime
         pages[0].NextLink.Should().NotContain("$skip=");
     }
 
+    [IntegrationTest]
+    [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task Apply_WithTopAboveMaxPageSize_IsRefusedNamingTheLimit()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            $"/odata/Layers({TestLayerId})/Features?$apply=groupby((name))&$top={MaxPageSize + 1}");
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, text);
+        JsonElement.Parse(text).GetProperty("error").GetProperty("message").GetString()
+            .Should().Contain($"maximum page size of {MaxPageSize}");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.ODataApply)]
+    [InterfaceOperation(TestProtocols.ODataV4, "Apply")]
+    [Endpoint("GET /odata/Layers({layerId})/Features")]
+    public async Task Apply_WithTopAtMaxPageSize_ReturnsThatManyAggregatedRows()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            $"/odata/Layers({TestLayerId})/Features?$apply=groupby((name))&$orderby=name&$top={MaxPageSize}");
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, text);
+        JsonElement.Parse(text).GetProperty("value").GetArrayLength().Should().Be(MaxPageSize);
+    }
+
     private async Task<List<(List<long> Ids, string? NextLink)>> FollowAsync(string relativePath, int maxPages = 20)
     {
         var pages = new List<(List<long> Ids, string? NextLink)>();

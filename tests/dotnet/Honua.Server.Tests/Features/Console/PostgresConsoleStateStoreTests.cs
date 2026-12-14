@@ -195,6 +195,33 @@ public sealed class PostgresConsoleStateStoreTests(DatabaseFixtureAdapter databa
     }
 
     [IntegrationTest]
+    public async Task ConditionalDelete_FailingAfterTheItemIsDeleted_LeavesTheItemAndItsDependents()
+    {
+        await using var harness = await CreateHarnessAsync();
+        var created = await Content(harness).CreateAsync(Item("wetlands", ConsoleVisibility.Public));
+        var link = await Shares(harness).MintPublicLinkAsync(created.Id, ConsoleShareAccessTier.PublicLink, null, "owner");
+        var refuseShareDelete = $"\"{harness.Schema}\".refuse_share_delete";
+        await harness.ExecuteAsync(
+            $"CREATE FUNCTION {refuseShareDelete}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'share delete refused'; END $$; " +
+            $"CREATE TRIGGER refuse_share_delete BEFORE DELETE ON {harness.Table("configuration_documents")} " +
+            $"FOR EACH ROW WHEN (OLD.kind = '{PostgresConsoleShareStore.Kind}') EXECUTE FUNCTION {refuseShareDelete}()");
+        try
+        {
+            var delete = () => Content(harness).DeleteAsync(created.Id, created.Generation!.Value);
+
+            (await delete.Should().ThrowAsync<Exception>()).Which.ToString().Should().Contain("share delete refused");
+        }
+        finally
+        {
+            await harness.ExecuteAsync(
+                $"DROP TRIGGER refuse_share_delete ON {harness.Table("configuration_documents")}; DROP FUNCTION {refuseShareDelete}()");
+        }
+
+        (await Content(harness).GetAsync(created.Id)).Should().NotBeNull("the item delete rolls back with its dependents");
+        (await Shares(harness).ResolvePublicLinkAsync(link.Token!)).Should().NotBeNull();
+    }
+
+    [IntegrationTest]
     public async Task WriteInsideARequest_IsReadBackInTheSameRequest()
     {
         await using var harness = await CreateHarnessAsync();

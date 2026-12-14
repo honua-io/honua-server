@@ -25,7 +25,7 @@ prove that real clients can consume the server.
 ## Runtime contract
 
 The compose stack starts `postgres`, then `honua`, then the
-one-shot `seed` service, and finally the requested client lane. Honua completes
+`seed` service, and finally the requested client lane once the seed reports healthy. Honua completes
 its production migrations and readiness checks before fixture data is seeded. The Honua container binds HTTP/1 on
 port `5000` for browser and CLI base URLs and h2c gRPC on port `5001` so the
 container uses the same split-transport shape as production images.
@@ -59,9 +59,8 @@ cesium gdal`).
 
 The previous `--profile matrix up --abort-on-container-exit` shortcut is
 **not** safe for refresh use: `--abort-on-container-exit` terminates every
-container the moment any one of them exits. In this stack, the one-shot
-`seed` dependency exits before the client lane runs, so `up` can
-tear the stack down before any `.cert.json` evidence is written. Use
+container the moment any one of them exits, so the first lane to finish
+tears the stack down before the others write their `.cert.json` evidence. Use
 `docker compose --profile <lane> run --rm <lane>` when you need to drive
 compose by hand.
 
@@ -103,8 +102,10 @@ SHA against the workflow's built image, and performs strict baseline comparison.
 
 ## Seed data
 
-A one-shot `seed` service (built from `docker/client-compat/seed/`) waits for
-`honua: service_healthy`. Starting it before migrations creates unjournaled
+A `seed` service (built from `docker/client-compat/seed/`) waits for
+`honua: service_healthy`, applies the fixture, then stays up and reports healthy;
+lanes depend on `seed: service_healthy` because `docker compose run` starts a lane
+as soon as a one-shot dependency has started, before it has finished. Starting it before migrations creates unjournaled
 migration-owned tables and trips the production schema-floor guard. It applies:
 
 - `tests/seed/client-compat-v1.sql` — `test_service` layer `0`, transaction
@@ -117,7 +118,7 @@ migration-owned tables and trips the production schema-floor guard. It applies:
   transaction scratch layers. The final snapshot includes every fixture layer.
 
 Every client depends on both `honua: service_healthy` and
-`seed: service_completed_successfully`, so no client observes an empty fixture.
+`seed: service_healthy`, so no client observes a partly seeded fixture.
 
 ## Real multidimensional raster fixture
 
@@ -153,8 +154,7 @@ docker compose -f docker/client-compat/compose.yml --profile multidim-fixture do
      CI workflow targets via `docker compose --profile <lane> run --rm <lane>`,
      and the `matrix` profile is what `--profile matrix up` selects to run
      the full set.
-   - Dependencies on `honua: service_healthy` and
-     `seed: service_completed_successfully`.
+   - Dependencies on `honua: service_healthy` and `seed: service_healthy`.
    - `HONUA_BASE_URL=http://honua:5000`
    - `volumes: [ ../../tests:/workspace/tests:ro, ../../artifacts/client-interop/<lane>:/output ]`
 3. Wire the lane into `.github/workflows/client-interop-nightly.yml` — three

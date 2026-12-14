@@ -77,6 +77,19 @@ internal static class ODataRequestValidation
         return null;
     }
 
+    // $apply results have no server-driven continuation, so a $top above the page size is refused
+    // rather than silently truncated.
+    public static IResult? RefuseApplyTopAbovePageSize(HttpContext context, ODataValidationService validationService, int? top)
+    {
+        var maxPageSize = validationService.MaxPageSize;
+        return top > maxPageSize
+            ? ODataUtilityService.CreateODataError(
+                context,
+                "InvalidQueryOption",
+                $"$top={top} exceeds the maximum page size of {maxPageSize} for $apply results. Request at most {maxPageSize} rows and page with $skip.")
+            : null;
+    }
+
     public static IResult? ValidateFormat(
         HttpContext context,
         ODataValidationService validationService,
