@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Honua.Core.Features.Console.Abstractions;
 using Honua.Core.Features.Console.Domain;
 using Honua.Server.Features.Admin;
 using Honua.Server.Features.Console;
@@ -85,7 +86,7 @@ public sealed partial class ProposalEndpointsTests
             var current = (await store.GetAsync(original.Id))!;
             var boundRequest = invocation.GetArgument<UpdateConsoleContentItemRequest>(0);
             var projected = ConsoleContentMapper.FromUpdateRequest(original.Id, boundRequest, current, context.User);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => store.UpdateAsync(projected));
+            await Assert.ThrowsAsync<ConsoleContentStaleGenerationException>(() => store.UpdateAsync(projected));
             return null;
         });
 
