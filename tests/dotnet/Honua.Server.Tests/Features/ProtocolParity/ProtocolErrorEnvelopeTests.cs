@@ -73,6 +73,8 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
         { "GET", "/api/v1/nope", ParityError.UnknownResource },
         { "GET", "/api/v1/admin/nope", ParityError.UnknownResource },
         { "GET", "/api/v1/temporal/nope", ParityError.UnknownResource },
+        { "GET", "/api/v1/exports/nope-nope/current.json", ParityError.UnknownResource },
+        { "GET", "/api/v1/exports/nope-nope/v1/collection.json", ParityError.UnknownResource },
         { "GET", "/mcp/nope", ParityError.UnknownResource },
         { "GET", "/ogc/nope", ParityError.UnknownResource },
         { "GET", "/rest/nope", ParityError.UnknownResource },
@@ -94,6 +96,8 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
     [Endpoint("GET /ogc/services/{serviceId}/wmts")]
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/as-of")]
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
+    [Endpoint("GET /api/v1/exports/{exportId}/current.json")]
+    [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
     public async Task Error_UnmatchedPathOrWrongMethod_AnswersItsStatusInAnErrorDocument(string method, string path, ParityError error)
     {
         var layer = fixture[ErrorLayer];
