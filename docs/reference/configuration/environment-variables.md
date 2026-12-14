@@ -377,7 +377,7 @@ Database connection pool and query admission:
 | `Limits__Connections__CredentialUnwrapReuseSeconds` | `5` | Seconds a source-bound read may reuse the pool of a just-unwrapped stored credential without calling the key service (0 to 60). `0` unwraps for every read. See [PostGIS](data-sources/postgis.md). |
 | `Limits__Connections__CommandTimeoutSeconds` | `30` | Database command timeout. |
 | `Limits__Connections__RequestTimeout` | `00:01:00` | End-to-end request timeout. |
-| `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Max wait to acquire a pooled connection. |
+| `Limits__Connections__ConnectionAcquisitionTimeoutSeconds` | `5` | Maximum wait for a query admission slot before Honua returns HTTP 503. Npgsql connection checkout follows admission. |
 | `Limits__Connections__StatementTimeout` / `LockTimeout` | `00:00:30` | PostgreSQL statement and lock timeouts. |
 | `Limits__Connections__IdleInTransactionTimeout` | `00:01:00` | PostgreSQL idle-in-transaction timeout. |
 | `Limits__Connections__AdaptiveConcurrencyEnabled` | `false` | Adaptive query admission under the concurrency ceiling. |
@@ -385,7 +385,7 @@ Database connection pool and query admission:
 | `Limits__Connections__AdaptiveConcurrencyMinQueries` | `1` | Adaptive lower bound. |
 | `Limits__Connections__AdaptiveConcurrencyInitialQueries` | `0` (= max) | Adaptive starting limit. |
 | `Limits__Connections__AdaptiveConcurrencyMaxQueries` | `0` (= `MaxConcurrentQueries`) | Adaptive upper bound. |
-| `Limits__Connections__AdaptiveConcurrencyTargetDurationMs` | `100` | Target database lease duration. |
+| `Limits__Connections__AdaptiveConcurrencyTargetDurationMs` | `100` | Target time holding an admission slot, including connection checkout and excluding time queued for the slot. |
 | `Limits__Connections__AdaptiveConcurrencyUpdateIntervalMs` | `1000` | Min interval between adaptive adjustments. |
 | `Limits__Connections__Multiplexing` | `false` | Npgsql multiplexing (`false`, `true`, or `auto`). Incompatible with AWS RDS Proxy and transaction-mode poolers — see [PostGIS connection poolers and proxies](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer). |
 | `Database__SessionSettings__Mode` | `connection` | `connection` sets the PostgreSQL session timeouts and default `search_path` on every connection; `role-defaults` issues no session `SET` (lets RDS Proxy multiplex) and relies on `ALTER ROLE` defaults, verified with a startup warning — see [PostGIS role defaults](data-sources/postgis.md#role-defaults-instead-of-per-connection-set). |
@@ -393,6 +393,24 @@ Database connection pool and query admission:
 The three PostgreSQL session timeouts are written as `hh:mm:ss` and must be between `00:00:01` and `01:00:00`; any other value, including `0`, a bare number (read as days) or `30s`, refuses startup.
 
 Session settings (`StatementTimeout`, `LockTimeout`, `IdleInTransactionTimeout`, default `search_path`) are applied with `SET` statements after each physical connection opens, so Honua works behind AWS RDS Proxy and PgBouncer (session mode); see the [PostGIS pooler notes](data-sources/postgis.md#connection-poolers-and-proxies-rds-proxy-pgbouncer).
+
+Each replica shares the following limits across rendering and raster decoding operations, including WMS GetMap.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `Limits__HeavyWork__Enabled` | `true` | Apply memory and concurrency checks. |
+| `Limits__HeavyWork__MaxConcurrentOperations` | `0` | Active operation limit, 1–256. Zero selects the smaller of two slots per CPU and one per 512 MiB of available memory, bounded to 2–16 slots. |
+| `Limits__HeavyWork__MaxQueuedOperations` | `0` | Maximum waiting requests across all operations, 1–256. Zero allows one waiter per active slot. Only requests with a positive wait timeout can queue. |
+| `Limits__HeavyWork__AcquireTimeoutMs` | `250` for WMS GetMap, `0` elsewhere | Maximum wait for an active slot, 0–30,000 ms. An explicit value applies to all operations. Set `0` to reject immediately at capacity, including WMS GetMap. |
+| `Limits__HeavyWork__MemoryHighWaterMarkRatio` | `0.85` | Reject at or above this fraction of the memory limit, both before queueing and on leaving the queue. |
+| `Limits__HeavyWork__RetryAfterSeconds` | `2` | Suggested retry delay when the queue is full or the wait expires. |
+| `Limits__HeavyWork__MemoryPressureRetryAfterSeconds` | `5` | Suggested retry delay under memory pressure. |
+
+When the timeout is unset, WMS GetMap can wait up to 250 ms to absorb short bursts from map viewers. Other operations receive an immediate retry response at capacity. A full queue or memory pressure triggers an immediate retry response.
+
+With eight active slots, eight more requests can wait by default. Setting `Limits__HeavyWork__MaxQueuedOperations=24` lets up to 24 requests wait without increasing active work or extending the timeout. A larger queue holds more request state in memory and can increase latency. The separate render limit still applies after admission.
+
+Setting `Limits__HeavyWork__AcquireTimeoutMs=1000` allows requests across all operations to share the queue and wait up to one second for admission. For WMS, check the returned image and content type. A service exception can arrive with HTTP 200 and a `Retry-After` header.
 
 Geoprocessing job admission and executor guardrails:
 

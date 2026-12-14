@@ -14,6 +14,18 @@ using NetTopologySuite.IO;
 
 namespace Honua.Infrastructure.Services;
 
+// Keep the mutable reader local to one synchronous batch of geometries.
+internal ref struct BoundedWkbReader
+{
+    private WKBReader? _reader;
+
+    internal Geometry Read(byte[] wkb)
+    {
+        BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
+        return (_reader ??= new WKBReader()).Read(wkb);
+    }
+}
+
 internal sealed class GeometryService : IGeometryService
 {
     // WKBReader, WKTReader, GeoJsonReader, and GeoJsonWriter are NOT thread-safe —
@@ -21,7 +33,6 @@ internal sealed class GeometryService : IGeometryService
     // tracking). Because GeometryService is registered as a singleton, instances must not
     // be shared across concurrent requests. Constructing per call is cheap and AOT-safe.
     // See also: SpatialFilterHelpers uses [ThreadStatic] WKBWriter for the same reason.
-    private static WKBReader NewWkbReader() => new();
     private static WKTReader NewWktReader() => new();
     private static GeoJsonReader NewGeoJsonReader() => GeoJsonReaders.Create();
     private static GeoJsonWriter NewGeoJsonWriter() => GeoJsonWriters.Create();
@@ -44,8 +55,7 @@ internal sealed class GeometryService : IGeometryService
 
         try
         {
-            BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
-            var geometry = NewWkbReader().Read(wkb);
+            var geometry = new BoundedWkbReader().Read(wkb);
             return DetectZMFromGeometry(geometry);
         }
         catch (Exception caughtException) when (caughtException is not OutOfMemoryException)
@@ -76,8 +86,7 @@ internal sealed class GeometryService : IGeometryService
 
         try
         {
-            BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
-            var geometry = NewWkbReader().Read(wkb);
+            var geometry = new BoundedWkbReader().Read(wkb);
             if (geometry == null)
             {
                 return null;
@@ -253,8 +262,7 @@ internal sealed class GeometryService : IGeometryService
 
         try
         {
-            BoundedGeometryNestingGuard.EnsureWkbNestingDepth(wkb, "WKB geometry");
-            var geometry = NewWkbReader().Read(wkb);
+            var geometry = new BoundedWkbReader().Read(wkb);
             if (geometry == null)
             {
                 return null;

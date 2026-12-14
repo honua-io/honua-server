@@ -103,6 +103,78 @@ public class RasterFeaturePagingTests
         bitmap.GetPixel(50, 50).Should().Be(SKColors.Red, "a later page's casing must not cover an earlier page's centre");
     }
 
+    [UnitTheory]
+    [InlineData("[]")]
+    [InlineData(RedCircleStyle)]
+    public async Task DrawAllLayerFeaturesAsync_StreamedPoints_MatchesFeaturePagePixels(string style)
+    {
+        var reader = Substitute.For<IFeatureReader, IStreamingFeatureStore, IRasterPointBatchReader>();
+        ((IRasterPointBatchReader)reader).StreamRasterPointBatchesAsync(
+            Arg.Is<FeatureQuery>(q => q.Offset == 0 && q.Limit == null),
+            Arg.Is<RasterPointBatch>(batch => batch.Capacity == 1024),
+            Arg.Any<CancellationToken>()).Returns(call => PointPages(call.Arg<RasterPointBatch>()));
+
+        using var actual = new SKBitmap(100, 100);
+        using var expected = new SKBitmap(100, 100);
+        using var canvas = new SKCanvas(actual);
+        using var reference = new SKCanvas(expected);
+        canvas.Clear(SKColors.Transparent);
+        reference.Clear(SKColors.Transparent);
+        var draw = new RasterLayerDraw
+        {
+            Reader = reader,
+            LayerId = LayerId,
+            Canvas = canvas,
+            GeometryType = MetadataV2GeometryType.Point,
+            StylePlan = RasterMapRenderingPipeline.BuildRasterStylePlanFromJson(style),
+            Query = new FeatureQuery { Limit = 1024, OrderBy = [OrderByClause.Asc("id")], ExcludeAttributes = true },
+            Extent = new SkiaMapRenderer.RenderExtent(0, 0, 100, 100),
+            ImageWidth = 100,
+            ImageHeight = 100,
+            Zoom = RenderZoom.At(10),
+            Transform = static (x, y) => new SKPoint((float)x, 100 - (float)y)
+        };
+
+        DrawReferencePages(reference, draw);
+
+        var count = await RasterMapRenderingPipeline.DrawAllLayerFeaturesAsync(draw, CancellationToken.None);
+
+        count.Should().Be(1026);
+        actual.Pixels.Should().Equal(expected.Pixels);
+    }
+
+    private static void DrawReferencePages(SKCanvas reference, RasterLayerDraw draw)
+    {
+        var first = new Feature[1024];
+        first[0] = Feature.Create(1, TestGeometries.WkbPoint(20.1, 40.1));
+        first[1] = Feature.Create(2, TestGeometries.WkbPoint(20.5, 40.5));
+        first[2] = Feature.Create(3, EmptyLineString);
+        Feature[] last =
+        [
+            Feature.Create(4, TestGeometries.WkbPoint(60, 10)),
+            Feature.Create(5, TestGeometries.WkbPoint(60.5, 10.5))
+        ];
+        foreach (var page in new[] { first, last })
+        {
+            RasterMapRenderingPipeline.RenderLayerToCanvas(
+                reference, page, draw.StylePlan.StyleLayers, draw.Transform, draw.GeometryType, draw.Zoom);
+        }
+    }
+
+    private static byte[] EmptyLineString => [1, 2, 0, 0, 0, 0, 0, 0, 0];
+
+    private static async IAsyncEnumerable<int> PointPages(RasterPointBatch batch)
+    {
+        await Task.Yield();
+        batch.AddPoint(20.1, 40.1);
+        batch.AddGeometry(TestGeometries.WkbPoint(20.5, 40.5));
+        batch.AddGeometry(EmptyLineString);
+        yield return 1024;
+        batch.AddGeometry(TestGeometries.WkbPoint(60, 10));
+        batch.AddPoint(60.5, 10.5);
+        yield return 2;
+    }
+
     private static IFeatureReader CreateTwoPageReader(Feature firstPage, Feature secondPage)
     {
         var reader = Substitute.For<IFeatureReader, IPagedFeatureReader>();

@@ -57,10 +57,14 @@ public sealed class ReadOnlyDynamicSqlEquivalenceTests
     public void ValidateReadOnlySingleStatement_MatchesTheStringTokenValidator(string sql)
     {
         var expected = Outcome(() => OracleValidate(sql));
+        const string prefix = "/* outside the statement */";
+        var buffer = prefix + sql + "; DELETE";
 
         var actual = Outcome(() => PostgresSqlSafety.ValidateReadOnlySingleStatement(sql));
+        var slice = Outcome(() => PostgresSqlSafety.ValidateReadOnlySingleStatement(buffer.AsSpan(prefix.Length, sql.Length)));
 
         actual.Should().Be(expected);
+        slice.Should().Be(expected);
     }
 
     private static string Outcome(Action validate)

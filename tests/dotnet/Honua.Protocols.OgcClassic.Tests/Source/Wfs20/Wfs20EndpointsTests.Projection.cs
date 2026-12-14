@@ -14,6 +14,85 @@ namespace Honua.Server.Tests.Features.Protocols.Ogc.Classic.Wfs20;
 public sealed partial class Wfs20EndpointsTests
 {
     [IntegrationTheory]
+    [InlineData("1.0.0")]
+    [InlineData("1.1.0")]
+    [InlineData("2.0.0")]
+    [Protocol(TestProtocols.Wfs10)]
+    [Protocol(TestProtocols.Wfs11)]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs10, "GetFeature")]
+    [InterfaceOperation(TestProtocols.Wfs11, "GetFeature")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Operation(Operations.Query)]
+    public async Task Wfs_GetFeature_ProjectedMembers_PreserveSchemaOrderAndValues(string version)
+    {
+        using var response = await _fixture.Client.GetAsync(
+            $"/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION={version}&TYPENAME=Test_Layer&MAXFEATURES=2" +
+            "&PROPERTYNAME=category,name,category&SORTBY=objectid%20A");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        var members = XDocument.Parse(content).Descendants(XName.Get("Test_Layer", WebAppFixture.TestWfsNamespaceUri)).ToArray();
+        members.Should().HaveCount(2);
+        foreach (var member in members)
+        {
+            member.Elements().Select(element => element.Name.LocalName).Should().Equal("name", "category");
+        }
+
+        members[0].Elements().Select(element => element.Value).Should().Equal("Test Feature", "test");
+        members[1].Elements().Select(element => element.Value).Should().Equal("Another Feature", "sample");
+    }
+
+    [IntegrationTest]
+    [Endpoint("GET /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    [Operation(Operations.Query)]
+    public async Task Wfs_GetFeature_ProjectedCsv_AlignsRowsWithSchemaOrderedHeaders()
+    {
+        using var response = await _fixture.Client.GetAsync(
+            "/wfs?SERVICE=WFS&REQUEST=GetFeature&VERSION=2.0.0&TYPENAMES=Test_Layer&COUNT=2" +
+            "&PROPERTYNAME=category,name,category&SORTBY=objectid%20A&OUTPUTFORMAT=csv");
+        var content = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, content);
+
+        var lines = content.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        lines.Should().HaveCount(3);
+        lines[0].Should().Be("typeName,id,name,category,geometry");
+        lines[1].Should().Contain(",Test Feature,test,");
+        lines[2].Should().Contain(",Another Feature,sample,");
+    }
+
+    [IntegrationTest]
+    [Operation(Operations.Query)]
+    [Endpoint("POST /wfs")]
+    [InterfaceOperation(TestProtocols.Wfs20, "GetFeature")]
+    public async Task Wfs_Post_GetFeature_CsvWithDifferentProjections_LeavesMissingCellsEmpty()
+    {
+        const string requestBody = """
+            <wfs:GetFeature service="WFS" version="2.0.0" outputFormat="csv" count="100"
+                xmlns:wfs="http://www.opengis.net/wfs/2.0">
+              <wfs:Query typeNames="Test_Layer">
+                <wfs:PropertyName>name</wfs:PropertyName>
+              </wfs:Query>
+              <wfs:Query typeNames="Test_Layer">
+                <wfs:PropertyName>category</wfs:PropertyName>
+              </wfs:Query>
+            </wfs:GetFeature>
+            """;
+
+        using var content = new StringContent(requestBody, Encoding.UTF8, "application/xml");
+        using var response = await _fixture.Client.PostAsync("/wfs", content);
+
+        var responseBody = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, responseBody);
+
+        var lines = responseBody.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        lines[0].Should().Be("typeName,id,name,category,geometry");
+        lines.Should().Contain(line => line.Contains(",Test Feature,,", StringComparison.Ordinal));
+        lines.Should().Contain(line => line.Contains(",,test,", StringComparison.Ordinal));
+    }
+
+    [IntegrationTheory]
     [InlineData("1.0.0", "name", 0)]
     [InlineData("1.0.0", "name,geometry", 1)]
     [InlineData("1.0.0", "*", 1)]

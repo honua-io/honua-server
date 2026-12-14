@@ -4,9 +4,11 @@
 using Honua.Core.Features.Metadata.Crosswalk;
 using Honua.Core.Features.Metadata.Services;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security;
 using System.Security.Claims;
 using System.Text.Json;
@@ -47,14 +49,21 @@ internal sealed partial class Wfs20Handler
     // settled over every WFS publication, so a caller's view never changes a name.
     private sealed class WfsTypeNaming
     {
+        // Only names are global. The snapshot identity separates catalogs even when revision
+        // and ETag match. A weak key lets superseded snapshots and their names expire together.
+        private static readonly ConditionalWeakTable<MetadataV2GraphSnapshot, WfsTypeNaming> BySnapshot = new();
+
         private readonly MetadataV2GraphSnapshot _snapshot;
         private readonly IReadOnlyDictionary<string, string> _servicePrefixes;
-        private readonly Dictionary<string, IReadOnlyDictionary<string, OgcLayerName>> _layerNames = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, IReadOnlyDictionary<string, OgcLayerName>> _layerNames = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _uriByDeclaredPrefix = new(StringComparer.Ordinal);
         private readonly Dictionary<string, (string ServiceId, string DatasetId)> _ownerByDeclaredTypeName = new(StringComparer.Ordinal);
         private readonly HashSet<string> _layersKeepingDeclaredNamespace = new(StringComparer.Ordinal);
 
-        public WfsTypeNaming(MetadataV2GraphSnapshot snapshot)
+        public static WfsTypeNaming For(MetadataV2GraphSnapshot snapshot)
+            => BySnapshot.GetValue(snapshot, static graph => new WfsTypeNaming(graph));
+
+        private WfsTypeNaming(MetadataV2GraphSnapshot snapshot)
         {
             _snapshot = snapshot;
             _servicePrefixes = OgcLayerName.UniqueServicePrefixes(snapshot.Graph.Services.Where(IsWfsService));
@@ -69,12 +78,10 @@ internal sealed partial class Wfs20Handler
 
         public string LayerNameOf(MetadataV2Service service, MetadataV2Layer publication)
         {
-            if (!_layerNames.TryGetValue(service.Metadata.Id, out var names))
-            {
-                names = OgcLayerName.ForService(_snapshot, service);
-                _layerNames.Add(service.Metadata.Id, names);
-            }
-
+            var names = _layerNames.GetOrAdd(
+                service.Metadata.Id,
+                static (_, state) => OgcLayerName.ForService(state.Snapshot, state.Service),
+                (Snapshot: _snapshot, Service: service));
             return names[publication.Metadata.Id].LayerPart;
         }
 

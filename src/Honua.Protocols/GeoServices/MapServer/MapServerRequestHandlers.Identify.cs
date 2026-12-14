@@ -484,7 +484,7 @@ internal static partial class MapServerEndpoints
                             continue;
                         }
 
-                        attributes[kvp.Key] = GeoServicesAttributeProjection.ToEsriValue(kvp.Value);
+                        attributes[kvp.Key] = GeoServicesAttributeProjection.ToWireValue(kvp.Value);
                     }
 
                     GeoServicesFieldConventions.CoerceTemporalAttributes(attributes, temporalFieldTypes);

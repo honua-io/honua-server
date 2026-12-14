@@ -16,13 +16,6 @@ internal static class FeatureServerResourceValidationHelpers
         MetadataV2Service? Service,
         IResult? ErrorResult);
 
-    internal readonly record struct ServiceLayerValidationV2Result(
-        bool IsValid,
-        MetadataV2Service? Service,
-        MetadataV2Layer? Publication,
-        MetadataV2Object? Resource,
-        IResult? ErrorResult);
-
     public static async Task<ServiceValidationV2Result> ValidateServiceV2Async(
         IResourceValidator resourceValidator,
         string serviceId,
@@ -42,23 +35,23 @@ internal static class FeatureServerResourceValidationHelpers
         return new ServiceValidationV2Result(result.IsValid, result.Service, result.ErrorResult);
     }
 
-    public static async Task<ServiceLayerValidationV2Result> ValidateServiceLayerV2Async(
+    public static Task<ServiceResourceValidationHelpers.ServiceLayerValidationV2Result> ValidateServiceLayerV2Async(
         IResourceValidator resourceValidator,
         string serviceId,
         int layerId,
         HttpContext context,
         ILogger? logger,
         CancellationToken cancellationToken = default)
-        => await ValidateServiceLayerV2Async(
+        => ValidateServiceLayerV2Async(
             resourceValidator,
             serviceId,
             layerId,
             context,
             logger,
             FeatureServerProtocol,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken);
 
-    public static async Task<ServiceLayerValidationV2Result> ValidateServiceLayerV2Async(
+    public static Task<ServiceResourceValidationHelpers.ServiceLayerValidationV2Result> ValidateServiceLayerV2Async(
         IResourceValidator resourceValidator,
         string serviceId,
         int layerId,
@@ -66,8 +59,7 @@ internal static class FeatureServerResourceValidationHelpers
         ILogger? logger,
         string requiredProtocol,
         CancellationToken cancellationToken = default)
-    {
-        var result = await ServiceResourceValidationHelpers.ValidateServiceLayerV2Async(
+        => ServiceResourceValidationHelpers.ValidateServiceLayerV2Async(
             resourceValidator,
             serviceId,
             layerId,
@@ -75,13 +67,5 @@ internal static class FeatureServerResourceValidationHelpers
             context,
             logger != null ? id => FeatureServerLog.ServiceNotFound(logger, id) : null,
             logger != null ? (id, layer) => FeatureServerLog.LayerNotFound(logger, id, layer) : null,
-            cancellationToken).ConfigureAwait(false);
-
-        return new ServiceLayerValidationV2Result(
-            result.IsValid,
-            result.Service,
-            result.Publication,
-            result.Resource,
-            result.ErrorResult);
-    }
+            cancellationToken);
 }

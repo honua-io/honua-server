@@ -233,15 +233,15 @@ public sealed class WfsMultiLayerTransactionLockTests
             var coordinateTransform = Substitute.For<ICoordinateTransformService>();
             var limits = Options.Create(new LimitsOptions());
             _handler = new Wfs20Handler(NullLogger<Wfs20Handler>.Instance,
-                new Wfs20QueryServices(reader, Substitute.For<IGmlFeatureStore>(), metadata,
+                new Wfs20QueryServices(reader, metadata,
                     Substitute.For<IFilterExpressionService>(),
                     new Wfs20QueryParameterAdapter(NullLogger<Wfs20QueryParameterAdapter>.Instance),
                     new QueryProcessor(Substitute.For<IFilterExpressionTranslator>(), reader, NullLogger<QueryProcessor>.Instance, metadata),
                     Options.Create(new Wfs20Options()), new ConfigurationBuilder().Build()),
-                new Wfs20EditServices(writer, new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
+                new Lazy<Wfs20EditServices>(new Wfs20EditServices(writer, new Wfs20EditParameterAdapter(NullLogger<Wfs20EditParameterAdapter>.Instance),
                     new EditProcessor(NullLogger<EditProcessor>.Instance),
                     new FeatureMutationValidator(Substitute.For<IGeometryValidator>()),
-                    new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()), limits),
+                    new FeatureMutationEventService(Substitute.For<IFeatureChangeEventPublisher>()), limits)),
                 new Wfs20SpatialServices(new OgcFeaturesGeometryServices(Substitute.For<IGeometryService>(),
                     coordinateTransform, limits),
                     coordinateTransform, Substitute.For<ICrsRegistry>()));

@@ -23,6 +23,7 @@ public sealed class ConcurrencySizingCase
 internal sealed class FakeMemoryPressureProbe : IMemoryPressureProbe
 {
     private long _memoryLoadBytes;
+    private int _sampleCount;
     private readonly long _totalAvailableMemoryBytes;
 
     public FakeMemoryPressureProbe(long memoryLoadBytes, long totalAvailableMemoryBytes)
@@ -34,8 +35,13 @@ internal sealed class FakeMemoryPressureProbe : IMemoryPressureProbe
     public void SetLoadRatio(double ratio)
         => Interlocked.Exchange(ref _memoryLoadBytes, (long)(_totalAvailableMemoryBytes * ratio));
 
+    public int SampleCount => Volatile.Read(ref _sampleCount);
+
     public MemoryPressureSnapshot Sample()
-        => new(Volatile.Read(ref _memoryLoadBytes), _totalAvailableMemoryBytes);
+    {
+        Interlocked.Increment(ref _sampleCount);
+        return new(Volatile.Read(ref _memoryLoadBytes), _totalAvailableMemoryBytes);
+    }
 }
 
 internal sealed class HeavyWorkBurstHarness

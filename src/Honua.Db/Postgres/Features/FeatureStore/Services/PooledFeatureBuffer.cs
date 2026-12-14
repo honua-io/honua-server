@@ -37,6 +37,12 @@ internal sealed class PooledFeatureBuffer : IDisposable
             : ImmutableCollectionsMarshal.AsImmutableArray(_items.AsSpan(0, count).ToArray());
     }
 
+    public void Clear()
+    {
+        _items.AsSpan(0, Count).Clear();
+        Count = 0;
+    }
+
     public void Dispose()
     {
         if (_items.Length == 0)

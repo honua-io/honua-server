@@ -2,10 +2,7 @@
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
 using System.Globalization;
-using System.Transactions;
 using Honua.Core.Features.FeatureStore.Domain;
-using Honua.Core.Features.Metadata.Domain.V2;
-using Honua.Core.Features.Shared.Models;
 using Honua.Db.Postgres.Features.Infrastructure;
 using Npgsql;
 
@@ -25,7 +22,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private bool ShouldUseSerialSourceSpatialCount(FeatureQuery query, bool isAssociatedFeatureRead) =>
         _preferSerialSourceSpatialCounts is { } preferSerial
-            ? preferSerial && CanUseScopedSourceSpatialCount(query)
+            ? preferSerial && CanUseScopedPointViewportPlan(query)
             // An omitted option only scopes counts required by an eligible bounded
             // first page of up to 100 features. Standalone counts keep PostgreSQL
             // planning, even with a limit. A count's cost does not shrink with the
@@ -35,32 +32,13 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
     private const int MaxAutomaticSerialCountLimit = 100;
 
-    private const string DisableCountJitSettings = "SELECT pg_catalog.set_config('jit', 'off', true)";
-
     // Each policy needs its own prepared plan on a shared pooled backend.
-    private static readonly ScopedPlannerStatement CountPlanWithoutJit = new(DisableCountJitSettings, "SELECT ALL");
+    private static readonly ScopedPlannerStatement CountPlanWithoutJit = new(DisableJitSettings, "SELECT ALL");
     private static readonly ScopedPlannerStatement SerialCountPlan = new(
         SerialSpatialPlanSettings, "SELECT ALL /* honua:serial-source-count */");
     private static readonly ScopedPlannerStatement SerialCountPlanWithoutJit = new(
-        DisableCountJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
+        DisableJitSettings + ", pg_catalog.set_config('max_parallel_workers_per_gather', '0', true)",
         "SELECT ALL /* honua:serial-jit-off-source-count */");
-
-    private bool CanUseScopedSourceSpatialCount(FeatureQuery query) =>
-        _mapping.IsSourceBacked &&
-        _geometryColumn != null &&
-        _resource.ReadGeometryType() == MetadataV2GeometryType.Point &&
-        !query.Distinct &&
-        query.VersionContext is not { IsDefault: false } &&
-        query.SpatialFilter is
-        {
-            IsSimpleEnvelope: true,
-            EnvelopeMinX: not null,
-            EnvelopeMinY: not null,
-            EnvelopeMaxX: not null,
-            EnvelopeMaxY: not null,
-            SpatialRelationship: SpatialRelationship.Intersects or SpatialRelationship.EnvelopeIntersects
-        } &&
-        Transaction.Current == null;
 
     private async Task<long> ExecuteCountOnConnectionAsync(
         NpgsqlConnectionLease connection,

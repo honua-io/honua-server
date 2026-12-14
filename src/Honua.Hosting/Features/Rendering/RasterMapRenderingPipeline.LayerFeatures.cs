@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Honua.Core.Features.FeatureStore.Abstractions;
 using Honua.Core.Features.FeatureStore.Domain;
 using Honua.Core.Features.Metadata.Domain.V2;
@@ -53,20 +54,10 @@ internal static partial class RasterMapRenderingPipeline
     // every page is drawn, so a dense layer is never silently cut at the first page.
     internal static async Task<int> DrawAllLayerFeaturesAsync(RasterLayerDraw draw, CancellationToken cancellationToken)
     {
-        if (draw.DrawsInDevicePixels && draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom)))
+        var visible = draw.StylePlan.StyleLayers.All(layer => StyleTranslator.ShouldRenderLayer(layer, draw.Zoom));
+        if (draw.DrawsInDevicePixels && visible)
         {
-            var pointCount = await TryRenderAllRasterPointPagesAsync(
-                draw.Canvas,
-                draw.Reader,
-                draw.LayerId,
-                draw.GeometryType,
-                draw.StylePlan,
-                draw.Query,
-                draw.Extent,
-                draw.ImageWidth,
-                draw.ImageHeight,
-                draw.Transform,
-                cancellationToken).ConfigureAwait(false);
+            var pointCount = await TryRenderPointPagesAsync(draw, cancellationToken).ConfigureAwait(false);
             if (pointCount >= 0)
             {
                 return pointCount;
@@ -74,14 +65,104 @@ internal static partial class RasterMapRenderingPipeline
         }
 
         var source = new LayerFeatureSource { Reader = draw.Reader, LayerId = draw.LayerId, Query = draw.Query };
+        // A layer-bound reader can stream the ordered points in one query. Full providers
+        // may implement streaming with their own smaller LIMIT/OFFSET queries.
+        var canStream = draw.GeometryType == MetadataV2GeometryType.Point &&
+            draw.StylePlan.StyleLayers.Length <= 1 && draw.Query.ExcludeAttributes &&
+            draw.Query.OrderBy is { IsDefaultOrEmpty: false } &&
+            draw.Reader is IStreamingFeatureStore and not IFeatureDataProvider;
+        if (canStream && visible && draw.Reader is IRasterPointBatchReader points && CanReadGeometryOnly(draw))
+        {
+            return await DrawStreamedPointsAsync(draw, points, cancellationToken).ConfigureAwait(false);
+        }
+
+        var batches = canStream
+            ? StreamPointBatchesAsync(draw, (IStreamingFeatureStore)draw.Reader, cancellationToken)
+            : ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken);
         var featureCount = 0;
-        await foreach (var features in ReadDrawBatchesAsync(source, draw.StylePlan.StyleLayers, cancellationToken).ConfigureAwait(false))
+        await foreach (var features in batches.ConfigureAwait(false))
         {
             featureCount += features.Length;
             RenderLayerToCanvas(draw.Canvas, features, draw.StylePlan.StyleLayers, draw.Transform, draw.GeometryType, draw.Zoom);
         }
 
         return featureCount;
+    }
+
+    private static Task<int> TryRenderPointPagesAsync(RasterLayerDraw draw, CancellationToken cancellationToken) =>
+        TryRenderAllRasterPointPagesAsync(
+            draw.Canvas,
+            draw.Reader,
+            draw.LayerId,
+            draw.GeometryType,
+            draw.StylePlan,
+            draw.Query,
+            draw.Extent,
+            draw.ImageWidth,
+            draw.ImageHeight,
+            draw.Transform,
+            cancellationToken);
+
+    // Only default and constant symbols can forgo the synthesized object ID attributes.
+    private static bool CanReadGeometryOnly(RasterLayerDraw draw) =>
+        (draw.StylePlan.StyleLayers.Length == 0 || draw.StylePlan.SimpleCircleStyle is not null) &&
+        !draw.Query.Distinct && !draw.Query.IncludeReadStateToken && draw.Query.SpatialFilter is not { ReturnDistance: true };
+
+    private static (FeatureQuery Query, int PageSize) PointStream(FeatureQuery query)
+    {
+        // Keep page boundaries for generalization and an explicit offset for the primary-key tie-breaker.
+        var pageSize = Math.Max(1, query.Limit ?? MaxFeaturesPerLayer);
+        return (query with { Limit = null, Offset = query.Offset ?? 0 }, pageSize);
+    }
+
+    private static async Task<int> DrawStreamedPointsAsync(
+        RasterLayerDraw draw,
+        IRasterPointBatchReader reader,
+        CancellationToken cancellationToken)
+    {
+        var (query, pageSize) = PointStream(draw.Query);
+        using var points = new PointDrawBatch(pageSize, draw.Transform);
+        var batch = new RasterPointBatch(pageSize, points.AddGeometry, points.AddPoint);
+        var featureCount = 0;
+        await foreach (var count in reader.StreamRasterPointBatchesAsync(query, batch, cancellationToken).ConfigureAwait(false))
+        {
+            featureCount += count;
+            if (draw.StylePlan.SimpleCircleStyle is { } circle)
+            {
+                points.DrawCircles(draw.Canvas, count, circle);
+            }
+            else
+            {
+                var (fill, stroke) = StyleTranslator.CreateDefaultPaints(draw.GeometryType);
+                using var fillDisposable = fill;
+                using var strokeDisposable = stroke;
+                points.DrawDefaults(draw.Canvas, count, fill);
+            }
+        }
+
+        return featureCount;
+    }
+
+    private static async IAsyncEnumerable<ImmutableArray<Feature>> StreamPointBatchesAsync(
+        RasterLayerDraw source,
+        IStreamingFeatureStore stream,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var (query, pageSize) = PointStream(source.Query);
+        if (stream is IRasterGeometryReader geometry && CanReadGeometryOnly(source))
+        {
+            await foreach (var page in geometry.StreamRasterGeometryBatchesAsync(query, pageSize, cancellationToken).ConfigureAwait(false))
+            {
+                yield return ApplyRasterFieldMasks(source.Query, page);
+            }
+            yield break;
+        }
+
+        var points = stream.StreamFeaturesAsync(source.LayerId, query, cancellationToken);
+        await foreach (var page in points.Chunk(pageSize).WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            yield return ApplyRasterFieldMasks(source.Query, ImmutableCollectionsMarshal.AsImmutableArray(page));
+        }
     }
 
     // Each style layer is a pass over the whole layer (a road casing under its centre line), so a

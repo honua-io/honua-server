@@ -13,22 +13,22 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     private const string NativeAttributeAliasPrefix = "__honua_native_attribute_";
     private const string EmptyNativeAttributeJson = "'{}'::jsonb";
 
-    private string? BuildNativeAttributesProjection(FeatureQuery query, SqlBuilder sql)
+    private bool TryAppendNativeAttributesProjection(FeatureQuery query, SqlBuilder sql)
     {
         // DISTINCT's existing text equality/order and JSONB storage keep their
         // canonical projection. Native values only come from physical columns.
         if (query.Distinct || query.ExcludeAttributes || !string.IsNullOrWhiteSpace(_mapping.AttributesColumn))
         {
-            return null;
+            return false;
         }
 
-        var fields = ResolveAttributeFields(query);
+        var fields = GetStatementAttributeFields(sql, query);
         // JSONB orders keys independently of schema order. Case-colliding keys
         // feed a case-insensitive canonical dictionary, so preserve that old
         // collision behavior rather than overwrite in native projection order.
         if (fields.Select(field => field.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length)
         {
-            return null;
+            return false;
         }
 
         var nativeFields = fields.Where(field => field.Type is MetadataV2FieldType.String
@@ -38,17 +38,16 @@ internal sealed partial class PostgresStorageMappedFeatureReader
         // projections rather than introduce a new query failure.
         if (nativeFields.Length is 0 or > 1660)
         {
-            return null;
+            return false;
         }
 
         sql.NativeAttributeNames = nativeFields.Select(field => field.Name).ToArray();
         var nativeNames = sql.NativeAttributeNames.ToHashSet(StringComparer.Ordinal);
         var jsonFields = fields.Where(field => !nativeNames.Contains(field.Name)).ToArray();
         sql.HasJsonAttributeFields = jsonFields.Length != 0;
-        var parts = new List<string>(nativeFields.Length + 1)
-        {
-            jsonFields.Length == 0 ? EmptyNativeAttributeJson : BuildAttributesJsonbExpression(jsonFields, useMapping: true, sql.AddParameter)
-        };
+        sql.Append(CultureInfo.InvariantCulture, "(").Append(jsonFields.Length == 0
+            ? EmptyNativeAttributeJson
+            : BuildAttributesJsonbExpression(jsonFields, useMapping: true, sql.AddParameter));
 
         foreach (var field in nativeFields)
         {
@@ -58,7 +57,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             // floating, numeric, temporal, domain and other types retain exactly
             // the PostgreSQL JSON representation and scalar conversion. There
             // is no catalogue round trip or retry of a successfully read query.
-            parts.Add($"""
+            sql.Append(CultureInfo.InvariantCulture, " || ").Append(CultureInfo.InvariantCulture, $"""
                 CASE WHEN pg_catalog.pg_typeof({column}) OPERATOR(pg_catalog.=) ANY (ARRAY[
                     'pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype,
                     'pg_catalog.bpchar'::pg_catalog.regtype,
@@ -68,18 +67,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 """);
         }
 
-        return $"({string.Join(" || ", parts)})";
+        sql.Append(CultureInfo.InvariantCulture, ")");
+        return true;
     }
 
-    private string BuildNativeAttributeSelect(SqlBuilder sql)
+    private void AppendNativeAttributeSelect(SqlBuilder sql)
     {
-        if (sql.NativeAttributeNames.Length == 0)
+        for (var i = 0; i < sql.NativeAttributeNames.Length; i++)
         {
-            return string.Empty;
+            sql.Append(CultureInfo.InvariantCulture, ", ").Append(QuoteFieldColumn(sql.NativeAttributeNames[i]))
+                .Append(" AS ").Append(NativeAttributeAliasPrefix).Append(i.ToString(CultureInfo.InvariantCulture));
         }
-
-        return ", " + string.Join(", ", sql.NativeAttributeNames.Select((name, index) =>
-            QuoteFieldColumn(name) + " AS " + NativeAttributeAliasPrefix + index.ToString(CultureInfo.InvariantCulture)));
     }
 
     private static NativeAttributeDecoder? BindNativeAttributeDecoder(SqlBuilder sql, NpgsqlDataReader reader)

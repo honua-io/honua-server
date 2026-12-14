@@ -11,41 +11,34 @@ internal static class FiniteGeometrySql
     public static string NullIfNonFinite(string column)
         => NullUnless(IsFinite(column), column);
 
-    // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
-    public static string NullIfNonFiniteOrOutsideGeographicRange(string column)
-        => NullUnless($"{IsFinite(column)} AND {IsInsideGeographicRange(column)}", column);
-
-    // Only for a column already known to hold a point: ST_X refuses any other shape.
-    public static string NullIfNonFinitePoint(string column)
-        => NullUnless(IsFinitePoint(column), column);
-
-    public static string NullIfNonFinitePointOrOutsideGeographicRange(string column)
-        => NullUnless($"{IsFinitePoint(column)} AND {IsInsideGeographicRange(column)}", column);
-
     // The bounding box skips a NaN after the first vertex, but the 3D perimeter and length sum every
     // vertex, so any non-finite ordinate makes the sum non-finite, and a non-finite sum times zero is
     // NaN. A point's own ordinates and a multipoint's centroid cover the shapes without length. An
     // empty geometry sums to NULL and is kept.
     public static string IsFinite(string column)
+        => $"CASE ST_GeometryType({column}) WHEN 'ST_Point' THEN {IsFinitePoint(column)} "
+            + $"ELSE {IsFiniteNonPoint(column)} END";
+
+    private static string IsFiniteNonPoint(string column)
         => $"COALESCE((ST_3DPerimeter({column}) + ST_3DLength({column}) "
             + $"+ ST_XMin({column}) + ST_XMax({column}) + ST_YMin({column}) + ST_YMax({column}) "
             + $"+ ST_ZMin({column}) + ST_ZMax({column}) "
             + $"+ CASE ST_GeometryType({column}) "
-            + $"WHEN 'ST_Point' THEN {PointOrdinateSum(column)} "
             + $"WHEN 'ST_MultiPoint' THEN ST_X(ST_Centroid({column})) + ST_Y(ST_Centroid({column})) "
             + "ELSE 0 END) * 0, 0) = 0";
 
     // The planner prices the perimeter, length and centroid of IsFinite highly enough to move a
     // page of points onto a parallel plan; a point's own ordinates are priced as cheap column reads.
-    private static string IsFinitePoint(string column)
+    public static string IsFinitePoint(string column)
         => $"COALESCE(({PointOrdinateSum(column)}) * 0, 0) = 0";
 
     private static string PointOrdinateSum(string column)
         => $"ST_X({column}) + ST_Y({column}) + COALESCE(ST_Z({column}), 0) + COALESCE(ST_M({column}), 0)";
 
-    private static string IsInsideGeographicRange(string column)
+    // Longitude and latitude beyond their range make PROJ fail the whole statement when projecting.
+    public static string IsInsideGeographicRange(string column)
         => $"ST_XMin({column}) >= -180 AND ST_XMax({column}) <= 180 AND ST_YMin({column}) >= -90 AND ST_YMax({column}) <= 90";
 
-    private static string NullUnless(string condition, string column)
-        => $"CASE WHEN {condition} THEN {column} END";
+    public static string NullUnless(string condition, string expression)
+        => $"CASE WHEN {condition} THEN {expression} END";
 }
