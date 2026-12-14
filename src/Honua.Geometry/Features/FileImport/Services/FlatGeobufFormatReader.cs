@@ -18,8 +18,14 @@ namespace Honua.Core.Features.FileImport.Services;
 
 internal static class FlatGeobufFormatReader
 {
+    internal static IAsyncEnumerable<IFeature> ReadStreamingAsync(
+        Stream stream,
+        CancellationToken cancellationToken)
+        => ReadStreamingAsync(stream, limits: null, cancellationToken);
+
     internal static async IAsyncEnumerable<IFeature> ReadStreamingAsync(
         Stream stream,
+        ImportLimits? limits,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         // The FlatGeobuf library accesses Stream.Position and Stream.Length to skip the
@@ -39,7 +45,7 @@ internal static class FlatGeobufFormatReader
 
         try
         {
-            FlatGeobufStructure.Validate(readable, cancellationToken);
+            FlatGeobufStructure.Validate(readable, cancellationToken, limits);
 
             // Deserialize is lazy — features are materialized one at a time.
             // Passing null rect means no spatial filter: forward-only sequential scan.
@@ -65,7 +71,7 @@ internal static class FlatGeobufFormatReader
         {
             return features.MoveNext();
         }
-        catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or InvalidOperationException or EndOfStreamException)
+        catch (Exception ex) when (ex is ArgumentException or IndexOutOfRangeException or InvalidOperationException or EndOfStreamException or OverflowException)
         {
             throw new InvalidDataException(
                 $"The FlatGeobuf file is damaged: feature {featureIndex + 1:N0} could not be read.", ex);
@@ -118,6 +124,11 @@ internal static class FlatGeobufFormatReader
         try
         {
             using var stream = new MemoryStream(headerBytes, writable: false);
+            if (!FlatGeobufStructure.HeaderFits(stream))
+            {
+                return (null, null);
+            }
+
             var header = Helpers.ReadHeader(stream);
             var srid = ResolveSrid(header);
             if (srid.HasValue) return (srid, null);

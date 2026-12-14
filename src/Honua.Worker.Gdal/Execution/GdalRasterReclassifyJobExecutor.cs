@@ -21,6 +21,10 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
 
     public const string RangeSeparator = "..";
 
+    public const int MaxRemapEntries = 256;
+
+    public const int MaxRemapLength = 16_384;
+
     private const string GeoTiffContentType = "image/tiff; application=geotiff";
 
     private static readonly IReadOnlySet<string> NativeProfileSet =
@@ -170,10 +174,25 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             defaultExpr = Literal(defaultValue);
         }
 
-        var entries = remap.Split(EntrySeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (remap.Length > MaxRemapLength)
+        {
+            failure = $"'remap' exceeds the maximum length of {MaxRemapLength.ToString(CultureInfo.InvariantCulture)} characters";
+            return false;
+        }
+
+        var entries = remap.Split(
+            EntrySeparator,
+            MaxRemapEntries + 1,
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (entries.Length == 0)
         {
             failure = $"'remap' must list at least one 'key:value' entry separated by '{EntrySeparator}'";
+            return false;
+        }
+
+        if (entries.Length > MaxRemapEntries)
+        {
+            failure = $"'remap' exceeds the maximum of {MaxRemapEntries.ToString(CultureInfo.InvariantCulture)} entries";
             return false;
         }
 
@@ -227,14 +246,20 @@ internal sealed partial class GdalRasterReclassifyJobExecutor(
             conditions.Add((condition, Literal(output)));
         }
 
-        // Fold right-to-left into nested where(cond, output, <rest>).
-        var builder = new StringBuilder(defaultExpr);
-        for (var i = conditions.Count - 1; i >= 0; i--)
+        // Build nested where(cond, output, <rest>) in O(N) via linear appends.
+        var builder = new StringBuilder((conditions.Count * 32) + defaultExpr.Length);
+        for (var i = 0; i < conditions.Count; i++)
         {
             var (condition, output) = conditions[i];
-            builder.Insert(0, $"where({condition},{output},");
-            builder.Append(')');
+            builder.Append("where(");
+            builder.Append(condition);
+            builder.Append(',');
+            builder.Append(output);
+            builder.Append(',');
         }
+
+        builder.Append(defaultExpr);
+        builder.Append(')', conditions.Count);
 
         calc = builder.ToString();
         return true;

@@ -39,7 +39,20 @@ internal static partial class FeatureServerEndpoints
 
         public bool Conflicted { get; private init; }
 
-        public static CalculateOutcome Final(IResult result) => new() { Result = result };
+        public bool MayHaveCommitted { get; private init; }
+
+        public CalculateResponse? CommittedResponse { get; private init; }
+
+        public static CalculateOutcome Final(
+            IResult result,
+            bool mayHaveCommitted = false,
+            CalculateResponse? committedResponse = null)
+            => new()
+            {
+                Result = result,
+                MayHaveCommitted = mayHaveCommitted,
+                CommittedResponse = committedResponse
+            };
 
         public static CalculateOutcome Conflict(IResult result) => new() { Result = result, Conflicted = true };
     }

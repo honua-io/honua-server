@@ -673,7 +673,7 @@ internal sealed partial class DeployWorkflowService
         {
             if (string.IsNullOrWhiteSpace(requestedBy) ||
                 (approvedProposal is null && (operation.Audit.RequestedByActorId is null
-                    || string.Equals(requestedBy, operation.Audit.RequestedByActorId, StringComparison.Ordinal))))
+                    || IsSameActor(operation.Audit.RequestedByActorId, requestedBy))))
             {
                 throw new ResourceConflictException(
                     "Separation of duties: a different identified principal must submit this Compose operation; older plans must be recreated.");
@@ -1320,6 +1320,18 @@ internal sealed partial class DeployWorkflowService
         }
 
         return "Planned and ready for submission.";
+    }
+
+    private static bool IsSameActor(string requestedByActorId, string submitterActorId)
+    {
+        if (string.Equals(requestedByActorId, submitterActorId, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var requestedKey = Honua.Infrastructure.Security.CanonicalSecurityActor.ResolveIdentityKey(requestedByActorId);
+        var submitterKey = Honua.Infrastructure.Security.CanonicalSecurityActor.ResolveIdentityKey(submitterActorId);
+        return requestedKey is not null && string.Equals(requestedKey, submitterKey, StringComparison.Ordinal);
     }
 
     internal static string CreateOperationId(string? idempotencyKey)

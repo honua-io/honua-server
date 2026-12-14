@@ -421,11 +421,11 @@ internal sealed partial class FileBackedLicenseService :
     }
 
     // An upload may not roll back to a license issued before the one in force; the persisted upload keeps that across
-    // restarts. An expired license in force still counts: its signature verified, so its issue time is trusted.
+    // restarts. An expired or revoked license in force still counts: its signature verified, so its issue time is trusted.
     private string? OlderThanLicenseInForce(LicenseSnapshot uploaded)
     {
         var current = GetSnapshot();
-        return (current.IsValid || current.ValidationState == LicenseValidationState.Expired)
+        return (current.IsValid || current.ValidationState is LicenseValidationState.Expired or LicenseValidationState.Revoked)
             && current.IssuedAt is { } inForce && uploaded.IssuedAt < inForce
             ? "License validation failed: the uploaded license was issued before the license in force."
             : null;

@@ -88,6 +88,8 @@ public static class AntimeridianCutter
         return result;
     }
 
+    private const int MaxWrapBands = 16;
+
     private static bool CutSinglePolygon(Polygon polygon, List<Polygon> output)
     {
         if (!HasLongEdge(polygon))
@@ -96,31 +98,168 @@ public static class AntimeridianCutter
         }
 
         var (hasZ, hasM) = DetectOrdinates(polygon);
-        var shifted = (Polygon)polygon.Copy();
-        shifted.Apply(new ShiftNegativeLongitudeFilter());
-        var envelope = shifted.EnvelopeInternal;
-        var factory = shifted.Factory;
-        var westBox = factory.ToGeometry(new Envelope(envelope.MinX - 1d, 180d, envelope.MinY - 1d, envelope.MaxY + 1d));
-        var eastBox = factory.ToGeometry(new Envelope(180d, envelope.MaxX + 1d, envelope.MinY - 1d, envelope.MaxY + 1d));
-        var west = shifted.Intersection(westBox);
-        var east = shifted.Intersection(eastBox);
-
-        if (hasZ || hasM)
+        var unwrapped = TryUnwrapPolygon(polygon);
+        if (unwrapped is null || !unwrapped.IsValid)
         {
-            west = RestoreOrdinates(west, shifted, hasZ, hasM);
-            east = RestoreOrdinates(east, shifted, hasZ, hasM);
+            return false;
         }
 
-        if (!east.IsEmpty)
+        var envelope = unwrapped.EnvelopeInternal;
+        var minBand = (int)Math.Floor((envelope.MinX + 180d) / 360d);
+        var maxBand = (int)Math.Ceiling((envelope.MaxX - 180d) / 360d);
+        if (minBand > maxBand || maxBand - minBand > MaxWrapBands)
         {
-            east.Apply(new UnshiftLongitudeFilter());
-            east.GeometryChanged();
+            return false;
         }
 
-        var startCount = output.Count;
-        CollectPolygons(west, output);
-        CollectPolygons(east, output);
-        return output.Count > startCount;
+        var factory = unwrapped.Factory;
+        var pieces = new List<Polygon>();
+        try
+        {
+            for (var band = minBand; band <= maxBand; band++)
+            {
+                var bandMinX = (band * 360d) - 180d;
+                var bandMaxX = (band * 360d) + 180d;
+                var bandBox = factory.ToGeometry(new Envelope(bandMinX, bandMaxX, envelope.MinY - 1d, envelope.MaxY + 1d));
+                var piece = unwrapped.Intersection(bandBox);
+                if (piece.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (hasZ || hasM)
+                {
+                    piece = RestoreOrdinates(piece, unwrapped, hasZ, hasM);
+                }
+
+                if (band != 0)
+                {
+                    piece = piece.Copy();
+                    piece.Apply(new ShiftLongitudeFilter(-band * 360d));
+                    piece.GeometryChanged();
+                }
+
+                CollectPolygons(piece, pieces);
+            }
+        }
+        catch (TopologyException)
+        {
+            return false;
+        }
+
+        if (pieces.Count == 0)
+        {
+            return false;
+        }
+
+        output.AddRange(pieces);
+        return true;
+    }
+
+    private static Polygon? TryUnwrapPolygon(Polygon polygon)
+    {
+        var shellCoords = TryUnwrapRing(polygon.ExteriorRing.Coordinates);
+        if (shellCoords is null)
+        {
+            return null;
+        }
+
+        var shellMidX = MidpointLongitude(shellCoords);
+        var shell = polygon.Factory.CreateLinearRing(shellCoords);
+        var holes = new LinearRing[polygon.NumInteriorRings];
+        for (var i = 0; i < polygon.NumInteriorRings; i++)
+        {
+            var holeCoords = TryUnwrapRing(polygon.GetInteriorRingN(i).Coordinates);
+            if (holeCoords is null)
+            {
+                return null;
+            }
+
+            var holeMidX = MidpointLongitude(holeCoords);
+            var shiftTurns = (int)Math.Round((shellMidX - holeMidX) / 360d);
+            if (shiftTurns != 0)
+            {
+                var shift = shiftTurns * 360d;
+                for (var j = 0; j < holeCoords.Length; j++)
+                {
+                    holeCoords[j].X += shift;
+                }
+            }
+
+            holes[i] = polygon.Factory.CreateLinearRing(holeCoords);
+        }
+
+        return polygon.Factory.CreatePolygon(shell, holes);
+    }
+
+    private static Coordinate[]? TryUnwrapRing(Coordinate[] coordinates)
+    {
+        if (coordinates.Length < 4)
+        {
+            return null;
+        }
+
+        var first = coordinates[0];
+        if (!double.IsFinite(first.X) || !double.IsFinite(first.Y))
+        {
+            return null;
+        }
+
+        var unwrapped = new Coordinate[coordinates.Length];
+        unwrapped[0] = first.Copy();
+        var currentX = first.X;
+
+        for (var i = 1; i < coordinates.Length; i++)
+        {
+            var raw = coordinates[i];
+            if (!double.IsFinite(raw.X) || !double.IsFinite(raw.Y))
+            {
+                return null;
+            }
+
+            var delta = raw.X - coordinates[i - 1].X;
+            if (delta > 180d)
+            {
+                delta -= 360d;
+            }
+            else if (delta < -180d)
+            {
+                delta += 360d;
+            }
+
+            currentX += delta;
+            var copy = raw.Copy();
+            copy.X = currentX;
+            unwrapped[i] = copy;
+        }
+
+        if (Math.Abs(unwrapped[^1].X - unwrapped[0].X) > 1e-9)
+        {
+            return null;
+        }
+
+        unwrapped[^1].X = unwrapped[0].X;
+        return unwrapped;
+    }
+
+    private static double MidpointLongitude(Coordinate[] coordinates)
+    {
+        var minX = coordinates[0].X;
+        var maxX = coordinates[0].X;
+        for (var i = 1; i < coordinates.Length; i++)
+        {
+            if (coordinates[i].X < minX)
+            {
+                minX = coordinates[i].X;
+            }
+
+            if (coordinates[i].X > maxX)
+            {
+                maxX = coordinates[i].X;
+            }
+        }
+
+        return (minX + maxX) * 0.5d;
     }
 
     private static Geometry CutLineString(LineString lineString, int srid)
@@ -350,19 +489,31 @@ public static class AntimeridianCutter
             return false;
         }
 
-        var previous = ring.GetCoordinateN(0).X;
-        for (var i = 1; i < count; i++)
+        var first = ring.GetCoordinateN(0);
+        if (!double.IsFinite(first.X) || !double.IsFinite(first.Y))
         {
-            var longitude = ring.GetCoordinateN(i).X;
-            if (Math.Abs(longitude - previous) > 180d)
-            {
-                return true;
-            }
-
-            previous = longitude;
+            return false;
         }
 
-        return false;
+        var previous = first.X;
+        var hasLongEdge = false;
+        for (var i = 1; i < count; i++)
+        {
+            var coord = ring.GetCoordinateN(i);
+            if (!double.IsFinite(coord.X) || !double.IsFinite(coord.Y))
+            {
+                return false;
+            }
+
+            if (Math.Abs(coord.X - previous) > 180d)
+            {
+                hasLongEdge = true;
+            }
+
+            previous = coord.X;
+        }
+
+        return hasLongEdge;
     }
 
     private static void CollectPolygons(Geometry geometry, List<Polygon> polygons)
@@ -387,7 +538,7 @@ public static class AntimeridianCutter
         }
     }
 
-    private static (bool HasZ, bool HasM) DetectOrdinates(Geometry geometry)
+    internal static (bool HasZ, bool HasM) DetectOrdinates(Geometry geometry)
     {
         var hasZ = false;
         var hasM = false;
@@ -404,7 +555,7 @@ public static class AntimeridianCutter
         return (hasZ, hasM);
     }
 
-    private static Geometry RestoreOrdinates(Geometry cutGeometry, Geometry shiftedSource, bool hasZ, bool hasM)
+    internal static Geometry RestoreOrdinates(Geometry cutGeometry, Geometry shiftedSource, bool hasZ, bool hasM)
     {
         if (cutGeometry.IsEmpty)
         {
@@ -414,6 +565,11 @@ public static class AntimeridianCutter
         var sourceRings = ExtractLinearCoordinateArrays(shiftedSource);
         return cutGeometry switch
         {
+            Point point => RebuildPointWithOrdinates(point, sourceRings, hasZ, hasM),
+            MultiPoint mpoint => cutGeometry.Factory.CreateMultiPoint(
+                Enumerable.Range(0, mpoint.NumGeometries)
+                    .Select(i => RebuildPointWithOrdinates((Point)mpoint.GetGeometryN(i), sourceRings, hasZ, hasM))
+                    .ToArray()),
             Polygon poly => RebuildPolygonWithOrdinates(poly, sourceRings, hasZ, hasM),
             LineString line => RebuildLineStringWithOrdinates(line, sourceRings, hasZ, hasM),
             MultiPolygon mpoly => cutGeometry.Factory.CreateMultiPolygon(
@@ -430,6 +586,17 @@ public static class AntimeridianCutter
                     .ToArray()),
             _ => cutGeometry
         };
+    }
+
+    private static Point RebuildPointWithOrdinates(Point point, List<Coordinate[]> sourceRings, bool hasZ, bool hasM)
+    {
+        if (point.IsEmpty)
+        {
+            return point;
+        }
+
+        var coords = RebuildCoordinates([point.Coordinate], sourceRings, hasZ, hasM);
+        return point.Factory.CreatePoint(coords[0]);
     }
 
     private static List<Coordinate[]> ExtractLinearCoordinateArrays(Geometry geometry)
@@ -569,7 +736,7 @@ public static class AntimeridianCutter
         return (bestZ, bestM);
     }
 
-    private sealed class UnshiftLongitudeFilter : ICoordinateSequenceFilter
+    private sealed class ShiftLongitudeFilter(double deltaX) : ICoordinateSequenceFilter
     {
         public bool Done => false;
 
@@ -577,7 +744,7 @@ public static class AntimeridianCutter
 
         public void Filter(CoordinateSequence seq, int i)
         {
-            seq.SetX(i, seq.GetX(i) - 360d);
+            seq.SetX(i, seq.GetX(i) + deltaX);
             GeometryChanged = true;
         }
     }
@@ -594,23 +761,6 @@ public static class AntimeridianCutter
             seq.SetX(i, longitude);
             seq.SetY(i, latitude);
             GeometryChanged = true;
-        }
-    }
-
-    private sealed class ShiftNegativeLongitudeFilter : ICoordinateSequenceFilter
-    {
-        public bool Done => false;
-
-        public bool GeometryChanged { get; private set; }
-
-        public void Filter(CoordinateSequence seq, int i)
-        {
-            var longitude = seq.GetX(i);
-            if (longitude < 0d)
-            {
-                seq.SetX(i, longitude + 360d);
-                GeometryChanged = true;
-            }
         }
     }
 }

@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Globalization;
 using Honua.Core.Features.Spec.Abstractions;
 using Honua.Core.Features.Spec.Domain;
-using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
 
 namespace Honua.Core.Features.Spec.Grammar;
@@ -19,8 +18,6 @@ public sealed class SpecParser : ISpecParser
     private static readonly FrozenSet<string> _sectionKeywords =
         new HashSet<string>(StringComparer.Ordinal) { "grammar", "kind", "title", "source", "scope", "compute", "map", "output" }
             .ToFrozenSet(StringComparer.Ordinal);
-
-    private static readonly WKTReader _wktReader = new();
 
     public SpecParseResult Parse(string text)
     {
@@ -49,6 +46,11 @@ public sealed class SpecParser : ISpecParser
 
         while (state.Peek().Type != SpecTokenType.EndOfInput)
         {
+            if (state.DepthLimitExceeded)
+            {
+                break;
+            }
+
             var token = state.Peek();
             if (token.Type != SpecTokenType.Identifier)
             {
@@ -546,50 +548,73 @@ public sealed class SpecParser : ISpecParser
             return null;
         }
 
-        state.Advance(); // consume {
-
-        var fields = ImmutableArray.CreateBuilder<ObjectField>();
-        while (state.Peek().Type != SpecTokenType.EndOfInput &&
-               state.Peek().Type != SpecTokenType.RightBrace)
+        if (!state.TryEnterNesting(openSpan))
         {
-            var field = ParseObjectField(state);
-            if (field is null)
+            state.Advance();
+            return null;
+        }
+
+        try
+        {
+            state.Advance(); // consume {
+
+            var fields = ImmutableArray.CreateBuilder<ObjectField>();
+            while (state.Peek().Type != SpecTokenType.EndOfInput &&
+                   state.Peek().Type != SpecTokenType.RightBrace)
             {
-                // Skip to the next comma or closing brace so we don't infinite-loop.
-                while (state.Peek().Type != SpecTokenType.EndOfInput &&
-                       state.Peek().Type != SpecTokenType.Comma &&
-                       state.Peek().Type != SpecTokenType.RightBrace)
+                if (state.DepthLimitExceeded)
                 {
-                    state.Advance();
+                    return null;
                 }
 
+                var field = ParseObjectField(state);
+                if (field is null)
+                {
+                    if (state.DepthLimitExceeded)
+                    {
+                        return null;
+                    }
+
+                    // Skip to the next comma or closing brace so we don't infinite-loop.
+                    while (state.Peek().Type != SpecTokenType.EndOfInput &&
+                           state.Peek().Type != SpecTokenType.Comma &&
+                           state.Peek().Type != SpecTokenType.RightBrace)
+                    {
+                        state.Advance();
+                    }
+
+                    if (state.Peek().Type == SpecTokenType.Comma)
+                    {
+                        state.Advance();
+                    }
+
+                    continue;
+                }
+
+                fields.Add(field);
                 if (state.Peek().Type == SpecTokenType.Comma)
                 {
                     state.Advance();
                 }
-
-                continue;
             }
 
-            fields.Add(field);
-            if (state.Peek().Type == SpecTokenType.Comma)
+            if (state.Peek().Type != SpecTokenType.RightBrace)
             {
-                state.Advance();
+                state.Diagnostics.Add(SpecDiagnostic.Error(
+                    SpecDiagnosticCode.ParseError,
+                    "Missing closing '}' for object literal.",
+                    openSpan));
+                return new ObjectExpression(openSpan, fields.ToImmutable());
             }
-        }
 
-        if (state.Peek().Type != SpecTokenType.RightBrace)
+            var closeSpan = state.Peek().Span;
+            state.Advance();
+            return new ObjectExpression(SpanFrom(openSpan, closeSpan), fields.ToImmutable());
+        }
+        finally
         {
-            state.Diagnostics.Add(SpecDiagnostic.Error(
-                SpecDiagnosticCode.ParseError,
-                "Missing closing '}' for object literal.",
-                openSpan));
-            return new ObjectExpression(openSpan, fields.ToImmutable());
+            state.ExitNesting();
         }
-
-        var closeSpan = state.Peek().Span;
-        state.Advance();
-        return new ObjectExpression(SpanFrom(openSpan, closeSpan), fields.ToImmutable());
     }
 
     private static ObjectField? ParseObjectField(ParserState state)
@@ -721,45 +746,68 @@ public sealed class SpecParser : ISpecParser
     private static ArrayLiteral? ParseArray(ParserState state)
     {
         var openSpan = state.Peek().Span;
-        state.Advance(); // consume [
-
-        var items = ImmutableArray.CreateBuilder<SpecExpression>();
-        while (state.Peek().Type != SpecTokenType.EndOfInput &&
-               state.Peek().Type != SpecTokenType.RightBracket)
+        if (!state.TryEnterNesting(openSpan))
         {
-            var value = ParseExpression(state);
-            if (value is null)
+            state.Advance();
+            return null;
+        }
+
+        try
+        {
+            state.Advance(); // consume [
+
+            var items = ImmutableArray.CreateBuilder<SpecExpression>();
+            while (state.Peek().Type != SpecTokenType.EndOfInput &&
+                   state.Peek().Type != SpecTokenType.RightBracket)
             {
-                while (state.Peek().Type != SpecTokenType.EndOfInput &&
-                       state.Peek().Type != SpecTokenType.Comma &&
-                       state.Peek().Type != SpecTokenType.RightBracket)
+                if (state.DepthLimitExceeded)
+                {
+                    return null;
+                }
+
+                var value = ParseExpression(state);
+                if (value is null)
+                {
+                    if (state.DepthLimitExceeded)
+                    {
+                        return null;
+                    }
+
+                    while (state.Peek().Type != SpecTokenType.EndOfInput &&
+                           state.Peek().Type != SpecTokenType.Comma &&
+                           state.Peek().Type != SpecTokenType.RightBracket)
+                    {
+                        state.Advance();
+                    }
+                }
+                else
+                {
+                    items.Add(value);
+                }
+
+                if (state.Peek().Type == SpecTokenType.Comma)
                 {
                     state.Advance();
                 }
             }
-            else
+
+            if (state.Peek().Type != SpecTokenType.RightBracket)
             {
-                items.Add(value);
+                state.Diagnostics.Add(SpecDiagnostic.Error(
+                    SpecDiagnosticCode.ParseError,
+                    "Missing closing ']' for array literal.",
+                    openSpan));
+                return new ArrayLiteral(openSpan, items.ToImmutable());
             }
 
-            if (state.Peek().Type == SpecTokenType.Comma)
-            {
-                state.Advance();
-            }
+            var closeSpan = state.Peek().Span;
+            state.Advance();
+            return new ArrayLiteral(SpanFrom(openSpan, closeSpan), items.ToImmutable());
         }
-
-        if (state.Peek().Type != SpecTokenType.RightBracket)
+        finally
         {
-            state.Diagnostics.Add(SpecDiagnostic.Error(
-                SpecDiagnosticCode.ParseError,
-                "Missing closing ']' for array literal.",
-                openSpan));
-            return new ArrayLiteral(openSpan, items.ToImmutable());
+            state.ExitNesting();
         }
-
-        var closeSpan = state.Peek().Span;
-        state.Advance();
-        return new ArrayLiteral(SpanFrom(openSpan, closeSpan), items.ToImmutable());
     }
 
     private static ReferenceNode ParseReference(ParserState state)
@@ -888,13 +936,13 @@ public sealed class SpecParser : ISpecParser
                     var wkt = buffer.ToString();
                     try
                     {
-                        var geometry = _wktReader.Read(wkt);
+                        var geometry = Honua.Core.Queries.Filters.FilterParserGeometryGuard.ParseWktGeometry(wkt, "Spec WKT geometry");
                         return new GeometryLiteral(
                             SpanFrom(startSpan, token.Span),
                             geometry,
                             wkt);
                     }
-                    catch (ParseException ex)
+                    catch (Exception ex) when (ex is ParseException or ArgumentException)
                     {
                         state.Diagnostics.Add(SpecDiagnostic.Error(
                             SpecDiagnosticCode.SyntaxError,
@@ -1079,8 +1127,10 @@ public sealed class SpecParser : ISpecParser
 
     private sealed class ParserState
     {
+        internal const int MaxRecursionDepth = 64;
         private readonly IReadOnlyList<SpecToken> _tokens;
         private int _index;
+        private int _depth;
 
         public ParserState(IReadOnlyList<SpecToken> tokens, List<SpecDiagnostic> diagnostics)
         {
@@ -1089,6 +1139,36 @@ public sealed class SpecParser : ISpecParser
         }
 
         public List<SpecDiagnostic> Diagnostics { get; }
+
+        public bool DepthLimitExceeded { get; private set; }
+
+        public bool TryEnterNesting(SourceSpan span)
+        {
+            if (_depth >= MaxRecursionDepth)
+            {
+                if (!DepthLimitExceeded)
+                {
+                    DepthLimitExceeded = true;
+                    Diagnostics.Add(SpecDiagnostic.Error(
+                        SpecDiagnosticCode.ParseError,
+                        $"Spec nesting depth exceeds maximum of {MaxRecursionDepth}.",
+                        span));
+                }
+
+                return false;
+            }
+
+            _depth++;
+            return true;
+        }
+
+        public void ExitNesting()
+        {
+            if (_depth > 0)
+            {
+                _depth--;
+            }
+        }
 
         public SpecToken Peek(int lookahead = 0)
         {

@@ -3,6 +3,7 @@
 
 using Honua.Core.Features.Authorization.Domain;
 using Honua.Core.Features.Metadata.Crosswalk;
+using Honua.Core.Features.Metadata.Domain.V2;
 using Honua.Infrastructure.Authentication;
 using Honua.Infrastructure.Validation;
 using Honua.Protocols.OData.Models;
@@ -107,9 +108,31 @@ internal sealed class ODataMetadataHandler(
             return deniedResult;
         }
 
+        var callerResources = new List<MetadataV2Object>(visible.Count);
+        foreach (var pub in visible)
+        {
+            if (await CallerVisibleSchema.HideMaskedFieldsUnlessRefusedAsync(
+                    context, pub.Resource, effectiveToken).ConfigureAwait(false) is { } callerResource)
+            {
+                callerResources.Add(callerResource);
+            }
+        }
+
+        if (callerResources.Count == 0)
+        {
+            return AccessPolicyHelpers.CreateAccessDeniedResult(
+                context,
+                AccessDecision.Forbidden(AccessPolicyHelpers.AccessForbiddenMessage))
+                ?? ODataUtilityService.CreateODataError(
+                    context,
+                    "Forbidden",
+                    AccessPolicyHelpers.AccessForbiddenMessage,
+                    StatusCodes.Status403Forbidden);
+        }
+
         var snapshot = await ODataV2Lookups.GetSnapshotAsync(context, effectiveToken).ConfigureAwait(false);
         var metadata = _metadataService.GenerateMetadataDocumentV2(
-            visible.Select(p => p.Resource), DescriptiveMetadataResolver.ForCatalog(snapshot.Graph));
+            callerResources, DescriptiveMetadataResolver.ForCatalog(snapshot.Graph));
         return TypedResults.Content(metadata, "application/xml");
     }
 

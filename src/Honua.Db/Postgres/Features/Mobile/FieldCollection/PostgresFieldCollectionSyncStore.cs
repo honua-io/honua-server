@@ -1,9 +1,13 @@
 // Copyright (c) Honua Geo Inc. All rights reserved.
 // Licensed under the Fair Core License, Version 1.0, ALv2 Future License. See LICENSE in the project root.
 
+using System.Buffers;
 using System.Data;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Honua.Core.Exceptions;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Core.Features.Mobile.FieldCollection.Abstractions;
 using Honua.Core.Features.Mobile.FieldCollection.Domain;
@@ -53,8 +57,10 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
                 updated_at = now()
         """;
 
+    private const string RequestFingerprintPropertyName = "RequestFingerprint";
+
     private const string LookupIdempotencyResponseSql = """
-        SELECT response_payload
+        SELECT feature_id, layer_id, operation, response_payload
         FROM honua.fieldcollection_pushed_changes
         WHERE client_id = @client_id AND change_id = @change_id
         """;
@@ -298,6 +304,7 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
         ArgumentNullException.ThrowIfNull(request);
 
+        var requestFingerprint = ComputeRequestFingerprint(request);
         await using var connection = await _connectionProvider.OpenNpgsqlConnectionAsync(cancellationToken).ConfigureAwait(false);
 
         // Fast path: a previous request with this (client_id, change_id) committed an
@@ -305,7 +312,9 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
         // taking the advisory lock or starting a transaction. Scoping by client_id is
         // required so that two devices sharing one API key but minting the same
         // change_id are not deduped against each other.
-        var existing = await TryReadIdempotencyResponseAsync(connection, clientId, request.ChangeId, cancellationToken).ConfigureAwait(false);
+        var existing = await TryReadIdempotencyResponseAsync(
+                connection, clientId, request, requestFingerprint, cancellationToken)
+            .ConfigureAwait(false);
         if (existing is not null)
         {
             return existing;
@@ -329,7 +338,9 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
             // never a unique-violation surfaced as a 5xx.
             await AcquireChangeIdLockAsync(connection, transaction, clientId, request.ChangeId, cancellationToken).ConfigureAwait(false);
 
-            existing = await TryReadIdempotencyResponseAsync(connection, clientId, request.ChangeId, transaction, cancellationToken).ConfigureAwait(false);
+            existing = await TryReadIdempotencyResponseAsync(
+                    connection, clientId, request, requestFingerprint, transaction, cancellationToken)
+                .ConfigureAwait(false);
             if (existing is not null)
             {
                 await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
@@ -394,7 +405,9 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
                 result = result with { ServerGeneration = currentGeneration };
             }
 
-            await WriteIdempotencyRecordAsync(connection, transaction, clientId, request, result, cancellationToken).ConfigureAwait(false);
+            await WriteIdempotencyRecordAsync(
+                    connection, transaction, clientId, request, requestFingerprint, result, cancellationToken)
+                .ConfigureAwait(false);
             await transaction.CommitSafelyAsync(cancellationToken).ConfigureAwait(false);
         }
         catch
@@ -701,10 +714,11 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
         NpgsqlTransaction transaction,
         string clientId,
         FieldCollectionPushRequest request,
+        string requestFingerprint,
         FieldCollectionPushResult result,
         CancellationToken cancellationToken)
     {
-        var serializedResponse = JsonSerializer.Serialize(result, FieldCollectionSyncStoreJsonContext.Default.FieldCollectionPushResult);
+        var serializedResponse = SerializeIdempotencyResponse(result, requestFingerprint);
 
         await using var command = new NpgsqlCommand(InsertIdempotencyRecordSql, connection, transaction);
         command.Parameters.AddWithValue("client_id", NpgsqlDbType.Text, clientId);
@@ -774,29 +788,162 @@ internal sealed class PostgresFieldCollectionSyncStore : IFieldCollectionSyncSto
     private static Task<FieldCollectionPushResult?> TryReadIdempotencyResponseAsync(
         NpgsqlConnection connection,
         string clientId,
-        string changeId,
+        FieldCollectionPushRequest request,
+        string requestFingerprint,
         CancellationToken cancellationToken)
-        => TryReadIdempotencyResponseAsync(connection, clientId, changeId, transaction: null, cancellationToken);
+        => TryReadIdempotencyResponseAsync(connection, clientId, request, requestFingerprint, transaction: null, cancellationToken);
 
     private static async Task<FieldCollectionPushResult?> TryReadIdempotencyResponseAsync(
         NpgsqlConnection connection,
         string clientId,
-        string changeId,
+        FieldCollectionPushRequest request,
+        string requestFingerprint,
         NpgsqlTransaction? transaction,
         CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(LookupIdempotencyResponseSql, connection, transaction);
         command.Parameters.AddWithValue("client_id", NpgsqlDbType.Text, clientId);
-        command.Parameters.AddWithValue("change_id", NpgsqlDbType.Text, changeId);
+        command.Parameters.AddWithValue("change_id", NpgsqlDbType.Text, request.ChangeId);
 
-        var raw = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-        if (raw is null || raw == DBNull.Value)
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             return null;
         }
 
-        var json = (string)raw;
+        var storedFeatureId = reader.GetString(0);
+        var storedLayerId = reader.GetInt32(1);
+        var storedOperation = (FieldCollectionChangeOperation)reader.GetInt16(2);
+        var json = reader.GetString(3);
+
+        EnsureMatchingIdempotencyRecord(
+            request, requestFingerprint, storedFeatureId, storedLayerId, storedOperation, json);
+
         return JsonSerializer.Deserialize(json, FieldCollectionSyncStoreJsonContext.Default.FieldCollectionPushResult);
+    }
+
+    internal static string ComputeRequestFingerprint(FieldCollectionPushRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("featureId", request.FeatureId);
+            writer.WriteNumber("layerId", request.LayerId);
+            writer.WriteNumber("operation", (short)request.Operation);
+            if (request.BaseVersion.HasValue)
+            {
+                writer.WriteNumber("baseVersion", request.BaseVersion.Value);
+            }
+            else
+            {
+                writer.WriteNull("baseVersion");
+            }
+
+            writer.WritePropertyName("payload");
+            WriteCanonicalJsonPayload(writer, request.FeaturePayloadJson);
+            writer.WriteEndObject();
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(buffer.WrittenSpan));
+    }
+
+    internal static string SerializeIdempotencyResponse(FieldCollectionPushResult result, string requestFingerprint)
+    {
+        var baseBytes = JsonSerializer.SerializeToUtf8Bytes(
+            result, FieldCollectionSyncStoreJsonContext.Default.FieldCollectionPushResult);
+        using var document = JsonDocument.Parse(baseBytes);
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                property.WriteTo(writer);
+            }
+
+            writer.WriteString(RequestFingerprintPropertyName, requestFingerprint);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    internal static void EnsureMatchingIdempotencyRecord(
+        FieldCollectionPushRequest request,
+        string requestFingerprint,
+        string storedFeatureId,
+        int storedLayerId,
+        FieldCollectionChangeOperation storedOperation,
+        string storedResponseJson)
+    {
+        if (!string.Equals(storedFeatureId, request.FeatureId, StringComparison.Ordinal) ||
+            storedLayerId != request.LayerId ||
+            storedOperation != request.Operation)
+        {
+            throw new ResourceConflictException(
+                "ChangeId is already associated with a different field-collection push request.");
+        }
+
+        using var document = JsonDocument.Parse(storedResponseJson);
+        if (document.RootElement.TryGetProperty(RequestFingerprintPropertyName, out var storedFingerprint) &&
+            storedFingerprint.ValueKind == JsonValueKind.String &&
+            !string.Equals(storedFingerprint.GetString(), requestFingerprint, StringComparison.Ordinal))
+        {
+            throw new ResourceConflictException(
+                "ChangeId is already associated with a different field-collection push request.");
+        }
+    }
+
+    private static void WriteCanonicalJsonPayload(Utf8JsonWriter writer, string? payloadJson)
+    {
+        if (payloadJson is null)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(payloadJson);
+            WriteCanonicalJsonElement(writer, document.RootElement);
+        }
+        catch (JsonException)
+        {
+            writer.WriteStringValue(payloadJson);
+        }
+    }
+
+    private static void WriteCanonicalJsonElement(Utf8JsonWriter writer, JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var properties = element.EnumerateObject().OrderBy(static prop => prop.Name, StringComparer.Ordinal);
+                writer.WriteStartObject();
+                foreach (var property in properties)
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteCanonicalJsonElement(writer, property.Value);
+                }
+
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteCanonicalJsonElement(writer, item);
+                }
+
+                writer.WriteEndArray();
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
+        }
     }
 
     private sealed record ServerFeatureSnapshot(long Version, string? PayloadJson, bool IsDeleted);

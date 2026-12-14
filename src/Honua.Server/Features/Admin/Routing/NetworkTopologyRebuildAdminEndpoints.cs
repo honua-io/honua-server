@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using Honua.Infrastructure.Authentication;
+using Honua.Infrastructure.Middleware;
 using Honua.Infrastructure.Models;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
@@ -27,6 +28,7 @@ internal static partial class NetworkTopologyRebuildAdminEndpoints
         }
 
         var group = endpoints.MapGroup("/api/v{version:apiVersion}/admin/network-datasets/{id}/generations/{generation:long}/rebuild")
+            .WithMetadata(TenantIndependentControlPlaneMetadata.Instance)
             .WithApiVersionSet()
             .HasApiVersion(1, 0)
             .WithTags(TagAdmin, TagNetworkDatasets)

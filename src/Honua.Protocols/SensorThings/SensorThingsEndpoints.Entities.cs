@@ -455,6 +455,7 @@ internal static partial class SensorThingsEndpoints
                 && resource.Id is null && body.TryGetProperty("value", out var bulk))
             {
                 if (bulk.ValueKind != JsonValueKind.Array) throw new SensorThingsValidationException("Bulk value must be an array.");
+                if (bulk.GetArrayLength() is 0 or > 1000) throw new SensorThingsValidationException("Entity batch must contain between 1 and 1000 entities.");
                 var ids = await store.CreateEntityBatchAsync("Observations", bulk.EnumerateArray().Select(e => e.Clone()).ToArray(), context.RequestAborted).ConfigureAwait(false);
                 var result = new JsonObject { ["@iot.count"] = ids.Count, ["value"] = new JsonArray(ids.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()) };
                 return JsonResponse(result, 201);

@@ -692,7 +692,7 @@ public sealed class ODataFilterParser
     }
 
     private static bool IsPoleFree(Coordinate coordinate)
-        => Math.Abs(coordinate.Y) < 90d - 1e-9;
+        => double.IsFinite(coordinate.X) && double.IsFinite(coordinate.Y) && Math.Abs(coordinate.Y) < 90d - 1e-9;
 
     private static void EnsureArgumentCount(string identifier, IReadOnlyList<FilterExpression> args, int expected)
     {

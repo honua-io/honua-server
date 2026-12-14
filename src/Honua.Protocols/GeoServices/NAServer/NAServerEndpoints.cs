@@ -3,6 +3,7 @@
 
 using System.Diagnostics;
 using System.Text.Json;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Infrastructure.Abstractions;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -299,7 +300,9 @@ internal static class NAServerEndpoints
 
         try
         {
-            var caps = NAServerInputCaps.FromConfiguration(configuration);
+            var caps = NAServerInputCaps.FromConfiguration(
+                configuration,
+                context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value);
             var request = NAServerParameterTranslation.BuildRouteSolveRequest(parameters, caps);
             var output = new NAServerRouteOutput
             {
@@ -371,7 +374,9 @@ internal static class NAServerEndpoints
 
         try
         {
-            var caps = NAServerInputCaps.FromConfiguration(configuration);
+            var caps = NAServerInputCaps.FromConfiguration(
+                configuration,
+                context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value);
             var request = NAServerParameterTranslation.BuildServiceAreaSolveRequest(parameters, caps);
 
             // Validate the requested travel direction against the provider's advertised
@@ -490,7 +495,9 @@ internal static class NAServerEndpoints
 
         try
         {
-            var caps = NAServerInputCaps.FromConfiguration(configuration);
+            var caps = NAServerInputCaps.FromConfiguration(
+                configuration,
+                context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value);
             var request = NAServerParameterTranslation.BuildClosestFacilitySolveRequest(parameters, caps);
             var output = new NAServerRouteOutput
             {
@@ -559,7 +566,9 @@ internal static class NAServerEndpoints
 
         try
         {
-            var caps = NAServerInputCaps.FromConfiguration(configuration);
+            var caps = NAServerInputCaps.FromConfiguration(
+                configuration,
+                context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value);
             var request = NAServerParameterTranslation.BuildOdCostMatrixSolveRequest(parameters, caps);
             Activity.Current?.SetTag("honua.routing.od_output_type", request.OutputType.ToString());
 
@@ -634,7 +643,9 @@ internal static class NAServerEndpoints
 
         try
         {
-            var caps = NAServerInputCaps.FromConfiguration(configuration);
+            var caps = NAServerInputCaps.FromConfiguration(
+                configuration,
+                context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value);
             var request = NAServerParameterTranslation.BuildLocationAllocationSolveRequest(parameters, caps);
 
             // Gate the requested problem type against the provider's advertised set.

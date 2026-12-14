@@ -24,7 +24,7 @@ internal sealed class ApiKeyAuthenticationHandler(
     private const string ApiKeyHeader = AuthenticationChallenge.ApiKeyHeader;
     private const string AuthorizationHeader = "Authorization";
     private const string BasicSchemePrefix = "Basic ";
-    private const string ApiKeySchemePrefix = "ApiKey ";
+    private const string ApiKeySchemeName = "ApiKey";
     private const string AdminPasswordEnvVar = "HONUA_ADMIN_PASSWORD";
     private const string AuthFailureMessageKey = "AuthFailureMessage";
     private const string AdminAuthenticationNotConfigured = "Admin authentication not configured";
@@ -96,9 +96,10 @@ internal sealed class ApiKeyAuthenticationHandler(
     // The explicit header wins, then "Authorization: ApiKey"; Basic auth compatibility supplies the key otherwise.
     private (string? ApiKey, AuthenticateResult? Failure) ReadPresentedApiKey()
     {
+        var authorizationApiKeyCount = CountAuthorizationApiKeyValues();
         // codeql[cs/user-controlled-bypass]: this branch only refuses; repeated key values fail authentication
         // and never grant access. Two values leave no single credential to judge, and reading one would ignore the other.
-        if (Request.Headers[ApiKeyHeader].Count > 1 || CountAuthorizationApiKeyValues() > 1)
+        if (Request.Headers[ApiKeyHeader].Count > 1 || authorizationApiKeyCount > 1)
         {
             return (null, RepeatedApiKeyFailure);
         }
@@ -111,6 +112,11 @@ internal sealed class ApiKeyAuthenticationHandler(
         }
 
         var authorizationApiKey = GetApiKeyFromAuthorizationScheme();
+        // codeql[cs/user-controlled-bypass]: this branch only refuses; a blank ApiKey scheme value is a malformed credential, not an absent one.
+        if (authorizationApiKey is null && authorizationApiKeyCount > 0)
+        {
+            return (null, EmptyApiKeyFailure);
+        }
         // codeql[cs/user-controlled-bypass]: this branch only refuses; a different key in each header leaves
         // no single credential to judge, and reading one would ignore the other.
         if (headerApiKey is not null && authorizationApiKey is not null &&
@@ -337,7 +343,7 @@ internal sealed class ApiKeyAuthenticationHandler(
         var count = 0;
         foreach (var value in Request.Headers[AuthorizationHeader])
         {
-            if (value is not null && value.TrimStart().StartsWith(ApiKeySchemePrefix, StringComparison.OrdinalIgnoreCase))
+            if (value is not null && ApiKeyAuthenticationFailure.IsAuthorizationApiKeyScheme(value))
             {
                 count++;
             }
@@ -353,13 +359,13 @@ internal sealed class ApiKeyAuthenticationHandler(
     {
         var authorization = Request.Headers[AuthorizationHeader]
             .Select(static value => value?.TrimStart())
-            .FirstOrDefault(static value => value is not null && value.StartsWith(ApiKeySchemePrefix, StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(static value => value is not null && ApiKeyAuthenticationFailure.IsAuthorizationApiKeyScheme(value));
         if (authorization is null)
         {
             return null;
         }
 
-        var providedApiKey = authorization[ApiKeySchemePrefix.Length..].Trim();
+        var providedApiKey = authorization[ApiKeySchemeName.Length..].Trim();
         if (providedApiKey.Length == 0)
         {
             AuthenticationLog.EmptyApiKeyProvided(Logger, AuthorizationHeader);

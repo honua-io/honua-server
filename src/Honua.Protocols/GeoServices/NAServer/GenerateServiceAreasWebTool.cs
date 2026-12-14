@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Honua.Core.Configuration;
 using Honua.Core.Features.Shared.Models;
 using Honua.Infrastructure.Helpers;
 using Honua.Infrastructure.Models;
@@ -13,6 +14,7 @@ using Honua.Protocols.GeoServices.NAServer;
 using Honua.Protocols.GeoServices.NAServer.Models;
 using Honua.Routing.Features.Routing.Abstractions;
 using Honua.Routing.Features.Routing.Domain;
+using Honua.Routing.Features.Routing.Providers;
 using Microsoft.Extensions.Options;
 
 namespace Honua.Protocols.GeoServices;
@@ -80,8 +82,9 @@ internal static class GenerateServiceAreasWebTool
 
             translated["outSR"] = SpatialReferenceExtensions.NormalizeWebMercatorSrid(
                 NAServerParameterTranslation.ParseOutSr(translated)).ToString(CultureInfo.InvariantCulture);
+            var limits = context.RequestServices.GetService<IOptions<LimitsOptions>>()?.Value;
             var request = NAServerParameterTranslation.BuildServiceAreaSolveRequest(
-                translated, NAServerInputCaps.FromConfiguration(configuration), defaultInputSrid: 4326);
+                translated, NAServerInputCaps.FromConfiguration(configuration, limits), defaultInputSrid: 4326);
             var facilities = ReadFacilityIdentities(parameters, request.Facilities.Count);
             if (capabilities.SupportedTravelDirections.Count > 0 &&
                 !capabilities.SupportedTravelDirections.Contains(request.TravelDirection))
@@ -141,6 +144,17 @@ internal static class GenerateServiceAreasWebTool
         catch (NAServerParameterTranslation.NAServerParameterException exception)
         {
             return StandardErrorHelpers.CreateBadRequest(context, exception.Message);
+        }
+        catch (RoutingSolveBudgetExceededException exception)
+        {
+            return StandardErrorHelpers.CreateBadRequest(context, exception.Message);
+        }
+        catch (RoutingSolveCapacityExceededException exception)
+        {
+            return StandardErrorHelpers.CreateServiceUnavailable(
+                context,
+                exception.Message,
+                RoutingSolveCapacityLimiter.RetryAfterSeconds);
         }
     }
 
