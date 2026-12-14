@@ -164,8 +164,7 @@ internal sealed partial class FeatureServerQueryExecutor
     internal static PooledByteBuffer CreateRawGeoServicesPointPayload(
         PagedQueryResult<RawGeoServicesFeature> result,
         MetadataV2Object resource,
-        bool returnGeometry,
-        int? outputSrid)
+        in FeatureQuery query)
     {
         var objectIdFieldName = GeoServicesObjectIdFieldResolver.ResolveObjectIdFieldName(resource);
         var queryFields = QueryFormatter.BuildQueryFields(resource, outFields: null, objectIdFieldName);
@@ -177,11 +176,19 @@ internal sealed partial class FeatureServerQueryExecutor
             PageSize = result.Items.Length
         };
         var displayFieldName = QueryFormatter.ResolveDisplayFieldName(resource, queryFields, objectIdFieldName);
-        var srid = outputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
+        var srid = query.OutputSrid ?? resource.ReadSrid() ?? SpatialReference.WGS84.Wkid;
         PooledByteBuffer? buffer = new PooledByteBuffer(EstimateRawGeoServicesPointPayloadCapacity(result, queryFields));
         try
         {
-            WritePage(buffer);
+            using (var writer = new Utf8JsonWriter((IBufferWriter<byte>)buffer))
+            {
+                WriteRawPointHeader(writer, queryFields, new RawPointHeader(objectIdFieldName, displayFieldName, srid));
+                WriteRawPointFeatures(writer, result.Items, selection, !query.ExcludeGeometry);
+                // The GeoServices paginator requires the flag even on the last page.
+                writer.WriteBoolean("exceededTransferLimit", result.HasMoreResults);
+                writer.WriteEndObject();
+            }
+
             var payload = buffer;
             buffer = null; // Transfer ownership only after the writer has flushed and disposed.
             return payload;
@@ -190,26 +197,23 @@ internal sealed partial class FeatureServerQueryExecutor
         {
             buffer?.Dispose();
         }
+    }
 
-        void WritePage(IBufferWriter<byte> destination)
-        {
-            using var writer = new Utf8JsonWriter(destination);
-            writer.WriteStartObject();
-            writer.WriteString("geometryType", "esriGeometryPoint");
-            writer.WritePropertyName("spatialReference");
-            JsonSerializer.Serialize(
-                writer,
-                new GeoServicesSpatialReference { Wkid = srid, LatestWkid = srid },
-                FeatureServerJsonContext.Default.GeoServicesSpatialReference);
-            writer.WriteString("displayFieldName", displayFieldName);
-            writer.WritePropertyName("fields");
-            JsonSerializer.Serialize(writer, queryFields, FeatureServerJsonContext.Default.GeoServicesFieldInfoArray);
-            writer.WriteString("objectIdFieldName", objectIdFieldName);
-            WriteRawPointFeatures(writer, result.Items, selection, returnGeometry);
-            // The GeoServices paginator requires the flag even on the last page.
-            writer.WriteBoolean("exceededTransferLimit", result.HasMoreResults);
-            writer.WriteEndObject();
-        }
+    private readonly record struct RawPointHeader(string ObjectIdFieldName, string DisplayFieldName, int Srid);
+
+    private static void WriteRawPointHeader(Utf8JsonWriter writer, GeoServicesFieldInfo[] queryFields, RawPointHeader header)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("geometryType", "esriGeometryPoint");
+        writer.WritePropertyName("spatialReference");
+        JsonSerializer.Serialize(
+            writer,
+            new GeoServicesSpatialReference { Wkid = header.Srid, LatestWkid = header.Srid },
+            FeatureServerJsonContext.Default.GeoServicesSpatialReference);
+        writer.WriteString("displayFieldName", header.DisplayFieldName);
+        writer.WritePropertyName("fields");
+        JsonSerializer.Serialize(writer, queryFields, FeatureServerJsonContext.Default.GeoServicesFieldInfoArray);
+        writer.WriteString("objectIdFieldName", header.ObjectIdFieldName);
     }
 
     private static void WriteRawPointFeatures(

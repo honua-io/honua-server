@@ -32,23 +32,8 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
         // Isolate binding lookups from graph reads for related fields, validation and provider routing.
         const int LayerWithoutRelationships = 1;
         var services = new RequestServices(fixture.GetService<IServiceProvider>(), fixture.GetService<IMetadataV2GraphProvider>());
-        var context = new DefaultHttpContext
-        {
-            RequestServices = services,
-            User = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim(ClaimTypes.NameIdentifier, "query-binding-test")],
-                "Test"))
-        };
-        context.Request.Method = HttpMethods.Get;
-        var query = new QueryParameters
-        {
-            Where = "1=1",
-            ReturnCountOnly = mode == "count",
-            ReturnIdsOnly = mode == "ids",
-            ReturnExtentOnly = mode == "extent",
-            ResultRecordCount = 100
-        };
-
+        var context = CreateContext(services);
+        var query = CreateQuery(mode);
         var accessor = fixture.GetService<IHttpContextAccessor>();
         var previous = accessor.HttpContext;
         // Supply the fixture schema normally set by TestSchemaMiddleware for an HTTP request.
@@ -77,6 +62,29 @@ public sealed class FeatureServerQueryBindingTests(WebAppFixture fixture) : ICla
             schema.CurrentSchema = previousSchema;
         }
     }
+
+    private static DefaultHttpContext CreateContext(IServiceProvider services)
+    {
+        var context = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, "query-binding-test")],
+                "Test"))
+        };
+        context.Request.Method = HttpMethods.Get;
+        return context;
+    }
+
+    private static QueryParameters CreateQuery(string mode)
+        => new()
+        {
+            Where = "1=1",
+            ReturnCountOnly = mode == "count",
+            ReturnIdsOnly = mode == "ids",
+            ReturnExtentOnly = mode == "extent",
+            ResultRecordCount = 100
+        };
 
     private sealed class RequestServices(IServiceProvider inner, IMetadataV2GraphProvider graph)
         : IServiceProvider, IMetadataV2GraphProvider

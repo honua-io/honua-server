@@ -294,7 +294,7 @@ internal sealed partial class FeatureServerQueryExecutor
         {
             var result = await rawStore.QueryGeoServicesRawPointPageAsync(
                 target.StorageLayerId, query with { PreferUtf8PointAttributes = true }, cancellationToken).ConfigureAwait(false);
-            var payload = CreateRawGeoServicesPointPayload(result, target.Resource, !query.ExcludeGeometry, query.OutputSrid);
+            var payload = CreateRawGeoServicesPointPayload(result, target.Resource, query);
             return (payload, result.Items.Length);
         }
         catch (ArgumentException ex)

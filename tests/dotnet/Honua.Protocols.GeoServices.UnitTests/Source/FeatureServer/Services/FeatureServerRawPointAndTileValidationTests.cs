@@ -43,8 +43,7 @@ public sealed class FeatureServerRawPointAndTileValidationTests
         using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(
             result,
             resource,
-            returnGeometry: true,
-            outputSrid: 4326);
+            new FeatureQuery { OutputSrid = 4326 });
 
         using var document = JsonDocument.Parse(payload.WrittenMemory);
         var features = document.RootElement.GetProperty("features");

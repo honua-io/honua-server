@@ -18,6 +18,8 @@ namespace Honua.Protocols.GeoServices.UnitTests.Source.FeatureServer.Services;
 [Operation(Operations.Query)]
 public sealed class FeatureServerRawPointEncodingTests
 {
+    private static readonly FeatureQuery PointQuery = new() { OutputSrid = 4326 };
+
     private static readonly MetadataV2Object Points = new()
     {
         Metadata = new MetadataV2ObjectMetadata { Id = "res-points", Name = "points" },
@@ -215,7 +217,7 @@ public sealed class FeatureServerRawPointEncodingTests
     private static long AllocatedBytes(PagedQueryResult<RawGeoServicesFeature> page)
     {
         var start = GC.GetAllocatedBytesForCurrentThread();
-        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, true, 4326);
+        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, PointQuery);
         return GC.GetAllocatedBytesForCurrentThread() - start;
     }
 
@@ -225,7 +227,7 @@ public sealed class FeatureServerRawPointEncodingTests
 
     private static ReadOnlyMemory<byte> Encode(PagedQueryResult<RawGeoServicesFeature> page)
     {
-        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, true, 4326);
+        using var payload = FeatureServerQueryExecutor.CreateRawGeoServicesPointPayload(page, Points, PointQuery);
         return payload.WrittenMemory.ToArray();
     }
 }
