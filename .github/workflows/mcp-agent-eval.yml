@@ -6,6 +6,7 @@ name: MCP Agent Eval
 # minimum completion rate gates the run; the scorecards are the pass-rate record.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: [trunk]
     paths:
       - 'scripts/evals/mcp_agent_*.py'
@@ -41,6 +42,7 @@ concurrency:
 jobs:
   golden-replay:
     name: Golden replay
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
