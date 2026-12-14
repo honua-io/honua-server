@@ -10,7 +10,9 @@ namespace Honua.Ai.Protocols.Mcp;
 // Not-found wording never says whether the resource exists in another tenant.
 internal static class McpRefusalNextAction
 {
-    private const string PermissionsTool = "honua_admin_api_key_effective_permissions";
+    // Admin permission tools refuse the scoped keys that most need this advice; tools/list is filtered
+    // to what the caller may call, so every caller can act on it.
+    private const string CallableToolsHint = "tools/list shows the tools you can call.";
 
     public static McpJsonRpcError Apply(McpJsonRpcError error)
     {
@@ -27,9 +29,9 @@ internal static class McpRefusalNextAction
         McpErrorMapper.Codes.Unauthenticated =>
             "Sign in: send a scoped API key in X-API-Key or an OAuth access token in Authorization: Bearer, then retry.",
         McpErrorMapper.Codes.InsufficientScope =>
-            $"Ask an administrator for a key with the scope this call needs. {PermissionsTool} lists the grants you have.",
+            $"Ask an administrator for a key with the scope this call needs, quoting this message. {CallableToolsHint}",
         McpErrorMapper.Codes.PermissionDenied =>
-            $"Ask an administrator for the role or grant this call needs. {PermissionsTool} lists the grants you have.",
+            $"Ask an administrator for the role or grant this call needs, quoting this message. {CallableToolsHint}",
         McpErrorMapper.Codes.FailedPrecondition => ForPrecondition(data),
         McpErrorMapper.Codes.NotFound =>
             "Check the id with the matching list tool; an id you cannot see is reported as not found.",

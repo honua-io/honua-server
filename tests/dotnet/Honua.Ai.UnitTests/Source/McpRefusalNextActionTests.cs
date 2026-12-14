@@ -22,7 +22,7 @@ public sealed class McpRefusalNextActionTests
                 requiresAuthentication: false,
                 "The access token's scopes do not permit 'Execute' on Process.",
                 denialReason: AuthorizationDenialReason.InsufficientScope),
-            "honua_admin_api_key_effective_permissions"
+            "tools/list"
         },
         { new GeoprocessingAuthorizationException(requiresAuthentication: false), "role or grant" },
         { new GeoprocessingApprovalRequiredException("policy/publish"), "Submit the change as a proposal" },
@@ -40,6 +40,17 @@ public sealed class McpRefusalNextActionTests
 
         error.Data!.NextAction.Should().Contain(expected);
         error.Message.Should().NotBeNullOrWhiteSpace("the reason stays in the message");
+    }
+
+    [UnitTheory]
+    [InlineData(McpErrorMapper.Codes.PermissionDenied)]
+    [InlineData(McpErrorMapper.Codes.InsufficientScope)]
+    public void For_AuthorizationRefusal_PointsAtWhatAScopedKeyCanCall(string code)
+    {
+        var next = McpRefusalNextAction.For(new McpErrorData { Code = code });
+
+        next.Should().Contain("tools/list");
+        next.Should().NotContain("honua_admin_", "a scoped key is refused every admin tool");
     }
 
     [UnitTest]
