@@ -67,10 +67,13 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().NotContain("Operation name=\"LockFeature\"");
         content.Should().NotContain("Operation name=\"GetFeatureWithLock\"");
         content.Should().NotContain(Wfs20Utilities.ConformanceClasses.LockingWfs);
-        Regex.IsMatch(
-            content,
-            "name=\"ImplementsLockingWFS\"[\\s\\S]*?<[^>]*DefaultValue>FALSE</",
-            RegexOptions.CultureInvariant).Should().BeTrue(content);
+        XDocument.Parse(content)
+            .Descendants()
+            .Single(element => element.Name.LocalName == "Constraint" &&
+                (string?)element.Attribute("name") == "ImplementsLockingWFS")
+            .Descendants()
+            .Single(element => element.Name.LocalName == "DefaultValue")
+            .Value.Should().Be("FALSE");
         content.Should().Contain("SpatialOperator name=\"Intersects\"");
         content.Should().Contain("SpatialOperator name=\"DWithin\"");
         Regex.IsMatch(
@@ -1596,15 +1599,19 @@ public sealed partial class Wfs20EndpointsTests
         content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
     }
 
-    [IntegrationTest]
+    [IntegrationTheory]
     [Operation(Operations.ErrorHandling)]
     [Endpoint("POST /wfs")]
     [InterfaceOperation(TestProtocols.Wfs20, "Transaction")]
-    public async Task Wfs_Transaction_WithXmlLockId_ReturnsExceptionReport()
+    [InlineData("lockId=\"abc123\" releaseAction=\"ALL\"", "lockId")]
+    [InlineData("releaseAction=\"SOME\"", "releaseAction")]
+    public async Task Wfs_Transaction_WithXmlLockingAttribute_ReturnsExceptionReport(
+        string lockingAttributes,
+        string expectedLocator)
     {
         await using var fixture = await StartIsolatedApplicationAsync();
-        const string requestBody = """
-            <wfs:Transaction service="WFS" version="2.0.0" lockId="abc123" releaseAction="ALL"
+        var requestBody = $"""
+            <wfs:Transaction service="WFS" version="2.0.0" {lockingAttributes}
                 xmlns:wfs="http://www.opengis.net/wfs/2.0" />
             """;
 
@@ -1615,7 +1622,7 @@ public sealed partial class Wfs20EndpointsTests
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, content);
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/xml");
         content.Should().Contain("exceptionCode=\"InvalidParameterValue\"");
-        content.Should().Contain("locator=\"lockId\"");
+        content.Should().Contain($"locator=\"{expectedLocator}\"");
     }
 
     [IntegrationTest]

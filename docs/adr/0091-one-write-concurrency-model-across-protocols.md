@@ -16,10 +16,13 @@ the gRPC feature service and GeoServices REST `applyEdits`. Each adapter funnels
 edit pipeline, but each protocol grew its own answer to concurrent writes:
 
 - OGC API Features enforces `If-Match` and returns `412` on `PUT`, merge-`PATCH` and `DELETE`.
-  OData does the same for updates and deletes.
-- The gRPC feature service carries no caller precondition. Unconditional updates are retried
-  internally so the last writer wins.
-- GeoServices REST `applyEdits` has no slot for a client version token and is last-writer-wins.
+  OData does the same for updates and deletes. Without `If-Match`, both still guard the row
+  snapshot a merge-`PATCH` was built from and return `409` when a concurrent write moves it.
+- The gRPC feature service carries no caller precondition. Its adapter retries unkeyed,
+  update-only batches that hit a stale row so the last writer wins. Keyed and mixed batches are
+  written once and report `409` on a stale row.
+- GeoServices REST `applyEdits` has no slot for a client version token. Its adapter retries
+  guarded update-only batches, so updates are last-writer-wins.
 - WFS-T 2.0 advertises `ImplementsLockingWFS=false`. `LockFeature` and `GetFeatureWithLock`
   return `OperationNotSupported`, and a `Transaction` that carries `lockId` or `releaseAction`
   is rejected with `InvalidParameterValue`.
@@ -29,13 +32,17 @@ edit pipeline, but each protocol grew its own answer to concurrent writes:
 
 The outcome is correct per protocol but inconsistent across them. A client that switches
 protocols gets a different conflict contract. The same feature has no single version token
-that every surface reports and accepts. The server runs as several ECS Fargate tasks that share
-state only through PostgreSQL, so any check that spans requests must live there.
+that every surface reports and accepts. The retry that turns a stale row into last-writer-wins
+lives in two adapters rather than in the shared pipeline. Honua can run as several server
+instances that share state only through PostgreSQL, so any check that spans requests must live
+there.
 
 ## Decision
 
 1. **Default: last writer wins.** A write with no expected version succeeds against the current
-   row. This keeps today's behaviour for clients that send no precondition.
+   row on every protocol. This matches today's gRPC and GeoServices REST update behaviour. It
+   changes OGC API Features and OData, whose unconditional merge-`PATCH` can return `409` today:
+   under this model it re-reads, re-merges and writes instead.
 2. **One feature version token.** Every feature has one opaque version token, derived in the
    core write path from the stored row. Every protocol that can expose it reports the same
    value, as an HTTP `ETag` where the protocol is HTTP-based. Protocols do not mint their own
@@ -49,7 +56,7 @@ state only through PostgreSQL, so any check that spans requests must live there.
    | --- | --- | --- |
    | OGC API Features, OData | `If-Match` request header | `412 Precondition Failed` |
    | gRPC feature service | an `expected_version` field on each edit | `FAILED_PRECONDITION` per edit |
-   | WFS-T 2.0 | HTTP `If-Match`; `lockId` once `LockFeature` is implemented | `OperationProcessingFailed` exception report |
+   | WFS-T 2.0 | HTTP `If-Match` on `Transaction` | `OperationProcessingFailed` exception report |
    | GeoServices REST `applyEdits` | none | stays last-writer-wins |
 
    GeoServices REST has no slot for a version token, so it stays last-writer-wins. Honua does
@@ -68,16 +75,20 @@ state only through PostgreSQL, so any check that spans requests must live there.
 6. **Internal security-check retry stays an implementation detail.** The shared edit pipeline
    binds each write to the row state that row-level security, attribute rules and owner checks
    validated. When a concurrent writer moves that state, an unconditional write re-reads,
-   re-validates and retries before it reports a conflict. This is the shared rule already
-   applied to gRPC and GeoServices REST updates. It is not a client-visible contract. It is
-   never reported as a failed client precondition.
+   re-validates and retries before it reports a conflict. Today the gRPC and GeoServices REST
+   adapters each run this retry for update-only batches. It moves into the shared pipeline so
+   every protocol gets it. It is not a client-visible contract. It is never reported as a
+   failed client precondition.
 7. **Enforced locks are PostgreSQL-backed.** Any lock that the server enforces across requests,
    whether a Honua feature lease or a future WFS `LockFeature` lock, lives in PostgreSQL
    so every server task sees it. An in-process lock store is a single-node fallback only and
    never backs a cross-task guarantee. If WFS locking is implemented, a WFS lock is a lease in
    the same store, its `lockId` is the lease credential, expiry releases it, and
    `releaseAction=ALL|SOME` maps onto releasing all or only the touched features of that lease.
-   Until then, capabilities keep `ImplementsLockingWFS=false`.
+   A lock is not a version: holding a lease, through `lockId` or a Honua lease claim, never
+   satisfies `requireVersion`. A write under a lease still supplies an expected version when the
+   layer requires one. Until WFS locking is implemented, capabilities keep
+   `ImplementsLockingWFS=false`.
 
 ### Out of scope before GA
 
@@ -100,7 +111,7 @@ This decision covers single-version editing only.
 Follow-up issues track the work after the rc.3 cut:
 
 - #11151: one feature version token in the core write path, reported as `ETag` by every HTTP protocol;
-- #11152: the optional expected-version check in the shared edit pipeline, with the gRPC
-  `expected_version` field and WFS-T `If-Match`;
+- #11152: the optional expected-version check and the stale-row retry in the shared edit
+  pipeline, with the gRPC `expected_version` field and WFS-T `If-Match`;
 - #11153: the per-layer `lastWriterWins | requireVersion` setting, with capability reporting;
 - #11154: documenting and testing the field-level merge policy for partial updates on every protocol.
