@@ -29,5 +29,6 @@ COPY docker/client-compat/seed/publish-attachments.py /usr/local/bin/publish-att
 RUN chmod +x /usr/local/bin/run-seed /usr/local/bin/publish-pmtiles.py /usr/local/bin/publish-scene.py /usr/local/bin/publish-cog.py
 
 # Apply the Compose-only protocol overlay after the frozen fixture is loaded, then mark the seed
-# complete. A failed step exits non-zero, which fails every lane that depends on the seed.
-ENTRYPOINT ["/bin/bash", "-ec", "/usr/local/bin/run-seed; psql -v ON_ERROR_STOP=1 -f /usr/local/share/geoservices-surfaces.sql; touch /tmp/seed-complete; trap 'exit 0' TERM; sleep infinity & wait"]
+# complete. A restarted container clears the marker first, so it is never healthy mid-seed. A failed
+# step exits non-zero, which fails every lane that depends on the seed.
+ENTRYPOINT ["/bin/bash", "-ec", "rm -f /tmp/seed-complete; /usr/local/bin/run-seed; psql -v ON_ERROR_STOP=1 -f /usr/local/share/geoservices-surfaces.sql; touch /tmp/seed-complete; trap 'exit 0' TERM; sleep infinity & wait"]

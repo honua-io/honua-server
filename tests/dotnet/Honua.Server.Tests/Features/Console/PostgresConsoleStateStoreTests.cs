@@ -209,7 +209,7 @@ public sealed class PostgresConsoleStateStoreTests(DatabaseFixtureAdapter databa
         {
             var delete = () => Content(harness).DeleteAsync(created.Id, created.Generation!.Value);
 
-            await delete.Should().ThrowAsync<Exception>();
+            (await delete.Should().ThrowAsync<Exception>()).Which.ToString().Should().Contain("share delete refused");
         }
         finally
         {

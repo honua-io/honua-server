@@ -125,6 +125,7 @@ class ClientInteropArtifactStagingTests(unittest.TestCase):
             line for line in (ROOT / "docker/client-compat/seed/Dockerfile").read_text(encoding="utf-8").splitlines()
             if line.startswith("ENTRYPOINT")
         )
+        self.assertLess(entrypoint.index("rm -f /tmp/seed-complete"), entrypoint.index("run-seed"))
         self.assertLess(entrypoint.index("geoservices-surfaces.sql"), entrypoint.index("touch /tmp/seed-complete"))
 
     def test_stages_envelopes_from_isolated_v4_artifact_directories(self) -> None:
