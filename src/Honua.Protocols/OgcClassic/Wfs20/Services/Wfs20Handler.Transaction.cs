@@ -276,7 +276,7 @@ internal sealed partial class Wfs20Handler
         XElement root,
         CancellationToken cancellationToken)
     {
-        if (ExceedsTransactionActionLimit(root, _editLimits))
+        if (ExceedsTransactionActionLimit(root, Edits.EditLimits))
         {
             return TransactionPreparationResult.Failure(CreateTransactionEditLimitError(context));
         }
