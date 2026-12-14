@@ -77,6 +77,8 @@ test('bot credentials are scoped and contributor code is never executed', () => 
   assert.doesNotMatch(bridge, /branches:/);
   assert.match(bridge, /^permissions: \{\}$/m);
   assert.doesNotMatch(bridge, /secrets\.|actions\/checkout/);
+  // A ' #' inside a plain YAML scalar starts a comment and truncates the shell line.
+  assert.doesNotMatch(bridge, /run: [^|\n]* #/);
   assert.match(workflow, /github.event.workflow_run.head_repository.full_name == github.repository/);
   assert.match(workflow, /github.event.workflow_run.conclusion == 'success'/);
   assert.match(workflow, /repositories: \$\{\{ github.event.repository.name \}\}/);
