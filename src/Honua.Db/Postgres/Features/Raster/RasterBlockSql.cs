@@ -52,30 +52,68 @@ internal sealed class RasterBlockSql
             """;
 
     public string NativeWindow(string row, string geometry)
-        => Window(row, geometry, OverviewLevel("1"));
+        => Window(new WindowSource(row, geometry, UnclippedWindow), OverviewLevel("1"));
 
     // A framed, nearest-neighbour native TIFF can discard surplus block pixels before union.
     public string NativeExportWindow(string row, string geometry)
-        => Window(row, geometry, PreclippedNativeLevel(row));
+        => Window(new WindowSource(row, geometry, UnclippedWindow), PreclippedNativeLevel(row));
 
     // Reads the coarsest overview level whose cells are no larger than the cells of the window
     // rendered at outputSize. Geometry needs a known SRID, or SRID 0 for the raster's own.
+    // A projected CRS is defined only near its area of use, so a window reaching far beyond the
+    // raster (a world tile over a UTM raster) cannot be transformed into it. The window is cut to
+    // the raster's frame first, and the cell it asks for keeps the scale of the uncut window.
     public string RequestWindow(string row, string geometry, RasterOutputSize outputSize)
     {
         var columns = outputSize.Columns.ToString(CultureInfo.InvariantCulture);
         var rows = outputSize.Rows.ToString(CultureInfo.InvariantCulture);
         var requestCell = $"""
             LEAST(
-                (ST_XMax(window_request.geom) - ST_XMin(window_request.geom)) / {columns}.0,
-                (ST_YMax(window_request.geom) - ST_YMin(window_request.geom)) / {rows}.0)
+                (ST_XMax(window_request.frame) - ST_XMin(window_request.frame)) / {columns}.0
+                    * (ST_XMax(window_request.geom) - ST_XMin(window_request.geom))
+                    / NULLIF(ST_XMax(window_request.clipped) - ST_XMin(window_request.clipped), 0),
+                (ST_YMax(window_request.frame) - ST_YMin(window_request.frame)) / {rows}.0
+                    * (ST_YMax(window_request.geom) - ST_YMin(window_request.geom))
+                    / NULLIF(ST_YMax(window_request.clipped) - ST_YMin(window_request.clipped), 0))
             """;
         var factor = $"""
             LEAST(
                 (SELECT max(levels.overview_factor) FROM {_blocksTable} levels WHERE levels.raster_data_id = {row}.id),
                 power(2, floor(ln(GREATEST({requestCell} / window_request.cell, 1.0)) / ln(2.0) + 1e-9)))::integer
             """;
-        return Window(row, geometry, OverviewLevel(factor));
+        return Window(new WindowSource(row, geometry, ClipToRasterFrame(row)), OverviewLevel(factor));
     }
+
+    // True when the window meets the raster's footprint. The test runs in the window's CRS when the
+    // window cannot be transformed into a projected raster CRS.
+    public static string MeetsWindow(string row, string geometry)
+        => $"""
+            CASE WHEN {KeepsWindowCrs(row, $"ST_SRID({geometry})")}
+                THEN ST_Intersects({row}.convex_hull, ST_Transform({geometry}, {row}.srid))
+                ELSE ST_Intersects(ST_Transform({Densified($"{row}.convex_hull")}, ST_SRID({geometry})), {geometry})
+            END
+            """;
+
+    private static string ClipToRasterFrame(string row)
+        => $"""
+            CASE WHEN {KeepsWindowCrs(row, "ST_SRID(s.geom)")} OR {row}.envelope IS NULL
+                THEN s.geom
+                ELSE ST_Intersection(s.geom, ST_Transform({Densified($"{row}.envelope")}, ST_SRID(s.geom)))
+            END
+            """;
+
+    private static string KeepsWindowCrs(string row, string windowSrid)
+        => RasterGridFrameSql.KeepsWindowCrs($"{row}.srid", windowSrid);
+
+    private static string Densified(string geometry)
+        => $"""
+            ST_Segmentize({geometry},
+                GREATEST(ST_XMax({geometry}) - ST_XMin({geometry}), ST_YMax({geometry}) - ST_YMin({geometry}), 1e-9) / {WindowEdgeSegments.ToString(CultureInfo.InvariantCulture)})
+            """;
+
+    private sealed record WindowSource(string Row, string Geometry, string Clip);
+
+    private const string UnclippedWindow = "s.geom";
 
     // The level CTE, the block pixels it contributes and the extent whose blocks it reads.
     private sealed record WindowLevel(string Cte, string Pixels, string Halo);
@@ -115,22 +153,26 @@ internal sealed class RasterBlockSql
             """,
             "window_level.halo");
 
-    private string Window(string row, string geometry, WindowLevel level)
+    private string Window(WindowSource source, WindowLevel level)
     {
+        var row = source.Row;
         var rasterSrid = $"{row}.srid";
-        var margin = WindowMarginCells.ToString(CultureInfo.InvariantCulture);
-        var segments = WindowEdgeSegments.ToString(CultureInfo.InvariantCulture);
         return $"""
             (WITH window_envelope AS (
-                 SELECT ST_Envelope({geometry}) AS geom
+                 SELECT ST_Envelope({source.Geometry}) AS geom
              ),
-             window_densified AS (
-                 SELECT ST_Segmentize(s.geom,
-                            GREATEST(ST_XMax(s.geom) - ST_XMin(s.geom), ST_YMax(s.geom) - ST_YMin(s.geom), 1e-9) / {segments}) AS geom
+             window_clipped AS (
+                 SELECT s.geom AS frame, {source.Clip} AS geom
                  FROM window_envelope s
              ),
+             window_densified AS (
+                 SELECT c.frame, {Densified("c.geom")} AS geom
+                 FROM window_clipped c
+             ),
              window_request AS (
-                 SELECT ST_Envelope(CASE WHEN ST_SRID(d.geom) IN (0, {rasterSrid}) OR {rasterSrid} = 0
+                 SELECT d.frame,
+                        d.geom AS clipped,
+                        ST_Envelope(CASE WHEN ST_SRID(d.geom) IN (0, {rasterSrid}) OR {rasterSrid} = 0
                                          THEN ST_SetSRID(d.geom, {rasterSrid})
                                          ELSE ST_Transform(d.geom, {rasterSrid}) END) AS geom,
                         GREATEST(abs({row}.scale_x) + abs({row}.skew_x),

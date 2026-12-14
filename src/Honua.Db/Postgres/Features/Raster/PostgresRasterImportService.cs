@@ -845,7 +845,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     0.0, 0.0, 3857)
                 """;
             var pixels = _blocks.RequestWindow("r", envelope, new RasterOutputSize(256, 256));
-            var framedRaster = RasterCorrectedNearestSql.Sample("tile_source.pixels", grid);
+            var framedRaster = RasterCorrectedNearestSql.SampleOverRaster("tile_source.pixels", grid, "r.convex_hull");
             var displayRaster = PostgresRasterStore.BuildTileDisplayRasterExpression(
                 framedRaster, grid, RasterFormat.PNG, stretchBounds,
                 $"SELECT second_band_is_alpha FROM {_rasterDataTable} WHERE id = @rasterId");
@@ -907,7 +907,7 @@ internal sealed class PostgresRasterImportService : IRasterImportService
                     CROSS JOIN LATERAL (SELECT {pixels} AS pixels) AS tile_source
                     CROSS JOIN LATERAL {encodedTile} encoded
                     WHERE r.id = @rasterId
-                      AND ST_Intersects(r.convex_hull, ST_Transform(ST_TileEnvelope(@zoom, t.x, t.y), r.srid))
+                      AND {RasterBlockSql.MeetsWindow("r", "ST_TileEnvelope(@zoom, t.x, t.y)")}
                       AND encoded.tile_data IS NOT NULL
                     ON CONFLICT (raster_data_id, zoom_level, tile_x, tile_y) DO UPDATE SET
                         tile_data = EXCLUDED.tile_data,
