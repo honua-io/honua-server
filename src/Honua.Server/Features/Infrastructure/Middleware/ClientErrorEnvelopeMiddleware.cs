@@ -6,8 +6,8 @@ using Honua.Infrastructure.Models;
 namespace Honua.Infrastructure.Middleware;
 
 // Routing answers an unmatched path with a bare 404, a wrong method with a bare 405 and a value it cannot
-// bind with a bare 400. On WFS, WMS, WMTS, the /api, /ogc and the /rest paths outside GeoServices REST this writes
-// the surface's error document instead (an OGC exception report for the OGC services, problem details
+// bind with a bare 400. Everywhere except GeoServices REST, MCP and gRPC, whose clients read their own error
+// formats, this writes the surface's error document instead (an OGC exception report for WMS, problem details
 // elsewhere), keeping the status and the Allow header routing set.
 internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
 {
@@ -19,7 +19,7 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
     {
         await _next(context).ConfigureAwait(false);
 
-        if (!IsBareClientError(context) || !IsEnvelopedSurface(context.Request.Path))
+        if (!IsBareClientError(context) || !IsEnvelopedSurface(context.Request))
         {
             return;
         }
@@ -66,13 +66,11 @@ internal sealed class ClientErrorEnvelopeMiddleware(RequestDelegate next)
         };
     }
 
-    private static bool IsEnvelopedSurface(PathString path)
-        => ProtocolRequestClassifier.IsWfs(path)
-            || path.StartsWithSegments("/api")
-            || path.StartsWithSegments("/ogc")
-            || (path.StartsWithSegments("/rest")
-                && !ProtocolRequestClassifier.IsGeoServices(path)
-                && !path.StartsWithSegments("/rest/admin"));
+    private static bool IsEnvelopedSurface(HttpRequest request)
+        => !ProtocolRequestClassifier.IsGeoServices(request.Path)
+            && !request.Path.StartsWithSegments("/rest/admin")
+            && !request.Path.StartsWithSegments("/mcp")
+            && request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) != true;
 }
 
 internal static class ClientErrorEnvelopeMiddlewareExtensions

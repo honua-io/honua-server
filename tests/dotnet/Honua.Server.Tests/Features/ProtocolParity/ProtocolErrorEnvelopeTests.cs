@@ -83,6 +83,11 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
         { "PUT", "/ogc/services/{service}/wmts?service=WMTS&request=GetCapabilities", ParityError.MethodNotAllowed },
         { "PUT", "/api/v1/temporal/services/{service}/layers/{index}/as-of", ParityError.MethodNotAllowed },
         { "DELETE", "/api/v1/temporal/services/{service}/layers/{index}/diff?from=1", ParityError.MethodNotAllowed },
+        { "GET", "/nope", ParityError.UnknownResource },
+        { "GET", "/wms", ParityError.UnknownResource },
+        { "PUT", "/wms", ParityError.UnknownResource },
+        { "DELETE", "/wmts", ParityError.UnknownResource },
+        { "GET", "/wfsx", ParityError.UnknownResource },
     };
 
     [IntegrationTheory]
@@ -98,6 +103,7 @@ public sealed class ProtocolErrorEnvelopeTests(ProtocolParityFixture fixture)
     [Endpoint("GET /api/v1/temporal/services/{serviceId}/layers/{layerId}/diff")]
     [Endpoint("GET /api/v1/exports/{exportId}/current.json")]
     [Endpoint("GET /api/v1/exports/{exportId}/{version}/{fileName}")]
+    [Endpoint("GET /{*path}")]
     public async Task Error_UnmatchedPathOrWrongMethod_AnswersItsStatusInAnErrorDocument(string method, string path, ParityError error)
     {
         var layer = fixture[ErrorLayer];
