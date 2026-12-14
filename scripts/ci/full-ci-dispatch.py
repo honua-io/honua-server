@@ -235,6 +235,14 @@ def wait_for_new_run(target: Target, known: set) -> dict | None:
     return None
 
 
+def full_run_started(target: Target) -> bool:
+    """Routing reads take seconds, and a scheduled run can start meanwhile; look again just before dispatching."""
+    started = [run for run in RunHistory(gh_json, target).active() if is_full_run(run, target.branch)]
+    if started:
+        print(f"::notice::no dispatch: full run {started[0].get('id')} started while routing; one full run at a time")
+    return bool(started)
+
+
 def print_covered_base(target: Target, head: str) -> int:
     since = dt.datetime.now(dt.timezone.utc) - COVERED_BASE_LOOKBACK
     runs = RunHistory(gh_json, target).since(since)
@@ -273,10 +281,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(f"::notice::dry run, would dispatch {scope} {target.workflow} on {target.branch}: {reason}")
         return 0
-    # Routing reads take seconds, and a scheduled run can start meanwhile; look again just before dispatching.
-    started = [run for run in RunHistory(gh_json, target).active() if is_full_run(run, target.branch)]
-    if started:
-        print(f"::notice::no dispatch: full run {started[0].get('id')} started while routing; one full run at a time")
+    if full_run_started(target):
         return 0
     dispatch_once(target, routing)
     run = wait_for_new_run(target, {run.get("id") for run in runs})
