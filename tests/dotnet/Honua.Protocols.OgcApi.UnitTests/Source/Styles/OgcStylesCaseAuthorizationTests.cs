@@ -35,9 +35,9 @@ public sealed class OgcStylesCaseAuthorizationTests
             .BuildProvider();
         var context = CreateViewerContext();
 
-        var denied = await OgcStylesEndpoints.AuthorizeStyleAsync(context, "parcels", provider, CancellationToken.None);
-        var allowed = await OgcStylesEndpoints.AuthorizeStyleAsync(context, "Parcels", provider, CancellationToken.None);
-        var unmatched = await OgcStylesEndpoints.AuthorizeStyleAsync(context, "PARCELS", provider, CancellationToken.None);
+        var denied = await OgcStylesEndpoints.AuthorizeStyleAsync(context, "style-parcels-lower", provider, CancellationToken.None);
+        var allowed = await OgcStylesEndpoints.AuthorizeStyleAsync(context, "style-parcels", provider, CancellationToken.None);
+        var unmatched = await OgcStylesEndpoints.AuthorizeStyleAsync(context, "STYLE-PARCELS-LOWER", provider, CancellationToken.None);
 
         denied.Should().BeAssignableTo<IStatusCodeHttpResult>()
             .Which.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
