@@ -39,6 +39,31 @@ public sealed class ImportColumnNamesTests
 
     [UnitTest]
     [Operation(Operations.Import)]
+    public async Task Warnings_CaseCollisionRename_NamesTheCollisionNotTheCharacterRule()
+    {
+        var names = new ImportColumnNames();
+
+        var feature = await PublishOneAsync(names, ("Name", "a"), ("name", "b"));
+
+        feature.Attributes.GetNames().Should().Equal("Name", "name_2");
+        names.Warnings().Should().ContainSingle().Which.Should().Be(
+            "Source property 'name' was published as 'name_2', because column names ignore case and another source property already takes 'name'.");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
+    public async Task Warnings_DerivedNameTaken_GivesTheCharacterRuleAndTheCollision()
+    {
+        var names = new ImportColumnNames();
+
+        await PublishOneAsync(names, ("site_address", "a"), ("Site Address", "b"));
+
+        names.Warnings().Should().ContainSingle().Which.Should()
+            .Contain("start with a letter or underscore and have at most 63 characters, and another source property already takes 'site_address'.");
+    }
+
+    [UnitTest]
+    [Operation(Operations.Import)]
     public async Task Publish_LaterFeatureUsesTheDerivedNameLiterally_KeepsBothFieldsApart()
     {
         var names = new ImportColumnNames();

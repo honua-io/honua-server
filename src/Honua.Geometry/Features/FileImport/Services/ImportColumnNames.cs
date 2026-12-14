@@ -48,8 +48,7 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
     public IReadOnlyList<string> Warnings()
     {
         var warnings = _renamed.Take(MaxReportedNames)
-            .Select(static pair => $"Source property '{Quote(pair.Source)}' was published as '{pair.Published}', because column names "
-                + "use ASCII letters, digits and underscores, start with a letter or underscore and have at most 63 characters.")
+            .Select(static pair => $"Source property '{Quote(pair.Source)}' was published as '{pair.Published}', because {RenameReason(pair.Source, pair.Published)}.")
             .ToList();
         if (_renamed.Count > MaxReportedNames)
         {
@@ -58,6 +57,21 @@ internal sealed partial class ImportColumnNames(IEnumerable<string>? keptNames =
         }
 
         return warnings;
+    }
+
+    private static string RenameReason(string source, string published)
+    {
+        const string CharacterRule = "column names use ASCII letters, digits and underscores, start with a letter or underscore "
+            + "and have at most 63 characters";
+        if (ColumnNamePattern().IsMatch(source))
+        {
+            return $"column names ignore case and another source property already takes '{Quote(source)}'";
+        }
+
+        var stem = Stem(source);
+        return string.Equals(stem, published, StringComparison.Ordinal)
+            ? CharacterRule
+            : $"{CharacterRule}, and another source property already takes '{stem}'";
     }
 
     private void Rename(IFeature feature)
