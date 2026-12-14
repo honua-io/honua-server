@@ -121,7 +121,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
     {
         var probeLimit = options.PagingMode == FeatureReadPagingMode.ProbeNextPage;
         var sql = (options.Projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
-            ? BuildFeatureSelectCore(query, probeLimit, TryGetSmallintComparison(query), options.Projection)
+            ? BuildFeatureSelectCore(query, (options.Projection, probeLimit), TryGetSmallintComparison(query))
             : BuildSessionSelect(query, options.PagingMode);
         var ownership = options.BorrowedConnection is null ? ConnectionOwnership.Owned : ConnectionOwnership.Borrowed;
         var lease = options.BorrowedConnection ?? await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
@@ -139,7 +139,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
                 // A caller-owned transaction cannot be rolled back/retried here.
                 // Keep its original stable JSON descriptor so external source DDL
                 // does not introduce a new prepared-result failure in that scope.
-                sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, projection: FeatureSelectProjection.Json);
+                sql = BuildFeatureSelectCore(query, (FeatureSelectProjection.Json, probeLimit), comparison: null);
             }
             var plan = connection.Transaction is null ? ResolveFeatureReadPlan(query, options, sql) : null;
             for (var attempt = 0; ; attempt++)
@@ -189,7 +189,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
 
                     if (sql.SmallintComparison is not null)
                     {
-                        sql = BuildFeatureSelectCore(query, probeLimit, comparison: null, options.Projection);
+                        sql = BuildFeatureSelectCore(query, (options.Projection, probeLimit), comparison: null);
                     }
 
                     if (plan is not null)
@@ -292,11 +292,7 @@ internal sealed partial class PostgresStorageMappedFeatureReader
             "storage_mapped_select");
         if (spec.Sql.NativeAttributeNames.Length > 0)
         {
-            return BuildFeatureSelectCore(
-                spec.Query,
-                spec.ProbeLimit,
-                comparison: null,
-                projection: FeatureSelectProjection.Json);
+            return BuildFeatureSelectCore(spec.Query, (FeatureSelectProjection.Json, spec.ProbeLimit), comparison: null);
         }
 
         return spec.Sql;

@@ -258,13 +258,7 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
         var schemaName = await CreateIsolatedRasterSchemaAsync();
         try
         {
-            // One output pixel's four nearest cells are black. A wider filter also sees white.
-            var id = await InsertGridRasterAsync(schemaName, "decimate",
-                new RasterGrid("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 0], ARRAY[0, 0]]::double precision[][]")
-                {
-                    Side = 8,
-                    FirstCell = firstCell
-                });
+            var id = await InsertDownsampleRasterAsync(schemaName, firstCell);
             var query = CreateDownsampleQuery(size);
 
             var releases = 0;
@@ -394,6 +388,15 @@ public sealed class PostgresRasterStoreExportCorrectnessTests(PostgresFixture fi
             schemaName,
             "null-nodata-zero",
             new RasterGrid("'8BUI'::text, 0, NULL", "ARRAY[ARRAY[0.0, 200.0], ARRAY[100.0, 200.0]]::double precision[][]"));
+
+    // One output pixel's four nearest cells are black. A wider filter also sees white.
+    private Task<long> InsertDownsampleRasterAsync(string schemaName, int firstCell)
+        => InsertGridRasterAsync(schemaName, "decimate",
+            new RasterGrid("'16BSI'::text, 255, -1", "ARRAY[ARRAY[0, 0], ARRAY[0, 0]]::double precision[][]")
+            {
+                Side = 8,
+                FirstCell = firstCell
+            });
 
     private static RasterQuery CreateDownsampleQuery(int size)
         => new()

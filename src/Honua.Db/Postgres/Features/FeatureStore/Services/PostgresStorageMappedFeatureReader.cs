@@ -663,16 +663,17 @@ internal sealed partial class PostgresStorageMappedFeatureReader : IFeatureReade
     }
 
     private SqlBuilder BuildFeatureSelect(FeatureQuery query, bool probeLimit)
-        => BuildFeatureSelectCore(query, probeLimit, TryGetSmallintComparison(query));
+        => BuildFeatureSelectCore(query, (FeatureSelectProjection.Default, probeLimit), TryGetSmallintComparison(query));
 
-    private SqlBuilder BuildFeatureSelectCore(FeatureQuery query, bool probeLimit, SmallintComparison? comparison,
-        FeatureSelectProjection projection = FeatureSelectProjection.Default)
+    private SqlBuilder BuildFeatureSelectCore(
+        FeatureQuery query, (FeatureSelectProjection Projection, bool ProbeLimit) selection, SmallintComparison? comparison)
     {
+        var (projection, probeLimit) = selection;
         var sql = CreateFeatureSelectBuilder(projection, comparison);
 
         if (projection is FeatureSelectProjection.RasterGeometry or FeatureSelectProjection.RasterPoints)
         {
-            AppendRasterSelect(sql, query, (projection, probeLimit));
+            AppendRasterSelect(sql, query, selection);
             return sql;
         }
 
